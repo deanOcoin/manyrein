@@ -120,6 +120,12 @@ export async function startApp({ dataDir, bin, port }) {
     const { userAgent } = await engine.start({ bin, home });
     engineVersion = userAgent.match(/\/([\w.-]+)/)?.[1];
   }
+  let starting;
+  /** Waits for a restart that is going on, or starts an engine that is gone. */
+  app.engineUp = () => {
+    if (!starting && engine.running) return undefined;
+    return (starting ??= startEngine().finally(() => (starting = undefined)));
+  };
   const failed = (error) => app.emit("toast", { tone: "bad", text: error.message });
   engine.on("notification", (message) => {
     if (message.method === "configWarning") app.emit("toast", { tone: "bad", text: `Engine: ${message.params.summary} ${message.params.details ?? ""}` });
@@ -141,7 +147,7 @@ export async function startApp({ dataDir, bin, port }) {
     tasks.onEngineExit(reason);
     restarts = [...restarts.filter((at) => Date.now() - at < 60_000), Date.now()];
     if (restarts.length > 3) return app.emit("toast", { tone: "bad", text: `The engine keeps stopping: ${reason}` });
-    await startEngine().catch((error) => app.emit("toast", { tone: "bad", text: error.message }));
+    await app.engineUp()?.catch(failed);
   });
 
   // ---------------------------------------------------------- ChatGPT plan
@@ -360,7 +366,7 @@ export async function startApp({ dataDir, bin, port }) {
     web.server.once("error", reject);
     web.server.listen(port, "127.0.0.1", resolve);
   });
-  await startEngine();
+  await app.engineUp();
   await refreshAccount();
   const listed = fs.statSync(store.path("models.json"), { throwIfNoEntry: false });
   const fresh = listed && Date.now() - listed.mtimeMs < CATALOG_AGE;

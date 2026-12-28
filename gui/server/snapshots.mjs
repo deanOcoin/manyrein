@@ -149,13 +149,15 @@ export class Snapshots {
 
 /**
  * The same jobs, each as one process inside walls: `exec(cwd, command)` runs it
- * there and gives back its output. One at a time per folder, because two tasks
- * can share one, and git allows only one change of an index at a time.
+ * there and gives back its output.
  */
 export function walledSnapshots(dir, exec) {
-  const busy = new Map(); // folder -> promise of the last job on it
-  const job = (method, options = () => undefined) => (cwd, ...args) => {
-    const start = () => exec(cwd, [process.execPath, import.meta.filename, dir, method, JSON.stringify([cwd, ...args])], options(...args));
+  const job = (method, options = () => undefined) => (cwd, ...args) =>
+    exec(cwd, [process.execPath, import.meta.filename, dir, method, JSON.stringify([cwd, ...args])], options(...args));
+  // Two tasks can share a folder, and git allows only one change of an index at a time.
+  const busy = new Map(); // folder -> promise of the last change
+  const oneByOne = (change) => (cwd, ...args) => {
+    const start = () => change(cwd, ...args);
     const next = (busy.get(cwd) ?? Promise.resolve()).then(start, start);
     busy.set(cwd, next.catch(() => {}));
     return next;
@@ -169,7 +171,7 @@ export function walledSnapshots(dir, exec) {
     }
   };
   const transfer = job("transfer", (from) => ({ read: [path.dirname(from), storeOf(dir, from)] }));
-  return { take: job("take"), diff: job("diff"), transfer, restore: job("restore"), tidy };
+  return { take: oneByOne(job("take")), diff: job("diff"), transfer: oneByOne(transfer), restore: oneByOne(job("restore")), tidy };
 }
 
 if (process.argv[1] === import.meta.filename) {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -190,6 +191,21 @@ test("a task survives closing the app in the middle and picks up where it was", 
   assert.equal(after.status, "idle");
   assert.equal(events(task.id, "run/finished").at(-1).status, "done");
   assert.match(JSON.stringify(host.requests.at(-1).body.messages), /first-result[\s\S]*Go on/);
+});
+
+test("after a crash the engine comes back by itself, however often it crashed", live, async (t) => {
+  const host = await mockHost(() => say("Hi."));
+  const { start, send, app, events } = await testApp(t, { one: host });
+  const task = await start({ prompt: "Hello" });
+  for (let i = 0; i < 4; i++) {
+    const gone = once(app.engine, "exit");
+    app.engine.stop();
+    await gone;
+    if (i < 3) await app.engineUp();
+  }
+  assert.ok(!app.engine.running, "after four crashes in a minute it waits for you");
+  await send(task.id, "Still there?");
+  assert.deepEqual(events(task.id, "run/finished").map((run) => [run.status, Boolean(run.after)]), [["done", true], ["done", true]]);
 });
 
 test("a host that never hangs up does not block the turn", live, async (t) => {

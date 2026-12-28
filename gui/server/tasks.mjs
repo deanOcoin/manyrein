@@ -259,6 +259,7 @@ export class Tasks {
    * `beforeTurnId` leaves out that turn and everything after it.
    */
   async openLane(task, { key, label, model, cwd = task.cwd, from, beforeTurnId, readOnly }) {
+    await this.#app.engineUp();
     const lane = { key, label, model, cwd, readOnly };
     // OpenAI refuses sealed thinking and summaries that it did not write.
     const cannotFork = from && model.startsWith(NATIVE) && !from.model.startsWith(NATIVE);
@@ -358,6 +359,7 @@ export class Tasks {
   async turn(task, lane, { text, images = [], effort = task.effort, signal }) {
     this.#app.security.assertActive(task);
     this.#assertSignedIn(lane.model);
+    await this.#app.engineUp();
     await this.#load(task, lane);
     signal?.throwIfAborted();
     const finished = new Promise((resolve) => {
@@ -884,6 +886,7 @@ export class Tasks {
   /** Runs our own git and cp inside walls; see helperProfile. -> its output */
   async helper(cwd, command, { timeoutMs = 90_000, read = [], write = [] } = {}) {
     const { engine, store, modes } = this.#app;
+    await this.#app.engineUp();
     if (!this.#git) {
       // The real git: Apple's stand-in for it takes seconds to find it from inside walls.
       const { stdout } = await promisify(execFile)("git", ["--exec-path"], { cwd: store.dir, env: cleanEnv(process.env) }).catch((error) => {
