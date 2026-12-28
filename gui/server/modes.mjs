@@ -1,19 +1,17 @@
 // Ways of working on a request. Each mode is a short script over lanes; the
 // engine still does all the actual work inside them.
-import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { parseJson } from "./tuning.mjs";
 
-const exec = promisify(execFile);
 const CACHE = path.join(os.homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache", "manyrein");
 const MAX_ROUNDS = 6;
 const MAX_AREAS = 8;
 const KEPT_FOR_CHECKING = 0.35; // of a sweep's budget; an unchecked finding is only a lead
 const CHECK_TIMEOUT = 10 * 60_000;
+const COPY_TIMEOUT = 5 * 60_000;
 
 const MODES = [
   {
@@ -475,10 +473,12 @@ export class Modes {
 
   async #hunt(run, areas) {
     const { security } = this.#app;
-    const before = new Set(security.findings().map((finding) => finding.id));
+    const known = () => security.findings().filter((finding) => finding.engagementId === run.task.engagementId);
+    const settled = new Set(known().filter((finding) => finding.status !== "unverified").map((finding) => finding.id));
+    const recorded = known().map((finding) => `- ${finding.title} (${finding.target})`).join("\n");
     run.keep = KEPT_FOR_CHECKING;
     const tested = await run.together(areas.filter((area) => !area.skipped), async (area) => {
-      const text = `Test one area of this engagement and nothing else.\n\nArea: ${area.name}\nWhere: ${area.where}\nWhy: ${area.why}\nApproach: ${area.how}\n\nRecord every issue you can demonstrate with report_finding. Finish with what you tested, what you found, and what you checked and found clean.`;
+      const text = `Test one area of this engagement and nothing else.\n\nArea: ${area.name}\nWhere: ${area.where}\nWhy: ${area.why}\nApproach: ${area.how}\n\nRecord every issue you can demonstrate with report_finding.${recorded ? ` These are recorded already, so do not report them again:\n${recorded}\n\n` : " "}Finish with what you tested, what you found, and what you checked and found clean.`;
       const result = await run.step(`Hunt: ${area.name}`, "hunter", { text, optional: true }).catch(() => ({}));
       return { area, ...result };
     });
@@ -486,7 +486,8 @@ export class Modes {
     run.keep = 0;
     security.addCoverage(run.task, hunted);
     run.signal.throwIfAborted();
-    const mine = () => security.findings().filter((finding) => !before.has(finding.id) && finding.engagementId === run.task.engagementId);
+    // Also what the scout or an earlier task recorded and nobody has checked yet.
+    const mine = () => known().filter((finding) => !settled.has(finding.id));
     for (const finding of mine()) await this.verify(run, finding);
     await run.main(`The hunt is over. These are the recorded findings and their status after an independent agent tried to reproduce them:\n\n${mine().map((finding) => `- [${finding.status}] ${finding.severity}: ${finding.title} (${finding.target}). ${finding.history.at(-1).note}`).join("\n") || "- none"}\n\nWhat each hunter reported:\n\n${hunted.map(({ area, text }) => `## ${area.name}\n${area.skipped ? "Skipped by the user." : quote(text || "Did not finish.", 4000)}`).join("\n\n")}\n\nWrite a short summary for the user: what was tested, what is confirmed and how bad it is, what was rejected and why, and what was not covered.`, { name: "Summary" });
   }
@@ -553,16 +554,9 @@ export class Modes {
     const pick = event?.params.candidates?.find((candidate) => candidate.letter === letter);
     if (!pick) throw new Error("That result is no longer available.");
     const before = await snapshots.take(task.cwd);
-    const patch = await snapshots.diff(pick.dir, pick.before, pick.after, "--binary");
-    const file = path.join(os.tmpdir(), `${runId}.patch`);
-    fs.writeFileSync(file, patch, { mode: 0o600 });
-    try {
-      await snapshots.apply(task.cwd, file);
-    } catch (error) {
+    await snapshots.transfer(pick.dir, pick.before, pick.after, task.cwd).catch((error) => {
       throw new Error(`Your folder changed since the race started, so the result no longer fits. ${error.stderr ?? ""}`.trim());
-    } finally {
-      fs.rmSync(file, { force: true });
-    }
+    });
     // Follow-up questions continue the winner's own conversation.
     const winner = task.lanes.find((lane) => lane.key === pick.lane);
     if (winner) {
@@ -776,7 +770,7 @@ class Run {
     fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
     // On macOS "-c" clones instantly and takes no extra disk space.
     const flags = process.platform === "darwin" ? ["-cRp"] : ["-a", "--reflink=auto"];
-    await exec("cp", [...flags, this.task.cwd, dir]);
+    await this.app.tasks.helper(this.task.cwd, ["cp", ...flags, this.task.cwd, dir], undefined, COPY_TIMEOUT);
     return dir;
   }
 

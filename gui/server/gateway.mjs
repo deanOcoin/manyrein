@@ -352,6 +352,7 @@ async function relay(ctx, options) {
   let usage;
   let reportedCost;
   let free = false; // refused before a word was written
+  const sent = JSON.stringify(request.payload);
   const estimate = () => {
     const output = Math.ceil(written);
     return {
@@ -365,7 +366,7 @@ async function relay(ctx, options) {
   const forward = (event) => {
     if (event.type === "response.output_item.done") {
       // The real value goes back in only where a command needs it.
-      const item = ctx.shield.unmaskCall(event.item);
+      const item = ctx.shield.unmaskCall(event.item, sent);
       ctx.sawCall(item);
       written += roughTokens(item.arguments ?? item.input ?? "");
       return send({ ...event, item });
@@ -382,8 +383,7 @@ async function relay(ctx, options) {
     });
   try {
     if (request.tools) {
-      const history = JSON.stringify(request.payload.messages);
-      const stream = new ChatStream(forward, { tools: request.tools, model: slug, history });
+      const stream = new ChatStream(forward, { tools: request.tools, model: slug, history: sent });
       const chunks = upstream.headers["content-type"]?.includes("json")
         ? [JSON.parse(await readText(upstream))]
         : readEvents(upstream);
@@ -437,7 +437,8 @@ async function relay(ctx, options) {
       input: input_tokens,
       cached,
       output: output_tokens,
-      cost: typeof reportedCost === "number" ? reportedCost : costOf(model.price, { input: input_tokens, cached, output: output_tokens }),
+      // A negative cost would lift the cap for every other host.
+      cost: reportedCost >= 0 ? reportedCost : costOf(model.price, { input: input_tokens, cached, output: output_tokens }),
       ms: Date.now() - started,
       firstToken,
       ...(estimated && { estimated }),

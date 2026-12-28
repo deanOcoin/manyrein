@@ -61,7 +61,12 @@ test("secrets of every shape are hidden, and long numbers survive", () => {
     assert.ok(!shield.mask(`export MAIL_TOKEN=${secret}\n`).includes(secret), secret);
   }
   const sent = '{"id": 1234567890123456789}';
-  assert.equal(shield.unmaskCall({ type: "function_call", arguments: sent }).arguments, sent);
+  assert.equal(shield.unmaskCall({ type: "function_call", arguments: sent }, "").arguments, sent);
+  // Once seen, a secret is hidden when it stands alone; and only its own conversation gets it back.
+  const placeholder = shield.mask("curl -u admin:iK$zYTx:asL?bc~.R6ss").match(/\[\[.*\]\]/)[0];
+  const use = { type: "function_call", arguments: JSON.stringify({ cmd: `echo ${placeholder}` }) };
+  assert.match(shield.unmaskCall(use, `earlier: ${placeholder}`).arguments, /R6ss/);
+  assert.ok(!shield.unmaskCall(use, "another task").arguments.includes("R6ss"));
   assert.equal(repairArguments("delete_row", sent, { type: "object", properties: { id: { type: "integer" } } }), sent);
 });
 

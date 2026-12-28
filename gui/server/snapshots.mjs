@@ -11,18 +11,33 @@ const run = promisify(execFile);
 const TIMEOUT = 60_000;
 const SKIP = ["node_modules", ".venv", "venv", "target", "dist", "build", ".next", "__pycache__", ".git", "*.sqlite-wal"];
 
+/** Without walls, for tests; the app runs these commands in the engine's sandbox. */
+const direct = async (cwd, [program, ...args], env) => (await run(program, args, { cwd, env, timeout: TIMEOUT, maxBuffer: 64 * 1024 * 1024 })).stdout;
+
 export class Snapshots {
   #dir;
+  #exec;
   #ready = new Map(); // folder -> promise of its store
+  #busy = new Map(); // folder -> promise of the last job on it
 
-  constructor(dir) {
+  /** `exec(cwd, command, env)` runs a command and gives back its output. */
+  constructor(dir, exec = direct) {
     this.#dir = dir;
+    this.#exec = exec;
+  }
+
+  /** Two tasks can share a folder, but git allows one change of an index at a time. */
+  #inTurn(cwd, job) {
+    const next = (this.#busy.get(cwd) ?? Promise.resolve()).then(job, job);
+    this.#busy.set(cwd, next.catch(() => {}));
+    return next;
   }
 
   /** Packs stores that collected many small objects. Quick when there is nothing to do. */
   async tidy() {
+    const env = { PATH: process.env.PATH, HOME: this.#dir, GIT_CONFIG_NOSYSTEM: "1" };
     for (const name of fs.readdirSync(this.#dir)) {
-      if (name.endsWith(".git")) await run("git", [`--git-dir=${path.join(this.#dir, name)}`, "gc", "--auto", "--quiet"], { cwd: this.#dir, env: { PATH: process.env.PATH, HOME: this.#dir, GIT_CONFIG_NOSYSTEM: "1" } });
+      if (name.endsWith(".git")) await run("git", [`--git-dir=${path.join(this.#dir, name)}`, "gc", "--auto", "--quiet"], { cwd: this.#dir, env });
     }
   }
 
@@ -30,25 +45,21 @@ export class Snapshots {
     return this.#run(await this.#store(cwd), cwd, args);
   }
 
-  async #run(store, cwd, args, { input = "", env } = {}) {
-    const child = run("git", [`--git-dir=${store}`, `--work-tree=${cwd}`, ...args], {
-      cwd,
-      timeout: TIMEOUT,
-      maxBuffer: 64 * 1024 * 1024,
-      env: {
-        PATH: process.env.PATH,
-        HOME: this.#dir, // no hooks, filters or signing from the user's config
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_AUTHOR_NAME: "checkpoint",
-        GIT_AUTHOR_EMAIL: "checkpoint@localhost",
-        GIT_COMMITTER_NAME: "checkpoint",
-        GIT_COMMITTER_EMAIL: "checkpoint@localhost",
-        ...env,
-      },
+  #run(store, cwd, args, { input, env } = {}) {
+    const list = input === undefined ? "/dev/null" : path.join(store, "input");
+    if (input !== undefined) fs.writeFileSync(list, input);
+    const command = ["/bin/sh", "-c", 'exec git "$@" < "$INPUT"', "sh", `--git-dir=${store}`, `--work-tree=${cwd}`, ...args];
+    return this.#exec(cwd, command, {
+      PATH: process.env.PATH,
+      HOME: this.#dir, // no hooks, filters or signing from the user's config
+      INPUT: list,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "checkpoint",
+      GIT_AUTHOR_EMAIL: "checkpoint@localhost",
+      GIT_COMMITTER_NAME: "checkpoint",
+      GIT_COMMITTER_EMAIL: "checkpoint@localhost",
+      ...env,
     });
-    child.child.stdin.on("error", () => {}); // git's own error is reported below
-    child.child.stdin.end(input);
-    return (await child).stdout;
   }
 
   /**
@@ -86,7 +97,7 @@ export class Snapshots {
       const name = createHash("sha256").update(cwd).digest("hex").slice(0, 16);
       const store = path.join(this.#dir, `${name}.git`);
       const create = async () => {
-        await run("git", ["init", "--quiet", "--bare", store]);
+        await run("git", ["init", "--quiet", "--bare", store], { env: { PATH: process.env.PATH, HOME: this.#dir, GIT_CONFIG_NOSYSTEM: "1" } });
         fs.writeFileSync(path.join(store, "info/exclude"), SKIP.join("\n"));
         // Keep the exact bytes, whatever line endings the project asks git for.
         fs.writeFileSync(path.join(store, "info/attributes"), "* -text !filter !ident !working-tree-encoding\n");
@@ -98,13 +109,15 @@ export class Snapshots {
   }
 
   /** Records the folder as it is now and returns an id for that moment. */
-  async take(cwd) {
-    await this.#stage(cwd);
-    const tree = (await this.#git(cwd, "write-tree")).trim();
-    // A commit keeps the tree from being garbage collected.
-    const commit = (await this.#git(cwd, "commit-tree", tree, "-m", "checkpoint")).trim();
-    await this.#git(cwd, "update-ref", `refs/checkpoints/${commit}`, commit);
-    return commit;
+  take(cwd) {
+    return this.#inTurn(cwd, async () => {
+      await this.#stage(cwd);
+      const tree = (await this.#git(cwd, "write-tree")).trim();
+      // A commit keeps the tree from being garbage collected.
+      const commit = (await this.#git(cwd, "commit-tree", tree, "-m", "checkpoint")).trim();
+      await this.#git(cwd, "update-ref", `refs/checkpoints/${commit}`, commit);
+      return commit;
+    });
   }
 
   /** Everything that changed between two moments, however it was changed. Files go after "--". */
@@ -113,14 +126,22 @@ export class Snapshots {
     return this.#git(cwd, "diff", "--no-ext-diff", "--no-color", ...flags, from, to, ...only);
   }
 
-  /** Applies a patch without opening the folder's own repository, whose settings could run code. */
-  apply(cwd, file) {
-    return this.#git(cwd, "apply", "--whitespace=nowarn", file);
+  /**
+   * Brings the changes between two moments of one folder into another. The patch
+   * stays a file, so text in any encoding survives. The other folder's own
+   * repository is never opened: its settings could run code.
+   */
+  async transfer(from, before, after, cwd) {
+    const patch = path.join(await this.#store(cwd), "patch");
+    await this.#git(from, "diff", "--no-ext-diff", "--no-color", "--binary", `--output=${patch}`, before, after);
+    return this.#inTurn(cwd, () => this.#git(cwd, "apply", "--whitespace=nowarn", patch));
   }
 
   /** Puts files back as they were; files created since then are removed. */
-  async restore(cwd, id) {
-    await this.#stage(cwd);
-    await this.#git(cwd, "read-tree", "-u", "--reset", id);
+  restore(cwd, id) {
+    return this.#inTurn(cwd, async () => {
+      await this.#stage(cwd);
+      await this.#git(cwd, "read-tree", "-u", "--reset", id);
+    });
   }
 }

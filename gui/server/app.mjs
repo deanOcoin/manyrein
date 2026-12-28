@@ -11,11 +11,12 @@ import { askOnce, createGateway } from "./gateway.mjs";
 import { SecretShield } from "./guards.mjs";
 import { Hosts } from "./hosts.mjs";
 import { Modes } from "./modes.mjs";
-import { inScope, parseScope } from "./policy.mjs";
+import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
 import { Security } from "./security.mjs";
 import { Snapshots } from "./snapshots.mjs";
 import { Store } from "./store.mjs";
 import { Tasks } from "./tasks.mjs";
+import { parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
 
 const run = promisify(execFile);
@@ -41,10 +42,10 @@ export async function startApp({ dataDir, bin, port }) {
     settings: { ...DEFAULTS, ...store.read("settings.json", {}) },
     shield: new SecretShield(lasting(store, "placeholders")),
     escalated: new Set(), // calls where the model asked to leave the sandbox
-    snapshots: new Snapshots(store.path("checkpoints")),
+    snapshots: new Snapshots(checkpointsOf(store.dir), (...args) => app.tasks.helper(...args)),
     emit: () => {},
   };
-  fs.mkdirSync(store.path("checkpoints"), { recursive: true });
+  fs.mkdirSync(checkpointsOf(store.dir), { recursive: true, mode: 0o700 });
   app.hosts = new Hosts(app);
   app.security = new Security(app);
   app.modes = new Modes(app);
@@ -233,8 +234,9 @@ export async function startApp({ dataDir, bin, port }) {
     },
     folderInfo: async ({ cwd }) => {
       const has = (name) => fs.existsSync(path.join(cwd, name));
-      const read = (name) => (has(name) ? fs.readFileSync(path.join(cwd, name), "utf8") : "");
-      const scripts = has("package.json") ? (JSON.parse(read("package.json")).scripts ?? {}) : {};
+      const isFile = (name) => fs.statSync(path.join(cwd, name), { throwIfNoEntry: false })?.isFile(); // reading a pipe would hang
+      const read = (name) => (isFile(name) ? fs.readFileSync(path.join(cwd, name), "utf8") : "");
+      const scripts = parseJson(read("package.json"))?.scripts ?? {};
       const check = scripts.test
         ? "npm test"
         : has("Cargo.toml")

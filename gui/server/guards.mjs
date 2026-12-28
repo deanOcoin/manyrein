@@ -96,23 +96,26 @@ export class SecretShield {
       const id = createHmac("sha256", this.#salt).update(secret).digest("hex");
       const placeholder = `[[masked-${kind}-${id.slice(0, 8)}]]`;
       this.#real.set(placeholder, secret);
+      this.#known.set(secret, kind);
       return placeholder;
     };
-    for (const [value, kind] of this.#known) {
-      if (text.includes(value)) text = text.replaceAll(value, hide(kind, value));
-    }
     for (const [kind, pattern] of SECRET_PATTERNS) {
       text = text.replace(pattern, (match, secret) =>
         match.replace(secret, () => hide(kind, secret)),
       );
     }
+    // Last, because a value found once can stand alone elsewhere, for example in a command.
+    for (const [value, kind] of this.#known) {
+      if (text.includes(value)) text = text.replaceAll(value, hide(kind, value));
+    }
     return text;
   }
 
-  unmask(text) {
+  /** `sent` is what the request holds: secrets of another task stay out of reach. */
+  unmask(text, sent) {
     return text.replace(
       /\[\[masked-[a-z-]+-[0-9a-f]{8}\]\]/g,
-      (placeholder) => this.#real.get(placeholder) ?? placeholder,
+      (placeholder) => (sent.includes(placeholder) && this.#real.get(placeholder)) || placeholder,
     );
   }
 
@@ -121,8 +124,8 @@ export class SecretShield {
   }
 
   /** Only calls are restored; chat text keeps showing the placeholder. */
-  unmaskCall(item) {
-    return isCall(item) ? mapText(item, (text) => this.unmask(text)) : item;
+  unmaskCall(item, sent) {
+    return isCall(item) ? mapText(item, (text) => this.unmask(text, sent)) : item;
   }
 }
 

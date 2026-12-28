@@ -182,6 +182,7 @@ test("the app replays a proof itself, and a dead server never counts as fixed", 
       run("cat page.txt"),
       call("report_finding", { ...FINDING, evidence, ...proof, control_shows: "hello (only the greeting)" }),
       call("report_finding", { ...FINDING, evidence, ...proof }),
+      call("report_finding", { ...FINDING, title: "Settings leak", target: "page.txt:1", evidence, ...proof, control_command: "echo hello" }),
       say("Done."),
     ][step(body)] ?? say("Done.");
   }, { models: MODELS });
@@ -192,7 +193,7 @@ test("the app replays a proof itself, and a dead server never counts as fixed", 
   const roles = { models: { main: model(1), verifier: model(3) }, engagementId: engagement.id };
   await start({ prompt: "Go", ...roles });
   const finding = () => app.security.findings()[0];
-  assert.equal(app.security.findings().length, 1, "a corrected report replaces the first one");
+  assert.equal(app.security.findings().length, 1, "a corrected report replaces the first one, and the same proof under another name is no second finding");
   assert.match(results(host.requests.at(-1).body)[1], /could not confirm the proof[\s\S]*What it printed:\nhello/);
   assert.deepEqual([finding().proof.result.verdict, finding().proof.result.why], ["proven", "The attack worked in 3 of 3 runs, and the normal command behaved."]);
 

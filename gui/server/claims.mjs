@@ -36,6 +36,9 @@ const HEDGED = /\b(?:not|never|unable|cannot|without|fail(?:s|ed|ing)?|should|wo
 const FAILED_OUTPUT =
   /\b[1-9]\d* (?:failed|failing|failures?|errors?)\b|^(?:#|ℹ) fail [1-9]|^not ok\b|^FAIL(?:ED)?\b|\berror\[E\d+\]/im;
 
+// The shell could not even start it, which says nothing about the tests.
+const NEVER_RAN = /^(?:\S*\/)?(?:zsh|bash|sh)(?::(?: line)? ?\d+)?: .*(?:no such file|not found|permission denied|not permitted)/i;
+
 /**
  * Verdicts: "proven", "stale" (ran, but files changed afterwards),
  * "contradicted" (ran and failed) and "unproven" (never ran).
@@ -48,7 +51,7 @@ export function checkClaims(text, items) {
   return CHECKS.flatMap(({ label, claim, command }) => {
     if (!sentences.some((line) => claim.test(line) && !HEDGED.test(line))) return [];
     const ran = items.findLastIndex(
-      (item) => item.type === "commandExecution" && command.test(item.command),
+      (item) => item.type === "commandExecution" && command.test(item.command) && !NEVER_RAN.test(item.aggregatedOutput ?? ""),
     );
     if (ran < 0) {
       return [{ label, verdict: "unproven" }];

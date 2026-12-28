@@ -6,7 +6,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { plainCommand } from "../web/command.mjs";
-import { reviewCommand, staysInside } from "./checks.mjs";
+import { fingerprint, reviewCommand, staysInside } from "./checks.mjs";
 import { checkClaims, isRefusal } from "./claims.mjs";
 import { toolServer } from "./engine-home.mjs";
 import {
@@ -14,6 +14,7 @@ import {
   buildPolicy,
   checkWorkspace,
   describeLimits,
+  helperProfile,
 } from "./policy.mjs";
 
 const NATIVE = "chatgpt/"; // models billed to a ChatGPT plan, not to a key
@@ -41,6 +42,7 @@ export class Tasks {
   #contexts = new Map(); // threadId -> what its last request was made of
   #edits = new Map(); // item id -> the changes a patch wants to make
   #allowed = new Map(); // task id -> commands the user allowed for the whole task
+  #helpers = new Map(); // folder -> the profile our own git and cp use there
 
   constructor(app) {
     this.#app = app;
@@ -313,7 +315,7 @@ export class Tasks {
     await this.#load(task, lane);
     signal?.throwIfAborted();
     const finished = new Promise((resolve) => {
-      this.#turns.set(lane.threadId, { resolve, requests: [], items: [], startedAt: Date.now() });
+      this.#turns.set(lane.threadId, { resolve, requests: [], items: [], open: new Map(), startedAt: Date.now() });
     });
     this.#setStatus(task);
     const { cwd, model, permissions, approvalPolicy, approvalsReviewer } =
@@ -359,7 +361,7 @@ export class Tasks {
     if (!main || task.status !== "idle") throw new Error("Wait until the task has finished its current work.");
     await this.#load(task, main);
     const finished = new Promise((resolve) => {
-      this.#turns.set(main.threadId, { resolve, requests: [], items: [], startedAt: Date.now() });
+      this.#turns.set(main.threadId, { resolve, requests: [], items: [], open: new Map(), startedAt: Date.now() });
     });
     this.#setStatus(task);
     try {
@@ -501,10 +503,12 @@ export class Tasks {
     const { task, lane } = found;
     const running = this.#turns.get(lane.threadId);
     if (method === "turn/started" && running) running.id = params.turn.id;
+    if (method === "item/started" && params.item.type === "commandExecution") running?.open.set(params.item.id, params.item);
     if (method === "item/started" && params.item.type === "fileChange") this.#edits.set(params.item.id, params.item.changes);
     if (method === "item/completed") {
       const { item } = params;
       this.#edits.delete(item.id);
+      running?.open.delete(item.id);
       if (item.aggregatedOutput?.length > MAX_OUTPUT_LOGGED) {
         item.aggregatedOutput =
           item.aggregatedOutput.slice(0, MAX_OUTPUT_LOGGED) + "\n… (cut here)";
@@ -522,6 +526,7 @@ export class Tasks {
 
   #finishTurn(task, lane, running, turn) {
     this.#turns.delete(lane.threadId);
+    this.#app.security.onTurnEnd(task, lane, running.open.values());
     const said = running.items.filter((item) => item.type === "agentMessage" && item.text);
     const text = said.at(-1)?.text ?? "";
     const sum = (key) => running.requests.reduce((total, entry) => total + (entry[key] ?? 0), 0);
@@ -608,7 +613,7 @@ export class Tasks {
     }
     if (lane.readOnly) return { decision: "allow", reason: "This step is offline and cannot change files.", by: "rule" };
     const command = plainCommand(params.command);
-    if (this.#allowed.get(task.id)?.has(command)) return { decision: "allow", reason: "You allowed it for this task.", by: "you" };
+    if (this.#allowed.get(task.id)?.has(fingerprint(command, params.cwd ?? lane.cwd, lane.cwd))) return { decision: "allow", reason: "You allowed it for this task.", by: "you" };
     return this.reviewCommand(task, lane, command, params.cwd ?? undefined);
   }
 
@@ -651,8 +656,8 @@ export class Tasks {
     if (view.check) {
       const task = this.get(view.taskId);
       const command = plainCommand(view.params.command);
-      if (decision === "acceptForSession") this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(command));
       const lane = task.lanes.find((entry) => entry.key === view.lane);
+      if (decision === "acceptForSession") this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(fingerprint(command, view.params.cwd ?? lane.cwd, lane.cwd)));
       this.#settle(task, lane, request.id, view.params, { decision: allow ? "allow" : "deny", reason: allow ? `You allowed it. ${view.check.reason}` : "The user does not want this.", by: "you" });
       this.#app.emit("answered", { key });
       return this.#setStatus(task);
@@ -675,6 +680,7 @@ export class Tasks {
   /** The engine died: finish what was open so nothing waits forever. */
   onEngineExit(reason) {
     this.#loaded.clear();
+    this.#helpers.clear(); // a new engine starts with a fresh config
     this.#requests.clear();
     for (const [threadId, running] of this.#turns) {
       this.#turns.delete(threadId);
@@ -762,6 +768,20 @@ export class Tasks {
       await this.#publish(task);
       this.save(task);
     }
+  }
+
+  /** Runs our own git and cp inside walls; see helperProfile. -> its output */
+  async helper(cwd, command, env, timeoutMs = 60_000) {
+    const { engine, store, modes } = this.#app;
+    if (!this.#helpers.has(cwd)) {
+      const name = `helper_${newId()}`;
+      const value = helperProfile({ cwd, dataDir: store.dir, places: [modes.copies] });
+      await engine.call("config/batchWrite", { edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }], reloadUserConfig: true });
+      this.#helpers.set(cwd, name);
+    }
+    const { exitCode, stdout, stderr } = await engine.call("command/exec", { command, cwd, env, permissionProfile: this.#helpers.get(cwd), timeoutMs, disableOutputCap: true });
+    if (exitCode) throw Object.assign(new Error(stderr.trim() || `exit code ${exitCode}`), { stderr });
+    return stdout;
   }
 
   /** Runs one command ourselves, inside the same walls the model works in. */

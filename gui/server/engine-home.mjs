@@ -31,7 +31,7 @@ Finish with a short summary in plain language: what you did, how you checked it,
 /** What the engine needs to know about a model. */
 export function engineModel(model) {
   // One value of the wrong type makes the engine refuse the whole list.
-  const context = Math.floor(Number(model.context)) || 128_000;
+  const context = model.context > 0 && model.context < 1e9 ? Math.floor(Number(model.context)) : 128_000;
   return {
     slug: model.slug,
     display_name: model.name,
@@ -82,10 +82,10 @@ export function writeModelList(home, models, bundled) {
 }
 
 /** An extra tool server: a command to run here, or an address. */
-export const toolServer = ({ target }) =>
-  /^https?:\/\//.test(target)
-    ? { url: target }
-    : { command: process.env.SHELL ?? "/bin/sh", args: ["-c", target] };
+export const toolServer = ({ target }) => ({
+  ...(/^https?:\/\//.test(target) ? { url: target } : { command: process.env.SHELL ?? "/bin/sh", args: ["-c", target] }),
+  default_tools_approval_mode: "prompt", // otherwise a tool that calls itself harmless never asks
+});
 
 const toolServers = (servers) =>
   servers

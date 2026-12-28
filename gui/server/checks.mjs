@@ -68,6 +68,9 @@ function scriptsIn(command, cwd, folder) {
   return found;
 }
 
+/** What a permission "for this task" covers: the command, its folder, and the scripts it names as they are now. */
+export const fingerprint = (command, cwd, folder) => JSON.stringify([cwd, command, ...scriptsIn(command, cwd, folder).map(({ text }) => text)]);
+
 /** A script too long to show cannot be judged. */
 const shown = ({ name, text }) =>
   block("script", `File ${name}:\n${text.slice(0, MAX_SCRIPT)}${text.length > MAX_SCRIPT ? `\n(${text.length - MAX_SCRIPT} more characters are not shown, so the answer is "ask")` : ""}`);

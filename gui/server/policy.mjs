@@ -21,9 +21,30 @@ const PRIVATE_PATHS = [
   "~/.docker",
   "~/.netrc",
   "~/.git-credentials",
+  "~/.config/git/credentials",
+  "~/.config/hub",
+  "~/.config/op",
+  "~/.config/rclone",
+  "~/.config/stripe",
+  "~/.config/solana",
+  "~/.npmrc", // npm works without it
+  "~/.pypirc",
+  "~/.pgpass",
+  "~/.vault-token",
+  "~/.cargo/credentials.toml",
+  "~/.gem/credentials",
+  "~/.terraform.d",
+  "~/.password-store",
+  "~/.gemini",
+  "~/.cursor",
+  "~/.local/share/opencode",
   "~/.codex",
   "~/.claude",
   "~/.zsh_history",
+  "~/.zsh_sessions",
+  "~/.python_history",
+  "~/.node_repl_history",
+  "~/.psql_history",
   "~/.bash_history",
   "~/.zshrc",
   "~/.zshenv",
@@ -41,7 +62,24 @@ const PRIVATE_PATHS = [
   "~/Library/Mail",
   "~/Library/Safari",
   "~/Library/Group Containers",
+  "~/Library/Containers",
 ];
+
+/** Checkpoints live beside the data folder, because its walls would stop our own git too. */
+export const checkpointsOf = (dataDir) => `${dataDir}-checkpoints`;
+
+/**
+ * For our own git and cp. A process that a model left behind can swap a file
+ * for a link at any moment, so they must not reach more than the model could.
+ */
+export const helperProfile = ({ cwd, dataDir, places }) => ({
+  filesystem: {
+    ":root": "read",
+    ...Object.fromEntries([...PRIVATE_PATHS, dataDir].map((place) => [place, "deny"])),
+    ...Object.fromEntries([cwd, checkpointsOf(dataDir), ...places].map((place) => [place, "write"])),
+  },
+  network: { enabled: false },
+});
 
 const MAX_ADDRESSES = 4096;
 
@@ -124,7 +162,7 @@ export function inScope(domains, host) {
  */
 export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers = {}, locked = [] }) {
   const walls = Object.fromEntries(
-    [...PRIVATE_PATHS, dataDir].map((place) => [place, "deny"]),
+    [...PRIVATE_PATHS, dataDir, checkpointsOf(dataDir)].map((place) => [place, "deny"]),
   );
   const name = (kind) => `${kind}_${suffix}`;
   // Settings and hooks in .git run later, outside the sandbox, when the user
@@ -164,6 +202,7 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
     };
     const domains = parseScope(engagement.scope, engagement.exclude);
     permissions[name("scope")] = { filesystem, network: online(domains) };
+    permissions[name("read")] = { filesystem: { ...filesystem, ":workspace_roots": "read" }, network: offline };
     permissions[name("passive")] = {
       filesystem,
       network: online(domains, "limited"),
@@ -174,9 +213,10 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
     config: {
       permissions,
       default_permissions: name("look"),
-      projects: { [cwd]: { trust_level: trusted ? "trusted" : "untrusted" } },
-      // Typing into a live shell would get past the check of each command.
-      features: { network_proxy: true, ...(engagement && { unified_exec_tty: false }) },
+      // A folder under test must not bring its own rules for the agent.
+      projects: { [cwd]: { trust_level: trusted && !engagement ? "trusted" : "untrusted" } },
+      // Typing into a live shell would get past the approval of each command.
+      features: { network_proxy: true, unified_exec_tty: false },
       // Tool servers run outside the sandbox, so they would escape the scope.
       ...(engagement && {
         mcp_servers: Object.fromEntries(Object.entries(servers).map(([server, setup]) => [server, { ...setup, enabled: false }])),
@@ -189,7 +229,7 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
 export function accessSettings({ access, readOnly, engagement, name, locked }) {
   if (engagement) {
     return {
-      permissions: name(readOnly ? "look" : engagement.passive ? "passive" : "scope"),
+      permissions: name(readOnly ? "read" : engagement.passive ? "passive" : "scope"),
       approvalPolicy: "untrusted", // every command is put to checks.mjs first
       approvalsReviewer: "user",
     };

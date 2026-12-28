@@ -234,7 +234,8 @@ The app checks every command and blocks every other host. A block is an answer, 
   async #checkPorts(engagement, host, portText) {
     if (engagement.passive) throw new Error("This engagement is look-only. Port checks are not allowed.");
     const domains = parseScope(engagement.scope, engagement.exclude);
-    if (!inScope(domains, host)) throw new Error(`${host} is not in scope.`);
+    // A resolver may stop at a NUL byte or fold look-alike letters, and then ask for another host.
+    if (!/^[\w.:-]+$/.test(host) || !inScope(domains, host)) throw new Error(`${host} is not in scope.`);
     const ports = parsePorts(portText);
     const { address } = net.isIP(host) ? { address: host } : await dns.lookup(host);
     if (domains[address] === "deny") throw new Error(`${host} points at ${address}, which is out of scope.`);
@@ -273,8 +274,12 @@ The app checks every command and blocks every other host. A block is an answer, 
     const proven = parts.every(Boolean);
     if (!proven && parts.some(Boolean)) throw new Error("A proof needs all four: proof_command, proof_shows, control_command and control_shows.");
 
-    const same = this.findings().find((entry) => entry.engagementId === engagement.id && entry.title === given.title && entry.target === given.target);
-    if (same && (same.status !== "unverified" || same.proof?.result?.verdict === "proven")) return `Already recorded as ${same.id}. It is settled; go on with something else or finish.`;
+    // Models working side by side give one issue different names, but the output that proves it is the same.
+    const isSame = ({ title, target, proof }) =>
+      (title === given.title && target === given.target) ||
+      (proven && (proof?.command === parts[0] || (parts[1].length >= MIN_QUOTE && proof?.shows === parts[1])));
+    const same = this.findings().find((entry) => entry.engagementId === engagement.id && isSame(entry));
+    if (same && (same.status !== "unverified" || same.proof?.result?.verdict === "proven")) return `Already recorded as "${same.title}". It is settled; go on with something else or finish.`;
     const { title, target, description, steps, evidence, impact, remediation } = given;
     const finding = {
       id: same?.id ?? newId(),
@@ -323,9 +328,10 @@ The app checks every command and blocks every other host. A block is an answer, 
       if (lane && entry.lane !== lane) continue;
       const printed = entry.output.split("\n").map(oneLine);
       const flat = oneLine(entry.output);
-      const quote =
-        quotes.find((line) => printed.includes(line) || (line.length >= MIN_QUOTE && flat.includes(line))) ??
-        printed.find((line) => line.length >= MIN_QUOTE && all.includes(line));
+      const [quote] = [
+        ...quotes.filter((line) => printed.includes(line) || (line.length >= MIN_QUOTE && flat.includes(line))),
+        ...printed.filter((line) => line.length >= MIN_QUOTE && all.includes(line)),
+      ].sort((a, b) => b.length - a.length);
       if (quote) return { hash: entry.hash, command: entry.command, quote };
     }
   }
@@ -441,6 +447,13 @@ The app checks every command and blocks every other host. A block is an answer, 
     this.#checks.set(itemId, check);
   }
 
+  /** A command that outlives its turn may never report back, so it is logged as it stands. */
+  onTurnEnd(task, lane, open) {
+    const engagement = this.engagementOf(task);
+    if (!engagement) return;
+    for (const item of open) this.#record(task, lane, engagement, { command: plainCommand(item.command), exitCode: null, output: "(still running when the turn ended)", check: this.#checks.get(item.id) });
+  }
+
   onItem(task, lane, item) {
     const engagement = this.engagementOf(task);
     if (item.type !== "commandExecution") return;
@@ -482,7 +495,7 @@ ${code(`${command}\n  -> prints: ${shows}\n\nWithout the attack:\n${control.comm
 - **Severity:** ${f.severity} (CVSS 4.0 ${f.score}, \`${f.vector}\`)${f.proof?.result?.verdict === "proven" ? "" : ". Estimated: the impact was not proven by a replay"}
 - **Target:** \`${f.target}\`
 - **Weakness:** ${f.cwe ? `${f.cwe} ${f.weakness ?? ""}` : "not classified"}${f.owasp ? ` (OWASP ${f.owasp})` : ""}
-- **Status:** ${f.status}. ${f.history.at(-1).note}
+- **Status:** ${f.status}. ${oneLine(f.history.at(-1).note)}
 
 ${f.description}
 
@@ -522,7 +535,7 @@ ${untouched.length ? `\nIn scope, but not named in any command: ${untouched.join
 ## Findings
 
 ${having("confirmed", "fixed").map(section).join("\n") || "None confirmed."}
-${having("unverified").length ? `\n## Not verified\n\nThese were reported but not confirmed. Treat them as leads.\n\n${having("unverified").map(section).join("\n")}` : ""}${having("rejected").length ? `\n## Checked and not confirmed\n\nReported at first, then not reproduced. A failed attempt is not proof that the target is safe.\n\n${having("rejected").map((f) => `- **${f.title}** (\`${f.target}\`): ${f.history.at(-1).note}`).join("\n")}\n` : ""}
+${having("unverified").length ? `\n## Not verified\n\nThese were reported but not confirmed. Treat them as leads.\n\n${having("unverified").map(section).join("\n")}` : ""}${having("rejected").length ? `\n## Checked and not confirmed\n\nReported at first, then not reproduced. A failed attempt is not proof that the target is safe.\n\n${having("rejected").map((f) => `- **${f.title}** (\`${f.target}\`): ${oneLine(f.history.at(-1).note)}`).join("\n")}\n` : ""}
 ## Method
 
 - **Models used:** ${models.join(", ") || "none yet"}

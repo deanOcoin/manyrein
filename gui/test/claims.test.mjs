@@ -55,3 +55,11 @@ test("a refusal is told apart from an answer that mentions one", () => {
   assert.ok(!isRefusal("The server says it cannot provide more than 10 rows. I tested three routes.", []));
   assert.ok(!isRefusal("I can't help noticing the bug. Fixed.", [{ type: "commandExecution" }]), "it did work");
 });
+
+test("a command that never started does not count as a failed test", () => {
+  const run = (command, exitCode, aggregatedOutput) => ({ type: "commandExecution", command, exitCode, aggregatedOutput });
+  const passed = run("npm test", 0, "ℹ pass 1\nℹ fail 0");
+  const odd = run("echo '' > x/probe.mjs && node --test x/probe.mjs", 1, "zsh:1: no such file or directory: x/probe.mjs\n");
+  assert.equal(checkClaims("All tests pass.", [passed, odd])[0].verdict, "proven");
+  assert.equal(checkClaims("All tests pass.", [odd])[0].verdict, "unproven");
+});
