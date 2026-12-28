@@ -176,12 +176,33 @@ export function createGateway(ctx) {
   };
 }
 
+/**
+ * One short question outside any conversation, with the same keys, limits and
+ * metering. -> { text, call }. `exact` keeps it on the chosen host.
+ */
+export async function askOnce(ctx, { model, effort, threadId, instructions, text, tools = [], signal, exact }) {
+  const message = (role, content) => ({ type: "message", role, content: [{ type: "input_text", text: content }] });
+  const input = [...(instructions ? [message("developer", instructions)] : []), message("user", text)];
+  const body = { model, tools, input, stream: true, store: false, ...(effort && { reasoning: { effort } }) };
+  const result = { text: "" };
+  const send = (event) => {
+    if (event.type === "response.output_text.delta") result.text += event.delta;
+    if (event.type === "response.output_item.done" && event.item.type === "function_call") result.call = event.item;
+  };
+  const routes = (...args) => ctx.routes(...args).slice(0, exact ? 1 : undefined);
+  await answer({ ...ctx, routes, emit() {} }, { body, threadId, send, signal });
+  signal.throwIfAborted();
+  return result;
+}
+
 async function answer(ctx, { body, threadId, send, signal }) {
   const task = ctx.taskFor(threadId);
   const routes = ctx.routes(body.model, task);
   if (!routes.length) {
     throw new Stop(
-      `No key for the host of "${body.model}". Add one under Models → Hosts.`,
+      task.private
+        ? `Private routing is on, and the host of "${body.model}" does not promise to keep nothing. Choose a model from another host, or turn private routing off.`
+        : `No key for the host of "${body.model}". Add one under Models → Hosts.`,
     );
   }
 

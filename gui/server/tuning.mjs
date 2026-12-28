@@ -70,6 +70,37 @@ export function tune(request, { host, model, effort, maxOutput, session }) {
   };
 }
 
+const SCHEMA_KEYS = ["type", "description", "properties", "required", "additionalProperties", "items", "enum", "anyOf", "$ref", "$defs"];
+
+/**
+ * Extra tools bring schemas with keywords that strict hosts reject, and one
+ * rejected schema fails the whole request. This keeps the common subset.
+ */
+export function portableSchema(schema) {
+  if (!isObject(schema)) return schema;
+  const { oneOf, const: only, type, ...rest } = schema;
+  const source = { ...rest, type };
+  if (oneOf) source.anyOf = oneOf;
+  if (only !== undefined) source.enum = [only];
+  if (Array.isArray(type)) {
+    const [first, ...others] = type.filter((name) => name !== "null");
+    source.type = first;
+    if (others.length) Object.assign(source, { type: undefined, anyOf: [first, ...others].map((name) => ({ type: name })) });
+  }
+  if (source.anyOf) delete source.type;
+  const each = (map) => Object.fromEntries(Object.entries(map).map(([key, value]) => [key, portableSchema(value)]));
+  return Object.fromEntries(
+    Object.entries(source)
+      .filter(([key, value]) => SCHEMA_KEYS.includes(key) && value !== undefined)
+      .map(([key, value]) => {
+        if (key === "properties" || key === "$defs") return [key, each(value)];
+        if (key === "anyOf") return [key, value.map(portableSchema)];
+        if (key === "items" || key === "additionalProperties") return [key, portableSchema(value)];
+        return [key, value];
+      }),
+  );
+}
+
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** The smallest step the model has at or above the wish, else its highest. */
@@ -245,4 +276,19 @@ export function compactionSink(send) {
     }
     if (!/output|reasoning/.test(event.type)) send(event);
   };
+}
+
+/** Models wrap JSON in prose or fences; take the last complete object. */
+export function parseJson(text) {
+  const fenced = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((match) => match[1]);
+  const from = text.indexOf("{");
+  const candidates = [...fenced.reverse(), text.slice(from, text.lastIndexOf("}") + 1)];
+  for (const candidate of candidates) {
+    try {
+      const value = JSON.parse(candidate);
+      if (value && typeof value === "object") return value;
+    } catch {
+      // Try the next one.
+    }
+  }
 }

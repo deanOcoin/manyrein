@@ -7,7 +7,7 @@
   --raised: light-dark(#ffffff, #1e2225);
   --sunken: light-dark(#ecece6, #0b0d0e);
   --line: light-dark(#dcdcd4, #2a2f33);
-  --line-strong: light-dark(#c3c4ba, #3d444a);
+  --line-strong: light-dark(#8b8d83, #6b757d);
   --text: light-dark(#1b1e20, #e7e9ea);
   --muted: light-dark(#5a6167, #9ba4ab);
   --accent: light-dark(#17705a, #74cbb0);
@@ -282,6 +282,16 @@ input[type="radio"] {
 .field > span:first-child {
   font-weight: 540;
 }
+fieldset {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+legend {
+  padding: 0 6px;
+  font-weight: 540;
+}
 .check {
   display: flex;
   gap: 9px;
@@ -438,6 +448,9 @@ dialog::backdrop {
   gap: 14px;
   padding: 16px 18px 18px;
 }
+.dialog-body .grid-2 {
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+}
 .dialog-body > header {
   display: flex;
   justify-content: space-between;
@@ -483,7 +496,7 @@ dialog::backdrop {
 }
 .explain-banner {
   position: fixed;
-  top: 10px;
+  bottom: 10px;
   left: 50%;
   translate: -50%;
   padding: 7px 14px;
@@ -868,10 +881,43 @@ th {
 .approval {
   display: grid;
   gap: 11px;
+  width: min(780px, 100%);
+  margin: 10px auto;
   padding: 14px;
   border: 1px solid var(--warn);
   border-radius: 11px;
   background: var(--raised);
+}
+.approval .output {
+  max-height: 26vh;
+}
+.jump {
+  position: sticky;
+  bottom: 14px;
+  display: flex;
+  width: fit-content;
+  margin: 0 auto;
+  box-shadow: var(--shadow);
+}
+.background {
+  display: grid;
+  gap: 4px;
+  width: min(780px, 100%);
+  margin: 0 auto 8px;
+  padding: 0 4px;
+}
+.background .clip {
+  flex: 1;
+}
+.queue {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 14px 0;
+  list-style: none;
+}
+.queue .clip {
+  flex: 1;
 }
 .working {
   display: flex;

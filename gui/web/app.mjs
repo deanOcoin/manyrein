@@ -6,8 +6,8 @@ import { Panel } from "./panel.mjs";
 import { SecurityPage } from "./security.mjs";
 import { attempt, connect, dismissToast, openTask, set, state, useStore } from "./store.mjs";
 import { setExplaining, startTips } from "./tips.mjs";
-import { Transcript } from "./transcript.mjs";
-import { Icon, IconButton, ago, html, money, render, tip, useEffect, useState } from "./ui.mjs";
+import { Approvals, Transcript } from "./transcript.mjs";
+import { Icon, IconButton, ago, customTip, html, money, render, tip, useEffect, useState } from "./ui.mjs";
 
 const NAME = document.title;
 
@@ -21,10 +21,6 @@ function App() {
     if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
     else delete document.documentElement.dataset.theme;
   }, [state.settings.theme]);
-  useEffect(() => {
-    const waiting = state.tasks.filter((entry) => entry.status === "waiting").length;
-    document.title = waiting ? `(${waiting}) ${NAME}` : NAME;
-  });
   if (state.locked) {
     return html`<div class="welcome" style=${{ height: "100vh", alignContent: "center" }}><h1>This page is locked</h1><p>Open the app with its start command. The address it prints signs you in.</p></div>`;
   }
@@ -47,6 +43,7 @@ function App() {
     <div class="toasts" role="status">
       ${state.toasts.map(({ id, text, tone }) => html`<div key=${id} class=${`toast ${tone}`}><span>${text}</span><${IconButton} icon="close" tipKey="close" onClick=${() => dismissToast(id)} /></div>`)}
     </div>
+    <div class="sr" role="status">${state.said}</div>
     <${ExplainBanner} />
   `;
 }
@@ -67,7 +64,7 @@ function Sidebar({ close }) {
   return html`
     <nav class="sidebar" aria-label="Main">
       <div class="brand"><${Logo} />${NAME}
-        <span class="push" data-explain-toggle><${IconButton} icon="help" tipKey="explain" onClick=${() => setExplaining(!document.documentElement.classList.contains("explaining"))} /></span>
+        <span class="push" data-always-works><${IconButton} icon="help" tipKey="explain" onClick=${() => setExplaining(!document.documentElement.classList.contains("explaining"))} /></span>
       </div>
       <button type="button" class="button primary" onClick=${() => go("task")} ...${tip("newTask")}><${Icon} name="plus" />New task</button>
       <div class="nav-list">
@@ -75,7 +72,7 @@ function Sidebar({ close }) {
         ${state.tasks.map(
           (task) => html`
             <button type="button" key=${task.id} class="nav-item" aria-current=${state.page === "task" && state.taskId === task.id} onClick=${() => (openTask(task.id), close())} ...${tip("taskItem")}>
-              <span class=${`dot ${task.status}`}></span><span class="clip" style=${{ flex: 1 }}>${task.title}</span><small>${task.status === "waiting" ? "asks" : ago(task.updatedAt).replace(" ago", "")}</small>
+              <span class=${`dot ${task.status === "idle" && task.yourTurn ? "waiting" : task.status}`}></span><span class="clip" style=${{ flex: 1 }}>${task.title}</span><small>${{ waiting: "asks", running: "working" }[task.status] ?? (task.yourTurn ? "your turn" : ago(task.updatedAt).replace(" ago", ""))}</small>
             </button>
           `,
         )}
@@ -105,18 +102,21 @@ function TaskView({ task, panel, togglePanel, openSidebar }) {
     <header class="topbar">
       <span class="only-narrow"><${IconButton} icon="steps" tipKey="menu" onClick=${openSidebar} /></span>
       ${state.laneKey !== "main" && html`<button type="button" class="button" onClick=${() => set({ laneKey: "main" })} ...${tip("backToMain")}><${Icon} name="back" />Back</button><h1 class="clip">${lane?.label}</h1>`}
-      ${state.laneKey === "main" && html`<input class="clip" style=${{ border: 0, background: "none", fontWeight: 620, padding: 0, flex: 1 }} aria-label="Task name" value=${title} onInput=${(event) => setTitle(event.target.value)} onBlur=${() => title.trim() && title !== task.title && change({ title: title.trim() })} />`}
+      ${state.laneKey === "main" && html`<input class="clip" style=${{ border: 0, background: "none", fontWeight: 620, padding: 0, flex: 1 }} aria-label="Task name" ...${tip("taskName")} value=${title} onInput=${(event) => setTitle(event.target.value)} onBlur=${() => title.trim() && title !== task.title && change({ title: title.trim() })} />`}
       <span class="push row">
-        <span class="muted small clip" title=${task.cwd}>${task.cwd.split("/").at(-1)}</span>
+        <span class="muted small clip" ...${customTip("Project folder", task.cwd)}>${task.cwd.split("/").at(-1)}</span>
         ${task.spent > 0 && html`<span class="chip num" ...${tip("cost")}>${money(task.spent)}${task.cap ? ` of ${money(task.cap)}` : ""}</span>`}
         <${IconButton} icon="trash" tipKey="archive" onClick=${archive} />
         <${IconButton} icon="chart" tipKey="panelToggle" aria-pressed=${panel} onClick=${togglePanel} />
       </span>
     </header>
     <${Transcript} task=${task} />
-    ${state.laneKey === "main"
-      ? html`<div class="composer-area"><${Composer} task=${task} options=${task} change=${change} text=${text} setText=${setText} /></div>`
-      : html`<div class="composer-area"><p class="composer-hint">This is one step's own conversation. Go back to ask for more.</p></div>`}
+    <div class="composer-area">
+      <${Approvals} task=${task} />
+      ${state.laneKey === "main"
+        ? html`<${Composer} task=${task} options=${task} change=${change} text=${text} setText=${setText} />`
+        : html`<p class="composer-hint">This is one step's own conversation. Go back to ask for more.</p>`}
+    </div>
   `;
 }
 

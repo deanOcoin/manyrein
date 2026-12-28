@@ -1,7 +1,7 @@
 // The start screen, spending and settings.
 import { Composer, defaultOptions, fillRoles, modesFor } from "./composer.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
-import { hostName, modelName } from "./transcript.mjs";
+import { askToNotify, hostName, modelName } from "./transcript.mjs";
 import { Icon, ago, count, customTip, duration, html, money, tip, useEffect, useState } from "./ui.mjs";
 
 const STARTERS = [
@@ -165,6 +165,7 @@ export function SettingsPage() {
       <section class="card">
         <h2>Look</h2>
         <label class="row" ...${tip("theme")}><span>Theme</span><select style=${{ width: "auto" }} value=${settings.theme} onChange=${(event) => save({ theme: event.target.value })}><option value="system">Same as my computer</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        <label class="check" ...${tip("notify")}><input type="checkbox" checked=${settings.notify} onChange=${(event) => (event.target.checked ? askToNotify() : save({ notify: false }))} /><span>Tell me when a task finishes or needs me</span></label>
       </section>
       <section class="card">
         <h2>Protection</h2>
@@ -174,13 +175,44 @@ export function SettingsPage() {
       <section class="card" ...${tip("chatgpt")}>
         <h2>ChatGPT plan</h2>
         <p class="muted">Use GPT models through your subscription. This sign-in belongs to this app only; your existing Codex sign-in is not touched.</p>
-        <div class="row">${account ? html`<span class="chip ok">Signed in${account.email ? ` as ${account.email}` : ""}</span><button type="button" class="button push" onClick=${() => attempt("logout")}>Sign out</button>` : html`<button type="button" class="button primary" onClick=${signIn}>Sign in with ChatGPT</button>`}</div>
+        <div class="row">${account ? html`<span class="chip ok">Signed in${account.email ? ` as ${account.email}` : ""}</span><button type="button" class="button push" onClick=${() => attempt("logout")}>Sign out</button>` : html`<button type="button" class="button primary" onClick=${signIn}>Continue with ChatGPT</button>`}</div>
       </section>
+      <${ExtraTools} servers=${settings.servers} />
       <section class="card">
         <h2>About</h2>
         <p>An independent fork of OpenAI's open-source Codex, under the Apache 2.0 licence. It is not made or endorsed by OpenAI. The engine is Codex ${state.engineVersion}, unmodified.</p>
         <p class="row" ...${tip("dataFolder")}><span class="muted">Data folder</span><code>${state.dataDir}</code></p>
       </section>
     </div></div>
+  `;
+}
+
+function ExtraTools({ servers }) {
+  const [form, setForm] = useState({ name: "", target: "" });
+  const [status, setStatus] = useState([]);
+  useEffect(() => {
+    if (servers.length) api("serverStatus").then(setStatus, () => {});
+  }, [servers]);
+  const field = (key) => ({ value: form[key], onInput: (event) => setForm({ ...form, [key]: event.target.value }) });
+  const add = async (event) => {
+    event.preventDefault();
+    if (await attempt("saveServer", form)) setForm({ name: "", target: "" });
+  };
+  return html`
+    <section class="card">
+      <h2 ...${tip("servers")}>Extra tools</h2>
+      <p class="muted">Connect MCP tool servers. New tasks can use them right away.</p>
+      ${servers.map(({ name, target }) => {
+        const now = status.find((entry) => entry.name === name);
+        return html`<div key=${name} class="row"><b>${name}</b><code class="clip" style=${{ flex: 1 }}>${target}</code>
+          ${now && html`<span class=${`chip ${now.error ? "bad" : "ok"}`} ...${customTip(name, now.error ?? now.tools.join(", "))}>${now.error ? "Not working" : `${now.tools.length} tools`}</span>`}
+          <button type="button" class="quiet" onClick=${() => attempt("removeServer", { name })} ...${tip("removeServer")}>Remove</button></div>`;
+      })}
+      <form class="row wrap" onSubmit=${add}>
+        <input required style=${{ width: "130px" }} placeholder="Name" aria-label="Name" ...${field("name")} ...${tip("serverName")} />
+        <input required class="mono" style=${{ flex: "1 1 260px", width: "auto" }} placeholder="npx -y @scope/server, or https://…" aria-label="Command or address" ...${field("target")} ...${tip("serverTarget")} />
+        <button class="button" ...${tip("servers")}>Add</button>
+      </form>
+    </section>
   `;
 }

@@ -1,4 +1,6 @@
 // Proof check: compares what a model says it did with what actually ran.
+import { plainCommand } from "../web/command.mjs";
+
 const CHECKS = [
   {
     label: "Tests pass",
@@ -47,7 +49,7 @@ export function checkClaims(text, items) {
       return [{ label, verdict: "unproven" }];
     }
     const { command: line, exitCode, aggregatedOutput } = items[ran];
-    const shown = line.replace(/^\S*sh -l?c /, "").replace(/^(['"])([\s\S]*)\1$/, "$2").slice(0, 120);
+    const shown = plainCommand(line).slice(0, 120);
     if (exitCode !== 0 || FAILED_OUTPUT.test(aggregatedOutput ?? "")) {
       return [{ label, verdict: "contradicted", detail: `The last run reported a failure: ${shown}` }];
     }

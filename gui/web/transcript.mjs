@@ -1,4 +1,5 @@
 // The conversation: what was asked, what the models did, and what it cost.
+import { plainCommand as unwrapped, visible } from "./command.mjs";
 import { Diff, markdown, parseDiff } from "./markdown.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
 import { Icon, IconButton, count, customTip, duration, html, money, tip, useEffect, useLayoutEffect, useRef, useState } from "./ui.mjs";
@@ -7,30 +8,27 @@ export const modelOf = (slug) => state.models.find((model) => model.slug === slu
 export const hostName = (id) => (id === "chatgpt" ? "ChatGPT plan" : (state.hosts.find((host) => host.id === id)?.name ?? id));
 export const modelName = (slug) => modelOf(slug)?.name ?? slug?.split("/").at(-1) ?? "No model";
 
-/** The command as a person would type it, without the shell wrapper. */
-export const plainCommand = (command = "") =>
-  command.replace(/^\S*sh -l?c /, "").replace(/^(['"])([\s\S]*)\1$/, "$2").replaceAll(`'"'"'`, "'");
+const plainCommand = (command) => visible(unwrapped(command));
 
 const elapsed = (since) => duration(Math.max(0, Date.now() - since));
 
 export function Transcript({ task }) {
   const view = state.views[task.id];
   const box = useRef();
-  const follow = useRef(true);
+  const [away, setAway] = useState(false); // scrolled up to read something
   useLayoutEffect(() => {
-    if (follow.current) box.current.scrollTop = box.current.scrollHeight;
+    if (!away) box.current.scrollTop = box.current.scrollHeight;
   });
   const onScroll = () => {
     const { scrollTop, scrollHeight, clientHeight } = box.current;
-    follow.current = scrollHeight - scrollTop - clientHeight < 60;
+    setAway(scrollHeight - scrollTop - clientHeight > 60);
   };
   const lane = view?.lanes?.[state.laneKey];
   const isMain = state.laneKey === "main";
-  const requests = state.requests.filter((request) => request.taskId === task.id);
   const running = task.status === "running" && lane?.turns.findLast((turn) => !turn.kind);
   return html`
     <div class="scroll" ref=${box} onScroll=${onScroll}>
-      <div class="column" aria-live="polite">
+      <div class="column">
         ${!view || view.loading ? html`<p class="muted">Loading…</p>` : null}
         ${lane?.turns.map((turn) => {
           if (turn.kind === "run") return html`<${RunStart} key=${turn.id} task=${task} run=${view.runs[turn.runId]} />`;
@@ -38,10 +36,22 @@ export function Transcript({ task }) {
           return html`<${Turn} key=${turn.id} task=${task} turn=${turn} isMain=${isMain} />`;
         })}
         ${task.status === "running" && html`<${Working} turn=${running?.status === "running" ? running : undefined} />`}
-        ${requests.map((request) => html`<${Approval} key=${request.key} request=${request} task=${task} />`)}
       </div>
+      ${away && html`<button type="button" class="button jump" onClick=${() => setAway(false)} ...${tip("jump")}><${Icon} name="down" />Latest</button>`}
     </div>
   `;
+}
+
+/** Docked above the composer, so a question is in view wherever you have scrolled. */
+export function Approvals({ task }) {
+  const [first, ...rest] = state.requests.filter((request) => request.taskId === task.id);
+  return first && html`<${Approval} key=${first.key} request=${first} task=${task} more=${rest.length} />`;
+}
+
+export async function askToNotify() {
+  if ((await Notification.requestPermission()) !== "granted") return toast("Your browser blocks notifications for this page. Allow them in its site settings.", "warn");
+  await attempt("saveSettings", { notify: true });
+  toast("You will be told when a task finishes or needs you.");
 }
 
 function Working({ turn }) {
@@ -55,6 +65,7 @@ function Working({ turn }) {
       <span class="dot running"></span>
       ${turn ? `Working for ${elapsed(turn.at)}` : "Working"}
       ${turn?.notice && html`<span class="clip">${turn.notice.message} ${turn.notice.additionalDetails ?? ""}</span>`}
+      ${!state.settings.notify && "Notification" in window && html`<button type="button" class="quiet push" onClick=${askToNotify} ...${tip("notify")}>Tell me when it is done</button>`}
     </div>
   `;
 }
@@ -65,7 +76,7 @@ function RunStart({ task, run }) {
   const mode = state.modes.find((entry) => entry.id === run.mode);
   return html`
     <div class="turn">
-      ${(run.text || run.images?.length) &&
+      ${(run.text || run.images?.length > 0) &&
       html`<div class="from-you">${run.text}${run.images?.map((url) => html`<img src=${url} alt="Attached picture" />`)}</div>`}
       ${run.mode !== "solo" && run.steps && html`<${Steps} task=${task} run=${run} mode=${mode} />`}
     </div>
@@ -78,7 +89,7 @@ function Steps({ task, run, mode }) {
     <section class="run">
       <header ...${mode ? customTip(mode.name, mode.tip) : {}}>
         <${Icon} name="steps" /><b>${mode?.name ?? "Second opinion"}</b>
-        <span class="muted small push">${run.status === "running" ? "Working" : { done: "Finished", failed: "Failed", stopped: "Stopped", choosing: "Your turn to choose" }[run.status]}</span>
+        <span class="muted small push">${run.status === "running" ? "Working" : { done: "Finished", failed: "Failed", stopped: "Stopped", choosing: "Your turn to choose", planning: "Your turn to check the plan" }[run.status]}</span>
       </header>
       ${run.steps.map(
         (step, n) => html`
@@ -103,7 +114,40 @@ function RunEnd({ task, run }) {
       ? html`<section class="card prose"><h3 class="row"><${Icon} name="eye" /> Second opinion from ${modelName(message.model)}</h3>${markdown(message.text)}</section>`
       : html`<${Notice} tone=${message.tone} icon=${message.tone === "ok" ? "check" : "alert"}>${message.text}<//>`)}
     ${candidates && html`<${Candidates} task=${task} run=${run} />`}
+    ${run.areas && html`<${HuntPlan} task=${task} run=${run} />`}
     ${files?.length > 0 && (!candidates || chosen) && html`<${Changed} task=${task} run=${run} />`}
+  `;
+}
+
+/** The scout's list. Nothing is tested until the user starts it. */
+function HuntPlan({ task, run }) {
+  const [areas, setAreas] = useState(run.areas);
+  const [extra, setExtra] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (run.status !== "planning") {
+    const names = (skipped) => run.areas.filter((area) => Boolean(area.skipped) === skipped).map((area) => area.name).join(", ");
+    return html`<p class="muted small">You approved: ${names(false)}.${names(true) && ` Left out: ${names(true)}.`}</p>`;
+  }
+  const flip = (n) => setAreas(areas.map((area, i) => (i === n ? { ...area, skipped: !area.skipped } : area)));
+  const add = (event) => {
+    event.preventDefault();
+    if (!extra.trim()) return;
+    setAreas([...areas, { name: extra.trim(), where: "", why: "The user asked for this.", how: "" }]);
+    setExtra("");
+  };
+  const start = async () => {
+    setBusy(true);
+    await attempt("startHunt", { taskId: task.id, runId: run.runId, areas });
+    setBusy(false);
+  };
+  const chosen = areas.filter((area) => !area.skipped).length;
+  return html`
+    <section class="card" aria-label="Test plan">
+      <h3 class="row" ...${tip("huntPlan")}><${Icon} name="target" />What should be tested?</h3>
+      ${areas.map((area, n) => html`<label key=${n} class="check"><input type="checkbox" checked=${!area.skipped} onChange=${() => flip(n)} ...${tip("huntArea")} /><span><b>${area.name}</b> ${area.where && html`<code>${area.where}</code>`}<br /><span class="muted small">${area.why}</span></span></label>`)}
+      <form class="row" onSubmit=${add}><input placeholder="Add something else to test" aria-label="Another area to test" value=${extra} onInput=${(event) => setExtra(event.target.value)} ...${tip("huntArea")} /><button class="button" ...${tip("huntArea")}>Add</button></form>
+      <div class="row"><button type="button" class="button primary" disabled=${busy || !chosen || task.status !== "idle"} onClick=${start} ...${tip("startHunt")}>Start testing ${chosen} ${chosen === 1 ? "area" : "areas"}</button></div>
+    </section>
   `;
 }
 
@@ -200,7 +244,7 @@ function Turn({ task, turn, isMain }) {
     <div class="turn">
       ${turn.plan?.length > 0 && html`<${Plan} steps=${turn.plan} live=${turn.status === "running"} />`}
       ${grouped(turn.items).map((entry) =>
-        entry.group ? html`<${Looked} key=${entry.group[0].id} items=${entry.group} />` : html`<${Item} key=${entry.id} item=${entry} task=${task} isMain=${isMain} />`,
+        entry.group ? html`<${Looked} key=${entry.group[0].id} items=${entry.group} />` : html`<${Item} key=${entry.id} item=${entry} task=${task} isMain=${isMain} check=${turn.checks?.[entry.id]} />`,
       )}
       ${turn.error && html`<${TurnError} error=${turn.error} task=${task} />`}
       ${turn.status === "interrupted" && html`<p class="muted small">Stopped.</p>`}
@@ -236,7 +280,7 @@ function Looked({ items }) {
   `;
 }
 
-function Item({ item, task, isMain }) {
+function Item({ item, task, isMain, check }) {
   switch (item.type) {
     case "userMessage": {
       if (isMain) return null; // shown with the request itself
@@ -255,7 +299,7 @@ function Item({ item, task, isMain }) {
         ? html`<details class="thinking"><summary ...${tip("thinking")}>${item.done ? "Thought" : "Thinking…"}</summary><div>${item.thinking}</div></details>`
         : null;
     case "commandExecution":
-      return html`<${Command} item=${item} />`;
+      return html`<${Command} item=${item} check=${check} />`;
     case "fileChange":
       return item.changes.map(
         (change) => html`
@@ -264,7 +308,7 @@ function Item({ item, task, isMain }) {
               <${Icon} name="edit" /><code class="clip">${change.path.split("/").slice(-2).join("/")}</code>
               <span class="muted small">${{ add: "new", delete: "deleted" }[change.kind.type] ?? "changed"}</span>
               ${item.status === "failed" && html`<span class="chip bad push">Did not apply</span>`}
-              ${item.status === "declined" && html`<span class="chip push">Not allowed</span>`}
+              ${item.status === "declined" && html`<span class="chip push" ...${checkTip(check)}>Not allowed</span>`}
             </summary>
             <div class="step-body"><${Diff} lines=${(change.kind.type === "add" ? change.diff.replace(/^/gm, "+") : change.diff).split("\n")} /></div>
           </details>
@@ -278,7 +322,12 @@ function Item({ item, task, isMain }) {
         </details>
       `;
     case "mcpToolCall":
-      return html`<div class="step"><summary class="row"><${Icon} name="gear" />${item.server}: ${item.tool}</summary></div>`;
+      return html`
+        <details class="step">
+          <summary ...${tip("servers")}><${Icon} name="gear" /><span class="clip">${item.server}: ${item.tool}</span>${item.status === "failed" && html`<span class="chip bad push">Failed</span>`}</summary>
+          <div class="step-body"><pre class="output">${JSON.stringify(item.arguments, null, 2)}${"\n\n"}${item.error?.message ?? item.result?.content?.map((part) => part.text ?? `(${part.type})`).join("\n") ?? "Running…"}</pre></div>
+        </details>
+      `;
     case "contextCompaction":
       return html`<p class="muted small">Earlier parts of the conversation were summarized to make room.</p>`;
     case "note":
@@ -288,7 +337,9 @@ function Item({ item, task, isMain }) {
   }
 }
 
-function Command({ item }) {
+const checkTip = (check) => check && customTip(check.by === "you" ? "Your decision" : check.by === "rule" ? "Safety rule" : `Checked by ${modelName(check.by)}`, check.reason);
+
+function Command({ item, check }) {
   const running = item.status === "inProgress";
   const failed = item.status === "failed" || item.exitCode > 0;
   return html`
@@ -298,7 +349,8 @@ function Command({ item }) {
         <code class="clip">${plainCommand(item.command)}</code>
         <span class="push row small muted num">
           ${running && html`<span class="dot running"></span>`}
-          ${item.status === "declined" && html`<span class="chip">Not allowed</span>`}
+          ${item.status === "declined" && html`<span class="chip bad" ...${checkTip(check)}>Not allowed</span>`}
+          ${check?.decision === "allow" && check.by !== "rule" && html`<span class="chip ok" ...${checkTip(check)}><${Icon} name="shield" size=${12} />${check.by === "you" ? "You allowed it" : "Checked"}</span>`}
           ${failed && html`<span class="chip bad">${item.exitCode > 0 ? `Exit ${item.exitCode}` : "Failed"}</span>`}
           ${item.durationMs > 400 && duration(item.durationMs)}
         </span>
@@ -410,24 +462,26 @@ const RISKS = [
 
 export const risksOf = (command) => RISKS.filter(([pattern]) => pattern.test(command)).map(([, tone, text]) => ({ tone, text }));
 
-function Approval({ request, task }) {
-  const { params, escalated, key } = request;
-  const command = plainCommand(params.command);
-  const risks = risksOf(command);
-  const dangerous = risks.some((risk) => risk.tone === "bad");
+function Approval({ request, task, more }) {
+  const { params, escalated, check, key } = request;
+  const tool = params._meta?.tool_name;
+  const command = tool ? JSON.stringify(params._meta.tool_params, null, 2) : plainCommand(params.command);
+  const risks = tool ? [{ tone: "warn", text: "Extra tools run outside the sandbox." }] : risksOf(command);
+  const careful = check || risks.some((risk) => risk.tone === "bad"); // then no answer is suggested
   const answer = (decision) => attempt("answer", { key, decision });
   return html`
     <section class="approval" role="alertdialog" aria-label="Permission needed">
-      <div class="row"><${Icon} name="shield" /><h3>May I ${params.command ? "run this" : "make this change"}?</h3></div>
+      <div class="row"><${Icon} name="shield" /><h3>May I ${tool ? `use ${params.serverName}: ${tool}` : params.command ? "run this" : "make this change"}?</h3>${more > 0 && html`<span class="muted small push">${more} more waiting</span>`}</div>
+      ${check && html`<p ...${tip("safetyCheck")}><b>Why you are asked:</b> ${check.reason}</p>`}
       ${params.reason && html`<p>The model says: ${params.reason}</p>`}
-      ${params.command && html`<pre class="output">${command}</pre>`}
+      ${command && html`<pre class="output">${command}</pre>`}
       <div class="stack" style=${{ gap: "5px" }} ...${tip("risk")}>
         ${escalated && task.access !== "full" && html`<span class="row"><span class="chip warn">Wider access</span>Could change files outside this folder. Blocked folders stay blocked.</span>`}
         ${risks.map((risk) => html`<span key=${risk.text} class="row"><span class=${`chip ${risk.tone}`}>${risk.tone === "bad" ? "Careful" : "Note"}</span>${risk.text}</span>`)}
-        ${!escalated && !risks.length && html`<span class="muted">Nothing unusual stands out. Read it before you allow it.</span>`}
+        ${!escalated && !check && !risks.length && html`<span class="muted">Nothing unusual stands out. Read it before you allow it.</span>`}
       </div>
       <div class="row wrap">
-        <button type="button" class=${`button ${dangerous ? "" : "primary"}`} onClick=${() => answer("accept")} ...${tip("approve")}>Allow once</button>
+        <button type="button" class=${`button ${careful ? "" : "primary"}`} onClick=${() => answer("accept")} ...${tip("approve")}>Allow once</button>
         <button type="button" class="button" onClick=${() => answer("acceptForSession")} ...${tip("approveTask")}>Allow for this task</button>
         <button type="button" class="button danger" onClick=${() => answer("decline")} ...${tip("decline")}>Do not allow</button>
       </div>

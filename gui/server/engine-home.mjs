@@ -65,22 +65,39 @@ export function engineModel(model) {
 }
 
 const text = (value) => JSON.stringify(value); // valid TOML for plain strings
+const catalogFile = (home) => path.join(home, "models.json");
 
-export function writeEngineHome({ home, port, gatewayKey, models, bundledCatalog }) {
+/**
+ * New tasks read this file, so it can change while the engine runs. It replaces
+ * the built-in list, so OpenAI's own entries stay in it for ChatGPT plans.
+ */
+export function writeModelList(home, models, bundled) {
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(catalogFile(home), JSON.stringify({ models: [...bundled.models, ...models.map(engineModel)] }));
+}
+
+/** An extra tool server: a command to run here, or an address. */
+export const toolServer = ({ target }) =>
+  /^https?:\/\//.test(target)
+    ? { url: target }
+    : { command: process.env.SHELL ?? "/bin/sh", args: ["-c", target] };
+
+const toolServers = (servers) =>
+  servers
+    .map((server) => {
+      const lines = Object.entries(toolServer(server)).map(([key, value]) => `${key} = ${text(value)}`);
+      return `[mcp_servers.${server.name}]\n${lines.join("\n")}\n`;
+    })
+    .join("\n");
+
+export function writeConfig({ home, port, gatewayKey, servers }) {
   fs.mkdirSync(path.join(home, "empty"), { recursive: true, mode: 0o700 });
-  const catalog = path.join(home, "models.json");
-  // This list replaces the built-in one, so OpenAI's own entries stay in it
-  // for people who sign in with a ChatGPT plan.
-  fs.writeFileSync(
-    catalog,
-    JSON.stringify({ models: [...bundledCatalog.models, ...models.map(engineModel)] }),
-  );
   fs.writeFileSync(
     path.join(home, "config.toml"),
     `# Written by the app at every start. Changes here are lost.
-model = ${text(models[0]?.slug ?? "none")}
+model = "none"
 model_provider = "gw"
-model_catalog_json = ${text(catalog)}
+model_catalog_json = ${text(catalogFile(home))}
 default_permissions = ":read-only"
 approval_policy = "on-request"
 approvals_reviewer = "user"
@@ -132,7 +149,8 @@ enabled = false
 
 [analytics]
 enabled = false
-`,
+
+${toolServers(servers)}`,
     { mode: 0o600 },
   );
 }

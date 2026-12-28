@@ -59,13 +59,23 @@ function expandCidr(text) {
   );
 }
 
+// A wildcard on one of these would cover sites of people who agreed to nothing.
+const SHARED =
+  /^(?:(?:co|com|net|org|gov|edu|ac|go|gob|or|ne|mil)\.[a-z]{2}|(?:.+\.)?amazonaws\.com|(?:github|gitlab)\.io|(?:vercel|netlify|web|run)\.app|(?:pages|workers|fly)\.dev|(?:herokuapp|firebaseapp|appspot|onrender|myshopify|wordpress|blogspot)\.com|(?:azurewebsites|windows|cloudfront)\.net)$/;
+
 /** One scope line -> the exact host patterns Codex's network proxy accepts. */
 export function parseTarget(line) {
   let text = line.trim().toLowerCase();
   if (/^\d+\.\d+\.\d+\.\d+\/\d+$/.test(text)) return expandCidr(text);
-  text = text.replace(/^[a-z]+:\/\//, "").replace(/[/?#].*$/, "");
-  if (isIP(text)) return [text];
-  text = text.replace(/:\d+$/, "").replace(/\.$/, "");
+  text = text.replace(/^[a-z]+:\/\//, "");
+  const [place, ...rest] = text.split(/(?=[/?#])/);
+  if (isIP(place) && !rest.length) return [place];
+  const port = place.match(/:\d+$/)?.[0] ?? "";
+  text = place.slice(0, place.length - port.length).replace(/\.$|[[\]]/g, "");
+  // Allowing more than what was written would be a hole in the scope.
+  if (port || !["", "/"].includes(rest.join(""))) {
+    throw new Error(`"${line.trim()}" names one ${port ? "port" : "path"}, but the network lock works for a whole host. Write ${text} to cover all of it, and describe the narrower limit under "Extra rules".`);
+  }
   if (isIP(text) || text === "localhost") return [text];
   const wildcard = text.match(/^\*{1,2}\./)?.[0] ?? "";
   const host = text.slice(wildcard.length);
@@ -74,6 +84,9 @@ export function parseTarget(line) {
     throw new Error(
       `"${line.trim()}" is not a host. Use names like app.example.com or *.example.com, an IP address, or a range like 10.0.0.0/24.`,
     );
+  }
+  if (wildcard && SHARED.test(host)) {
+    throw new Error(`"${line.trim()}" would include sites that belong to other people. List the exact names instead.`);
   }
   return [wildcard + host];
 }
@@ -105,7 +118,7 @@ export function inScope(domains, host) {
  * per-task suffix: profiles that share a name across config layers merge, so a
  * guessable one could be widened by a file inside the project.
  */
-export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement }) {
+export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers = {} }) {
   const walls = Object.fromEntries(
     [...PRIVATE_PATHS, dataDir].map((place) => [place, "deny"]),
   );
@@ -120,7 +133,8 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement }) {
   });
   const files = (access) => ({
     ":root": "read",
-    ":workspace_roots": access === "write" ? { ".": "write", ".git": "write" } : "read",
+    // Settings and hooks in .git run later, outside the sandbox, when the user uses git.
+    ":workspace_roots": access === "write" ? { ".": "write", ".git": "read" } : "read",
     ...(access === "write" && { ":tmpdir": "write", ":slash_tmp": "write" }),
     ...walls,
   });
@@ -138,7 +152,7 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement }) {
       ":minimal": "read",
       "/opt/homebrew": "read",
       "/usr/local": "read",
-      ":workspace_roots": { ".": "write" },
+      ":workspace_roots": { ".": "write", ".git": "read" },
       ":tmpdir": "write",
       ...walls,
     };
@@ -155,30 +169,27 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement }) {
       permissions,
       default_permissions: name("look"),
       projects: { [cwd]: { trust_level: trusted ? "trusted" : "untrusted" } },
-      features: { network_proxy: true },
+      // Typing into a live shell would get past the check of each command.
+      features: { network_proxy: true, ...(engagement && { unified_exec_tty: false }) },
+      // Tool servers run outside the sandbox, so they would escape the scope.
+      ...(engagement && {
+        mcp_servers: Object.fromEntries(Object.entries(servers).map(([server, setup]) => [server, { ...setup, enabled: false }])),
+      }),
     },
   };
 }
 
 /** The per-turn settings for an access level. */
-export function accessSettings({ access, engagement, name }) {
+export function accessSettings({ access, readOnly, engagement, name }) {
   if (engagement) {
     return {
-      permissions: name(engagement.passive ? "passive" : "scope"),
-      // Nothing may ask to leave the scope, so there is nothing to approve.
-      approvalPolicy: {
-        granular: {
-          sandbox_approval: false,
-          rules: true,
-          skill_approval: false,
-          request_permissions: false,
-          mcp_elicitations: true,
-        },
-      },
+      permissions: name(readOnly ? "look" : engagement.passive ? "passive" : "scope"),
+      approvalPolicy: "untrusted", // every command is put to checks.mjs first
       approvalsReviewer: "user",
     };
   }
-  if (access === "full") {
+  const level = readOnly ? "look" : access;
+  if (level === "full") {
     return {
       permissions: ":danger-full-access",
       approvalPolicy: "untrusted", // no sandbox, so every command asks first
@@ -186,7 +197,7 @@ export function accessSettings({ access, engagement, name }) {
     };
   }
   return {
-    permissions: name(ACCESS.includes(access) ? access : "look"),
+    permissions: name(ACCESS.includes(level) ? level : "look"),
     approvalPolicy: "on-request",
     approvalsReviewer: "user",
   };
@@ -194,18 +205,18 @@ export function accessSettings({ access, engagement, name }) {
 
 const LIMITS = {
   look: "You can read files but not change anything. There is no internet access.",
-  edit: "You can change files in this folder and in temporary folders. There is no internet access.",
-  internet: "You can change files in this folder and in temporary folders, and reach public internet sites. This computer's own services and private networks are blocked.",
+  edit: "You can change files in this folder and in temporary folders, but a git commit needs approval. There is no internet access.",
+  internet: "You can change files in this folder and in temporary folders, but a git commit needs approval. You can reach public internet sites. This computer's own services and private networks are blocked.",
   full: "There is no sandbox, and the user approves every command.",
 };
 const ASK_FOR_MORE =
   'If the task truly needs a write outside these limits, run that one command with sandbox_permissions set to "require_escalated" and a one-sentence justification; the user decides. Folders that hold credentials stay blocked.';
 
 /** What the model is told about where it works. */
-export function describeLimits({ cwd, access, engagement }) {
-  const limits = engagement
-    ? "You can change files in this folder and in temporary folders. The network reaches only the engagement's in-scope hosts. Nothing can be approved beyond that."
-    : `${LIMITS[access]} ${access === "full" ? "" : ASK_FOR_MORE}`.trim();
+export function describeLimits({ cwd, access, readOnly, engagement }) {
+  let limits = access === "full" ? LIMITS.full : `${LIMITS[access]} ${ASK_FOR_MORE}`;
+  if (engagement) limits = "You can change files in this folder and in temporary folders. The network reaches only the engagement's in-scope hosts. Nothing can be approved beyond that.";
+  if (readOnly) limits = LIMITS.look;
   const today = new Date().toLocaleDateString("sv");
   return `Folder: ${cwd}\nShell: ${path.basename(process.env.SHELL ?? "sh")}\nToday: ${today}\n${limits}`;
 }

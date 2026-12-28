@@ -5,8 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { Engine } from "./engine.mjs";
-import { writeEngineHome } from "./engine-home.mjs";
-import { createGateway } from "./gateway.mjs";
+import { toolServer, writeConfig, writeModelList } from "./engine-home.mjs";
+import { askOnce, createGateway } from "./gateway.mjs";
 import { SecretShield } from "./guards.mjs";
 import { Hosts } from "./hosts.mjs";
 import { Modes } from "./modes.mjs";
@@ -20,7 +20,7 @@ import { createWeb } from "./web.mjs";
 const run = promisify(execFile);
 const REPO = path.join(import.meta.dirname, "../..");
 const CATALOG_AGE = 6 * 60 * 60_000;
-const DEFAULTS = { maskSecrets: true, failover: true, theme: "system", favorites: [], customHosts: [] };
+const DEFAULTS = { maskSecrets: true, failover: true, theme: "system", favorites: [], customHosts: [], servers: [] };
 
 /** A secret that survives restarts, so open tabs and placeholders keep working. */
 function lasting(store, name) {
@@ -32,7 +32,7 @@ function lasting(store, name) {
 export async function startApp({ dataDir, bin, port }) {
   const store = new Store(dataDir);
   const gatewayKey = randomBytes(32).toString("hex");
-  const uiKey = lasting(store, "ui");
+  const uiKey = randomBytes(32).toString("hex");
   const keys = new Map(Object.entries(store.read("keys.json", {})));
   const app = {
     store,
@@ -57,7 +57,7 @@ export async function startApp({ dataDir, bin, port }) {
 
   // -------------------------------------------------------------- gateway
 
-  const gateway = createGateway({
+  const traffic = {
     shield: app.shield,
     settings: app.settings,
     slot: (host, signal) => app.hosts.slot(host, signal),
@@ -67,7 +67,8 @@ export async function startApp({ dataDir, bin, port }) {
       if (!task) return { spent: 0 };
       // Conversations that work side by side share what is left of the budget.
       const share = (task.cap - task.spent) / Math.max(1, tasks.parallel(task));
-      return { id: task.id, cap: task.cap, spent: task.spent, left: task.cap == null ? null : share, private: task.private };
+      const isPrivate = task.private || app.security.engagementOf(task)?.private;
+      return { id: task.id, cap: task.cap, spent: task.spent, left: task.cap == null ? null : share, private: isPrivate };
     },
     record(entry) {
       store.append("ledger.jsonl", entry);
@@ -77,7 +78,9 @@ export async function startApp({ dataDir, bin, port }) {
       if (/"sandbox_permissions"\s*:\s*"require_escalated"/.test(item.arguments ?? "")) app.escalated.add(item.call_id);
     },
     emit: (type, data) => app.tasks.fromGateway(type, data),
-  });
+  };
+  const gateway = createGateway(traffic);
+  app.ask = (question) => askOnce(traffic, { effort: app.hosts.effortFor(question.model, "low"), ...question });
 
   // --------------------------------------------------------------- engine
 
@@ -85,10 +88,11 @@ export async function startApp({ dataDir, bin, port }) {
   let engineVersion;
   const home = store.path("engine");
   const bundledCatalog = JSON.parse(fs.readFileSync(path.join(REPO, "codex-rs/models-manager/models.json"), "utf8"));
-  const writeHome = () => writeEngineHome({ home, port, gatewayKey, models: app.hosts.models(), bundledCatalog });
+  const listModels = () => writeModelList(home, app.hosts.models(), bundledCatalog);
   let restarts = [];
   async function startEngine() {
-    writeHome();
+    listModels();
+    writeConfig({ home, port, gatewayKey, servers: app.settings.servers });
     const { userAgent } = await engine.start({ bin, home });
     engineVersion = userAgent.match(/\/([\w.-]+)/)?.[1];
   }
@@ -144,7 +148,7 @@ export async function startApp({ dataDir, bin, port }) {
   const catalogsChanged = async (id) => {
     protectKeys();
     await app.hosts.refresh(id);
-    writeHome(); // new tasks read the new list
+    listModels();
     app.emit("patch", { patch: { models: allModels(), hosts: app.hosts.view() } });
   };
 
@@ -166,6 +170,7 @@ export async function startApp({ dataDir, bin, port }) {
       engineVersion,
     }),
     history: async ({ taskId }) => tasks.log(taskId),
+    ping: async () => ({}),
 
     // Work
     newTask: async ({ prompt, images, ...options }) => {
@@ -177,11 +182,14 @@ export async function startApp({ dataDir, bin, port }) {
       if (options) tasks.update(taskId, options);
       await tasks.send(taskId, { text, images });
     },
+    queue: async ({ taskId, text, images }) => tasks.queue(taskId, { text, images }),
+    unqueue: async ({ taskId, n }) => tasks.unqueue(taskId, n),
     secondOpinion: async ({ taskId, model }) => {
       tasks.get(taskId).opinion = model;
       await tasks.send(taskId, { text: "", mode: "opinion" });
     },
     stop: async ({ taskId }) => tasks.stop(taskId),
+    endBackground: async ({ taskId, processId }) => tasks.endBackground(taskId, processId),
     compact: async ({ taskId }) => tasks.compact(taskId),
     updateTask: async ({ taskId, patch }) => tasks.update(taskId, patch),
     answer: async ({ key, decision }) => tasks.answer(key, decision),
@@ -244,6 +252,23 @@ export async function startApp({ dataDir, bin, port }) {
       await api.saveKey({ host: id });
     },
     refreshModels: async () => catalogsChanged(),
+
+    // Extra tools
+    saveServer: async ({ name, target }) => {
+      if (!/^[a-z0-9-]{1,30}$/.test(name)) throw new Error("Use a short name with small letters, digits and dashes.");
+      if (!target?.trim()) throw new Error("Add the command or address of the tool server.");
+      const server = { name, target: target.trim() };
+      saveSettings({ servers: [...app.settings.servers.filter((other) => other.name !== name), server] });
+      await setServer(name, toolServer(server));
+    },
+    removeServer: async ({ name }) => {
+      saveSettings({ servers: app.settings.servers.filter((server) => server.name !== name) });
+      await setServer(name, null);
+    },
+    serverStatus: async () => {
+      const { data } = await engine.call("mcpServerStatus/list", { detail: "toolsAndAuthOnly" });
+      return data.map(({ name, tools, toolsError }) => ({ name, tools: Object.keys(tools ?? {}), error: toolsError }));
+    },
     testModel: async ({ slug }) => app.hosts.testModel(slug),
     saveSettings: async (patch) => saveSettings(patch),
 
@@ -262,13 +287,25 @@ export async function startApp({ dataDir, bin, port }) {
     removeEngagement: async ({ id }) => app.security.removeEngagement(id),
     testScope: async ({ scope, exclude }) => testScope(scope, exclude),
     setFinding: async ({ id, status, note }) => app.security.setFinding(id, { status, note }),
-    evidence: async ({ id }) => ({ entries: app.security.evidence(id).slice(-300), broken: app.security.checkEvidence(id), total: app.security.evidence(id).length }),
+    evidence: async ({ id }) => {
+      const all = app.security.evidence(id);
+      const entries = all.slice(-300).map((entry) => ({ ...entry, output: entry.output.slice(0, 5000) }));
+      return { entries, broken: app.security.checkEvidence(id), total: all.length };
+    },
+    coverage: async ({ id }) => app.security.coverage(id),
+    replay: async ({ id }) => app.security.replay(app.security.finding(id), { byHand: true }),
+    startHunt: async ({ taskId, runId, areas }) => app.modes.startHunt(taskId, runId, areas),
     report: async ({ id, format }) => (format === "sarif" ? { text: JSON.stringify(app.security.sarif(id), null, 2) } : { text: app.security.report(id) }),
 
     // Spending and results
     insights: async () => ({ ledger: store.lines("ledger.jsonl"), swaps: store.lines("swaps.jsonl"), ratings: store.lines("ratings.jsonl") }),
     rate: async ({ taskId, model, good }) => store.append("ratings.jsonl", { at: Date.now(), taskId, model, good }),
   };
+
+  async function setServer(name, value) {
+    await engine.call("config/batchWrite", { edits: [{ keyPath: `mcp_servers.${name}`, value, mergeStrategy: "replace" }], reloadUserConfig: true });
+    await engine.call("config/mcpServer/reload");
+  }
 
   /** Shows that the lock holds before any model gets to run. */
   async function testScope(scope, exclude) {
@@ -280,7 +317,7 @@ export async function startApp({ dataDir, bin, port }) {
     const outside = "scope-check.invalid";
     const [proxied, direct] = await Promise.all([curl(["-D", "-", "-o", "/dev/null", `http://${outside}/`]), curl(["--noproxy", "*", "-o", "/dev/null", "https://1.1.1.1/"])]);
     const locked = /blocked-by-allowlist/.test(proxied.stdout) && direct.exitCode !== 0 && !inScope(domains, outside);
-    return { locked, hosts: Object.keys(domains).length };
+    return { locked, hosts: Object.values(domains).filter((rule) => rule === "allow").length };
   }
 
   // ---------------------------------------------------------------- start
@@ -296,6 +333,7 @@ export async function startApp({ dataDir, bin, port }) {
   const listed = fs.statSync(store.path("models.json"), { throwIfNoEntry: false });
   const fresh = listed && Date.now() - listed.mtimeMs < CATALOG_AGE;
   const ready = fresh ? app.hosts.probeLocal() : catalogsChanged();
+  app.modes.cleanCopies();
   ready.catch((error) => app.emit("toast", { tone: "bad", text: error.message }));
 
   return {

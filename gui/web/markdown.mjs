@@ -1,7 +1,7 @@
 // Model output is untrusted, so it is turned into elements, never into HTML.
 // Images are shown as links: loading one would let a page or a prompt leak
 // data through its address.
-import { html } from "./ui.mjs";
+import { html, tip } from "./ui.mjs";
 
 const INLINE =
   /(`+)([\s\S]*?[^`])\1(?!`)|!?\[([^\]]*)\]\(<?([^()\s>]*(?:\([^()]*\)[^()\s>]*)*)>?(?:\s+"[^"]*")?\)|\*\*([\s\S]+?)\*\*|\*([^*\s](?:[^*\n]*[^*\s])?)\*|(?<!\w)_([^_\n]+?)_(?!\w)|~~([\s\S]+?)~~|(https?:\/\/[^\s<>()\]]*[^\s<>()\].,;:!?'"])/g;
@@ -39,7 +39,8 @@ const starts = (line) =>
 const cells = (row) =>
   row.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll("\\|", "|"));
 
-export function markdown(text) {
+export function markdown(text, depth = 0) {
+  if (depth > 30) return [text]; // hostile nesting would overflow the stack and take the page down
   const lines = text.split("\n");
   const out = [];
   let i = 0;
@@ -76,7 +77,7 @@ export function markdown(text) {
     }
     if (/^\s*>/.test(line)) {
       const quoted = take((next) => /^\s*>/.test(next));
-      out.push(html`<blockquote>${markdown(quoted.map((l) => l.replace(/^\s*> ?/, "")).join("\n"))}</blockquote>`);
+      out.push(html`<blockquote>${markdown(quoted.map((l) => l.replace(/^\s*> ?/, "")).join("\n"), depth + 1)}</blockquote>`);
       continue;
     }
     if (line.includes("|") && TABLE.test(lines[i + 1] ?? "")) {
@@ -95,7 +96,7 @@ export function markdown(text) {
     }
     const item = line.match(ITEM);
     if (item) {
-      out.push(list(take((next, n) => n === 0 || !next.trim() || /^\s/.test(next) || ITEM.test(next)), item));
+      out.push(list(take((next, n) => n === 0 || !next.trim() || /^\s/.test(next) || ITEM.test(next)), item, depth));
       continue;
     }
     const paragraph = take((next, n) => n === 0 || (next.trim() && !starts(next)));
@@ -104,7 +105,7 @@ export function markdown(text) {
   return out;
 }
 
-function list(lines, [, indent, marker]) {
+function list(lines, [, indent, marker], depth) {
   const items = [];
   for (const line of lines) {
     const match = line.match(ITEM);
@@ -118,7 +119,7 @@ function list(lines, [, indent, marker]) {
       <li class=${task ? "task" : ""}>
         ${task && html`<input type="checkbox" disabled checked=${task[1] !== " "} />`}
         ${inline(task ? task[2] : first)}
-        ${rest.some((line) => line.trim()) && markdown(rest.join("\n"))}
+        ${rest.some((line) => line.trim()) && markdown(rest.join("\n"), depth + 1)}
       </li>
     `;
   });
@@ -146,7 +147,7 @@ export function CopyButton({ text }) {
       setTimeout(() => (button.textContent = "Copy"), 1200);
     });
   };
-  return html`<button type="button" class="quiet" onClick=${copy}>Copy</button>`;
+  return html`<button type="button" class="quiet" onClick=${copy} ...${tip("copyCode")}>Copy</button>`;
 }
 
 // ------------------------------------------------------------------ diffs

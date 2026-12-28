@@ -7,7 +7,7 @@ import { place, tip } from "./tips.mjs";
 export const html = htm.bind(h);
 export * from "./vendor/hooks.mjs";
 export { render } from "./vendor/preact.mjs";
-export { customTip, tip } from "./tips.mjs";
+export { customTip, quietTip, tip } from "./tips.mjs";
 
 const ICONS = {
   plus: "M12 5v14M5 12h14",

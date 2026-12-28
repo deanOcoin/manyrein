@@ -1,7 +1,8 @@
 // Where requests are written, with every choice that shapes how they run.
+import { visible } from "./command.mjs";
 import { api, attempt, openTask, set, state, toast } from "./store.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
-import { Icon, IconButton, Menu, count, html, money, tip, useEffect, useRef, useState } from "./ui.mjs";
+import { Icon, Menu, count, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 export const ACCESS = {
   look: { name: "Look only", icon: "eye", text: "Reads the folder. Cannot change anything or go online." },
@@ -19,7 +20,8 @@ export function defaultOptions() {
   const ready = readyModels();
   const models = Object.fromEntries(Object.entries(last.models ?? {}).filter(([, slug]) => ready.some((model) => model.slug === slug)));
   models.main ??= suggestModel()?.slug;
-  return { mode: "solo", effort: "high", access: "edit", cap: null, private: false, trusted: false, check: "", cwd: state.suggestedFolder, ...last, models, engagementId: undefined };
+  const mode = modesFor().some((entry) => entry.id === last.mode) ? last.mode : "solo"; // security modes need an engagement
+  return { effort: "high", access: "edit", cap: null, private: false, trusted: false, check: "", cwd: state.suggestedFolder, ...last, mode, models, engagementId: undefined };
 }
 
 const readyModels = () =>
@@ -47,7 +49,7 @@ export function fillRoles(modeId, models) {
   for (const role of roles) {
     if (filled[role.id] || role.optional || role.id === "stronger") continue;
     const used = roles.map((other) => filled[other.id]); // other modes' roles don't count
-    const value = (model) => (used.includes(model.slug) ? -100 : 0) + (role.id === "hunter" && model.security ? 50 : 0) + (model.scores?.coding ?? 0) / 10 + (state.settings.favorites?.includes(model.slug) ? 20 : 0);
+    const value = (model) => (used.includes(model.slug) ? -100 : 0) - (model.tested?.security === false && modeId === "sweep" ? 200 : 0) + (role.id === "hunter" && model.security ? 50 : 0) + (model.scores?.coding ?? 0) / 10 + (state.settings.favorites?.includes(model.slug) ? 20 : 0);
     filled[role.id] = fair.toSorted((a, b) => value(b) - value(a))[0]?.slug ?? models.main;
   }
   return filled;
@@ -100,20 +102,33 @@ export function Composer({ task, options, change, text, setText }) {
     }
     setBusy(false);
   };
+  const queue = async () => {
+    if (!text.trim() && !images.length) return;
+    await attempt("queue", { taskId: task.id, text, images });
+    setText("");
+    setImages([]);
+  };
   const onKey = (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      send();
+      running && (event.metaKey || event.ctrlKey) ? queue() : send();
     }
   };
 
   return html`
+    ${task?.background?.length > 0 &&
+    html`<div class="background" ...${tip("background")}>${task.background.map(({ processId, command }) => html`<div key=${processId} class="row"><span class="dot running"></span><span class="muted small">Still running</span><code class="clip">${visible(command)}</code><button type="button" class="quiet" data-always-works onClick=${() => attempt("endBackground", { taskId: task.id, processId })} ...${tip("background")}>End it</button></div>`)}</div>`}
     <div class="composer" onDragOver=${(event) => event.preventDefault()} onDrop=${(event) => (event.preventDefault(), addImages(event.dataTransfer.files))}>
+      ${task?.queue?.length > 0 &&
+      html`<ol class="queue" ...${tip("queued")}>${task.queue.map((message, n) => html`<li key=${n} class="row"><${Icon} name="steps" size=${13} /><span class="clip">${message.text || "Picture"}</span>
+        ${!running && html`<button type="button" class="quiet" onClick=${async () => api("send", { taskId: task.id, ...(await api("unqueue", { taskId: task.id, n })) })} ...${tip("queued")}>Send now</button>`}
+        <button type="button" class="quiet" onClick=${() => attempt("unqueue", { taskId: task.id, n })} ...${tip("unqueue")}>Remove</button></li>`)}</ol>`}
       ${images.length > 0 &&
-      html`<div class="attachments">${images.map((url, n) => html`<button type="button" key=${n} aria-label="Remove picture" onClick=${() => setImages(images.filter((_, i) => i !== n))}><img src=${url} alt="" /></button>`)}</div>`}
+      html`<div class="attachments">${images.map((url, n) => html`<button type="button" key=${n} aria-label="Remove picture" onClick=${() => setImages(images.filter((_, i) => i !== n))} ...${tip("removePicture")}><img src=${url} alt="" /></button>`)}</div>`}
       <textarea
         ref=${input}
         rows="1"
+        ...${quietTip(running ? "steer" : "request")}
         aria-label="Your request"
         placeholder=${running ? "Steer the running task…" : task ? "Ask for the next thing…" : "What should be done?"}
         value=${text}
@@ -137,7 +152,8 @@ export function Composer({ task, options, change, text, setText }) {
           <input type="file" class="sr" accept="image/*" multiple aria-label="Add an image" onChange=${(event) => (addImages(event.target.files), (event.target.value = ""))} />
         </label>
         <span class="push row">
-          ${running && html`<button type="button" class="send stop" aria-label="Stop" onClick=${() => attempt("stop", { taskId: task.id })} ...${tip("stop")}><${Icon} name="stop" /></button>`}
+          ${running && html`<button type="button" class="menu-button" disabled=${!text.trim() && !images.length} onClick=${queue} ...${tip("queue")}>Do this next</button>`}
+          ${running && html`<button type="button" class="send stop" data-always-works aria-label="Stop" onClick=${() => attempt("stop", { taskId: task.id })} ...${tip("stop")}><${Icon} name="stop" /></button>`}
           <button type="button" class="send" aria-label="Send" disabled=${busy} onClick=${send} ...${tip(running ? "steer" : "send")}><${Icon} name="send" /></button>
         </span>
       </div>
@@ -155,7 +171,7 @@ function Hint({ task, options, blocked }) {
   return html`
     <p class="composer-hint">
       ${blocked ? html`<span style=${{ color: "var(--warn)" }}>${blocked}</span>` : price ? html`<span ...${tip("nextStep")}>${price.in === 0 && price.out === 0 ? "This model is free to use" : `About ${money(step)} for the next step`}</span>` : model?.plan ? html`<span>Uses your ChatGPT plan</span>` : null}
-      ${options.private && html`<span class="row" style=${{ gap: "4px" }} ...${tip("private")}><${Icon} name="lock" size=${12} />Private routing</span>`}
+      ${(options.private || state.engagements.find((entry) => entry.id === options.engagementId)?.private) && html`<span class="row" style=${{ gap: "4px" }} ...${tip("private")}><${Icon} name="lock" size=${12} />Private routing</span>`}
       <span class="push">Enter to send, Shift+Enter for a new line</span>
     </p>
   `;

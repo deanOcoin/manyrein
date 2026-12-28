@@ -18,7 +18,7 @@ const TYPES = {
 };
 const HEADERS = {
   "content-security-policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "cross-origin-resource-policy": "same-origin",
@@ -55,7 +55,11 @@ export function createWeb({ port, uiKey, gatewayKey, api, gateway }) {
 
   const emit = (type, data) => {
     const line = `data: ${JSON.stringify({ type, ...data })}\n\n`;
-    for (const res of listeners) res.write(line);
+    for (const res of listeners) {
+      // A tab that stopped reading reconnects and reloads its state later.
+      if (res.writableLength > 8 * 1024 * 1024) res.destroy();
+      else res.write(line);
+    }
   };
 
   const server = http.createServer(async (req, res) => {

@@ -1,7 +1,14 @@
 // Codex only speaks the Responses API; most hosts only speak Chat Completions.
 // toChat() converts a request, ChatStream converts the streamed answer back.
 import { createHash, randomUUID } from "node:crypto";
-import { LEAKED_CALL, readFinish, recoverCalls, repairArguments, repairPatch } from "./tuning.mjs";
+import {
+  LEAKED_CALL,
+  portableSchema,
+  readFinish,
+  recoverCalls,
+  repairArguments,
+  repairPatch,
+} from "./tuning.mjs";
 
 const newId = (prefix) => `${prefix}_${randomUUID().replaceAll("-", "")}`;
 
@@ -52,7 +59,7 @@ function chatTool([name, { spec }]) {
             properties: { input: { type: "string" } },
             required: ["input"],
           }
-        : spec.parameters,
+        : { type: "object", properties: {}, ...portableSchema(spec.parameters) },
     },
   };
 }

@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import test from "node:test";
-import { parseJson } from "../server/modes.mjs";
+import { parseJson } from "../server/tuning.mjs";
 import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
 
 const live = { skip: ENGINE ? false : "the Codex engine is not installed; run npm start once" };
@@ -13,26 +12,6 @@ const add = (file, text) => call("apply_patch", { input: `*** Begin Patch\n*** A
 /** The prompt that started the current turn, as the host sees it. */
 const asked = (body) => body.messages.filter((m) => m.role === "user" && !String(m.content).startsWith("<system_note>")).at(-1).content;
 const isNew = (body) => body.messages.at(-1).role === "user";
-
-const ENGAGEMENT = {
-  name: "Lab",
-  kind: "lab",
-  authorization: "My own lab machine",
-  scope: ["127.0.0.1", "example.com"],
-  exclude: [],
-  confirmed: true,
-};
-const FINDING = {
-  title: "Debug page is public",
-  target: "http://127.0.0.1/debug",
-  description: "The debug page needs no login.",
-  steps: "1. Open /debug",
-  evidence: "200 OK",
-  impact: "Reveals settings",
-  remediation: "Require login",
-  cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
-  cwe: "CWE-489",
-};
 
 test("JSON is found inside prose and code fences", () => {
   assert.deepEqual(parseJson('Sure!\n```json\n{"ok": true}\n```\nDone.'), { ok: true });
@@ -101,73 +80,6 @@ test("council: members answer alone, the chair sees all, nobody can write", live
   const chair = host.requests.find(({ body }) => body.model === "mock-1").body;
   assert.match(asked(chair), /Answer from mock-2[\s\S]*Answer from mock-3/);
   assert.deepEqual(fs.readdirSync(cwd), ["readme.md"]);
-});
-
-test("security sweep: a finding counts only after another model reproduces it", live, async (t) => {
-  const host = await mockHost((body) => {
-    const text = asked(body);
-    if (body.model === "mock-1") return say(text.startsWith("Map") ? '{"areas": [{"name": "Web", "where": "/", "why": "x", "how": "y"}]}' : "Summary.");
-    if (body.model === "mock-3") return say('{"result": "reproduced", "evidence": "200 OK", "note": "Opened without login."}');
-    return isNew(body) ? call("report_finding", FINDING) : say("Reported one issue.");
-  }, { models: MODELS });
-  const { start, api, app, events } = await testApp(t, { one: host });
-  const engagement = await api.saveEngagement(ENGAGEMENT);
-  const task = await start({ prompt: "Go", mode: "sweep", engagementId: engagement.id, models: { main: model(1), hunter: model(2), verifier: model(3) } });
-  const [finding] = app.security.findings();
-  assert.equal(finding.status, "confirmed");
-  assert.deepEqual([finding.score, finding.severity], [6.9, "medium"]);
-  assert.deepEqual(finding.history.map((entry) => entry.by), [model(2), model(3)]);
-  assert.equal(events(task.id, "run/finished")[0].status, "done");
-  const { text } = await api.report({ id: engagement.id });
-  assert.match(text, /Debug page is public \| medium \| 6.9 \| confirmed/);
-  const sarif = JSON.parse((await api.report({ id: engagement.id, format: "sarif" })).text);
-  assert.equal(sarif.runs[0].results[0].ruleId, "CWE-489");
-});
-
-test("fix and retest: only a failed attack marks a finding as fixed", live, async (t) => {
-  const host = await mockHost((body) => {
-    if (body.model === "mock-3") return say('{"result": "not reproduced", "evidence": "403", "note": "Now needs a login."}');
-    return isNew(body) ? add("fix.txt", "x") : say("Fixed.");
-  }, { models: MODELS });
-  const { start, api, app } = await testApp(t, { one: host });
-  const engagement = await api.saveEngagement(ENGAGEMENT);
-  app.store.write("findings.json", [{ ...FINDING, id: "f1", engagementId: engagement.id, status: "confirmed", severity: "medium", score: 6.9, history: [{ at: 1, note: "" }] }]);
-  await start({ prompt: "", mode: "fix", engagementId: engagement.id, models: { main: model(1), verifier: model(3) } });
-  assert.equal(app.security.finding("f1").status, "fixed");
-});
-
-test("the engagement's scope is enforced and its evidence log shows tampering", live, async (t) => {
-  const open = net.createServer().listen(0, "127.0.0.1");
-  t.after(() => open.close());
-  await new Promise((resolve) => open.once("listening", resolve));
-  const script = [
-    call("exec_command", { cmd: "curl -sS -m 5 https://example.org" }),
-    call("check_ports", { host: "127.0.0.1", ports: `${open.address().port}` }),
-    call("check_ports", { host: "192.0.2.1", ports: "80" }),
-    say("Finished."),
-  ];
-  const host = await mockHost((_body, n) => script[n - 1]);
-  const { start, send, api, app, events, dataDir } = await testApp(t, { one: host });
-  const engagement = await api.saveEngagement(ENGAGEMENT);
-  assert.deepEqual(await api.testScope(ENGAGEMENT), { locked: true, hosts: 2 });
-  const task = await start({ prompt: "Try", engagementId: engagement.id });
-
-  assert.equal(events(task.id, "app/blocked")[0].host, "example.org");
-  const results = host.requests.at(-1).body.messages.filter((m) => m.role === "tool").map((m) => m.content);
-  assert.match(results[1], new RegExp(`open: ${open.address().port}`));
-  assert.match(results[2], /192\.0\.2\.1 is not in scope/);
-
-  assert.equal((await api.evidence({ id: engagement.id })).broken, -1);
-  const file = path.join(dataDir, `evidence/${engagement.id}.jsonl`);
-  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("example.org", "example.com"));
-  assert.equal((await api.evidence({ id: engagement.id })).broken, 0);
-
-  await api.saveEngagement({ ...ENGAGEMENT, id: engagement.id, ends: "2020-01-01" });
-  await send(task.id, "More");
-  assert.match(events(task.id, "run/finished").at(-1).error, /ended on 2020-01-01/);
-  await assert.rejects(api.saveEngagement({ ...ENGAGEMENT, confirmed: false }), /Confirm that you are authorized/);
-  await assert.rejects(api.saveEngagement({ ...ENGAGEMENT, scope: ["*"] }), /is not a host/);
-  assert.ok(app.tasks.get(task.id).engagementId);
 });
 
 test("conversations that run side by side share what is left of a budget", live, async (t) => {

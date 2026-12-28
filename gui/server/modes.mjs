@@ -1,16 +1,17 @@
 // Ways of working on a request. Each mode is a short script over lanes; the
 // engine still does all the actual work inside them.
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { parseJson } from "./tuning.mjs";
 
 const exec = promisify(execFile);
-// Racers may write to temporary folders, so their copies live elsewhere.
-const COPIES = path.join(os.homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache", "manyrein");
+const CACHE = path.join(os.homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache", "manyrein");
 const MAX_ROUNDS = 6;
+const MAX_AREAS = 8;
 const CHECK_TIMEOUT = 10 * 60_000;
 
 const MODES = [
@@ -77,7 +78,7 @@ const MODES = [
     id: "sweep",
     name: "Security sweep",
     tagline: "Maps the target, hunts in parallel, then reproduces every finding.",
-    tip: "A scout lists what is worth testing, hunters take one area each, and a different model has to reproduce every finding from its written steps before it counts as confirmed. Needs an engagement, which locks the network to your scope.",
+    tip: "A scout lists what is worth testing and you approve the list. Hunters then take one area each, and every finding has to be reproduced by a different model before it counts as confirmed. Needs an engagement, which locks the network to your scope.",
     cost: "about 4x to 8x",
     security: true,
     roles: [
@@ -90,7 +91,7 @@ const MODES = [
     id: "fix",
     name: "Fix and retest",
     tagline: "Repairs confirmed findings, then attacks them again.",
-    tip: "The defender patches each confirmed finding in your code. The verifier then repeats the original attack, and only a failed attack marks the finding as fixed.",
+    tip: "The defender patches each confirmed finding in your code. The app then replays the original proof, and a verifier tries variations. A finding counts as fixed only if the attack fails while normal use still works.",
     cost: "about 2x per finding",
     security: true,
     roles: [
@@ -108,6 +109,14 @@ const MODES = [
     roles: [{ id: "main", name: "Verifier", tip: "Tries to reproduce the finding, or to disprove it." }],
   },
   {
+    id: "hunt",
+    name: "Security sweep",
+    tip: "Hunters take one area each, and every finding has to be reproduced by a different model before it counts as confirmed.",
+    hidden: true,
+    security: true,
+    roles: [],
+  },
+  {
     id: "opinion",
     name: "Second opinion",
     tip: "Another model read the conversation and the changes, and looked for mistakes.",
@@ -115,21 +124,6 @@ const MODES = [
     roles: [],
   },
 ];
-
-/** Models wrap JSON in prose or fences; take the last complete object. */
-export function parseJson(text) {
-  const fenced = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((match) => match[1]);
-  const from = text.indexOf("{");
-  const candidates = [...fenced.reverse(), text.slice(from, text.lastIndexOf("}") + 1)];
-  for (const candidate of candidates) {
-    try {
-      const value = JSON.parse(candidate);
-      if (value && typeof value === "object") return value;
-    } catch {
-      // Try the next one.
-    }
-  }
-}
 
 const quote = (text, limit = 24_000) =>
   text.length <= limit ? text : `${text.slice(0, limit / 2)}\n… (${text.length - limit} characters left out) …\n${text.slice(-limit / 2)}`;
@@ -139,6 +133,20 @@ export class Modes {
 
   constructor(app) {
     this.#app = app;
+    // Not in a temporary folder, where racers could reach each other's copies.
+    this.copies = path.join(CACHE, createHash("sha256").update(app.store.dir).digest("hex").slice(0, 8));
+  }
+
+  /** Copies of races that nobody can choose from any more. */
+  cleanCopies() {
+    const waiting = new Set(this.#app.tasks.list().flatMap((task) => task.races ?? []));
+    for (const run of fs.existsSync(this.copies) ? fs.readdirSync(this.copies) : []) {
+      if (!waiting.has(run)) this.#removeCopies(run);
+    }
+  }
+
+  #removeCopies(run) {
+    fs.rmSync(path.join(this.copies, run), { recursive: true, force: true });
   }
 
   list() {
@@ -157,11 +165,16 @@ export class Modes {
     try {
       await this[`_${mode.id}`](run);
       if (run.choosing) status = "choosing";
+      if (run.areas) status = "planning";
     } catch (error) {
       status = signal.aborted ? "stopped" : "failed";
       if (!signal.aborted) run.error = error.message;
     } finally {
       await run.finish(status);
+      if (status === "choosing") task.races = [...(task.races ?? []), run.id];
+      else this.#removeCopies(run.id);
+      task.yourTurn = ["choosing", "planning"].includes(status);
+      this.#app.tasks.save(task);
     }
   }
 
@@ -239,21 +252,47 @@ export class Modes {
   }
 
   async _sweep(run) {
-    const before = new Set(this.#app.security.findings().map((finding) => finding.id));
     const map = await run.judge("Scout", "main", `Map what is worth testing in this engagement. Look at the project folder and, lightly, at the in-scope targets. Do not try to exploit anything yet.\n\n<request>\n${run.text || "Assess everything in scope."}\n</request>\n\nPick up to 4 areas where a real weakness is most likely, for example access control, injection, session handling, secrets, unsafe deserialization, dependencies or configuration.\n\nEnd with JSON: {"areas": [{"name": "short name", "where": "files, hosts or endpoints", "why": "what makes it worth testing", "how": "how to test it safely"}]}`, { onMain: true });
     const areas = (map.areas ?? []).slice(0, 4);
     if (!areas.length) throw new Error("The scout found nothing to test.");
-    await Promise.all(
-      areas.map((area) =>
-        run.step(`Hunt: ${area.name}`, "hunter", {
-          text: `Test one area of this engagement and nothing else.\n\nArea: ${area.name}\nWhere: ${area.where}\nWhy: ${area.why}\nApproach: ${area.how}\n\nRecord every issue you can demonstrate with report_finding. Finish with what you tested, what you found, and what you checked and found clean.`,
-          optional: true,
-        }),
-      ),
+    if (this.#app.security.engagementOf(run.task).check === "off") return this.#hunt(run, areas);
+    run.areas = areas; // the user decides what is really worth testing
+  }
+
+  async _hunt(run) {
+    await this.#hunt(run, run.task.hunt);
+  }
+
+  /** The user approved the scout's list, after any changes. */
+  async startHunt(taskId, runId, areas) {
+    const { tasks } = this.#app;
+    const task = tasks.get(taskId);
+    const event = lastRun(tasks, taskId, runId);
+    if (event?.params.status !== "planning") throw new Error("That plan is no longer waiting for you.");
+    const short = (text) => String(text ?? "").trim().slice(0, 1000);
+    const hunt = areas.slice(0, MAX_AREAS).map(({ name, where, why, how, skipped }) => ({ name: short(name), where: short(where), why: short(why), how: short(how), skipped: Boolean(skipped) }));
+    if (!hunt.some((area) => area.name && !area.skipped)) throw new Error("Keep at least one area to test.");
+    tasks.update(taskId, { hunt: hunt.filter((area) => area.name) });
+    await tasks.send(taskId, { text: "", mode: "hunt" });
+    tasks.note(task, undefined, "run/finished", { ...event.params, status: "done", areas: task.hunt });
+  }
+
+  async #hunt(run, areas) {
+    const { security } = this.#app;
+    const before = new Set(security.findings().map((finding) => finding.id));
+    const hunted = await Promise.all(
+      areas.map(async (area) => {
+        if (area.skipped) return { area };
+        const text = `Test one area of this engagement and nothing else.\n\nArea: ${area.name}\nWhere: ${area.where}\nWhy: ${area.why}\nApproach: ${area.how}\n\nRecord every issue you can demonstrate with report_finding. Finish with what you tested, what you found, and what you checked and found clean.`;
+        const result = await run.step(`Hunt: ${area.name}`, "hunter", { text, optional: true }).catch(() => ({}));
+        return { area, ...result };
+      }),
     );
-    const found = this.#app.security.findings().filter((finding) => !before.has(finding.id) && finding.engagementId === run.task.engagementId);
-    for (const finding of found) await this.verify(run, finding);
-    await run.main(`The hunt is over. These are the recorded findings and their status after an independent agent tried to reproduce them:\n\n${this.#app.security.findings().filter((finding) => found.some((other) => other.id === finding.id)).map((finding) => `- [${finding.status}] ${finding.severity}: ${finding.title} (${finding.target}). ${finding.history.at(-1).note}`).join("\n") || "- none"}\n\nWrite a short summary for the user: what was tested, what is confirmed and how bad it is, what was rejected and why, and what was not covered.`, { name: "Summary" });
+    security.addCoverage(run.task, hunted);
+    run.signal.throwIfAborted();
+    const mine = () => security.findings().filter((finding) => !before.has(finding.id) && finding.engagementId === run.task.engagementId);
+    for (const finding of mine()) await this.verify(run, finding);
+    await run.main(`The hunt is over. These are the recorded findings and their status after an independent agent tried to reproduce them:\n\n${mine().map((finding) => `- [${finding.status}] ${finding.severity}: ${finding.title} (${finding.target}). ${finding.history.at(-1).note}`).join("\n") || "- none"}\n\nWhat each hunter reported:\n\n${hunted.map(({ area, text }) => `## ${area.name}\n${area.skipped ? "Skipped by the user." : quote(text || "Did not finish.", 4000)}`).join("\n\n")}\n\nWrite a short summary for the user: what was tested, what is confirmed and how bad it is, what was rejected and why, and what was not covered.`, { name: "Summary" });
   }
 
   async _fix(run) {
@@ -281,23 +320,40 @@ export class Modes {
     run.message = { text, tone: "opinion", model: run.task.opinion };
   }
 
-  /** A fresh agent repeats a finding from its written steps alone. */
+  /**
+   * The app replays the finding's own proof, then a fresh agent repeats it from
+   * the written steps alone. Its word only counts if its evidence was printed.
+   */
   async verify(run, finding, { retest = false, role = "verifier" } = {}) {
     const { security } = this.#app;
-    const verdict = await run.judge(`${retest ? "Retest" : "Verify"}: ${finding.title}`, role, `${retest ? "A fix was just made for the security issue below. Repeat the original attack and close variations of it." : "Someone reported the security issue below. Try to reproduce it, and look for reasons why it is not real."} Work only from what you observe yourself; the report may be wrong.\n\nTitle: ${finding.title}\nTarget: ${finding.target}\nClaim: ${finding.description}\nSteps: ${finding.steps}\n\nDo not record new findings. If you cannot reach the target or run the steps, the result is "unclear", not a pass.\n\nEnd with JSON: {"result": "reproduced", "not reproduced" or "unclear", "evidence": "the exact output that decided it", "note": "one sentence"}`);
-    const status = {
-      reproduced: "confirmed",
-      "not reproduced": retest ? "fixed" : "rejected",
-    }[verdict.result];
-    const note = [verdict.note, verdict.evidence && `Evidence: ${String(verdict.evidence).slice(0, 600)}`].filter(Boolean).join(" ");
-    security.setFinding(finding.id, { status: status ?? finding.status, by: run.task.models[role], note: note || "The verifier gave no clear result." });
+    const decide = (status, note, by = run.task.models[role]) => security.setFinding(finding.id, { status, by, note });
+    const replay = finding.proof && (await run.replay(finding));
+    const proven = replay?.verdict === "proven";
+    if (retest && proven) return decide("confirmed", `Not fixed. ${replay.why}`, "the app");
+    if (retest && replay?.verdict === "inconclusive") return decide(finding.status, `Could not test the fix. ${replay.why}`, "the app");
+
+    const task = retest
+      ? "A fix was just made for the security issue below. First make one normal request to see that the target still works; if it does not, the result is \"unclear\". Then repeat the original attack and close variations of it."
+      : "Someone reported the security issue below. Assume it is wrong and look for the reason. Then try to reproduce it.";
+    const verdict = await run.judge(`${retest ? "Retest" : "Verify"}: ${finding.title}`, role, `${task} Work only from what you observe yourself.\n\nTitle: ${finding.title}\nTarget: ${finding.target}\nClaim: ${finding.description}\nSteps: ${finding.steps}\n${replay ? `The app ran the reporter's proof again: ${replay.why}\n` : ""}\nDo not record new findings. If you cannot reach the target or run the steps, the result is "unclear", not a pass. "not reproduced" needs a reason: say what makes it safe and where you saw that.\n\nEnd with JSON: {"result": "reproduced", "not reproduced" or "unclear", "evidence": "the output that decided it, copied exactly", "note": "one sentence"}`);
+    const said = String(verdict.evidence ?? "").slice(0, 600);
+    const note = [verdict.note, said && `Evidence: ${said}`].filter(Boolean).join(" ") || "The verifier gave no clear result.";
+    if (verdict.result === "reproduced") {
+      const printed = security.receipt(finding.engagementId, said, verdict.lane);
+      return printed || proven ? decide("confirmed", note) : decide(finding.status, `The verifier says it reproduced this, but the evidence it quotes was never printed. ${note}`);
+    }
+    if (verdict.result === "not reproduced") {
+      if (retest) return decide("fixed", note);
+      return proven ? decide(finding.status, `The proof works, but the verifier argues it is not a real issue. You decide. ${note}`) : decide("rejected", note);
+    }
+    return proven ? decide("confirmed", `${replay.why} ${note}`, "the app") : decide(finding.status, note);
   }
 
   /** The user chose a racer: bring its changes into the real folder. */
   async choose(taskId, runId, letter) {
     const { tasks, snapshots } = this.#app;
     const task = tasks.get(taskId);
-    const event = tasks.log(taskId).findLast((entry) => entry.method === "run/finished" && entry.params.runId === runId);
+    const event = lastRun(tasks, taskId, runId);
     const pick = event?.params.candidates?.find((candidate) => candidate.letter === letter);
     if (!pick) throw new Error("That result is no longer available.");
     const before = await snapshots.take(task.cwd);
@@ -305,7 +361,7 @@ export class Modes {
     const file = path.join(os.tmpdir(), `${runId}.patch`);
     fs.writeFileSync(file, patch, { mode: 0o600 });
     try {
-      await exec("git", ["apply", "--whitespace=nowarn", file], { cwd: task.cwd });
+      await snapshots.apply(task.cwd, file);
     } catch (error) {
       throw new Error(`Your folder changed since the race started, so the result no longer fits. ${error.stderr ?? ""}`.trim());
     } finally {
@@ -318,9 +374,14 @@ export class Modes {
     }
     const after = await snapshots.take(task.cwd);
     tasks.note(task, undefined, "run/finished", { ...event.params, status: "done", chosen: letter, before, after, files: await fileStats(snapshots, task.cwd, before, after) });
-    for (const candidate of event.params.candidates) fs.rmSync(candidate.dir, { recursive: true, force: true });
+    this.#removeCopies(runId);
+    task.races = task.races?.filter((race) => race !== runId);
+    task.yourTurn = false;
+    tasks.save(task);
   }
 }
+
+const lastRun = (tasks, taskId, runId) => tasks.log(taskId).findLast((entry) => entry.method === "run/finished" && entry.params.runId === runId);
 
 /** Changed files with line counts, for the "Changes" panel. */
 export async function fileStats(snapshots, cwd, before, after) {
@@ -367,6 +428,7 @@ class Run {
       message: this.message,
       candidates: this.candidates,
       advice: this.advice,
+      areas: this.areas,
     });
   }
 
@@ -396,6 +458,7 @@ class Run {
   async #turn(lane, name, options, step = this.#begin(name, lane.model)) {
     this.#show(step, { lane: lane.key });
     const result = await this.app.tasks.turn(this.task, lane, { ...options, signal: this.signal });
+    if (lane.key !== "main") await this.app.tasks.cleanLane(lane);
     const ok = result.status === "completed";
     this.#show(step, { status: ok ? "done" : "failed", ms: Date.now() - step.at, cost: result.cost, note: result.error });
     this.signal.throwIfAborted();
@@ -433,7 +496,16 @@ class Run {
     }
     const readOnly = !/^(Verify|Retest)/.test(name); // reproducing may need scratch files
     const { lane, text: said } = await this.step(name, role, { readOnly, text });
-    return parseJson(said) ?? parseJson((await this.#turn(lane, name, { text: "Reply with only the JSON object you were asked for." })).text) ?? {};
+    const answer = parseJson(said) ?? parseJson((await this.#turn(lane, name, { text: "Reply with only the JSON object you were asked for." })).text);
+    return { ...answer, lane: lane.key };
+  }
+
+  /** The app repeats a finding's own proof; no model is involved. */
+  async replay(finding) {
+    const step = this.#begin(`Replay the proof: ${finding.title}`);
+    const result = await this.app.security.replay(finding);
+    this.#show(step, { status: result.verdict === "proven" ? "done" : "failed", ms: Date.now() - step.at, note: result.why });
+    return result;
   }
 
   /** Runs the user's check ourselves; a model's word for it is not enough. */
@@ -448,7 +520,7 @@ class Run {
   /** Works in a private copy that the other racers cannot change. */
   async racer(role, n) {
     const letter = "ABC"[n];
-    const dir = path.join(COPIES, this.id, letter, path.basename(this.task.cwd));
+    const dir = path.join(this.app.modes.copies, this.id, letter, path.basename(this.task.cwd));
     fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
     // On macOS "-c" clones instantly and takes no extra disk space.
     const flags = process.platform === "darwin" ? ["-cRp"] : ["-a", "--reflink=auto"];

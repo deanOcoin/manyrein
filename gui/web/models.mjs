@@ -78,6 +78,11 @@ export function ModelTable({ onPick, current, startReady }) {
   `;
 }
 
+const TESTED = [
+  ["tools", "Uses tools", "No tools"],
+  ["json", "Clean JSON", "Messy JSON"],
+  ["security", "Does security work", "Declines security work"],
+];
 const PRIVACY_NAMES = { sealed: "Sealed", private: "Private", "no training": "No training", "on this computer": "On this computer" };
 
 function ModelRow({ model, starred, star, onPick, current }) {
@@ -87,7 +92,7 @@ function ModelRow({ model, starred, star, onPick, current }) {
     setTesting(true);
     const result = await attempt("testModel", { slug: model.slug });
     setTesting(false);
-    if (result) toast(result.works ? `${model.name} used the tool correctly in ${duration(result.ms)}.` : `${model.name} answered but did not use the tool. It cannot drive an agent.`, result.works ? "ok" : "warn");
+    if (result) toast(result.tools ? `${model.name} can work as an agent. Checked in ${duration(result.ms)}.` : `${model.name} answered but did not use the tool. It cannot drive an agent.`, result.tools ? "ok" : "warn");
   };
   return html`
     <tr>
@@ -100,6 +105,7 @@ function ModelRow({ model, starred, star, onPick, current }) {
           ${model.privacy && html`<span class="chip" ...${tip("tagPrivacy")}>${PRIVACY_NAMES[model.privacy]}</span>`}
           ${model.vision && html`<span class="chip" ...${tip("tagVision")}>Images</span>`}
           ${model.tools === undefined && html`<span class="chip warn" ...${tip("tagUnknownTools")}>Tools not confirmed</span>`}
+          ${model.tested && TESTED.map(([key, yes, no]) => html`<span key=${key} class=${`chip ${model.tested[key] ? "ok" : "warn"}`} ...${tip("tested", `Tested ${ago(model.tested.at)}.`)}>${model.tested[key] ? yes : no}</span>`)}
           ${model.retires && html`<span class="chip warn" ...${tip("tagRetires")}>Ends ${String(model.retires).slice(0, 10)}</span>`}
         </div>
       </td>
@@ -112,7 +118,7 @@ function ModelRow({ model, starred, star, onPick, current }) {
         ${!usable
           ? html`<button type="button" class="button" onClick=${() => set({ keyFor: model.host })} ...${tip("hostKey")}>Add key</button>`
           : onPick
-            ? html`<button type="button" class=${`button ${current ? "" : "primary"}`} onClick=${() => onPick(model.slug)}>${current ? "Chosen" : "Choose"}</button>`
+            ? html`<button type="button" class=${`button ${current ? "" : "primary"}`} onClick=${() => onPick(model.slug)} ...${tip("chooseModel")}>${current ? "Chosen" : "Choose"}</button>`
             : !model.plan && html`<button type="button" class="button" disabled=${testing} onClick=${test} ...${tip("testModel")}>${testing ? "Testing…" : "Test"}</button>`}
       </td>
     </tr>
@@ -144,9 +150,9 @@ export function KeyDialog() {
     <${Dialog} title=${`Key for ${host.name}`} onClose=${close}>
       <form class="stack" onSubmit=${save}>
         ${host.note && html`<p class="muted">${host.note}</p>`}
-        <p>Create one at <a href=${host.site} target="_blank" rel="noopener noreferrer">${host.site?.replace("https://", "")}</a>, then paste it here.</p>
+        <p>Create one at <a href=${host.site} target="_blank" rel="noopener noreferrer" ...${customTip(host.name, `Opens ${host.site} in a new tab.`)}>${host.site?.replace("https://", "")}</a>, then paste it here.</p>
         <label class="field" ...${tip("hostKey")}><span>API key</span><input type="password" autocomplete="off" spellcheck="false" value=${key} onInput=${(event) => setKey(event.target.value)} /></label>
-        <div class="row"><button class="button primary" disabled=${busy || !key.trim()}>${busy ? "Checking…" : "Save key"}</button>${host.keyFrom === "app" && html`<button type="button" class="button danger" onClick=${() => (setKey(""), attempt("saveKey", { host: host.id }), close())}>Remove saved key</button>`}</div>
+        <div class="row"><button class="button primary" disabled=${busy || !key.trim()} ...${tip("saveKey")}>${busy ? "Checking…" : "Save key"}</button>${host.keyFrom === "app" && html`<button type="button" class="button danger" onClick=${() => (setKey(""), attempt("saveKey", { host: host.id }), close())} ...${tip("removeKey")}>Remove saved key</button>`}</div>
       </form>
     <//>
   `;
@@ -170,7 +176,7 @@ export function ModelsPage() {
         <div class="grid-2">
           ${[...ready, ...(all ? rest : rest.slice(0, ready.length ? 4 : 5))].map((host) => html`<${HostCard} key=${host.id} host=${host} />`)}
         </div>
-        ${!all && rest.length > 5 && html`<button type="button" class="quiet" onClick=${() => setAll(true)}>Show ${rest.length - (ready.length ? 4 : 5)} more hosts</button>`}
+        ${!all && rest.length > 5 && html`<button type="button" class="quiet" onClick=${() => setAll(true)} ...${tip("moreHosts")}>Show ${rest.length - (ready.length ? 4 : 5)} more hosts</button>`}
       </section>
       <section class="stack"><h2>All models</h2><${ModelTable} startReady=${ready.length > 0} /></section>
     </div></div>
@@ -205,11 +211,11 @@ function CustomHost({ close }) {
     <${Dialog} title="Your own host" onClose=${close}>
       <form class="stack" onSubmit=${save}>
         <p class="muted">Any address that speaks the OpenAI format works: a company gateway, vLLM, or a service that is not listed.</p>
-        <label class="field"><span>Name</span><input required ...${field("name")} /></label>
+        <label class="field" ...${tip("hostName")}><span>Name</span><input required ...${field("name")} /></label>
         <label class="field" ...${tip("customHost")}><span>Address</span><input required placeholder="https://models.example.com/v1" ...${field("base")} /></label>
         <label class="field" ...${tip("hostKey")}><span>API key, if it needs one</span><input type="password" autocomplete="off" ...${field("key")} /></label>
         <label class="field" ...${tip("wire")}><span>API type</span><select value=${form.wire} onChange=${(event) => setForm({ ...form, wire: event.target.value })}><option value="chat">Chat Completions</option><option value="responses">Responses</option></select></label>
-        <div class="row"><button class="button primary">Add host</button></div>
+        <div class="row"><button class="button primary" ...${tip("customHost")}>Add host</button></div>
       </form>
     <//>
   `;

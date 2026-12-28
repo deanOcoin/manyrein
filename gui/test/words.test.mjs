@@ -12,7 +12,7 @@ const code = fs
   .join("\n");
 
 test("every explanation a control asks for exists", () => {
-  const asked = [...code.matchAll(/\btip\(\s*"(\w+)"|tipKey="(\w+)"/g)].map((match) => match[1] ?? match[2]);
+  const asked = [...code.matchAll(/\b(?:quietT|t)ip\(\s*"(\w+)"|tipKey="(\w+)"/g)].map((match) => match[1] ?? match[2]);
   assert.ok(asked.length > 80);
   assert.deepEqual(asked.filter((key) => !WORDS[key]), []);
 });

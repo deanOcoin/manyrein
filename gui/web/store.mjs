@@ -19,6 +19,7 @@ export const state = {
   settings: {},
   account: null,
   toasts: [],
+  said: "", // the latest news about a task, for screen readers
 };
 
 const listeners = new Set();
@@ -57,6 +58,8 @@ if (location.hash.length > 20) {
   localStorage.setItem("key", location.hash.slice(1));
   history.replaceState(null, "", "/");
 }
+// Every start makes a new key. Tabs that are still open pick it up from the new one.
+addEventListener("storage", (event) => event.key === "key" && location.reload());
 const authorization = `Bearer ${localStorage.getItem("key")}`;
 // Pasting the address into an open tab only changes the fragment.
 addEventListener("hashchange", () => location.reload());
@@ -125,11 +128,31 @@ async function load() {
 function receive(data) {
   const { type, ...event } = JSON.parse(data);
   HANDLERS[type]?.(event);
+  announce();
   changed();
+}
+
+const NAME = document.title;
+/** Not part of drawing: browsers stop drawing background tabs, which is when this matters. */
+function announce() {
+  const waiting = state.tasks.filter((task) => task.status === "waiting").length;
+  document.title = waiting ? `(${waiting}) ${NAME}` : NAME;
+}
+
+/** Says once what changed: to screen readers, and as a notification if you are elsewhere. */
+function tell(task) {
+  const news = { waiting: "needs your permission", idle: task.yourTurn ? "is waiting for your decision" : "has finished" }[task.status];
+  if (!news) return;
+  state.said = `${task.title}: ${news}.`;
+  if (!state.settings.notify || document.hasFocus()) return;
+  const card = new Notification(task.title, { body: `This task ${news}.`, tag: task.id });
+  card.onclick = () => (window.focus(), openTask(task.id), card.close());
 }
 
 const HANDLERS = {
   task({ task }) {
+    const before = state.tasks.find((other) => other.id === task.id);
+    if (before && before.status !== task.status) tell(task);
     const others = state.tasks.filter((other) => other.id !== task.id);
     state.tasks = task.archived
       ? others
@@ -145,7 +168,7 @@ const HANDLERS = {
   answered({ key }) {
     state.requests = state.requests.filter((request) => request.key !== key);
   },
-  patch(patch) {
+  patch({ patch }) {
     Object.assign(state, patch);
   },
   toast({ text, tone }) {
@@ -214,6 +237,9 @@ function apply(view, event) {
       break;
     case "context":
       lane.context = params;
+      break;
+    case "app/checked":
+      if (turn) turn.checks = { ...turn.checks, [params.itemId]: params };
       break;
     case "run/started":
     case "run/step":

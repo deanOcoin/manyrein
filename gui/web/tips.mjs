@@ -9,14 +9,18 @@ const CLOSE_DELAY = 120;
 /** Attributes for any element: <button ...${tip("send")}>. */
 export function tip(key, extra) {
   const [title, text] = WORDS[key];
-  return { "data-tip": extra ? `${text} ${extra}` : text, "data-tip-title": title };
+  return customTip(title, extra ? `${text} ${extra}` : text);
 }
 
 /** For explanations that depend on data, such as one particular model. */
 export const customTip = (title, text) => ({
   "data-tip": text,
   "data-tip-title": title,
+  "aria-description": text, // read by screen readers without hover or focus
 });
+
+/** For a control that people work in, where a card would be in the way. Explain mode still covers it. */
+export const quietTip = (key) => ({ ...tip(key), "data-tip-quiet": true });
 
 let card;
 let owner;
@@ -45,13 +49,11 @@ function show(target) {
   card.replaceChildren(title, text);
   card.showPopover();
   place(card, target);
-  target.setAttribute("aria-describedby", card.id);
 }
 
 function hide() {
   clearTimeout(timer);
   if (!owner) return;
-  owner.removeAttribute("aria-describedby");
   owner = undefined;
   card.hidePopover();
 }
@@ -71,14 +73,20 @@ export function startTips() {
   card.popover = "manual"; // top layer, so it is never hidden behind a dialog
   document.body.append(card);
 
-  const tipped = (event) => event.target.closest?.("[data-tip]");
+  const tipped = (event) => {
+    const target = event.target.closest?.("[data-tip]");
+    return target?.dataset.tipQuiet && !explaining() ? undefined : target;
+  };
+  let tabbed = false; // the page moves the focus itself too, which explains nothing
+  document.addEventListener("pointerdown", () => (tabbed = false), true);
 
   document.addEventListener("pointerover", (event) => {
     if (event.pointerType === "touch") return;
     if (card.contains(event.target)) return clearTimeout(timer);
     const target = tipped(event);
-    if (!target || target === owner) return clearTimeout(timer);
+    if (!target) return; // keep the pending hide
     clearTimeout(timer);
+    if (target === owner) return;
     timer = setTimeout(() => show(target), owner || explaining() ? 60 : OPEN_DELAY);
   });
   document.addEventListener("pointerout", (event) => {
@@ -89,14 +97,15 @@ export function startTips() {
   });
   document.addEventListener("focusin", (event) => {
     const target = tipped(event);
-    if (target && event.target.matches(":focus-visible")) show(target);
+    if (target && tabbed) show(target);
   });
   document.addEventListener("focusout", hide);
-  document.addEventListener("scroll", hide, true);
+  // Only when the explained control itself moves, not while output streams in.
+  document.addEventListener("scroll", (event) => owner && event.target.contains(owner) && hide(), true);
 
   // While explaining, a click or tap explains a control instead of using it.
   const intercept = (event) => {
-    if (!explaining() || event.target.closest("[data-explain-toggle]")) return;
+    if (!explaining() || event.target.closest("[data-always-works]")) return;
     event.preventDefault();
     event.stopPropagation();
     const target = tipped(event);
@@ -109,6 +118,7 @@ export function startTips() {
   document.addEventListener(
     "keydown",
     (event) => {
+      tabbed = event.key === "Tab";
       if (event.key !== "Escape") return;
       if (owner) {
         hide();

@@ -173,8 +173,8 @@ test("a task survives closing the app in the middle and picks up where it was", 
   });
   const { api, cwd, events, restart, send } = await testApp(t, { one: host });
   const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Begin" });
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-  await restart();
+  for (let i = 0; i < 300 && host.requests.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  await restart(); // while the second answer is on its way
   const [stopped] = events(task.id, "run/finished");
   assert.equal(stopped.status, "stopped");
   assert.match(stopped.error, /closed while this was running/);
@@ -191,4 +191,62 @@ test("a host that never hangs up does not block the turn", live, async (t) => {
   const [receipt] = events(task.id, "turn/receipt");
   assert.ok(receipt.ms < 2500, `took ${receipt.ms} ms`);
   assert.ok(receipt.cost > 0);
+});
+
+test("an extra tool asks first, works on chat hosts, and is off in engagements", live, async (t) => {
+  const offered = (body) => body.tools.find((tool) => tool.function.name.endsWith("greet"))?.function;
+  const host = await mockHost((body) => {
+    const isNew = body.messages.at(-1).role === "user";
+    return isNew && offered(body) ? call(offered(body).name, { name: "Ada" }) : say("Done.");
+  });
+  const { start, api, app, idle } = await testApp(t, { one: host });
+  await api.saveServer({ name: "hello", target: `node ${path.join(import.meta.dirname, "tool-server.mjs")}` });
+  const [status] = await api.serverStatus();
+  assert.deepEqual([status.name, status.tools], ["hello", ["greet"]]);
+
+  const task = await start({ prompt: "Greet Ada" });
+  assert.equal(task.status, "waiting");
+  const [request] = app.tasks.pending();
+  assert.equal(request.params._meta.tool_name, "greet");
+  await api.answer({ key: request.key, decision: "accept" });
+  await idle(task.id);
+  assert.match(JSON.stringify(host.requests.at(-1).body.messages), /Hello, Ada!/);
+  assert.deepEqual(offered(host.requests[0].body).parameters, { type: "object", properties: { name: { type: "string" } } }, "only keywords every host accepts");
+
+  const engagement = await api.saveEngagement({ name: "Lab", kind: "lab", authorization: "Mine", scope: ["example.com"], confirmed: true });
+  await start({ prompt: "Again", engagementId: engagement.id });
+  assert.equal(offered(host.requests.at(-1).body), undefined);
+
+  await api.removeServer({ name: "hello" });
+  await start({ prompt: "Once more" });
+  assert.equal(offered(host.requests.at(-1).body), undefined);
+});
+
+test("a command left running is shown and can be ended, and messages can wait their turn", live, async (t) => {
+  const last = (body) => body.messages.filter((m) => m.role === "user").at(-1).content;
+  const host = await mockHost(async (body) => {
+    if (last(body) !== "Serve") return say(`Heard: ${last(body)}`);
+    if (body.messages.at(-1).role === "tool") return say("It is running.");
+    return call("exec_command", { cmd: "while true; do date >> beat.txt; sleep 0.2; done", yield_time_ms: 600 });
+  });
+  const { start, api, app, cwd, events, idle } = await testApp(t, { one: host });
+  const size = () => fs.statSync(path.join(cwd, "beat.txt")).size;
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Serve" });
+  await api.queue({ taskId: task.id, text: "First" });
+  await api.queue({ taskId: task.id, text: "Second" });
+  await api.unqueue({ taskId: task.id, n: 0 });
+  for (let i = 0; i < 200 && events(task.id, "run/finished").length < 2; i++) await wait(100);
+  await idle(task.id);
+  assert.match(JSON.stringify(events(task.id, "item/completed").at(-1)), /Heard: Second/);
+  assert.deepEqual(app.tasks.get(task.id).queue, []);
+
+  await wait(300);
+  const [left] = app.tasks.get(task.id).background;
+  assert.match(left.command, /^while true; do date/);
+  await api.endBackground({ taskId: task.id, processId: left.processId });
+  assert.deepEqual(app.tasks.get(task.id).background, []);
+  const before = size();
+  await wait(700);
+  assert.equal(size(), before, "it really ended");
 });

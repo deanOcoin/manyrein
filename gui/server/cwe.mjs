@@ -1,0 +1,27 @@
+// Names and categories of weaknesses. Models propose a number; what it means
+// comes from here, so an invented one is sent back.
+import fs from "node:fs";
+import path from "node:path";
+
+const { names, owasp2025 } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "vendor/cwe/cwe-owasp.json"), "utf8"));
+const OWASP = {
+  A01: "Broken Access Control",
+  A02: "Security Misconfiguration",
+  A03: "Software Supply Chain Failures",
+  A04: "Cryptographic Failures",
+  A05: "Injection",
+  A06: "Insecure Design",
+  A07: "Authentication Failures",
+  A08: "Software or Data Integrity Failures",
+  A09: "Security Logging and Alerting Failures",
+  A10: "Mishandling of Exceptional Conditions",
+};
+
+/** "CWE-89 (SQL injection)" -> { cwe, weakness, owasp } */
+export function readWeakness(text) {
+  const number = text.match(/\d+/)?.[0];
+  if (!number) return { cwe: "" };
+  if (!names[number]) throw new Error(`CWE-${number} does not exist or is retired. Use a current number, or leave it out.`);
+  const [category] = owasp2025[number] ?? [];
+  return { cwe: `CWE-${number}`, weakness: names[number], ...(category && { owasp: `${category}:2025 ${OWASP[category]}` }) };
+}

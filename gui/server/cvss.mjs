@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 
-// The reference files are unmodified and use plain globals, hence the sandbox.
+// The reference files use plain globals, hence the sandbox. One rounding error
+// in cvss_score.js is corrected and marked; the rest is unmodified.
 // Source: github.com/FIRSTdotorg/cvss-v4-calculator at commit c5b0d40.
 const context = vm.createContext({});
 for (const file of ["cvss_lookup", "max_composed", "max_severity", "metrics", "cvss_score"]) {

@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 
 // Codex hands its whole environment to commands the model runs, so anything
 // secret-looking is dropped before the engine ever sees it.
+const ANSWER_LIMIT = 60_000;
 const SECRET_NAME =
   /KEY|TOKEN|SECRET|PASSW|CREDENTIAL|^(ANTHROPIC|CLAUDE|OPENAI|CODEX)_/i;
 
@@ -61,11 +62,17 @@ export class Engine extends EventEmitter {
     return Boolean(this.#child);
   }
 
+  /** Every call is answered quickly; long work reports through notifications. */
   call(method, params = {}) {
     return new Promise((resolve, reject) => {
       if (!this.#child) return reject(new Error("The engine is not running."));
       const id = this.#nextId++;
-      this.#pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        this.#pending.delete(id);
+        reject(new Error("The engine did not answer for a minute. Try again; if that does not help, close the app with Ctrl+C and start it again."));
+      }, ANSWER_LIMIT + (params.timeoutMs ?? 0)); // commands bring their own limit
+      const settled = (finish) => (value) => (clearTimeout(timer), finish(value));
+      this.#pending.set(id, { resolve: settled(resolve), reject: settled(reject) });
       this.#send({ id, method, params });
     });
   }

@@ -20,8 +20,11 @@ export class Snapshots {
   }
 
   async #git(cwd, ...args) {
-    const store = await this.#store(cwd);
-    const { stdout } = await run("git", [`--git-dir=${store}`, `--work-tree=${cwd}`, ...args], {
+    return this.#run(await this.#store(cwd), cwd, args);
+  }
+
+  async #run(store, cwd, args, { input = "", env } = {}) {
+    const child = run("git", [`--git-dir=${store}`, `--work-tree=${cwd}`, ...args], {
       cwd,
       timeout: TIMEOUT,
       maxBuffer: 64 * 1024 * 1024,
@@ -33,9 +36,42 @@ export class Snapshots {
         GIT_AUTHOR_EMAIL: "checkpoint@localhost",
         GIT_COMMITTER_NAME: "checkpoint",
         GIT_COMMITTER_EMAIL: "checkpoint@localhost",
+        ...env,
       },
     });
-    return stdout;
+    child.child.stdin.on("error", () => {}); // git's own error is reported below
+    child.child.stdin.end(input);
+    return (await child).stdout;
+  }
+
+  /**
+   * Stages the folder as it is now. Not with `git add`: where the folder holds
+   * another repository, git would run inside it and obey its .git/config, which
+   * a sandboxed command can write. That runs code outside the sandbox.
+   */
+  async #stage(cwd) {
+    const store = await this.#store(cwd);
+    const empty = { GIT_INDEX_FILE: path.join(store, "no-index") }; // so every file counts as new
+    const list = async (dir) => {
+      const found = await this.#run(store, dir, ["ls-files", "-oz", "--exclude-standard"], { env: empty });
+      const files = [];
+      for (const name of found.split("\0").filter(Boolean)) {
+        if (!name.endsWith("/")) files.push(name);
+        else for (const inner of await list(path.join(dir, name))) files.push(name + inner);
+      }
+      return files;
+    };
+    const known = (await this.#git(cwd, "ls-files", "-z")).split("\0").filter(Boolean);
+    // git refuses to look at files whose folder has since become a link.
+    const folders = new Map([[".", true]]);
+    const isFolder = (dir) => {
+      if (!folders.has(dir)) folders.set(dir, isFolder(path.dirname(dir)) && fs.lstatSync(path.join(cwd, dir), { throwIfNoEntry: false })?.isDirectory());
+      return folders.get(dir);
+    };
+    const [kept, gone] = [known.filter((name) => isFolder(path.dirname(name))), known.filter((name) => !isFolder(path.dirname(name)))];
+    if (gone.length) await this.#run(store, cwd, ["update-index", "-z", "--force-remove", "--stdin"], { input: gone.join("\0") });
+    const input = [...new Set([...kept, ...(await list(cwd))])].join("\0");
+    await this.#run(store, cwd, ["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], { input });
   }
 
   #store(cwd) {
@@ -45,6 +81,8 @@ export class Snapshots {
       const create = async () => {
         await run("git", ["init", "--quiet", "--bare", store]);
         fs.writeFileSync(path.join(store, "info/exclude"), SKIP.join("\n"));
+        // Keep the exact bytes, whatever line endings the project asks git for.
+        fs.writeFileSync(path.join(store, "info/attributes"), "* -text !filter !ident !working-tree-encoding\n");
         return store;
       };
       this.#ready.set(cwd, fs.existsSync(store) ? Promise.resolve(store) : create());
@@ -54,7 +92,7 @@ export class Snapshots {
 
   /** Records the folder as it is now and returns an id for that moment. */
   async take(cwd) {
-    await this.#git(cwd, "add", "--all", ".");
+    await this.#stage(cwd);
     const tree = (await this.#git(cwd, "write-tree")).trim();
     // A commit keeps the tree from being garbage collected.
     const commit = (await this.#git(cwd, "commit-tree", tree, "-m", "checkpoint")).trim();
@@ -67,9 +105,14 @@ export class Snapshots {
     return this.#git(cwd, "diff", "--no-ext-diff", "--no-color", ...flags, from, to);
   }
 
+  /** Applies a patch without opening the folder's own repository, whose settings could run code. */
+  apply(cwd, file) {
+    return this.#git(cwd, "apply", "--whitespace=nowarn", file);
+  }
+
   /** Puts files back as they were; files created since then are removed. */
   async restore(cwd, id) {
-    await this.#git(cwd, "add", "--all", ".");
+    await this.#stage(cwd);
     await this.#git(cwd, "read-tree", "-u", "--reset", id);
   }
 }

@@ -41,3 +41,66 @@ test("a checkpoint restores edits, deletions and new files, and leaves git alone
   assert.equal(fs.readFileSync(file("secret.env"), "utf8"), "untouched\n");
   assert.equal(gitState(), before);
 });
+
+test("a repository inside the folder is recorded, and its settings never run", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "snap-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cwd = path.join(root, "project");
+  const inner = path.join(cwd, "inner");
+  const ran = path.join(root, "ran");
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: inner });
+  fs.mkdirSync(inner, { recursive: true });
+  fs.writeFileSync(path.join(inner, "a.txt"), "a\n");
+  fs.writeFileSync(path.join(cwd, "swap"), "a file\n");
+  git("init", "--quiet");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "x");
+  // What a sandboxed command could plant, as in CVE-2026-19592 and CVE-2026-19593.
+  fs.writeFileSync(path.join(root, "helper"), `#!/bin/sh\ntouch ${ran}\n`, { mode: 0o755 });
+  git("config", "core.fsmonitor", path.join(root, "helper"));
+  git("config", "filter.x.clean", `touch ${ran}; cat`);
+  fs.writeFileSync(path.join(inner, ".git/info/attributes"), "*.txt filter=x\n");
+
+  fs.mkdirSync(path.join(root, "store"));
+  const snapshots = new Snapshots(path.join(root, "store"));
+  const start = await snapshots.take(cwd);
+  fs.writeFileSync(path.join(inner, "a.txt"), "b\n"); // same size, so only the content tells
+  fs.utimesSync(path.join(inner, "a.txt"), 1, 1);
+  fs.rmSync(path.join(cwd, "swap"));
+  fs.mkdirSync(path.join(cwd, "swap"));
+  fs.writeFileSync(path.join(cwd, "swap/now-a-folder"), "x\n");
+  const end = await snapshots.take(cwd);
+  assert.match(await snapshots.diff(cwd, start, end), /-a\n\+b/);
+  await snapshots.restore(cwd, start);
+  assert.equal(fs.readFileSync(path.join(inner, "a.txt"), "utf8"), "a\n");
+  assert.equal(fs.readFileSync(path.join(cwd, "swap"), "utf8"), "a file\n");
+
+  const patch = path.join(root, "p.patch");
+  fs.writeFileSync(patch, await snapshots.diff(cwd, start, end));
+  await snapshots.apply(cwd, patch);
+  assert.equal(fs.readFileSync(path.join(inner, "a.txt"), "utf8"), "b\n");
+  assert.equal(fs.existsSync(ran), false);
+});
+
+test("a folder that became a link does not break the checkpoint, and bytes stay exact", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "snap-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cwd = path.join(root, "project");
+  for (const name of ["a", "b"]) {
+    fs.mkdirSync(path.join(cwd, name), { recursive: true });
+    fs.writeFileSync(path.join(cwd, name, "x.txt"), `${name}\n`);
+  }
+  fs.writeFileSync(path.join(cwd, ".gitattributes"), "* text=auto\n");
+  fs.writeFileSync(path.join(cwd, "windows.txt"), "one\r\ntwo\r\n");
+  fs.mkdirSync(path.join(root, "store"));
+  const snapshots = new Snapshots(path.join(root, "store"));
+  const start = await snapshots.take(cwd);
+  fs.rmSync(path.join(cwd, "a"), { recursive: true });
+  fs.symlinkSync("b", path.join(cwd, "a"));
+  fs.writeFileSync(path.join(cwd, "windows.txt"), "changed\r\n");
+  await snapshots.take(cwd);
+  await snapshots.restore(cwd, start);
+  assert.equal(fs.readFileSync(path.join(cwd, "a/x.txt"), "utf8"), "a\n");
+  assert.equal(fs.readFileSync(path.join(cwd, "b/x.txt"), "utf8"), "b\n");
+  assert.equal(fs.readFileSync(path.join(cwd, "windows.txt"), "utf8"), "one\r\ntwo\r\n");
+});
