@@ -88,7 +88,7 @@ test("conversations that run side by side share what is left of a budget", live,
     return isNew(body) ? add("x.txt", "x") : say("Done.");
   }, { models: MODELS });
   const { start } = await testApp(t, { one: host });
-  await start({ prompt: "Go", mode: "race", cap: 0.3, models: { main: model(1), second: model(2), third: model(3), judge: model(4) } });
+  await start({ prompt: "Go", mode: "race", cap: 0.3, models: { main: model(1), second: model(2), racer3: model(3), judge: model(4) } });
   const together = host.requests.slice(0, 3).map(({ body }) => body.max_tokens);
   // $0.30 at $10 per million is 30,000 tokens in total, not for each of them.
   assert.ok(Math.max(...together) <= 30_000 / 1.5 && together.reduce((a, b) => a + b, 0) < 45_000, String(together));

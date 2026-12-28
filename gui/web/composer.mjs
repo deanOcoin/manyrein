@@ -179,6 +179,8 @@ function Hint({ task, options, blocked }) {
   const price = model?.price;
   const step = price && (tokens * (isNew ? price.in : (price.cached ?? price.in)) + 800 * price.out) / 1e6;
   const usual = !task && usualCost(options);
+  const roles = state.modes.find((mode) => mode.id === options.mode)?.roles ?? [];
+  const unpriced = options.cap != null && roles.map((role) => modelOf(options.models[role.id])).find((entry) => entry && !entry.price && !entry.plan);
   const estimate = () => {
     if (price.in === 0 && price.out === 0) return html`<span ...${tip("nextStep")}>This model is free to use</span>`;
     if (usual) return html`<span ...${tip("usualCost")}>Usually ${money(usual[0])} to ${money(usual[1])}</span>`;
@@ -187,7 +189,7 @@ function Hint({ task, options, blocked }) {
   };
   return html`
     <p class="composer-hint">
-      ${blocked ? html`<span style=${{ color: "var(--warn)" }}>${blocked}</span>` : price ? estimate() : model?.plan ? html`<span ...${tip("chatgpt")}>Uses your ChatGPT plan</span>` : null}
+      ${blocked ? html`<span style=${{ color: "var(--warn)" }}>${blocked}</span>` : unpriced ? html`<span style=${{ color: "var(--warn)" }} ...${tip("cap")}>${unpriced.name} has no listed price, so a cap cannot work. Remove the cap or choose another model.</span>` : price ? estimate() : model?.plan ? html`<span ...${tip("chatgpt")}>Uses your ChatGPT plan</span>` : null}
       ${(options.private || state.engagements.find((entry) => entry.id === options.engagementId)?.private) && html`<span class="row" style=${{ gap: "4px" }} ...${tip("private")}><${Icon} name="lock" size=${12} />Private routing</span>`}
       <span class="push">Enter to send, Shift+Enter for a new line</span>
     </p>
@@ -232,9 +234,9 @@ function ModelsMenu({ mode, options, change }) {
   const roles = mode?.roles ?? [];
   const chosen = roles.filter((role) => options.models[role.id]).length;
   const needed = roles.filter((role) => !role.optional && role.id !== "stronger").length;
-  const pick = (role) => set({ picking: { title: `${role.name}: choose a model`, current: options.models[role.id], onPick: (slug) => change({ models: { ...options.models, [role.id]: slug } }) } });
+  const pick = (role) => set({ picking: { title: `${role.name}: choose a model`, current: options.models[role.id], optional: role.optional || role.id === "stronger", onPick: (slug) => change({ models: { ...options.models, [role.id]: slug } }) } });
   if (roles.length === 1) {
-    return html`<button type="button" class="menu-button" onClick=${() => pick(roles[0])} ...${tip("models")}><${Icon} name="layers" />${options.models.main ? modelName(options.models.main) : "Choose a model"}<${Icon} name="down" size=${13} /></button>`;
+    return html`<button type="button" class="menu-button" onClick=${() => pick(roles[0])} ...${tip("models")}><${Icon} name="layers" /><span class="clip">${options.models.main ? modelName(options.models.main) : "Choose a model"}</span><${Icon} name="down" size=${13} /></button>`;
   }
   return html`
     <${Menu} width=${380} label=${html`<${Icon} name="layers" />${chosen < needed ? `${chosen} of ${needed} models` : `${chosen} models`}`} ...${tip("models")}>

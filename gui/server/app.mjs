@@ -57,6 +57,7 @@ export async function startApp({ dataDir, bin, port }) {
 
   // -------------------------------------------------------------- gateway
 
+  const held = new Map(); // task id -> [answers being written, what they may cost at most]
   const traffic = {
     shield: app.shield,
     settings: app.settings,
@@ -65,12 +66,23 @@ export async function startApp({ dataDir, bin, port }) {
     taskFor(threadId) {
       const task = app.tasks.taskFor(threadId);
       if (!task) return { spent: 0 };
-      // Conversations that work side by side share what is left of the budget.
-      const share = (task.cap - task.spent) / Math.max(1, tasks.parallel(task), app.modes.width(task));
+      // Conversations side by side share what is left, minus what answers that
+      // are being written right now may still cost.
+      const [running, promised] = held.get(task.id) ?? [0, 0];
+      const active = Math.max(tasks.parallel(task), app.modes.width(task));
+      const share = (task.cap - task.spent - promised) / Math.max(1, active - running);
       const isPrivate = task.private || app.security.engagementOf(task)?.private;
       return { id: task.id, cap: task.cap, spent: task.spent, left: task.cap == null ? null : share, private: isPrivate, mix: [task.models.main, task.models.second] };
     },
     askForBudget: (...args) => tasks.askForBudget(...args),
+    hold(id, cost) {
+      const add = (n) => {
+        const [running, promised] = held.get(id) ?? [0, 0];
+        held.set(id, [running + n, promised + n * cost]);
+      };
+      add(1);
+      return () => add(-1);
+    },
     record(entry) {
       store.append("ledger.jsonl", entry);
       app.tasks.addCost(entry.threadId, entry);
@@ -330,7 +342,7 @@ export async function startApp({ dataDir, bin, port }) {
   await refreshAccount();
   const listed = fs.statSync(store.path("models.json"), { throwIfNoEntry: false });
   const fresh = listed && Date.now() - listed.mtimeMs < CATALOG_AGE;
-  const ready = fresh ? app.hosts.probeLocal() : catalogsChanged();
+  const ready = fresh ? app.hosts.probeLocal().then(listModels) : catalogsChanged();
   app.modes.cleanCopies();
   ready.catch((error) => app.emit("toast", { tone: "bad", text: error.message }));
 

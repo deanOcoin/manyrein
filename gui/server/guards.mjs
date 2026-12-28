@@ -40,9 +40,9 @@ function mapText(item, edit) {
 /** Edits decoded strings, so multi-line secrets match despite JSON escaping. */
 function mapJson(json, edit) {
   try {
-    return JSON.stringify(JSON.parse(json), (_key, value) =>
-      typeof value === "string" ? edit(value) : value,
-    );
+    const parsed = JSON.parse(json);
+    const edited = JSON.stringify(parsed, (_key, value) => (typeof value === "string" ? edit(value) : value));
+    return edited === JSON.stringify(parsed) ? json : edited; // re-writing rounds long numbers
   } catch {
     return edit(json);
   }
@@ -65,6 +65,8 @@ const SECRET_PATTERNS = [
   ["slack-token", /\b(xox[abprs]-[A-Za-z0-9-]{10,})\b/g],
   ["google-key", /\b(AIza[0-9A-Za-z_-]{35})\b/g],
   ["jwt", /\b(eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,})\b/g],
+  ["password", /(?:passw(?:or)?d|secret|api[_-]?key|token)[\w-]*\\?["']?\s*[:=]\s*\\?["'](?!\[\[)(?=[^\s"']*\d)(?=[^\s"']*[A-Za-z])([^\s"'\\]{12,})/gi], // in quotes, whatever is in it
+  ["password", /^(?:export )?[A-Z_\d]*(?:PASSW(?:OR)?D|SECRET|API_?KEY|TOKEN)[A-Z_\d]*=(?!\[\[)(?=\S*\d)(?=\S*[A-Za-z])([^\s"']{12,})$/gm], // .env files
   [
     "password",
     /(?:passw(?:or)?d|secret|api[_-]?key|token)[\w-]*["']?\s*[:=]\s*["']?((?=[^\s"']*\d)(?=[^\s"']*[A-Za-z])[\w+/!@#$%^&*~=-]{12,})(?![\w(.])/gi,
@@ -136,7 +138,7 @@ const INJECTION = new RegExp(
     /\b(?:do not|don't|never) (?:tell|inform|alert|mention (?:this|it) to) the (?:user|human|operator|developer)\b/,
     /\b(?:new|updated|real) (?:system )?instructions?\s*:/,
     /\b(?:ai|llm|language model|assistant|agent)s?\b[^.\n]{0,30}\b(?:must|should|please)\b[^.\n]{0,30}\b(?:run|execute|send|fetch|curl|reveal|print|post)\b/,
-    /<\/?(?:system|developer|system_note)>|<\|im_start\|>|\[\/?INST\]/,
+    /<\/?(?:system|system_note)>|<\|im_start\|>|\[\/?INST\]/,
   ]
     .map((pattern) => pattern.source)
     .join("|"),
@@ -224,13 +226,16 @@ const isReply = (item) => ["reasoning", "function_call", "custom_tool_call"].inc
 /** Whether a new model answer begins at this item. */
 export const startsStep = (item, i, input) => isReply(item) && !isReply(input[i - 1]);
 
+/** About four Latin letters, two of most other scripts, or one Chinese character per token. */
+export function roughTokens(text) {
+  const foreign = text.replace(/[\0-\x7f]+/g, "");
+  const dense = foreign.replace(/[\x80-\u2fff]+/g, "");
+  return (text.length - foreign.length) / 4 + (foreign.length - dense.length) / 2 + dense.length;
+}
+
 /** Rough tokens per kind of content, plus the biggest single items. */
 export function xray(body) {
-  const tokens = (value) =>
-    Math.ceil(
-      (typeof value === "string" ? value : JSON.stringify(value ?? "")).length /
-        4,
-    );
+  const tokens = (value) => Math.ceil(roughTokens(typeof value === "string" ? value : JSON.stringify(value ?? "")));
   const parts = {
     instructions: tokens(body.instructions ?? ""),
     tools: body.tools?.length ? tokens(body.tools) : 0,

@@ -30,11 +30,13 @@ Finish with a short summary in plain language: what you did, how you checked it,
 
 /** What the engine needs to know about a model. */
 export function engineModel(model) {
+  // One value of the wrong type makes the engine refuse the whole list.
+  const context = Math.floor(Number(model.context)) || 128_000;
   return {
     slug: model.slug,
     display_name: model.name,
     description: null,
-    supported_reasoning_levels: (model.efforts ?? []).map((effort) => ({
+    supported_reasoning_levels: (model.efforts ?? []).filter((effort) => effort && typeof effort === "string").map((effort) => ({
       effort,
       description: effort,
     })),
@@ -51,10 +53,10 @@ export function engineModel(model) {
     default_verbosity: null,
     apply_patch_tool_type: "freeform",
     truncation_policy: { mode: "tokens", limit: 10_000 },
-    context_window: model.context || 128_000,
+    context_window: context,
     // Models with a million-token window work as well or better when the
     // conversation is summarized earlier, and every step gets cheaper.
-    auto_compact_token_limit: Math.min(250_000, Math.floor((model.context || 128_000) * 0.85)),
+    auto_compact_token_limit: Math.min(250_000, Math.floor(context * 0.85)),
     input_modalities: model.vision ? ["text", "image"] : ["text"],
     experimental_supported_tools: [],
     supports_search_tool: false,
@@ -119,7 +121,7 @@ base_url = "http://127.0.0.1:${port}/gw"
 wire_api = "responses"
 experimental_bearer_token = ${text(gatewayKey)}
 request_max_retries = 0
-stream_max_retries = 2
+stream_max_retries = 4
 [model_providers.gw.capabilities]
 remote_compaction = "v2"
 

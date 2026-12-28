@@ -224,7 +224,7 @@ function EngagementForm({ engagement, close }) {
   return html`
     <${Dialog} title=${engagement.id ? "Edit engagement" : "New engagement"} onClose=${() => close()}>
       <form class="stack" onSubmit=${submit}>
-        <label class="field" ...${tip("engagement")}><span>Name</span><input required placeholder="Shop website, December" ...${bind("name")} /></label>
+        <label class="field" ...${tip("engagement")}><span>Name</span><input required autofocus placeholder="Shop website, December" ...${bind("name")} /></label>
         <label class="field" ...${tip("engagementKind")}><span>What kind of work is this?</span><select ...${bind("kind")}>${Object.entries(KINDS).map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}</select></label>
         <label class="field" ...${tip("authorization")}><span>Who authorized it, and where is that written down?</span><input required placeholder="Signed statement of work, 12 December, Jane Doe" ...${bind("authorization")} /></label>
         <div class="grid-2">

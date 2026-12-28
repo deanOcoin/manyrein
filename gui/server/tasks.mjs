@@ -134,6 +134,7 @@ export class Tasks {
     const allowed = ["title", "models", "effort", "mode", "access", "cap", "check", "private", "archived", "findingId", "hunt", "firstWins"];
     for (const key of allowed) if (key in patch) task[key] = patch[key];
     this.save(task);
+    if (patch.archived) this.stop(id); // out of sight must not mean still spending
     // Raising the cap answers the question whether to go on.
     const asked = "cap" in patch && this.pending().find((view) => view.taskId === id && view.method === "app/budget");
     if (asked) this.answer(asked.key, "accept");
@@ -227,6 +228,12 @@ export class Tasks {
    */
   async openLane(task, { key, label, model, cwd = task.cwd, from, beforeTurnId, readOnly }) {
     const lane = { key, label, model, cwd, readOnly };
+    // OpenAI refuses sealed thinking and summaries that it did not write.
+    const cannotFork = from && model.startsWith(NATIVE) && !from.model.startsWith(NATIVE);
+    if (cannotFork) {
+      lane.news = this.#retell(task, beforeTurnId);
+      from = undefined;
+    }
     const extra = this.#app.modes.toolsFor(task, lane);
     lane.hasHelper = from ? from.hasHelper : extra.length > 0;
     const params = this.#threadParams(task, lane);
@@ -240,10 +247,32 @@ export class Tasks {
     // A copied conversation still holds the limits of the one it came from.
     lane.toldLimits = from ? null : this.#limits(task, lane);
     this.#loaded.add(thread.id);
+    lane.openedAt = Date.now();
     this.#index(task, lane);
     task.lanes = [...task.lanes.filter((other) => other.key !== key), lane];
     this.save(task);
     return lane;
+  }
+
+  /** The main conversation as plain text, for a model that cannot take it over as it is. */
+  #retell(task, beforeTurnId) {
+    const told = [];
+    for (const { lane, method, params } of this.log(task.id)) {
+      if (lane !== "main") continue;
+      const { item } = params;
+      if (method === "turn/started" && params.turn.id === beforeTurnId) {
+        told.pop(); // the request itself, which is sent again
+        break;
+      }
+      const undone = method === "app/undone" ? told.findIndex((entry) => entry.runId === params.runId) : -1;
+      if (undone >= 0) told.length = undone;
+      if (method === "run/started" && params.text) told.push({ runId: params.runId, text: `User: ${params.text}` });
+      if (method !== "item/completed") continue;
+      if (item.type === "agentMessage") told.push({ text: `Assistant: ${item.text}` });
+      if (item.type === "commandExecution") told.push({ text: `Ran (exit code ${item.exitCode}): ${plainCommand(item.command)}` });
+      if (item.type === "fileChange") told.push({ text: `Changed: ${item.changes.map((change) => change.path).join(", ")}` });
+    }
+    return told.length ? `Another model worked on this before you. What happened so far:\n${told.map((entry) => entry.text).join("\n").slice(-40_000)}` : undefined;
   }
 
   async #fork(from, params) {
@@ -266,7 +295,8 @@ export class Tasks {
   /** Changes model. A different billing route needs a copy of the thread. */
   async #switchModel(task, lane, model) {
     if (lane.model === model) return lane;
-    const moved = lane.model.startsWith(NATIVE) !== model.startsWith(NATIVE);
+    // An open conversation keeps the model list it started with.
+    const moved = lane.model.startsWith(NATIVE) !== model.startsWith(NATIVE) || !(lane.openedAt > this.#app.hosts.listedAt);
     if (moved) return this.openLane(task, { ...lane, model, from: lane });
     lane.model = model;
     return lane;
@@ -276,13 +306,13 @@ export class Tasks {
 
   /** Runs one turn and resolves with its outcome; it never rejects on model errors. */
   async turn(task, lane, { text, images = [], effort = task.effort, signal }) {
-    signal?.throwIfAborted();
     this.#app.security.assertActive(task);
     // The engine would retry for a while and then show a raw HTTP error.
     if (lane.model.startsWith(NATIVE) && !this.#app.signedIn()) {
       throw new Error("Sign in with your ChatGPT plan under Settings, or choose another model.");
     }
     await this.#load(task, lane);
+    signal?.throwIfAborted();
     const finished = new Promise((resolve) => {
       this.#turns.set(lane.threadId, { resolve, requests: [], items: [], startedAt: Date.now() });
     });
@@ -291,6 +321,7 @@ export class Tasks {
       this.#threadParams(task, lane);
     const stop = () => this.#interrupt(lane.threadId);
     signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
     // Said at the start, and again whenever the user changes the access level.
     const limits = this.#limits(task, lane);
     const news = limits !== lane.toldLimits || lane.news;
@@ -312,7 +343,6 @@ export class Tasks {
       delete lane.news;
       const running = this.#turns.get(lane.threadId);
       if (running) running.id = turn.id;
-      if (signal?.aborted) stop();
       return await finished;
     } catch (error) {
       this.#turns.delete(lane.threadId);
@@ -342,10 +372,15 @@ export class Tasks {
     }
   }
 
-  #interrupt(threadId) {
-    const turnId = this.#turns.get(threadId)?.id;
-    if (!turnId) return;
-    this.#app.engine.call("turn/interrupt", { threadId, turnId }).catch(() => {});
+  /** The engine drops an interrupt that arrives while a turn is only starting, so insist. */
+  async #interrupt(threadId) {
+    const running = this.#turns.get(threadId);
+    if (!running || running.stopping) return;
+    running.stopping = true;
+    while (this.#turns.get(threadId) === running) {
+      if (running.id) await this.#app.engine.call("turn/interrupt", { threadId, turnId: running.id }).catch(() => {});
+      await sleep(200);
+    }
   }
 
   /** The user's message: starts the chosen mode, or steers what is running. */
@@ -353,8 +388,10 @@ export class Tasks {
     const task = this.get(id);
     const mainLane = () => task.lanes.find((lane) => lane.key === "main");
     const mainTurn = () => this.#turns.get(mainLane()?.threadId);
+    const busy = this.#runs.get(id);
     // A message sent while a turn is still starting waits for it.
     for (let i = 0; i < 50 && this.#runs.has(id) && !mainTurn()?.id; i++) await sleep(100);
+    if (busy?.signal.aborted) throw new Error("The task was stopped, so this message was not sent.");
     const main = mainLane();
     const running = mainTurn();
     if (running?.id) {
@@ -464,6 +501,7 @@ export class Tasks {
     if (!found) return;
     const { task, lane } = found;
     const running = this.#turns.get(lane.threadId);
+    if (method === "turn/started" && running) running.id = params.turn.id;
     if (method === "item/started" && params.item.type === "fileChange") this.#edits.set(params.item.id, params.item.changes);
     if (method === "item/completed") {
       const { item } = params;
@@ -548,6 +586,7 @@ export class Tasks {
       // The engine does not say so itself, but an approval like this one means
       // the command runs with more access than the task normally has.
       escalated: this.#app.escalated.has(params.itemId) || Boolean(params.approvalId),
+      changes: this.#edits.get(params.itemId),
       check,
     };
     this.#requests.set(key, { id, view });

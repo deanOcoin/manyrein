@@ -22,18 +22,14 @@ function priceOf(input, output, cached, factor = 1) {
 /** Some models charge more for the whole request once the prompt is long. */
 function withTier(price, above, input, output, cached, factor = 1) {
   const tier = above && priceOf(input, output, cached, factor);
-  return price && tier ? { ...price, tier: { above, ...tier } } : price;
+  if (!price || !tier) return price;
+  return { ...price, tiers: [...(price.tiers ?? []), { above, ...tier }].sort((a, b) => a.above - b.above) };
 }
 
 const perToken = (p) => {
-  const [long] = (p?.overrides ?? []).filter((entry) => entry.min_prompt_tokens);
-  return withTier(
+  return (p?.overrides ?? []).reduce(
+    (price, long) => withTier(price, long.min_prompt_tokens, long.prompt, long.completion, long.input_cache_read, 1e6),
     priceOf(p?.prompt, p?.completion, p?.input_cache_read, 1e6),
-    long?.min_prompt_tokens,
-    long?.prompt,
-    long?.completion,
-    long?.input_cache_read,
-    1e6,
   );
 };
 
@@ -68,7 +64,14 @@ export const HOSTS = [
     public: true,
     price: ({ pricing: p }) =>
       withTier(
-        priceOf(p?.prompt, p?.completion, p?.cacheReadInputPer1kTokens * 1000),
+        withTier(
+          priceOf(p?.prompt, p?.completion, p?.cacheReadInputPer1kTokens * 1000),
+          p?.firstContextThresholdTokens,
+          p?.inputPer1kTokensAboveFirstThreshold,
+          p?.outputPer1kTokensAboveFirstThreshold,
+          p?.cacheReadInputPer1kTokensAboveFirstThreshold,
+          1000,
+        ),
         p?.highContextThresholdTokens,
         p?.inputPer1kTokensAbove200k,
         p?.outputPer1kTokensAbove200k,
@@ -187,7 +190,7 @@ export function readModel(entry, host, dev = {}) {
   const id = entry.id;
   const name = entry.name ?? entry.display_name ?? spec.name ?? dev.name ?? id.split("/").at(-1);
   const { cost, limit } = dev;
-  const long = cost?.tiers?.find((tier) => tier.tier?.type === "context");
+  const tiers = (cost?.tiers ?? []).filter((tier) => tier.tier?.type === "context");
   const scores = entry.benchmarks?.artificial_analysis;
   return {
     slug: `${host.id}/${id}`,
@@ -200,7 +203,7 @@ export function readModel(entry, host, dev = {}) {
     price: host.local
       ? { in: 0, out: 0 }
       : (host.price?.(entry) ??
-        withTier(priceOf(cost?.input, cost?.output, cost?.cache_read), long?.tier.size, long?.input, long?.output, long?.cache_read)),
+        tiers.reduce((price, long) => withTier(price, long.tier.size, long.input, long.output, long.cache_read), priceOf(cost?.input, cost?.output, cost?.cache_read))),
     // undefined means the host does not say; the model can still be tried.
     tools: host.tools ?? (states ? can("tools", "tool_calling", "function_calling", "supportsFunctionCalling") : undefined),
     params: ["temperature", "top_p", "top_k"].filter((name) => can(name) || host.params?.includes(name)),
@@ -237,6 +240,7 @@ export class Hosts {
   #models = new Map(); // slug -> model
   #status = new Map(); // host id -> { count, error, at }
   #busy = new Map(); // host id -> requests in flight, for hosts with a limit
+  listedAt = 0; // when the model list last changed
 
   constructor(app) {
     this.#app = app;
@@ -262,7 +266,8 @@ export class Hosts {
   }
 
   usable(host) {
-    return Boolean(host.local ? this.#status.get(host.id)?.count : this.key(host));
+    // Local servers and company gateways may need no key, so what counts is an answer.
+    return Boolean(this.key(host) && !host.local) || Boolean((host.local || host.custom) && this.#status.get(host.id)?.count);
   }
 
   view() {
@@ -294,23 +299,27 @@ export class Hosts {
 
   async refresh(only) {
     const hosts = this.all().filter(
-      (host) => (!only || host.id === only) && (host.public || host.local || this.key(host)),
+      (host) => (!only || host.id === only) && (host.public || host.local || host.custom || this.key(host)),
     );
     const before = new Map([...this.#models].map(([slug, model]) => [slug, model.basis]));
-    const facts = hosts.some((host) => host.modelsDev) ? await getJson(MODELS_DEV).catch(() => ({})) : {};
+    const facts = hosts.some((host) => host.modelsDev) ? await getJson(MODELS_DEV).catch(() => null) : {};
     await Promise.all(hosts.map((host) => this.#refreshHost(host, facts)));
     // Only OpenRouter publishes scores; the same model elsewhere earns them too.
     const scores = new Map(this.models().filter((model) => model.scores).map((model) => [familyName(model.id), model.scores]));
     for (const model of this.#models.values()) model.scores ??= scores.get(familyName(model.id));
     this.#reportSwaps(before);
+    for (const [slug, model] of this.#models) if (!this.host(model.host)) this.#models.delete(slug); // removed hosts
+    this.listedAt = Date.now();
     this.#app.store.write("models.json", this.models());
     this.#app.emit("patch", { patch: { models: this.models(), hosts: this.view() } });
   }
 
   async #refreshHost(host, facts = {}) {
-    const known = facts[host.modelsDev]?.models ?? {};
+    // Without the price list, last time's prices beat none: caps depend on them.
+    if (host.modelsDev && !facts && this.models().some((model) => model.host === host.id)) return;
+    const known = facts?.[host.modelsDev]?.models ?? {};
     try {
-      const body = await getJson(host.base + (host.catalog ?? "/models"), host.public ? undefined : this.key(host));
+      const body = await getJson(host.base + (host.catalog ?? "/models"), this.key(host));
       const models = (body.data ?? body.models ?? body)
         .filter((entry) => entry.id && entry.available !== false && (!host.only || host.only.test(entry.id)))
         .filter((entry) => !entry.type || ["chat", "text", "model", "language", "vlm"].includes(entry.type))
@@ -327,7 +336,7 @@ export class Hosts {
     } catch (error) {
       // Local servers are usually just not running; that is not a problem.
       const message = error.cause?.code ?? error.message;
-      this.#status.set(host.id, { count: 0, ...(!host.local && { error: `${host.name} ${message}` }) });
+      this.#status.set(host.id, { count: 0, ...((!host.local || host.custom) && { error: `${host.name} ${message}` }) });
     }
   }
 
@@ -337,14 +346,16 @@ export class Hosts {
     if (!url || !key) return undefined;
     try {
       return number(read(await getJson(url, key, method)));
-    } catch {
-      return undefined; // nice to have, never worth an error
+    } catch (error) {
+      // Public model lists say nothing about the key, but this answer does.
+      if (/answered 401/.test(error.message)) throw error;
+      return undefined;
     }
   }
 
   /** Local servers come and go, so look for them at every start. */
   async probeLocal() {
-    await Promise.all(this.all().filter((host) => host.local).map((host) => this.#refreshHost(host)));
+    await Promise.all(this.all().filter((host) => host.local || (host.custom && !this.key(host))).map((host) => this.#refreshHost(host)));
     this.#app.emit("patch", { patch: { hosts: this.view() } });
   }
 
@@ -394,13 +405,15 @@ export class Hosts {
       return host && { host, model: candidate, key: this.key(host) };
     };
     const first = route(model);
-    const ready = (entry) => entry && (entry.host.local || entry.key) && (!task.private || entry.host.private || entry.host.local || entry.model.privacy === "sealed");
+    const ready = (entry) => entry && (entry.host.local || entry.host.custom || entry.key) && (!task.private || entry.host.private || entry.host.local || entry.model.privacy === "sealed");
     const routes = ready(first) ? [first] : [];
     if (!this.#app.settings.failover || !routes.length) return routes;
     const limit = (model.price?.in + model.price?.out) * 1.5;
     const spares = this.models()
       .filter((other) => other.slug !== slug && other.tools !== false && familyName(other.id) === familyName(model.id))
       .filter((other) => other.price && other.price.in + other.price.out <= limit)
+      // It must be able to take over the conversation as it is.
+      .filter((other) => (other.context || 0) >= Math.min(model.context || 0, 300_000) && (other.vision || !model.vision))
       .sort((a, b) => a.price.in + a.price.out - (b.price.in + b.price.out))
       .map(route)
       .filter(ready);
@@ -419,7 +432,11 @@ export class Hosts {
     if (state.active >= host.parallel) {
       await new Promise((resolve, reject) => {
         state.queue.push(resolve);
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        const leave = () => {
+          state.queue = state.queue.filter((waiting) => waiting !== resolve);
+          reject(signal.reason);
+        };
+        signal.addEventListener("abort", leave, { once: true });
       });
     }
     state.active++;

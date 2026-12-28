@@ -26,7 +26,7 @@ export async function mockHost(respond, { usage = USAGE, models = ["mock-1"], pr
       return res.end(JSON.stringify({ data: models.map((id) => ({ id, name: id, context_length: 200_000, supported_parameters: ["tools", "reasoning_effort"], pricing: price })) }));
     }
     let text = "";
-    for await (const chunk of req) text += chunk;
+    for await (const chunk of req.setEncoding("utf8")) text += chunk;
     const body = JSON.parse(text);
     requests.push({ body, headers: req.headers });
     const answer = await respond(body, requests.length);

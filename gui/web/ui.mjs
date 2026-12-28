@@ -84,6 +84,13 @@ export function Menu({ label, children, class: extra = "", width = 340, ...rest 
     return () => removeEventListener("resize", fit);
   }, [open]);
   const close = () => panel.current.hidePopover();
+  const onKeyDown = (event) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const items = [...panel.current.querySelectorAll("button:not(:disabled), input")];
+    items.at((items.indexOf(document.activeElement) + step) % items.length)?.focus();
+  };
   return html`
     <button
       type="button"
@@ -99,6 +106,7 @@ export function Menu({ label, children, class: extra = "", width = 340, ...rest 
       ref=${panel}
       popover="auto"
       class="menu"
+      onKeyDown=${onKeyDown}
       style=${{ width: `${width}px` }}
       onToggle=${(event) => setOpen(event.newState === "open")}
     >
@@ -116,7 +124,7 @@ export function Dialog({ title, onClose, children, wide }) {
       class=${wide ? "wide" : ""}
       aria-label=${title}
       onClose=${onClose}
-      onClick=${(event) => event.target === dialog.current && dialog.current.close()}
+      onMouseDown=${(event) => event.target === dialog.current && dialog.current.close()}
     >
       <div class="dialog-body">
         <header>

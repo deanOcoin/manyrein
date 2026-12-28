@@ -4,7 +4,7 @@ import { KeyDialog, ModelPicker, ModelsPage } from "./models.mjs";
 import { SettingsPage, SpendingPage, StartPage } from "./pages.mjs";
 import { Panel } from "./panel.mjs";
 import { SecurityPage } from "./security.mjs";
-import { attempt, connect, dismissToast, openTask, set, state, useStore } from "./store.mjs";
+import { attempt, connect, dismissToast, openTask, set, state, useDraft, useStore } from "./store.mjs";
 import { setExplaining, startTips } from "./tips.mjs";
 import { Approvals, Transcript } from "./transcript.mjs";
 import { Icon, IconButton, ago, customTip, html, money, render, tip, useEffect, useState } from "./ui.mjs";
@@ -89,7 +89,7 @@ function Sidebar({ close }) {
 const Logo = () => html`<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" stroke-width="2.2"><path d="M8 3.5h8a4.500 4.500 0 0 1 0 9H8a4 4 0 0 0 0 8h9" /></svg>`;
 
 function TaskView({ task, panel, togglePanel, openSidebar }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(task.id);
   const change = (patch) => attempt("updateTask", { taskId: task.id, patch });
   const lane = task.lanes.find((entry) => entry.key === state.laneKey);
   const [title, setTitle] = useState(task.title);
@@ -100,7 +100,7 @@ function TaskView({ task, panel, togglePanel, openSidebar }) {
     set({ refill: undefined });
   }, [state.refill]);
   const archive = () => {
-    if (!confirm(`Remove "${task.title}" from the list? Its files stay as they are.`)) return;
+    if (!confirm(`Remove "${task.title}" from the list? If it is still working, it stops. Its files stay as they are.`)) return;
     change({ archived: true });
     set({ taskId: null });
   };

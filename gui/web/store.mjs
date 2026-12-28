@@ -1,5 +1,5 @@
 // Everything the screens know, and the only code that talks to the server.
-import { useEffect, useState } from "./ui.mjs";
+import { useLayoutEffect, useState } from "./ui.mjs";
 
 export const state = {
   ready: false,
@@ -38,7 +38,9 @@ export function changed() {
 
 export function useStore() {
   const [, redraw] = useState(0);
-  useEffect(() => {
+  // Before the first paint: the data can arrive within that frame, and a change
+  // that nobody hears leaves the page blank.
+  useLayoutEffect(() => {
     const listener = () => redraw((n) => n + 1);
     listeners.add(listener);
     return () => listeners.delete(listener);
@@ -49,6 +51,13 @@ export function useStore() {
 export function set(patch) {
   Object.assign(state, patch);
   changed();
+}
+
+const drafts = {};
+/** Half-written text stays when you look at something else and come back. */
+export function useDraft(key) {
+  const [text, setText] = useState(drafts[key] ?? "");
+  return [text, (value) => setText((drafts[key] = value))];
 }
 
 // ----------------------------------------------------------------- server

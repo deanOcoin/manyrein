@@ -44,7 +44,7 @@ export function ModelTable({ onPick, current, startReady }) {
   return html`
     <div class="stack">
       <div class="row wrap">
-        <input type="search" style=${{ flex: "1 1 220px", width: "auto" }} placeholder="Search models and hosts" aria-label="Search models" value=${query} onInput=${(event) => setQuery(event.target.value)} ...${tip("search")} />
+        <input type="search" autofocus=${Boolean(onPick)} style=${{ flex: "1 1 220px", width: "auto" }} placeholder="Search models and hosts" aria-label="Search models" value=${query} onInput=${(event) => setQuery(event.target.value)} ...${tip("search")} />
         <select style=${{ width: "auto" }} aria-label="Order" value=${sort} onChange=${(event) => setSort(event.target.value)} ...${tip("sort")}>
           ${Object.entries(SORTS).map(([id, [name]]) => html`<option key=${id} value=${id}>${name}</option>`)}
         </select>
@@ -135,9 +135,11 @@ function ModelRow({ model, starred, star, onPick, current }) {
 }
 
 export function ModelPicker() {
-  const { title, current, onPick } = state.picking;
+  const { title, current, onPick, optional } = state.picking;
   const close = () => set({ picking: undefined });
-  return html`<${Dialog} title=${title} wide onClose=${close}><${ModelTable} startReady=${state.hosts.some((host) => host.usable) || Boolean(state.account)} current=${current} onPick=${(slug) => (onPick(slug), close())} /><//>`;
+  return html`<${Dialog} title=${title} wide onClose=${close}>
+    ${optional && current && html`<div class="row"><button type="button" class="button" onClick=${() => (onPick(undefined), close())} ...${tip("leaveEmpty")}>Leave this role empty</button></div>`}
+    <${ModelTable} startReady=${state.hosts.some((host) => host.usable) || Boolean(state.account)} current=${current} onPick=${(slug) => (onPick(slug), close())} /><//>`;
 }
 
 export function KeyDialog() {
@@ -145,6 +147,7 @@ export function KeyDialog() {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const close = () => set({ keyFor: undefined });
+  if (!host) return null;
   const save = async (event) => {
     event.preventDefault();
     setBusy(true);
@@ -160,7 +163,7 @@ export function KeyDialog() {
       <form class="stack" onSubmit=${save}>
         ${host.note && html`<p class="muted">${host.note}</p>`}
         <p>Create one at <a href=${host.site} target="_blank" rel="noopener noreferrer" ...${customTip(host.name, `Opens ${host.site} in a new tab.`)}>${host.site?.replace("https://", "")}</a>, then paste it here.</p>
-        <label class="field" ...${tip("hostKey")}><span>API key</span><input type="password" autocomplete="off" spellcheck="false" value=${key} onInput=${(event) => setKey(event.target.value)} /></label>
+        <label class="field" ...${tip("hostKey")}><span>API key</span><input type="password" autofocus autocomplete="off" spellcheck="false" value=${key} onInput=${(event) => setKey(event.target.value)} /></label>
         <div class="row"><button class="button primary" disabled=${busy || !key.trim()} ...${tip("saveKey")}>${busy ? "Checking…" : "Save key"}</button>${host.keyFrom === "app" && html`<button type="button" class="button danger" onClick=${() => (setKey(""), attempt("saveKey", { host: host.id }), close())} ...${tip("removeKey")}>Remove saved key</button>`}</div>
       </form>
     <//>
@@ -172,7 +175,7 @@ export function ModelsPage() {
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const ready = state.hosts.filter((host) => host.usable);
-  const rest = state.hosts.filter((host) => !host.usable && !host.local);
+  const rest = state.hosts.filter((host) => !host.usable && (!host.local || host.custom)).sort((a, b) => Boolean(b.custom) - Boolean(a.custom));
   const refresh = async () => (setBusy(true), await attempt("refreshModels"), setBusy(false));
   return html`
     <div class="page"><div class="page-body">
@@ -199,7 +202,7 @@ const HostCard = ({ host }) => html`
       ${host.usable && html`<span class="chip ok push" ...${tip(host.keyFrom === "environment" ? "hostEnvironment" : "hostKey")}><${Icon} name="check" size=${12} />${host.local ? "Running" : host.keyFrom === "environment" ? "Key from your shell" : "Ready"}</span>`}
     </header>
     ${host.note && html`<p class="muted small">${host.note}</p>`}
-    ${host.error && host.usable && html`<p class="small" style=${{ color: "var(--bad)" }}>${host.error}</p>`}
+    ${host.error && (host.usable || host.custom) && html`<p class="small" style=${{ color: "var(--bad)" }}>${host.error}</p>`}
     <div class="row">
       ${host.count > 0 && html`<span class="muted small">${host.count} models</span>`}
       ${host.balance != null && html`<span class="muted small" ...${tip("hostBalance")}>${money(host.balance)} left</span>`}
@@ -220,7 +223,7 @@ function CustomHost({ close }) {
     <${Dialog} title="Your own host" onClose=${close}>
       <form class="stack" onSubmit=${save}>
         <p class="muted">Any address that speaks the OpenAI format works: a company gateway, vLLM, or a service that is not listed.</p>
-        <label class="field" ...${tip("hostName")}><span>Name</span><input required ...${field("name")} /></label>
+        <label class="field" ...${tip("hostName")}><span>Name</span><input required autofocus ...${field("name")} /></label>
         <label class="field" ...${tip("customHost")}><span>Address</span><input required placeholder="https://models.example.com/v1" ...${field("base")} /></label>
         <label class="field" ...${tip("hostKey")}><span>API key, if it needs one</span><input type="password" autocomplete="off" ...${field("key")} /></label>
         <label class="field" ...${tip("wire")}><span>API type</span><select value=${form.wire} onChange=${(event) => setForm({ ...form, wire: event.target.value })}><option value="chat">Chat Completions</option><option value="responses">Responses</option></select></label>

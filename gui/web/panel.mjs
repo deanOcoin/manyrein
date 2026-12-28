@@ -86,10 +86,12 @@ function Cost({ view, task }) {
   const receipts = Object.values(view?.lanes ?? {}).flatMap((lane) => lane.turns.map((turn) => turn.receipt).filter(Boolean));
   const models = Map.groupBy(receipts, (receipt) => receipt.model);
   const sum = (list, key) => list.reduce((total, receipt) => total + (receipt[key] ?? 0), 0);
+  const unknown = receipts.some((receipt) => receipt.requests && receipt.cost == null);
   const used = task.cap ? Math.min(1, task.spent / task.cap) : 0;
   return html`
     <div class="stack" ...${tip("cost")}>
       <div class="stat"><b>${money(task.spent)}</b><span>${task.cap == null ? "No cap set" : `of ${money(task.cap)} allowed`}</span></div>
+      ${unknown && html`<p class="small" style=${{ color: "var(--warn)" }}>Part of the work has no known price and is not counted here.</p>`}
       ${task.cap != null && html`<div class=${`meter ${used > 0.9 ? "bad" : used > 0.7 ? "warn" : ""}`}><i style=${{ width: `${used * 100}%` }}></i></div>`}
     </div>
     ${models.size > 0 &&

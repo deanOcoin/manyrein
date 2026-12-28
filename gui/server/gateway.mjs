@@ -10,6 +10,7 @@ import {
   flagInjections,
   loopNudge,
   repeatCount,
+  roughTokens,
   startsStep,
   xray,
 } from "./guards.mjs";
@@ -47,7 +48,7 @@ export function post(url, headers, body, signal) {
 
 async function readText(stream, limit = Infinity) {
   let text = "";
-  for await (const chunk of stream) {
+  for await (const chunk of stream.setEncoding("utf8")) {
     text += chunk;
     if (text.length > limit) break;
   }
@@ -55,7 +56,7 @@ async function readText(stream, limit = Infinity) {
 }
 
 /** Long prompts can move the whole request to a higher price. */
-const rate = (price, input) => (price?.tier && input > price.tier.above ? price.tier : price);
+const rate = (price, input) => price?.tiers?.findLast((tier) => input > tier.above) ?? price;
 
 /** Prices are US dollars per million tokens. */
 export function costOf(price, { input, cached, output }) {
@@ -69,7 +70,7 @@ export function explainFailure(status, text, host, retryAfter) {
   let detail = text;
   try {
     const json = JSON.parse(text);
-    detail = json.error?.message ?? json.message ?? json.error ?? text;
+    detail = json.error?.message ?? json.message ?? json.msg ?? json.error ?? text;
   } catch {
     // Some hosts answer with HTML or plain text.
   }
@@ -84,9 +85,8 @@ export function explainFailure(status, text, host, retryAfter) {
   });
   if (
     [400, 413, 422].includes(status) &&
-    /context.{0,20}(length|window|limit)|too (long|many tokens)|maximum.{0,30}tokens/i.test(
-      detail,
-    )
+    /context.{0,20}(length|window|limit|size)|(prompt|input).{0,40}(too long|exceed)|exceeded model token limit/i.test(detail) &&
+    !/max_\w*tokens/.test(detail)
   ) {
     return { code: "context_length_exceeded", message: detail, retry: false };
   }
@@ -95,7 +95,7 @@ export function explainFailure(status, text, host, retryAfter) {
       `${host.name} did not accept your API key. Check it under Models → Hosts. (${detail})`,
     );
   }
-  if (status === 402) {
+  if (status === 402 && !(retryAfter > 0)) {
     return stop(
       `Your ${host.name} balance does not cover this request. Top it up or pick another host. (${detail})`,
       true,
@@ -104,12 +104,12 @@ export function explainFailure(status, text, host, retryAfter) {
   if (status === 404) {
     return stop(`${host.name} does not offer this model right now. (${detail})`, true);
   }
-  if ([408, 409, 425, 429].includes(status) || status >= 500) {
+  if ([402, 408, 409, 425, 429].includes(status) || status >= 500) {
     return {
-      code: status === 429 ? "rate_limit_exceeded" : "server_error",
+      code: "rate_limit_exceeded", // the only code for which the engine waits as told
       message:
         `${host.name} is busy or having trouble (${status}). ${detail}` +
-        (retryAfter > 0 ? ` Please try again in ${retryAfter}s.` : ""),
+        ` Please try again in ${retryAfter > 0 ? retryAfter : 5}s.`,
       retry: true,
     };
   }
@@ -133,6 +133,9 @@ function buildRequest(route, body, maxOutput, isPrivate) {
   if (host.wire === "responses") {
     // Codex adds install, session and turn ids; third parties don't need them.
     const { client_metadata, ...rest } = body;
+    rest.input = rest.input.filter((item) => !item.encrypted_content?.startsWith("gw1:")); // OpenAI refuses thinking it did not write
+    // Many of these hosts take function tools only; edits then go through exec_command.
+    if (host.custom) rest.tools = rest.tools?.filter((tool) => tool.type === "function");
     return {
       url: `${host.base}/responses`,
       payload: { ...rest, ...extra, ...(effort && { reasoning: { ...rest.reasoning, effort } }), model: model.id, max_output_tokens: maxOutput },
@@ -151,6 +154,7 @@ function buildRequest(route, body, maxOutput, isPrivate) {
  * ctx.taskFor(threadId)  -> { id, cap, spent, left, private, mix }
  * ctx.askForBudget(threadId, params, signal) -> whether the cap was raised
  * ctx.slot(host, signal) -> release(), for hosts that limit parallel requests
+ * ctx.hold(taskId, dollars) -> letGo(), while an answer is being written
  * ctx.record(entry), ctx.sawCall(item), ctx.emit(type, data), ctx.shield, ctx.settings
  */
 export function createGateway(ctx) {
@@ -241,14 +245,21 @@ async function answer(ctx, { body, threadId, send, signal }) {
   const inputTokens = Object.values(size.parts).reduce((a, b) => a + b, 0);
   const isBroke = () => affordableOutput({ left: task.left, price: routes[0].model.price, inputTokens, limit: Infinity }) < MIN_USEFUL_OUTPUT;
   while (isBroke() && (await ctx.askForBudget(threadId, { spent: task.spent, cap: task.cap }, signal))) task = ctx.taskFor(threadId);
+  // Many hosts refuse a request whose prompt plus max_tokens passes the window.
+  const room = (model) => Math.max(2000, (model.context || Infinity) - Math.ceil(inputTokens * 1.2));
   let failure;
-  for (const route of routes) {
+  for (let i = 0; i < routes.length; i++) {
+    const route = routes[i];
     const { host, model, key } = route;
+    if (task.cap != null && !model.price) {
+      failure ??= new Stop(`${host.name} lists no price for ${model.name}, so the budget cap cannot be kept. Remove the cap or choose another model.`);
+      continue;
+    }
     const maxOutput = affordableOutput({
       left: task.left,
       price: model.price,
       inputTokens,
-      limit: Math.min(model.maxOutput || Infinity, host.maxOutput ?? DEFAULT_MAX_OUTPUT),
+      limit: Math.min(model.maxOutput || Infinity, host.maxOutput ?? DEFAULT_MAX_OUTPUT, room(model)),
     });
     if (maxOutput < MIN_USEFUL_OUTPUT) {
       failure ??= new Stop(
@@ -257,8 +268,10 @@ async function answer(ctx, { body, threadId, send, signal }) {
       continue;
     }
     const request = buildRequest(route, { ...body, input }, maxOutput, task.private);
-    const release = await ctx.slot(host, signal);
+    const letGo = ctx.hold(task.id, costOf(model.price, { input: inputTokens, cached: 0, output: maxOutput }) ?? 0);
+    let release = () => {};
     try {
+      release = await ctx.slot(host, signal);
       const started = Date.now();
       let upstream;
       try {
@@ -269,22 +282,27 @@ async function answer(ctx, { body, threadId, send, signal }) {
           signal,
         );
       } catch (error) {
-        if (signal.aborted) return;
-        failure = {
+        if (signal.aborted) {
+          // The host was already reading, and bills for it.
+          return ctx.record({ at: started, taskId: task.id, threadId, host: host.id, model: model.slug, input: inputTokens, cached: 0, output: 0, cost: costOf(model.price, { input: inputTokens, cached: 0, output: 0 }), ms: Date.now() - started, estimated: true });
+        }
+        failure ??= {
           code: "server_error",
           message: `Could not reach ${host.name}: ${error.message}`,
-          retry: true,
         };
         continue;
       }
       if (upstream.statusCode !== 200) {
-        failure = explainFailure(
-          upstream.statusCode,
-          await readText(upstream, 4000),
-          host,
-          Number(upstream.headers["retry-after"]),
-        );
-        if (failure.retry) continue;
+        const said = await readText(upstream, 4000);
+        if (/encrypted.content/i.test(said) && input.some((item) => item.type === "reasoning")) {
+          // Only the account that wrote sealed thinking can read it. Go on without.
+          input = input.filter((item) => item.type !== "reasoning");
+          i--;
+          continue;
+        }
+        const refused = explainFailure(upstream.statusCode, said, host, Number(upstream.headers["retry-after"]));
+        failure ??= refused;
+        if (refused.retry) continue;
         break;
       }
       if (route !== routes[0]) {
@@ -295,7 +313,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
           reason: failure?.message,
         });
       }
-      return await relay(ctx, {
+      const refused = await relay(ctx, {
         route,
         request,
         model: body.model,
@@ -306,8 +324,12 @@ async function answer(ctx, { body, threadId, send, signal }) {
         task,
         send: compacting ? compactionSink(send) : send,
       });
+      if (!refused) return;
+      failure ??= refused;
+      if (!refused.retry) break;
     } finally {
       release();
+      letGo();
     }
   }
   throw Object.assign(new Error(failure.message), { code: failure.code });
@@ -317,11 +339,12 @@ async function relay(ctx, options) {
   const { route, request, model: slug, upstream, started, inputTokens, threadId, task, send } = options;
   const { host, model } = route;
   let firstToken;
-  let outputChars = 0;
+  let written = 0; // rough tokens, for hosts that do not count
   let usage;
   let reportedCost;
+  let free = false; // refused before a word was written
   const estimate = () => {
-    const output = Math.ceil(outputChars / 4);
+    const output = Math.ceil(written);
     return {
       input_tokens: inputTokens,
       input_tokens_details: { cached_tokens: 0 },
@@ -335,12 +358,12 @@ async function relay(ctx, options) {
       // The real value goes back in only where a command needs it.
       const item = ctx.shield.unmaskCall(event.item);
       ctx.sawCall(item);
-      outputChars += (item.arguments ?? item.input ?? "").length;
+      written += roughTokens(item.arguments ?? item.input ?? "");
       return send({ ...event, item });
     }
     if (typeof event.delta === "string") {
       firstToken ??= Date.now() - started;
-      outputChars += event.delta.length;
+      written += roughTokens(event.delta);
     }
     send(event);
   };
@@ -357,16 +380,20 @@ async function relay(ctx, options) {
         : readEvents(upstream);
       let hangup;
       for await (const chunk of chunks) {
-        if (chunk.error) throw brokeOff(chunk.error);
-        // Z.ai reports failures with status 200 and a body like this.
-        if (chunk.success === false) throw brokeOff({ message: chunk.msg });
+        // Z.ai reports failures with status 200 and `success: false`.
+        if (chunk.error || chunk.success === false) {
+          const refused = explainFailure(Number(chunk.error?.code ?? chunk.error?.status) || 500, JSON.stringify(chunk), host);
+          if (firstToken) throw Object.assign(new Error(refused.message), refused);
+          free = true;
+          return refused;
+        }
         stream.push(chunk);
-        if (chunk.usage) {
-          usage = toUsage(chunk.usage);
-          reportedCost = chunk.usage.cost;
+        if (stream.usage) {
+          usage = toUsage(stream.usage);
+          reportedCost = stream.usage.cost;
         }
         if (!stream.finishReason) continue;
-        if (usage) break;
+        if (chunk.usage && !chunk.choices?.length) break;
         // Some hosts never close the connection, or never send the usage.
         hangup ??= setTimeout(() => upstream.destroy(), USAGE_WAIT_MS);
       }
@@ -376,7 +403,7 @@ async function relay(ctx, options) {
     } else {
       let finished = false;
       for await (const event of readEvents(upstream)) {
-        if (event.type === "response.completed") {
+        if (event.type === "response.completed" || event.type === "response.incomplete") {
           finished = true;
           usage = event.response.usage;
           reportedCost = usage?.cost;
@@ -392,7 +419,7 @@ async function relay(ctx, options) {
     const estimated = !usage;
     const { input_tokens, input_tokens_details, output_tokens } = usage ?? estimate();
     const cached = input_tokens_details?.cached_tokens ?? 0;
-    ctx.record({
+    if (!free) ctx.record({
       at: started,
       taskId: task.id,
       threadId,

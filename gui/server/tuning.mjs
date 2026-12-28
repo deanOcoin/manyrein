@@ -64,7 +64,7 @@ export function tune(request, { host, model, effort, maxOutput, session }) {
     ),
     max_tokens: maxOutput,
     ...Object.fromEntries(sampling),
-    ...(effort && model.efforts?.length && host.effort(effort)),
+    ...(effort && model.efforts?.length && host.effort(pickEffort(effort, model.efforts))),
     // Keeps a conversation on the machine that already has it cached.
     ...(host.session && session && { [host.session]: session }),
   };
@@ -78,8 +78,9 @@ const SCHEMA_KEYS = ["type", "description", "properties", "required", "additiona
  */
 export function portableSchema(schema) {
   if (!isObject(schema)) return schema;
-  const { oneOf, const: only, type, ...rest } = schema;
-  const source = { ...rest, type };
+  const { oneOf, const: only, type, definitions, ...rest } = schema;
+  const source = { ...(definitions && { $defs: definitions }), ...rest, type };
+  if (source.$ref) source.$ref = source.$ref.replace("#/definitions/", "#/$defs/");
   if (oneOf) source.anyOf = oneOf;
   if (only !== undefined) source.enum = [only];
   if (Array.isArray(type)) {
@@ -140,7 +141,7 @@ export function repairArguments(name, json, schema = {}) {
     if (wrong in args) delete args[wrong];
   }
   if (name === "exec_command") {
-    if (Array.isArray(args.cmd)) args.cmd = /^-l?c$/.test(args.cmd[1]) ? args.cmd[2] : args.cmd.join(" ");
+    if (Array.isArray(args.cmd)) args.cmd = /^-l?c$/.test(args.cmd[1]) ? args.cmd[2] : args.cmd.map((word) => (/[\s"'`$;&|<>()*?#\\]/.test(word) ? `'${word.replaceAll("'", `'\\''`)}'` : word)).join(" ");
     if (!args.sandbox_permissions) delete args.justification; // refused on its own
   }
   for (const [key, value] of Object.entries(args)) {
@@ -151,7 +152,8 @@ export function repairArguments(name, json, schema = {}) {
     if (type === "boolean" && /^(?:true|false)$/.test(value)) args[key] = value === "true";
     if (type === "array" && Array.isArray(parse(value))) args[key] = parse(value);
   }
-  return JSON.stringify(args);
+  // Unchanged arguments go through as sent: re-writing them rounds long numbers.
+  return JSON.stringify(args) === JSON.stringify(parse(json)) ? json : JSON.stringify(args);
 }
 
 /**
@@ -214,19 +216,26 @@ export const LEAKED_CALL = /<\|(?:tool_calls?_(?:section_)?begin|open)\|>|<｜DS
 export function recoverCalls(text, schemas, history = "") {
   for (const [pattern, read] of FORMATS) {
     const calls = [];
-    for (const [raw, name, body] of text.matchAll(pattern)) {
+    const found = [...text.matchAll(pattern)];
+    // A leaked call ends the answer. Text after it means the model is quoting.
+    const rest = found.length ? text.slice(found.at(-1).index + found.at(-1)[0].length) : "";
+    if (rest.replace(/<[^<>]*>|\s/g, "")) continue;
+    for (const [raw, name, body] of found) {
       let args = read(body, (key) => (schemas.get(name)?.properties?.[key]?.type ?? "string") === "string");
       const tool = name || args?.name;
       if (!name) args = args?.arguments ?? args?.parameters;
       const known = schemas.get(tool);
       const complete = isObject(args) && known && (known.required ?? []).every((key) => key in args);
-      if (!complete || history.includes(JSON.stringify(raw).slice(1, -1))) return [];
+      if (!complete || bare(history).includes(bare(raw))) return [];
       calls.push({ name: tool, arguments: JSON.stringify(args) });
     }
     if (calls.length) return calls;
   }
   return [];
 }
+
+/** A page and a quote of it differ in escapes and spacing; letters and digits stay. */
+const bare = (text) => text.replace(/&(?:\w+|#\w+);|\\+(?:u[0-9a-f]{4}|[nrt])|[^\p{L}\p{N}]/giu, "");
 
 /** How an answer ended, in the hosts' many words for it. */
 export function readFinish(reason) {

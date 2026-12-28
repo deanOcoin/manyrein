@@ -87,7 +87,7 @@ const MODES = [
     roles: [
       { id: "main", name: "Racer 1", tip: "Works in its own copy." },
       { id: "second", name: "Racer 2", tip: "Works in its own copy." },
-      { id: "third", name: "Racer 3", tip: "Optional.", optional: true },
+      { id: "racer3", name: "Racer 3", tip: "Optional.", optional: true },
       { id: "judge", name: "Judge", tip: "Compares the results blind and recommends one. You decide." },
     ],
   },
@@ -389,7 +389,7 @@ export class Modes {
   }
 
   async _race(run) {
-    const racers = ["main", "second", "third"].filter((role) => run.task.models[role]);
+    const racers = ["main", "second", "racer3"].filter((role) => run.task.models[role]);
     const won = new AbortController(); // stops the others, if the user wants that
     const results = await run.together(racers, (role, n) => run.racer(role, n, won));
     const finished = results.filter((result) => result.diff);

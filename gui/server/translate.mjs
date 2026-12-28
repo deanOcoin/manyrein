@@ -262,6 +262,7 @@ export class ChatStream {
   #id = newId("resp");
   #open; // the reasoning or message item being streamed
   #calls = new Map();
+  #lastCall = "first";
   #details = []; // signed thinking, by index
   #pending = ""; // text held back while it might be the start of a marker
   #thinking = false;
@@ -285,6 +286,11 @@ export class ChatStream {
     if (typeof reasoning === "string") this.#write("reasoning", reasoning);
     for (const part of delta.reasoning_details ?? []) this.#detail(part);
     if (typeof delta.content === "string") this.#text(delta.content);
+    // Mistral sends thinking, and the first words of the answer, as parts.
+    for (const part of Array.isArray(delta.content) ? delta.content : []) {
+      if (part.type === "thinking") this.#write("reasoning", textOf(part.thinking));
+      else if (part.text) this.#text(part.text);
+    }
     for (const call of delta.tool_calls ?? []) this.#call(call);
     if (choice.finish_reason) {
       this.finishReason = readFinish(choice.finish_reason);
@@ -345,10 +351,14 @@ export class ChatStream {
   }
 
   #call(delta) {
-    // Hosts that omit the index send one whole call per delta.
-    const key = delta.index ?? delta.id ?? this.#calls.size;
+    // Some hosts leave the index out, others give every call the same one.
+    const key = delta.index ?? (delta.id || this.#lastCall);
     let call = this.#calls.get(key);
-    if (!call) this.#calls.set(key, (call = { name: "", arguments: "" }));
+    if (!call || (delta.id && call.id && delta.id !== call.id && delta.function?.name)) {
+      if (call) this.#calls.set(newId("done"), call), this.#calls.delete(key);
+      this.#calls.set(key, (call = { name: "", arguments: "" }));
+    }
+    this.#lastCall = key;
     call.id ??= delta.id;
     call.name ||= delta.function?.name ?? "";
     const args = delta.function?.arguments;

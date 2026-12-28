@@ -1,6 +1,6 @@
 // The start screen, spending and settings.
 import { Composer, defaultOptions, fillRoles, groupsFor } from "./composer.mjs";
-import { api, attempt, set, state, toast } from "./store.mjs";
+import { api, attempt, set, state, toast, useDraft } from "./store.mjs";
 import { askToNotify, hostName, modelName } from "./transcript.mjs";
 import { Icon, ago, count, customTip, duration, html, money, tip, useEffect, useState } from "./ui.mjs";
 
@@ -23,7 +23,7 @@ export function StartPage() {
     const first = { ...defaultOptions(), ...state.draft };
     return { ...first, models: fillRoles(first.mode, first.models) };
   });
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft("new");
   const [info, setInfo] = useState();
   const change = (patch) => setOptions((now) => ({ ...now, ...patch }));
   useEffect(() => {
@@ -31,6 +31,11 @@ export function StartPage() {
     change({ ...state.draft, models: fillRoles(state.draft.mode, options.models) });
     set({ draft: undefined });
   }, [state.draft]);
+  useEffect(() => {
+    // The first key was just added, so there is something to choose from now.
+    const { main } = defaultOptions().models;
+    if (main && !options.models.main) change({ models: fillRoles(options.mode, { ...options.models, main }) });
+  }, [state.models, state.hosts]);
   useEffect(() => {
     if (!options.cwd) return setInfo(undefined);
     let current = true;
@@ -66,11 +71,11 @@ export function StartPage() {
         </div>
         <section class="stack">
           <h2 ...${tip("mode")}>What matters most?</h2>
-          <div class="choices" role="radiogroup" aria-label="Way of working">
+          <div class="choices">
             ${groupsFor(options.engagementId).map(([group, modes]) => html`
               <div key=${group} role="group" aria-label=${group}>
                 <h3>${group}</h3>
-                ${modes.map((mode) => html`<button type="button" key=${mode.id} class="choice" role="radio" aria-checked=${mode.id === options.mode} onClick=${() => change({ mode: mode.id, models: fillRoles(mode.id, options.models) })} ...${customTip(`${mode.name}: costs ${mode.cost}`, mode.tip)}><b>${mode.name}</b><p>${mode.tagline}</p></button>`)}
+                ${modes.map((mode) => html`<button type="button" key=${mode.id} class="choice" aria-pressed=${mode.id === options.mode} onClick=${() => change({ mode: mode.id, models: fillRoles(mode.id, options.models) })} ...${customTip(`${mode.name}: costs ${mode.cost}`, mode.tip)}><b>${mode.name}</b><p>${mode.tagline}</p></button>`)}
               </div>`)}
           </div>
         </section>
