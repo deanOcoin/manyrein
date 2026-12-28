@@ -119,12 +119,22 @@ export async function startApp({ dataDir, bin, port }) {
     const { userAgent } = await engine.start({ bin, home });
     engineVersion = userAgent.match(/\/([\w.-]+)/)?.[1];
   }
+  const failed = (error) => app.emit("toast", { tone: "bad", text: error.message });
   engine.on("notification", (message) => {
     if (message.method === "configWarning") app.emit("toast", { tone: "bad", text: `Engine: ${message.params.summary} ${message.params.details ?? ""}` });
     if (/^account\/(login\/completed|updated)$/.test(message.method)) refreshAccount();
-    tasks.onNotification(message);
+    try {
+      tasks.onNotification(message);
+    } catch (error) {
+      failed(error); // such as a full disk; the other tasks go on
+    }
   });
-  engine.on("request", (message) => tasks.onRequest(message));
+  engine.on("request", (message) =>
+    tasks.onRequest(message).catch((error) => {
+      engine.refuse(message.id, error.message);
+      failed(error);
+    }),
+  );
   engine.on("exit", async (reason) => {
     if (app.closing) return;
     tasks.onEngineExit(reason);

@@ -421,7 +421,8 @@ export class Tasks {
         this.#runs.delete(id);
         this.#setStatus(task);
         this.#findBackground(task);
-        if (!run.signal.aborted && task.queue?.length) this.send(id, this.unqueue(id, 0));
+        if (run.signal.aborted || !task.queue?.length) return;
+        this.send(id, this.unqueue(id, 0)).catch((error) => this.note(task, undefined, "run/failed", { message: error.message }));
       });
   }
 
@@ -748,6 +749,9 @@ export class Tasks {
       });
     }
     this.#app.modes.remember({ id: runId, undone: true });
+    task.yourTurn = false; // a plan that waited for an answer is gone too
+    delete task.build;
+    this.save(task);
     this.note(task, undefined, "app/undone", { runId, saved });
   }
 
