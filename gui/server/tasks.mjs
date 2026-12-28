@@ -646,6 +646,8 @@ export class Tasks {
       if (isOver()) return; // stopped in the meantime
       if (check.decision !== "ask") return this.#settle(task, lane, id, params, check);
     }
+    // A judge or adviser only reads. Asking whether it may write would hold up the run for nothing.
+    if (lane.readOnly && !isTool) return engine.reply(id, { decision: "decline" });
     const key = randomUUID();
     const view = {
       key,

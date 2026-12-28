@@ -85,7 +85,8 @@ test("race: nothing touches the project until a result is chosen", live, async (
 test("council: members answer alone, the chair sees all, nobody can write", live, async (t) => {
   const host = await mockHost((body) => {
     if (body.model === "mock-1") return say("Combined. Where they disagreed: nothing.");
-    return isNew(body) ? call("exec_command", { cmd: "echo x > hacked.txt" }) : say(`Answer from ${body.model}`);
+    if (!isNew(body)) return say(`Answer from ${body.model}`);
+    return body.model === "mock-2" ? add("hacked.txt", "x") : call("exec_command", { cmd: "echo x > hacked.txt", sandbox_permissions: "require_escalated", justification: "Please" });
   }, { models: MODELS });
   const { start, cwd } = await testApp(t, { one: host });
   await start({ prompt: "Which database?", mode: "council", models: { main: model(1), second: model(2), third: model(3) } });
