@@ -83,11 +83,19 @@ const TESTED = [
   ["json", "Clean JSON", "Messy JSON"],
   ["security", "Does security work", "Declines security work"],
 ];
+/** How this model has done on your own requests. */
+function trackRecord(slug) {
+  const runs = state.runs.filter((run) => run.model === slug);
+  const paid = runs.reduce((sum, run) => sum + (run.cost ?? 0), 0);
+  return { total: runs.length, kept: runs.filter((run) => run.kept).length, each: paid / runs.length };
+}
+
 const PRIVACY_NAMES = { sealed: "Sealed", private: "Private", "no training": "No training", "on this computer": "On this computer" };
 
 function ModelRow({ model, starred, star, onPick, current }) {
   const [testing, setTesting] = useState(false);
   const usable = isUsable(model);
+  const record = trackRecord(model.slug);
   const test = async () => {
     setTesting(true);
     const result = await attempt("testModel", { slug: model.slug });
@@ -105,6 +113,7 @@ function ModelRow({ model, starred, star, onPick, current }) {
           ${model.privacy && html`<span class="chip" ...${tip("tagPrivacy")}>${PRIVACY_NAMES[model.privacy]}</span>`}
           ${model.vision && html`<span class="chip" ...${tip("tagVision")}>Images</span>`}
           ${model.tools === undefined && html`<span class="chip warn" ...${tip("tagUnknownTools")}>Tools not confirmed</span>`}
+          ${record.total >= 3 && html`<span class="chip" ...${tip("trackRecord", `About ${money(record.each)} each.`)}>You kept ${record.kept} of ${record.total}</span>`}
           ${model.tested && TESTED.map(([key, yes, no]) => html`<span key=${key} class=${`chip ${model.tested[key] ? "ok" : "warn"}`} ...${tip("tested", `Tested ${ago(model.tested.at)}.`)}>${model.tested[key] ? yes : no}</span>`)}
           ${model.retires && html`<span class="chip warn" ...${tip("tagRetires")}>Ends ${String(model.retires).slice(0, 10)}</span>`}
         </div>

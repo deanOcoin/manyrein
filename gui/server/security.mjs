@@ -214,7 +214,7 @@ The app checks every command and blocks every other host. A block is an answer, 
   // --------------------------------------------------------------- tools
 
   toolsFor(task) {
-    return task.engagementId ? [FINDING_TOOL, PORT_TOOL] : undefined;
+    return task.engagementId ? [FINDING_TOOL, PORT_TOOL] : [];
   }
 
   async callTool(task, lane, tool, args) {

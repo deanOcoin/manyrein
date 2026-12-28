@@ -1,5 +1,5 @@
 // The start screen, spending and settings.
-import { Composer, defaultOptions, fillRoles, modesFor } from "./composer.mjs";
+import { Composer, defaultOptions, fillRoles, groupsFor } from "./composer.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
 import { askToNotify, hostName, modelName } from "./transcript.mjs";
 import { Icon, ago, count, customTip, duration, html, money, tip, useEffect, useState } from "./ui.mjs";
@@ -65,9 +65,13 @@ export function StartPage() {
           <${Composer} options=${options} change=${change} text=${text} setText=${setText} />
         </div>
         <section class="stack">
-          <h2 ...${tip("mode")}>How should it be worked on?</h2>
+          <h2 ...${tip("mode")}>What matters most?</h2>
           <div class="choices" role="radiogroup" aria-label="Way of working">
-            ${modesFor(options.engagementId).map((mode) => html`<button type="button" key=${mode.id} class="choice" role="radio" aria-checked=${mode.id === options.mode} onClick=${() => change({ mode: mode.id, models: fillRoles(mode.id, options.models) })} ...${customTip(`${mode.name}: costs ${mode.cost}`, mode.tip)}><b>${mode.name}</b><p>${mode.tagline}</p></button>`)}
+            ${groupsFor(options.engagementId).map(([group, modes]) => html`
+              <div key=${group} role="group" aria-label=${group}>
+                <h3>${group}</h3>
+                ${modes.map((mode) => html`<button type="button" key=${mode.id} class="choice" role="radio" aria-checked=${mode.id === options.mode} onClick=${() => change({ mode: mode.id, models: fillRoles(mode.id, options.models) })} ...${customTip(`${mode.name}: costs ${mode.cost}`, mode.tip)}><b>${mode.name}</b><p>${mode.tagline}</p></button>`)}
+              </div>`)}
           </div>
         </section>
         <section class="row wrap">

@@ -41,12 +41,12 @@ export function Panel({ task, close }) {
 }
 
 function Changes({ task, view }) {
-  const runs = Object.values(view?.runs ?? {}).filter((run) => run.files?.length && (!run.candidates || run.chosen));
+  const runs = Object.values(view?.runs ?? {}).filter((run) => run.files?.length && !run.undone && (!run.candidates || run.chosen));
   if (!runs.length) return html`<div class="empty">No files changed yet. Every request gets a checkpoint first, so changes can always be undone here.</div>`;
   return runs.reverse().map(
     (run, n) => html`
       <section key=${run.runId} class="stack" style=${{ gap: "6px" }}>
-        <p class="clip muted small">${run.text || "Request"}</p>
+        <p class="clip muted small">${run.text || state.modes.find((mode) => mode.id === run.mode)?.name}</p>
         <${Changed} task=${task} run=${run} open=${n === 0} />
       </section>
     `,
@@ -55,6 +55,9 @@ function Changes({ task, view }) {
 
 function Context({ view, task }) {
   const context = view?.lanes?.[state.laneKey]?.context;
+  const price = modelOf(task.lanes.find((lane) => lane.key === state.laneKey)?.model)?.price;
+  /** An item is read in full once and from the cache at every later step. */
+  const rent = ({ tokens, sent }) => (tokens * (price.in + (sent - 1) * (price.cached ?? price.in))) / 1e6;
   if (!context) return html`<div class="empty">This fills in with the next step. It shows what the model is being sent and which parts take the most room.</div>`;
   const entries = Object.entries(context.parts).filter(([, tokens]) => tokens > 0);
   const total = entries.reduce((sum, [, tokens]) => sum + tokens, 0);
@@ -74,7 +77,7 @@ function Context({ view, task }) {
     ${state.laneKey === "main" && html`<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => attempt("compact", { taskId: task.id })} ...${tip("compact")}>Summarize now</button>`}
     <section class="stack" style=${{ gap: "6px" }}>
       <h3>Largest pieces</h3>
-      ${context.largest.map((item, n) => html`<div key=${n} class="row" ...${customTip(PARTS[item.kind][0], item.label)}><span class="clip small" style=${{ flex: 1 }}>${item.label}</span><span class="num small muted">${count(item.tokens)}</span></div>`)}
+      ${context.largest.map((item, n) => html`<div key=${n} class="row" ...${customTip(PARTS[item.kind][0], `${item.label}\n${price && item.sent ? `Read ${item.sent} ${item.sent === 1 ? "time" : "times"} so far, for about ${money(rent(item))} in all. It is read again at every step until the conversation is summarized.` : ""}`)}><span class="clip small" style=${{ flex: 1 }}>${item.label}</span><span class="num small muted">${count(item.tokens)}${price && item.sent ? ` · ${money(rent(item))}` : ""}</span></div>`)}
     </section>
   `;
 }

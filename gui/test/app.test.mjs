@@ -47,8 +47,11 @@ test("a full turn on a chat-only host: thinking, a command, a patch, a receipt",
 test("a budget cap limits the next answer and then stops the task", live, async (t) => {
   // Each answer costs $0.0016 (600 fresh, 400 cached, 100 out).
   const host = await mockHost((_body, n) => call("exec_command", { cmd: `echo ${n}` }), { price: { in: 1, out: 10 } });
-  const { start, events } = await testApp(t, { one: host });
+  const { start, events, api, app, idle } = await testApp(t, { one: host });
   const task = await start({ prompt: "Never stop", cap: 0.02 });
+  await api.answer({ key: app.tasks.pending()[0].key, decision: "decline" });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await idle(task.id);
   const [{ turn }] = events(task.id, "turn/completed");
   assert.equal(turn.status, "failed");
   assert.match(turn.error.message, /Budget cap reached: \$0\.0\d of \$0\.02/);

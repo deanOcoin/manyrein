@@ -64,6 +64,9 @@ export function engineModel(model) {
   };
 }
 
+/** Stands for whichever of two models has its turn; the gateway decides. */
+export const MIX = { slug: "mix", name: "Two models taking turns", context: 128_000, efforts: ["low", "medium", "high"], vision: true };
+
 const text = (value) => JSON.stringify(value); // valid TOML for plain strings
 const catalogFile = (home) => path.join(home, "models.json");
 
@@ -73,7 +76,7 @@ const catalogFile = (home) => path.join(home, "models.json");
  */
 export function writeModelList(home, models, bundled) {
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(catalogFile(home), JSON.stringify({ models: [...bundled.models, ...models.map(engineModel)] }));
+  fs.writeFileSync(catalogFile(home), JSON.stringify({ models: [...bundled.models, ...[...models, MIX].map(engineModel)] }));
 }
 
 /** An extra tool server: a command to run here, or an address. */

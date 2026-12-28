@@ -1,5 +1,6 @@
 // Where models come from. A host is an address plus the user's own key; its
 // models, prices and abilities are read live from its catalog.
+import { MIX } from "./engine-home.mjs";
 import { parseJson, pickEffort } from "./tuning.mjs";
 
 // An open database of model prices and limits, for hosts that publish none.
@@ -407,7 +408,7 @@ export class Hosts {
   }
 
   effortFor(slug, wanted) {
-    return pickEffort(wanted, this.#models.get(slug)?.efforts);
+    return pickEffort(wanted, (slug === MIX.slug ? MIX : this.#models.get(slug))?.efforts);
   }
 
   /** Waits for a free slot on hosts that only allow a few requests at once. */

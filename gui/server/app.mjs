@@ -66,10 +66,11 @@ export async function startApp({ dataDir, bin, port }) {
       const task = app.tasks.taskFor(threadId);
       if (!task) return { spent: 0 };
       // Conversations that work side by side share what is left of the budget.
-      const share = (task.cap - task.spent) / Math.max(1, tasks.parallel(task));
+      const share = (task.cap - task.spent) / Math.max(1, tasks.parallel(task), app.modes.width(task));
       const isPrivate = task.private || app.security.engagementOf(task)?.private;
-      return { id: task.id, cap: task.cap, spent: task.spent, left: task.cap == null ? null : share, private: isPrivate };
+      return { id: task.id, cap: task.cap, spent: task.spent, left: task.cap == null ? null : share, private: isPrivate, mix: [task.models.main, task.models.second] };
     },
+    askForBudget: (...args) => tasks.askForBudget(...args),
     record(entry) {
       store.append("ledger.jsonl", entry);
       app.tasks.addCost(entry.threadId, entry);
@@ -161,6 +162,7 @@ export async function startApp({ dataDir, bin, port }) {
       models: allModels(),
       hosts: app.hosts.view(),
       modes: app.modes.list(),
+      runs: app.modes.history(),
       engagements: app.security.engagements(),
       findings: app.security.findings(),
       settings: app.settings,
@@ -200,13 +202,8 @@ export async function startApp({ dataDir, bin, port }) {
       const cwd = dir ?? tasks.get(taskId).cwd;
       return { diff: await app.snapshots.diff(cwd, before, after) };
     },
-    undo: async ({ taskId, before }) => {
-      const task = tasks.get(taskId);
-      if (task.status !== "idle") throw new Error("Stop the task before undoing its changes.");
-      const saved = await app.snapshots.take(task.cwd);
-      await app.snapshots.restore(task.cwd, before);
-      tasks.note(task, undefined, "app/undone", { before, saved });
-    },
+    undo: async ({ taskId, runId }) => tasks.undo(taskId, runId),
+    restoreFiles: async ({ taskId, checkpoint }) => tasks.restoreFiles(taskId, checkpoint),
     pickFolder: async () => {
       if (process.platform !== "darwin") throw new Error("Type or paste the folder's path instead.");
       const script = 'POSIX path of (choose folder with prompt "Choose the project folder")';
@@ -294,6 +291,7 @@ export async function startApp({ dataDir, bin, port }) {
     },
     coverage: async ({ id }) => app.security.coverage(id),
     replay: async ({ id }) => app.security.replay(app.security.finding(id), { byHand: true }),
+    startBuild: async ({ taskId, runId }) => app.modes.startBuild(taskId, runId),
     startHunt: async ({ taskId, runId, areas }) => app.modes.startHunt(taskId, runId, areas),
     report: async ({ id, format }) => (format === "sarif" ? { text: JSON.stringify(app.security.sarif(id), null, 2) } : { text: app.security.report(id) }),
 

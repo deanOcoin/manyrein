@@ -10,10 +10,11 @@ import {
   flagInjections,
   loopNudge,
   repeatCount,
+  startsStep,
   xray,
 } from "./guards.mjs";
 import { ChatStream, readEvents, toChat, toUsage } from "./translate.mjs";
-import { compactionSink, isCompaction, spellOutCompaction, tune } from "./tuning.mjs";
+import { compactionSink, isCompaction, pickEffort, spellOutCompaction, tune } from "./tuning.mjs";
 
 const KEEP_ALIVE_MS = 15_000;
 const USAGE_WAIT_MS = 3000;
@@ -126,18 +127,20 @@ export function affordableOutput({ left, price, inputTokens, limit }) {
 
 function buildRequest(route, body, maxOutput, isPrivate) {
   const { host, model } = route;
+  // A spare host, or the other model of a pair, may offer different steps.
+  const effort = body.reasoning?.effort && pickEffort(body.reasoning.effort, model.efforts);
   const extra = { ...host.always, ...(isPrivate && host.private) };
   if (host.wire === "responses") {
     // Codex adds install, session and turn ids; third parties don't need them.
     const { client_metadata, ...rest } = body;
     return {
       url: `${host.base}/responses`,
-      payload: { ...rest, ...extra, model: model.id, max_output_tokens: maxOutput },
+      payload: { ...rest, ...extra, ...(effort && { reasoning: { ...rest.reasoning, effort } }), model: model.id, max_output_tokens: maxOutput },
     };
   }
   const { request, tools } = toChat(body);
   const payload = {
-    ...tune(request, { host, model, maxOutput, effort: body.reasoning?.effort, session: body.prompt_cache_key }),
+    ...tune(request, { host, model, maxOutput, effort, session: body.prompt_cache_key }),
     ...extra,
   };
   return { url: host.chat ?? `${host.base}/chat/completions`, payload, tools };
@@ -145,7 +148,8 @@ function buildRequest(route, body, maxOutput, isPrivate) {
 
 /**
  * ctx.routes(slug, task) -> [{ host, model, key }], best first
- * ctx.taskFor(threadId)  -> { id, cap, spent, left, private }
+ * ctx.taskFor(threadId)  -> { id, cap, spent, left, private, mix }
+ * ctx.askForBudget(threadId, params, signal) -> whether the cap was raised
  * ctx.slot(host, signal) -> release(), for hosts that limit parallel requests
  * ctx.record(entry), ctx.sawCall(item), ctx.emit(type, data), ctx.shield, ctx.settings
  */
@@ -195,8 +199,12 @@ export async function askOnce(ctx, { model, effort, threadId, instructions, text
   return result;
 }
 
+/** Whose step it is when two models take turns. A retry goes to the same one. */
+export const whoseTurn = (models, input) => models[input.filter(startsStep).length % models.length];
+
 async function answer(ctx, { body, threadId, send, signal }) {
-  const task = ctx.taskFor(threadId);
+  let task = ctx.taskFor(threadId);
+  if (body.model === "mix") body = { ...body, model: whoseTurn(task.mix, body.input) };
   const routes = ctx.routes(body.model, task);
   if (!routes.length) {
     throw new Stop(
@@ -231,6 +239,8 @@ async function answer(ctx, { body, threadId, send, signal }) {
   if (repeats >= LOOP_NUDGE) input = [...input, loopNudge(repeats)];
 
   const inputTokens = Object.values(size.parts).reduce((a, b) => a + b, 0);
+  const isBroke = () => affordableOutput({ left: task.left, price: routes[0].model.price, inputTokens, limit: Infinity }) < MIN_USEFUL_OUTPUT;
+  while (isBroke() && (await ctx.askForBudget(threadId, { spent: task.spent, cap: task.cap }, signal))) task = ctx.taskFor(threadId);
   let failure;
   for (const route of routes) {
     const { host, model, key } = route;

@@ -2,7 +2,7 @@
 import { visible } from "./command.mjs";
 import { api, attempt, openTask, set, state, toast } from "./store.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
-import { Icon, Menu, count, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
+import { Icon, Menu, count, customTip, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 export const ACCESS = {
   look: { name: "Look only", icon: "eye", text: "Reads the folder. Cannot change anything or go online." },
@@ -141,8 +141,9 @@ export function Composer({ task, options, change, text, setText }) {
         <span class="small muted" style=${{ whiteSpace: "nowrap" }}>Done when this passes</span>
         <input class="mono" placeholder=${mode.needsCheck ? "npm test" : "npm test (optional)"} value=${options.check} onInput=${(event) => change({ check: event.target.value })} />
       </label>`}
+      ${mode?.id === "race" && options.check && html`<label class="check" style=${{ padding: "0 14px 6px" }} ...${tip("firstWins")}><input type="checkbox" checked=${options.firstWins} onChange=${(event) => change({ firstWins: event.target.checked })} /><span class="small muted">Stop the others as soon as one passes</span></label>`}
       <div class="composer-tools">
-        <${ModeMenu} options=${options} change=${change} />
+        <${ModeMenu} task=${task} options=${options} change=${change} />
         <${ModelsMenu} mode=${mode} options=${options} change=${change} />
         <${EffortMenu} options=${options} change=${change} />
         <${AccessMenu} options=${options} change=${change} />
@@ -162,15 +163,31 @@ export function Composer({ task, options, change, text, setText }) {
   `;
 }
 
+/** The middle half of what requests like this one have cost before. */
+function usualCost({ mode, models }) {
+  const costs = state.runs.filter((run) => run.mode === mode && run.main === models.main && run.cost > 0).map((run) => run.cost).sort((a, b) => a - b);
+  return costs.length >= 5 ? [costs[Math.floor(costs.length / 4)], costs[Math.floor((costs.length * 3) / 4)]] : undefined;
+}
+
 function Hint({ task, options, blocked }) {
   const model = modelOf(options.models.main);
-  const context = task && state.views[task.id]?.lanes?.main?.context;
+  const main = task && state.views[task.id]?.lanes?.main;
+  const context = main?.context;
   const tokens = context ? Object.values(context.parts).reduce((a, b) => a + b, 0) : 1600;
+  const last = main?.turns.findLast((turn) => turn.receipt)?.receipt.model;
+  const isNew = !context || (last && last !== options.models.main && options.mode !== "mix"); // nothing is cached yet at this model's host
   const price = model?.price;
-  const step = price && (tokens * (context ? (price.cached ?? price.in) : price.in) + 800 * price.out) / 1e6;
+  const step = price && (tokens * (isNew ? price.in : (price.cached ?? price.in)) + 800 * price.out) / 1e6;
+  const usual = !task && usualCost(options);
+  const estimate = () => {
+    if (price.in === 0 && price.out === 0) return html`<span ...${tip("nextStep")}>This model is free to use</span>`;
+    if (usual) return html`<span ...${tip("usualCost")}>Usually ${money(usual[0])} to ${money(usual[1])}</span>`;
+    if (context && isNew) return html`<span ...${tip("switchCost")}>Switching sends all ${count(tokens)} tokens again, about ${money(step)}</span>`;
+    return html`<span ...${tip("nextStep")}>About ${money(step)} for the next step</span>`;
+  };
   return html`
     <p class="composer-hint">
-      ${blocked ? html`<span style=${{ color: "var(--warn)" }}>${blocked}</span>` : price ? html`<span ...${tip("nextStep")}>${price.in === 0 && price.out === 0 ? "This model is free to use" : `About ${money(step)} for the next step`}</span>` : model?.plan ? html`<span>Uses your ChatGPT plan</span>` : null}
+      ${blocked ? html`<span style=${{ color: "var(--warn)" }}>${blocked}</span>` : price ? estimate() : model?.plan ? html`<span ...${tip("chatgpt")}>Uses your ChatGPT plan</span>` : null}
       ${(options.private || state.engagements.find((entry) => entry.id === options.engagementId)?.private) && html`<span class="row" style=${{ gap: "4px" }} ...${tip("private")}><${Icon} name="lock" size=${12} />Private routing</span>`}
       <span class="push">Enter to send, Shift+Enter for a new line</span>
     </p>
@@ -180,8 +197,8 @@ function Hint({ task, options, blocked }) {
 // ------------------------------------------------------------------ menus
 
 /** One choice in a menu: a name and one plain sentence. */
-const Option = ({ on, icon, name, text, note, onClick, disabled }) => html`
-  <button type="button" class="option" role="menuitemradio" aria-checked=${on} disabled=${disabled} onClick=${onClick}>
+const Option = ({ on, icon, name, text, note, onClick, disabled, words }) => html`
+  <button type="button" class="option" role="menuitemradio" aria-checked=${on} disabled=${disabled} onClick=${onClick} ...${words}>
     ${on ? html`<${Icon} name="check" />` : icon ? html`<${Icon} name=${icon} />` : html`<span></span>`}
     <b>${name}</b><span class="muted small">${note}</span><small>${text}</small>
   </button>
@@ -190,12 +207,23 @@ const Option = ({ on, icon, name, text, note, onClick, disabled }) => html`
 /** Security modes only appear once an engagement sets the scope. */
 export const modesFor = (engagementId) => state.modes.filter((mode) => !mode.hidden && (!mode.security || engagementId));
 
-function ModeMenu({ options, change }) {
+/** The ways of working, by what matters to you: [["Spend less", [mode, …]], …] */
+export const groupsFor = (engagementId) => [...Map.groupBy(modesFor(engagementId), (mode) => mode.group)];
+
+function ModeMenu({ task, options, change }) {
   const mode = state.modes.find((entry) => entry.id === options.mode);
-  const shown = modesFor(options.engagementId);
+  const main = task?.lanes.find((lane) => lane.key === "main");
   return html`
-    <${Menu} width=${400} label=${html`<${Icon} name="steps" />${mode?.name}`} ...${tip("mode")}>
-      ${(close) => shown.map((entry) => html`<${Option} key=${entry.id} on=${entry.id === options.mode} name=${entry.name} text=${entry.tip} note=${entry.cost} onClick=${() => (change({ mode: entry.id, models: fillRoles(entry.id, options.models) }), close())} />`)}
+    <${Menu} width=${420} label=${html`<${Icon} name="steps" />${mode?.name}`} ...${tip("mode")}>
+      ${(close) =>
+        groupsFor(options.engagementId).map(([group, modes]) => html`
+          <div key=${group} role="group" aria-label=${group}>
+            <div class="nav-heading">${group}</div>
+            ${modes.map((entry) => {
+              const tooLate = entry.id === "lead" && main && !main.hasHelper; // tools are fixed once a conversation starts
+              return html`<${Option} key=${entry.id} on=${entry.id === options.mode} disabled=${tooLate} name=${entry.name} text=${entry.tagline} words=${customTip(entry.name, entry.tip)} note=${tooLate ? "new tasks only" : entry.cost} onClick=${() => (change({ mode: entry.id, models: fillRoles(entry.id, options.models) }), close())} />`;
+            })}
+          </div>`)}
     <//>
   `;
 }

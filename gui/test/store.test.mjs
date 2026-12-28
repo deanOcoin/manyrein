@@ -31,5 +31,5 @@ test("live events reach the page without a reload", async (t) => {
   const [turn] = state.views.t1.lanes.main.turns;
   assert.deepEqual([turn.items[0].id, turn.checks.c1.reason], ["c1", "No."]);
   assert.equal(document.title, "(1) Manyrein");
-  assert.equal(state.said, "One: needs your permission.");
+  assert.equal(state.said, "One: needs an answer from you.");
 });

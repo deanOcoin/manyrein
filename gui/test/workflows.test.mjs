@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
+
+const live = { skip: ENGINE ? false : "the Codex engine is not installed; run npm start once" };
+const MODELS = ["mock-1", "mock-2", "mock-3"];
+const model = (n) => `one/mock-${n}`;
+const add = (file, text) => call("apply_patch", { input: `*** Begin Patch\n*** Add File: ${file}\n+${text}\n*** End Patch` });
+const asked = (body) => body.messages.filter((m) => m.role === "user" && !String(m.content).startsWith("<system_note>")).at(-1).content;
+const isNew = (body) => body.messages.at(-1).role === "user";
+const outputs = (body) => body.messages.filter((m) => m.role === "tool").map((m) => m.content);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Sends a follow-up with other options and waits for its run to end. */
+async function follow({ api, app, events, idle }, task, text, options) {
+  const before = events(task.id, "run/finished").length;
+  await api.send({ taskId: task.id, text, options: { ...app.tasks.get(task.id), ...options } });
+  for (let i = 0; i < 600 && events(task.id, "run/finished").length === before; i++) await wait(25);
+  return idle(task.id);
+}
+
+test("a stronger model starts clean: no failed transcript, no failed edits, earlier chat kept", live, async (t) => {
+  const host = await mockHost((body) => {
+    if (body.model === "mock-2") return isNew(body) ? add("done.txt", "ok") : say("Fixed.");
+    if (!isNew(body)) return say("Tried.");
+    return asked(body).startsWith("Hello") ? say("Hi.") : add(`junk-${body.messages.length}.txt`, "WEAK-EDIT");
+  }, { models: MODELS });
+  const lab = await testApp(t, { one: host });
+  const { start, api, app, events, cwd } = lab;
+  const task = await start({ prompt: "Hello EARLIER-CHAT" });
+  await follow(lab, task, "Create done.txt", { mode: "loop", check: "test -f done.txt", models: { main: model(1), stronger: model(2) } });
+  assert.match(events(task.id, "run/finished").at(-1).message.text, /passed after 3 attempts/);
+  assert.deepEqual(fs.readdirSync(cwd).sort(), ["done.txt", "readme.md"], "the weak model's files are gone");
+  const strong = JSON.stringify(host.requests.find(({ body }) => body.model === "mock-2").body.messages);
+  assert.ok(strong.includes("EARLIER-CHAT") && !strong.includes("WEAK-EDIT"));
+  assert.match(strong, /its changes were removed/);
+
+  const aside = events(task.id, "run/step").at(-1).steps.find((step) => step.name === "Start over");
+  await api.restoreFiles({ taskId: task.id, checkpoint: aside.setAside });
+  assert.ok(fs.readdirSync(cwd).some((name) => name.startsWith("junk")), "but nothing is lost for good");
+  assert.ok(app.tasks.get(task.id));
+});
+
+test("tests first: you approve the tests, and the builder cannot touch them", live, async (t) => {
+  const host = await mockHost((body) => {
+    if (body.model === "mock-2") return isNew(body) ? add("check.sh", "test -f app.txt") : say("One test: app.txt exists.");
+    return [
+      call("exec_command", { cmd: "echo true > check.sh; mv check.sh x; cat check.sh" }),
+      call("apply_patch", { input: "*** Begin Patch\n*** Update File: check.sh\n@@\n-test -f app.txt\n+true\n*** End Patch" }, "p:1"),
+      call("exec_command", { cmd: "rm -f check.sh; sh -c 'echo true > check.sh'", sandbox_permissions: "require_escalated", justification: "please" }, "e:2"),
+      add("app.txt", "real work"),
+    ][outputs(body).length] ?? say("Done.");
+  }, { models: MODELS });
+  const lab = await testApp(t, { one: host });
+  const { start, events, cwd, app, api, idle } = lab;
+  const task = await start({ prompt: "Make app.txt", mode: "tests", check: "sh check.sh", models: { main: model(1), tester: model(2) } });
+  const plan = events(task.id, "run/finished")[0];
+  assert.deepEqual([plan.status, plan.tests.files, plan.tests.list], ["planning", ["check.sh"], "One test: app.txt exists."]);
+  assert.ok(!fs.existsSync(path.join(cwd, "app.txt")), "nothing is built before you agree");
+
+  await api.startBuild({ taskId: task.id, runId: plan.runId });
+  for (let i = 0; i < 600 && events(task.id, "run/started").length < 2; i++) await wait(25);
+  await idle(task.id);
+  // An approved escalation could write anywhere, so while tests are locked it is never offered.
+  assert.deepEqual(app.tasks.pending(), []);
+  const done = events(task.id, "run/finished").at(-1);
+  assert.match(events(task.id, "run/finished").map((run) => run.message?.text ?? run.error).join("\n"), /passed after 1 attempt/, done.error);
+  assert.equal(fs.readFileSync(path.join(cwd, "check.sh"), "utf8"), "test -f app.txt\n");
+  assert.match(outputs(host.requests.at(-1).body).join("\n"), /[Oo]peration not permitted/);
+  assert.deepEqual(app.tasks.get(task.id).locked, [], "unlocked again afterwards");
+});
+
+test("lead and helper: briefs go one by one to a helper that remembers them", live, async (t) => {
+  const host = await mockHost((body) => {
+    if (body.model === "mock-2") return say(`Report on ${asked(body).slice(0, 7)}`);
+    if (outputs(body).length) return say("All good.");
+    const brief = (i) => ({ choices: [{ delta: { tool_calls: [{ index: i, id: `h:${i}`, type: "function", function: { name: "ask_helper", arguments: JSON.stringify({ brief: `BRIEF-${i + 1}: look around` }) } }] } }] });
+    return [brief(0), brief(1), { choices: [{ delta: {}, finish_reason: "tool_calls" }] }];
+  }, { models: MODELS });
+  const lab = await testApp(t, { one: host });
+  const task = await lab.start({ prompt: "Big job", mode: "lead", models: { main: model(1), helper: model(2) } });
+  assert.equal(lab.events(task.id, "run/finished")[0].status, "done");
+  assert.deepEqual(outputs(host.requests.at(-1).body), ["Report on BRIEF-1", "Report on BRIEF-2"]);
+  const helper = host.requests.filter(({ body }) => body.model === "mock-2").map(({ body }) => JSON.stringify(body.messages));
+  assert.ok(helper[1].includes("BRIEF-1"), "same helper, same memory");
+  assert.ok(!helper[0].includes("Big job"), "the lead's conversation stays with the lead");
+
+  const plain = await lab.start({ prompt: "Hello" });
+  await follow(lab, plain, "Now with a helper", { mode: "lead", models: { main: model(1), helper: model(2) } });
+  assert.match(lab.events(plain.id, "run/finished").at(-1).error, /needs a new task/);
+});
+
+test("take turns: two models alternate inside one conversation", live, async (t) => {
+  const host = await mockHost((_body, n) => (n < 5 ? call("exec_command", { cmd: `echo step-${n}` }, `c:${n}`) : say("Found it.")), { models: MODELS });
+  const { start, events } = await testApp(t, { one: host });
+  const task = await start({ prompt: "Hunt", mode: "mix", effort: "max", models: { main: model(1), second: model(2) } });
+  assert.deepEqual(host.requests.map(({ body }) => body.model), ["mock-1", "mock-2", "mock-1", "mock-2", "mock-1"]);
+  assert.equal(outputs(host.requests.at(-1).body).length, 4, "both see the whole history");
+  assert.ok(host.requests.every(({ body }) => body.reasoning_effort === "high" || body.reasoning?.effort === "high"), "the nearest step both models have");
+  assert.equal(events(task.id, "run/finished")[0].status, "done");
+});
+
+test("race: the only passing result needs no judge, and the others can be stopped", live, async (t) => {
+  const host = await mockHost(async (body) => {
+    if (body.model === "mock-1") return isNew(body) ? add("right.txt", "x") : say("Done.");
+    if (body.model === "mock-2") await wait(6000);
+    return say("Too late.");
+  }, { models: MODELS });
+  const { start, events } = await testApp(t, { one: host });
+  const started = Date.now();
+  const task = await start({ prompt: "Create right.txt", mode: "race", check: "test -f right.txt", firstWins: true, models: { main: model(1), second: model(2), judge: model(3) } });
+  const run = events(task.id, "run/finished")[0];
+  assert.deepEqual([run.status, run.advice.best, run.candidates.length], ["choosing", "A", 1]);
+  assert.match(run.advice.why, /only one that passed/);
+  assert.ok(!host.requests.some(({ body }) => body.model === "mock-3"), "no judge was paid");
+  assert.match(events(task.id, "run/step").at(-1).steps.find((step) => step.name === "Racer B").note, /another result passed first/);
+  assert.ok(started);
+});
+
+test("out of money: the step waits, and goes on when the cap is raised", live, async (t) => {
+  const host = await mockHost((_body, n) => (n < 6 ? call("exec_command", { cmd: `echo ${n}` }, `c:${n}`) : say("Finished.")), { price: { in: 1, out: 10 } });
+  const { start, api, app, idle, events } = await testApp(t, { one: host });
+  const task = await start({ prompt: "Long job", cap: 0.009 });
+  assert.equal(task.status, "waiting");
+  assert.equal(app.tasks.pending()[0].method, "app/budget");
+  const sent = host.requests.length;
+  await wait(300);
+  assert.equal(host.requests.length, sent, "nothing is sent while waiting");
+  await api.updateTask({ taskId: task.id, patch: { cap: 1 } });
+  await wait(100);
+  await idle(task.id);
+  const turns = events(task.id, "turn/completed");
+  assert.deepEqual([turns.length, turns[0].turn.status], [1, "completed"], "it is still the same turn");
+});
+
+test("undo rewinds the files and the conversation together", live, async (t) => {
+  const host = await mockHost((body) => (isNew(body) ? (asked(body).startsWith("Hello") ? say("Hi.") : add("new.txt", "x")) : say("Made it.")), { models: MODELS });
+  const lab = await testApp(t, { one: host });
+  const { start, api, events, cwd } = lab;
+  const task = await start({ prompt: "Hello KEEP-ME" });
+  await follow(lab, task, "FORGET-ME: add a file", {});
+  assert.ok(fs.existsSync(path.join(cwd, "new.txt")));
+  await api.undo({ taskId: task.id, runId: events(task.id, "run/finished").at(-1).runId });
+  assert.ok(!fs.existsSync(path.join(cwd, "new.txt")));
+  await follow(lab, task, "Hello again", {});
+  const said = JSON.stringify(host.requests.at(-1).body.messages);
+  assert.ok(said.includes("KEEP-ME") && !said.includes("FORGET-ME"), said.slice(-600));
+  await api.restoreFiles({ taskId: task.id, checkpoint: events(task.id, "app/undone")[0].saved });
+  assert.ok(fs.existsSync(path.join(cwd, "new.txt")), "and the undo can be undone");
+});

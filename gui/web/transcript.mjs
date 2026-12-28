@@ -6,7 +6,7 @@ import { Icon, IconButton, count, customTip, duration, html, money, tip, useEffe
 
 export const modelOf = (slug) => state.models.find((model) => model.slug === slug);
 export const hostName = (id) => (id === "chatgpt" ? "ChatGPT plan" : (state.hosts.find((host) => host.id === id)?.name ?? id));
-export const modelName = (slug) => modelOf(slug)?.name ?? slug?.split("/").at(-1) ?? "No model";
+export const modelName = (slug) => (slug === "mix" ? "Two models in turn" : undefined) ?? modelOf(slug)?.name ?? slug?.split("/").at(-1) ?? "No model";
 
 const plainCommand = (command) => visible(unwrapped(command));
 
@@ -31,9 +31,11 @@ export function Transcript({ task }) {
       <div class="column">
         ${!view || view.loading ? html`<p class="muted">Loading…</p>` : null}
         ${lane?.turns.map((turn) => {
-          if (turn.kind === "run") return html`<${RunStart} key=${turn.id} task=${task} run=${view.runs[turn.runId]} />`;
-          if (turn.kind === "end") return html`<${RunEnd} key=${turn.id} task=${task} run=${view.runs[turn.runId]} />`;
-          return html`<${Turn} key=${turn.id} task=${task} turn=${turn} isMain=${isMain} />`;
+          const { id, runId, undone } = turn;
+          if (turn.kind === "run") return html`<${RunStart} key=${id} task=${task} run=${view.runs[runId]} undone=${undone} />`;
+          if (undone) return null;
+          if (turn.kind === "end") return html`<${RunEnd} key=${id} task=${task} run=${view.runs[runId]} />`;
+          return html`<${Turn} key=${id} task=${task} turn=${turn} isMain=${isMain} />`;
         })}
         ${task.status === "running" && html`<${Working} turn=${running?.status === "running" ? running : undefined} />`}
       </div>
@@ -45,7 +47,24 @@ export function Transcript({ task }) {
 /** Docked above the composer, so a question is in view wherever you have scrolled. */
 export function Approvals({ task }) {
   const [first, ...rest] = state.requests.filter((request) => request.taskId === task.id);
-  return first && html`<${Approval} key=${first.key} request=${first} task=${task} more=${rest.length} />`;
+  const Question = first?.method === "app/budget" ? Budget : Approval;
+  return first && html`<${Question} key=${first.key} request=${first} task=${task} more=${rest.length} />`;
+}
+
+/** The next step does not fit the cap. The model waits, so nothing is lost. */
+function Budget({ request, task }) {
+  const more = Math.max(task.cap * 2, 0.5);
+  return html`
+    <section class="approval" role="alertdialog" aria-label="Budget used up">
+      <div class="row"><${Icon} name="coin" /><h3>The budget is used up. Go on?</h3></div>
+      <p>${money(request.params.spent)} of ${money(request.params.cap)} is spent, and the next step would go over. The work is paused, not lost.</p>
+      <div class="row wrap">
+        <button type="button" class="button primary" onClick=${() => attempt("updateTask", { taskId: task.id, patch: { cap: more } })} ...${tip("raiseCap")}>Raise the cap to ${money(more)}</button>
+        <button type="button" class="button" onClick=${() => attempt("answer", { key: request.key, decision: "decline" })} ...${tip("stopAtCap")}>Stop here</button>
+        <span class="muted small">Or pick another amount below.</span>
+      </div>
+    </section>
+  `;
 }
 
 export async function askToNotify() {
@@ -72,8 +91,9 @@ function Working({ turn }) {
 
 // ------------------------------------------------------------------- runs
 
-function RunStart({ task, run }) {
+function RunStart({ task, run, undone }) {
   const mode = state.modes.find((entry) => entry.id === run.mode);
+  if (undone) return html`<p class="undone" ...${tip("undone")}><${Icon} name="back" size=${13} /><s>${run.text || mode?.name}</s></p>`;
   return html`
     <div class="turn">
       ${(run.text || run.images?.length > 0) &&
@@ -115,7 +135,33 @@ function RunEnd({ task, run }) {
       : html`<${Notice} tone=${message.tone} icon=${message.tone === "ok" ? "check" : "alert"}>${message.text}<//>`)}
     ${candidates && html`<${Candidates} task=${task} run=${run} />`}
     ${run.areas && html`<${HuntPlan} task=${task} run=${run} />`}
+    ${run.tests && html`<${TestPlan} task=${task} run=${run} />`}
+    ${run.steps?.filter((step) => step.setAside).map((step) => html`<${Notice} icon="back">The first model's failed attempt was set aside.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, step.setAside)} ...${tip("bringBack")}>Bring it back</button><//>`)}
     ${files?.length > 0 && (!candidates || chosen) && html`<${Changed} task=${task} run=${run} />`}
+  `;
+}
+
+async function bringBack(task, checkpoint) {
+  if (await attempt("restoreFiles", { taskId: task.id, checkpoint })) toast("Those files are back in your folder.");
+}
+
+/** What the tests check, in plain words. Nothing is built until the user agrees. */
+function TestPlan({ task, run }) {
+  const [busy, setBusy] = useState(false);
+  const { files, list } = run.tests;
+  const start = async () => {
+    setBusy(true);
+    await attempt("startBuild", { taskId: task.id, runId: run.runId });
+    setBusy(false);
+  };
+  if (run.status !== "planning") return html`<p class="muted small">You approved these tests: ${files.join(", ")}.</p>`;
+  return html`
+    <section class="card" aria-label="Tests to approve">
+      <h3 class="row" ...${tip("testPlan")}><${Icon} name="lock" />Are these the right tests?</h3>
+      <div class="prose">${markdown(list)}</div>
+      <details class="step"><summary ...${tip("edit")}><${Icon} name="edit" />Read ${files.length === 1 ? files[0] : `the ${files.length} test files`}</summary><div class="step-body"><${LazyDiff} params=${{ taskId: task.id, before: run.before, after: run.after }} /></div></details>
+      <div class="row"><button type="button" class="button primary" disabled=${busy || task.status !== "idle"} onClick=${start} ...${tip("startBuild")}>Lock them and build</button><span class="muted small">Or edit the files, or say below what is missing.</span></div>
+    </section>
   `;
 }
 
@@ -158,10 +204,11 @@ export const Counts = ({ files }) => html`
 
 /** The files a request changed, with the diff on demand and an undo. */
 export function Changed({ task, run, open = false }) {
-  const { files, before, after } = run;
+  const { files, before, after, runId, text } = run;
   const undo = async () => {
-    await attempt("undo", { taskId: task.id, before });
-    toast("The folder is back to how it was before that request.");
+    if (!(await attempt("undo", { taskId: task.id, runId }))) return;
+    set({ refill: { taskId: task.id, text } });
+    toast("Files and conversation are back to before that request.");
   };
   return html`
     <details class="step" open=${open}>
@@ -209,7 +256,7 @@ function Candidates({ task, run }) {
     setBusy(false);
   };
   return html`
-    ${run.advice?.why && html`<${Notice} icon="flag"><span ...${tip("judgePick")}><b>The judge prefers ${run.advice.best}.</b> ${run.advice.why}</span><//>`}
+    ${run.advice?.why && html`<${Notice} icon="flag"><span ...${tip("judgePick")}>${run.advice.best && html`<b>Suggested: ${run.advice.best}.</b> `}${run.advice.why}</span><//>`}
     <div class="candidates">
       ${run.candidates.map((candidate) => {
         const step = run.steps.find((entry) => entry.lane === candidate.lane);
@@ -219,7 +266,7 @@ function Candidates({ task, run }) {
               <h3>${candidate.letter}: ${modelName(step?.model)}</h3>
               ${candidate.check === true && html`<span class="chip ok" ...${tip("checkPassed")}>Check passed</span>`}
               ${candidate.check === false && html`<span class="chip bad" ...${tip("checkFailed")}>Check failed</span>`}
-              ${run.advice?.best === candidate.letter && html`<span class="chip accent" ...${tip("judgePick")}>Judge's pick</span>`}
+              ${run.advice?.best === candidate.letter && html`<span class="chip accent" ...${tip("judgePick")}>Suggested</span>`}
             </header>
             <p class="muted small">${candidate.stats.length} ${candidate.stats.length === 1 ? "file" : "files"} <${Counts} files=${candidate.stats} />${step?.cost ? ` · ${money(step.cost)}` : ""}</p>
             ${run.advice?.notes?.[candidate.letter] && html`<p>${run.advice.notes[candidate.letter]}</p>`}
@@ -317,7 +364,7 @@ function Item({ item, task, isMain, check }) {
     case "dynamicToolCall":
       return html`
         <details class="step">
-          <summary ...${tip("tool")}><${Icon} name=${item.tool === "report_finding" ? "flag" : "target"} /><span class="clip">${item.tool === "report_finding" ? `Finding: ${item.arguments.title ?? ""}` : `Checked ports on ${item.arguments.host ?? ""}`}</span></summary>
+          <summary ...${tip("tool")}><${Icon} name=${{ report_finding: "flag", ask_helper: "swap" }[item.tool] ?? "target"} /><span class="clip">${{ report_finding: `Finding: ${item.arguments.title ?? ""}`, ask_helper: `Asked the helper: ${item.arguments.brief ?? ""}` }[item.tool] ?? `Checked ports on ${item.arguments.host ?? ""}`}</span></summary>
           <div class="step-body"><pre class="output">${item.contentItems?.map((part) => part.text).join("\n") ?? "Running…"}</pre></div>
         </details>
       `;
@@ -388,7 +435,9 @@ function Note({ note, task }) {
       `;
     }
     case "app/undone":
-      return html`<${Notice} icon="back">Undid the changes of an earlier request.<//>`;
+      return html`<${Notice} icon="back">Files and conversation went back to before that request.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved)} ...${tip("bringBack")}>Bring the files back</button><//>`;
+    case "app/restored":
+      return html`<${Notice} icon="back">An earlier state of the files is back in the folder.<//>`;
     case "user/steered":
       return html`<div class="from-you" ...${tip("steer")}>${note.text}</div>`;
     case "run/failed":
@@ -399,12 +448,9 @@ function Note({ note, task }) {
 }
 
 function TurnError({ error, task }) {
-  const overBudget = error.message.startsWith("Budget cap reached");
-  const raise = () => attempt("updateTask", { taskId: task.id, patch: { cap: Math.max(task.cap * 2, 0.5) } });
   return html`
     <${Notice} tone="bad">
       <span>${error.message}</span>
-      ${overBudget && html`<button type="button" class="button" onClick=${raise} ...${tip("cap")}>Raise the cap to ${money(Math.max(task.cap * 2, 0.5))}</button>`}
       ${/API key|No key/.test(error.message) && html`<button type="button" class="button" onClick=${() => set({ page: "models" })}>Open Models and hosts</button>`}
     <//>
   `;

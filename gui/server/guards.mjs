@@ -220,6 +220,10 @@ function callLabel(item) {
   }
 }
 
+const isReply = (item) => ["reasoning", "function_call", "custom_tool_call"].includes(item?.type) || item?.role === "assistant";
+/** Whether a new model answer begins at this item. */
+export const startsStep = (item, i, input) => isReply(item) && !isReply(input[i - 1]);
+
 /** Rough tokens per kind of content, plus the biggest single items. */
 export function xray(body) {
   const tokens = (value) =>
@@ -239,7 +243,9 @@ export function xray(body) {
   };
   const names = new Map();
   const items = [];
-  for (const item of body.input) {
+  let step = 0;
+  for (const [i, item] of body.input.entries()) {
+    if (startsStep(item, i, body.input)) step++;
     let kind;
     let label;
     if (item.type === "message") {
@@ -272,8 +278,9 @@ export function xray(body) {
       id: undefined,
     });
     parts[kind] += size;
-    items.push({ kind, label, tokens: size });
+    items.push({ kind, label, tokens: size, step });
   }
   items.sort((a, b) => b.tokens - a.tokens);
-  return { parts, largest: items.slice(0, 8) };
+  // Every answer since an item was added has read that item once more.
+  return { parts, largest: items.slice(0, 8).map(({ step: since, ...item }) => ({ ...item, sent: step - since + 1 })) };
 }

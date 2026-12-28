@@ -100,9 +100,10 @@ export class Snapshots {
     return commit;
   }
 
-  /** Everything that changed between two moments, however it was changed. */
+  /** Everything that changed between two moments, however it was changed. Files go after "--". */
   diff(cwd, from, to, ...flags) {
-    return this.#git(cwd, "diff", "--no-ext-diff", "--no-color", ...flags, from, to);
+    const only = flags.includes("--") ? flags.splice(flags.indexOf("--")) : [];
+    return this.#git(cwd, "diff", "--no-ext-diff", "--no-color", ...flags, from, to, ...only);
   }
 
   /** Applies a patch without opening the folder's own repository, whose settings could run code. */

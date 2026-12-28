@@ -23,7 +23,7 @@ export const WORDS = {
   models: ["Models", "Who does the work. You can change models in the middle of a task, even to one from a different host; the conversation carries over."],
   effort: ["Thinking effort", "How long the model may think before it acts. More effort costs more and is slower, but helps on hard problems. Hosts that lack a step use the nearest one."],
   access: ["Access", "What commands may touch. The operating system enforces this, so it holds even if a model misbehaves. Folders with passwords and keys are always blocked."],
-  cap: ["Budget cap", "A hard limit in dollars for this task. Each answer may only be as long as the remaining budget can pay for, and the task stops before a step that would go over."],
+  cap: ["Budget cap", "A hard limit in dollars for this task. Each answer may only be as long as the remaining budget can pay for. When it is used up, the work pauses and asks you."],
   private: ["Private routing", "Only uses hosts that promise not to keep or train on your data, and tells the host to enforce it. Some models become unavailable."],
   check: ["Check command", "A command that succeeds only when the work is right, such as npm test. The app runs it itself, so a model cannot just claim it passed."],
   attach: ["Add an image", "Attach a screenshot or picture. You can also paste one. Only models that can see images use it."],
@@ -36,6 +36,8 @@ export const WORDS = {
   stop: ["Stop", "Stops every model working on this task and every command they started. Finished steps stay; you can undo them under Changes."],
   background: ["Still running", "The model started this command and left it on, for example a development server. It ends when you end it here, press Stop, or close the app."],
   nextStep: ["Cost of the next step", "Everything in the conversation is sent again with each step, so steps get dearer as a task grows. This is an estimate from the current size and the listed price."],
+  usualCost: ["What this usually costs", "The middle half of what your own requests with this model and way of working have cost so far. A big job can cost much more."],
+  switchCost: ["Changing models", "Another model has not read this conversation yet, so its host charges the full price for all of it once. \"Summarize now\" in the Context panel makes it smaller first."],
   steer: ["Steering", "The task is running. Enter sends this to the model right away, without starting over. To have it done afterwards instead, use \"Do this next\"."],
   engagementPick: ["Engagement", "Ties this task to authorized security work. The network is then limited to that engagement's targets, and commands are logged as evidence."],
   starter: ["Starter", "Fills in the request for you. Edit it before you send."],
@@ -72,16 +74,26 @@ export const WORDS = {
   risk: ["What this does", "Worked out from the command itself, not from what the model says about it."],
   safetyCheck: ["Safety check", "In an engagement every command is reviewed before it runs. This one could have an effect on the target that you should decide about."],
 
+  raiseCap: ["Raise the cap", "The model goes on exactly where it paused."],
+  stopAtCap: ["Stop here", "Ends this step. The conversation and all changes stay, and you can continue later."],
+
+  // Tests first
+  testPlan: ["Test plan", "What the tests check, in plain words. They fail now because the work is not done yet. Good tests decide how good the result will be."],
+  startBuild: ["Lock and build", "Makes these test files read-only for the builder, then lets it work until they pass. The app compares the files afterwards as well."],
+
   // Race
+  firstWins: ["First one wins", "Saves the cost of the slower racers. Leave it off if you want to compare several good results."],
   candidate: ["Result", "One racer's changes. They exist only in its own copy until you choose it."],
   choose: ["Use this one", "Copies these changes into your folder and deletes the other copies. You can still undo it."],
-  judgePick: ["Judge's pick", "A separate model compared the results without knowing who made them. It is advice; the choice is yours."],
+  judgePick: ["Suggestion", "If only one result passes your check, it is suggested. Otherwise a separate model compares them twice, in both orders, without knowing who made them. The choice is yours."],
   checkPassed: ["Check passed", "The app ran your check command on this copy and it succeeded."],
   checkFailed: ["Check failed", "The app ran your check command on this copy and it failed."],
 
   // Panel
   changes: ["Changes", "Every file this task changed, however it was changed, compared with a checkpoint from before each request."],
-  undo: ["Undo", "Puts the folder back to how it was before this request, including new and deleted files. Your git history is not touched."],
+  undo: ["Undo", "Puts the files and the conversation back to before this request, including new and deleted files. Later requests go with it. Your git history is not touched, and you can bring the files back."],
+  undone: ["Undone", "This request and its changes were taken back. The model does not remember it."],
+  bringBack: ["Bring back", "Puts that state of the files in your folder. The current state is saved first."],
   context: ["Context", "What the model was sent with its last step. When it fills up, older parts are summarized automatically."],
   contextPart: ["Share of the context", "Large command results are usually what fills it. Asking for shorter output keeps later steps cheaper."],
   compact: ["Summarize now", "Replaces the older conversation with a summary, so the next steps are cheaper. This happens by itself at 250,000 tokens. Exact details from earlier can get lost."],
@@ -97,6 +109,7 @@ export const WORDS = {
   windowSize: ["Context size", "How much text the model can keep in view at once. A million tokens is roughly 750,000 words."],
   codingScore: ["Coding score", "Artificial Analysis coding agent index, published through OpenRouter. Higher is better."],
   cyberScore: ["Cyber score", "Artificial Analysis cyber index. It measures finding, reproducing and patching flaws in source code."],
+  trackRecord: ["On your own work", "How many of your requests to this model ended well and were not undone. Counted on this computer only."],
   tagSecurity: ["Security model", "Made or tuned for security work. Use it only on systems you are allowed to test."],
   tagPrivacy: ["Privacy", "Sealed runs in hardware the host itself cannot look into. Private means the host promises to keep nothing. No training means it may keep logs, but does not train on them."],
   tagVision: ["Sees images", "Accepts screenshots and pictures."],

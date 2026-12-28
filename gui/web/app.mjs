@@ -93,6 +93,12 @@ function TaskView({ task, panel, togglePanel, openSidebar }) {
   const change = (patch) => attempt("updateTask", { taskId: task.id, patch });
   const lane = task.lanes.find((entry) => entry.key === state.laneKey);
   const [title, setTitle] = useState(task.title);
+  useEffect(() => {
+    // After an undo, the request comes back to be changed and sent again.
+    if (state.refill?.taskId !== task.id) return;
+    if (!text) setText(state.refill.text ?? "");
+    set({ refill: undefined });
+  }, [state.refill]);
   const archive = () => {
     if (!confirm(`Remove "${task.title}" from the list? Its files stay as they are.`)) return;
     change({ archived: true });

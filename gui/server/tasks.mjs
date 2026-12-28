@@ -131,9 +131,12 @@ export class Tasks {
 
   update(id, patch) {
     const task = this.get(id);
-    const allowed = ["title", "models", "effort", "mode", "access", "cap", "check", "private", "archived", "findingId", "hunt"];
+    const allowed = ["title", "models", "effort", "mode", "access", "cap", "check", "private", "archived", "findingId", "hunt", "firstWins"];
     for (const key of allowed) if (key in patch) task[key] = patch[key];
     this.save(task);
+    // Raising the cap answers the question whether to go on.
+    const asked = "cap" in patch && this.pending().find((view) => view.taskId === id && view.method === "app/budget");
+    if (asked) this.answer(asked.key, "accept");
     return task;
   }
 
@@ -181,6 +184,7 @@ export class Tasks {
       trusted: task.trusted,
       engagement: this.#app.security.engagementOf(task),
       servers: Object.fromEntries(this.#app.settings.servers.map((server) => [server.name, toolServer(server)])),
+      locked: task.locked,
     });
   }
 
@@ -211,6 +215,7 @@ export class Tasks {
         readOnly: lane.readOnly,
         engagement,
         name: policy.name,
+        locked: task.locked?.length > 0,
       }),
     };
   }
@@ -218,15 +223,18 @@ export class Tasks {
   /**
    * Opens a lane. With `from`, it starts as a copy of that lane's
    * conversation, which also works across different model hosts.
+   * `beforeTurnId` leaves out that turn and everything after it.
    */
-  async openLane(task, { key, label, model, cwd = task.cwd, from, ...rest }) {
-    const lane = { key, label, model, cwd, ...rest };
+  async openLane(task, { key, label, model, cwd = task.cwd, from, beforeTurnId, readOnly }) {
+    const lane = { key, label, model, cwd, readOnly };
+    const extra = this.#app.modes.toolsFor(task, lane);
+    lane.hasHelper = from ? from.hasHelper : extra.length > 0;
     const params = this.#threadParams(task, lane);
     const { thread } = from
-      ? await this.#fork(from, params)
+      ? await this.#fork(from, { ...params, beforeTurnId })
       : await this.#app.engine.call("thread/start", {
           ...params,
-          dynamicTools: this.#app.security.toolsFor(task),
+          dynamicTools: [...this.#app.security.toolsFor(task), ...extra],
         });
     lane.threadId = thread.id;
     // A copied conversation still holds the limits of the one it came from.
@@ -285,7 +293,7 @@ export class Tasks {
     signal?.addEventListener("abort", stop, { once: true });
     // Said at the start, and again whenever the user changes the access level.
     const limits = this.#limits(task, lane);
-    const news = limits !== lane.toldLimits;
+    const news = limits !== lane.toldLimits || lane.news;
     try {
       const { turn } = await this.#app.engine.call("turn/start", {
         threadId: lane.threadId,
@@ -297,10 +305,11 @@ export class Tasks {
         approvalsReviewer,
         effort: this.#app.hosts.effortFor(lane.model, effort),
         ...(news && {
-          additionalContext: { limits: { value: limits, kind: "application" } },
+          additionalContext: { limits: { value: [limits, lane.news].filter(Boolean).join("\n"), kind: "application" } },
         }),
       });
       lane.toldLimits = limits;
+      delete lane.news;
       const running = this.#turns.get(lane.threadId);
       if (running) running.id = turn.id;
       if (signal?.aborted) stop();
@@ -493,6 +502,7 @@ export class Tasks {
       claims: turn.status === "completed" ? checkClaims(text, running.items) : [],
     });
     running.resolve({
+      turnId: turn.id,
       status: turn.status,
       error: turn.error?.message,
       text,
@@ -506,7 +516,9 @@ export class Tasks {
     if (!task) return engine.refuse(id, "Unknown task.");
     if (method === "item/tool/call") {
       try {
-        const text = await security.callTool(task, lane, params.tool, params.arguments);
+        const text = params.tool === "ask_helper"
+          ? await this.#app.modes.askHelper(task, params.arguments.brief)
+          : await security.callTool(task, lane, params.tool, params.arguments);
         engine.reply(id, { success: true, contentItems: [{ type: "inputText", text }] });
       } catch (error) {
         engine.reply(id, {
@@ -592,6 +604,11 @@ export class Tasks {
     this.#requests.delete(key);
     const { view } = request;
     const allow = decision.startsWith("accept");
+    if (request.decide) {
+      request.decide(allow);
+      this.#app.emit("answered", { key });
+      return this.#setStatus(this.get(view.taskId));
+    }
     if (view.check) {
       const task = this.get(view.taskId);
       const command = plainCommand(view.params.command);
@@ -640,6 +657,62 @@ export class Tasks {
       })),
       reloadUserConfig: true,
     });
+  }
+
+  /** Makes files read-only for every command and patch in this task. */
+  async lock(task, files) {
+    task.locked = files;
+    task.suffix = newId(); // a profile that is defined again merges with the old one
+    await this.#publish(task);
+    this.save(task);
+  }
+
+  /**
+   * The budget is used up: the model's request stays open while the user
+   * decides, so nothing is lost. -> whether to go on
+   */
+  askForBudget(threadId, params, signal) {
+    const { task, lane } = this.#lanes.get(threadId) ?? {};
+    if (!task) return false;
+    // Racers run out of money together; one question is enough.
+    let open = [...this.#requests.values()].find(({ view }) => view.taskId === task.id && view.method === "app/budget");
+    if (!open) {
+      open = { view: { key: randomUUID(), taskId: task.id, lane: lane.key, method: "app/budget", params } };
+      open.answer = new Promise((resolve) => (open.decide = resolve));
+      this.#requests.set(open.view.key, open);
+      this.#app.emit("request", open.view);
+      this.#setStatus(task);
+    }
+    const gone = new Promise((resolve) => signal.addEventListener("abort", () => resolve(false), { once: true }));
+    return Promise.race([open.answer, gone]);
+  }
+
+  /** Files and conversation go back to before a request; later ones go with it. */
+  async undo(id, runId) {
+    const task = this.get(id);
+    if (task.status !== "idle") throw new Error("Stop the task before undoing its changes.");
+    const run = this.log(id).findLast((event) => event.method === "run/finished" && event.params.runId === runId)?.params;
+    if (!run?.before) throw new Error("There is no checkpoint for that request.");
+    const saved = await this.#app.snapshots.take(task.cwd);
+    await this.#app.snapshots.restore(task.cwd, run.before);
+    const main = task.lanes.find((lane) => lane.key === "main");
+    if (main && run.firstTurnId) {
+      await this.openLane(task, { ...main, from: main, beforeTurnId: run.firstTurnId }).catch(() => {
+        // Then the model at least has to know that its work is gone.
+        main.news = "The user undid your last changes. The files are as they were before them.";
+      });
+    }
+    this.#app.modes.remember({ id: runId, undone: true });
+    this.note(task, undefined, "app/undone", { runId, saved });
+  }
+
+  /** Brings back a state of the folder that was set aside. */
+  async restoreFiles(id, checkpoint) {
+    const task = this.get(id);
+    if (task.status !== "idle") throw new Error("Stop the task first.");
+    const saved = await this.#app.snapshots.take(task.cwd);
+    await this.#app.snapshots.restore(task.cwd, checkpoint);
+    this.note(task, undefined, "app/restored", { saved });
   }
 
   /** A scope edit takes effect on the next turn, under new profile names. */

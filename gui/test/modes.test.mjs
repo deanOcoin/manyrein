@@ -66,7 +66,7 @@ test("race: nothing touches the project until a result is chosen", live, async (
   await api.choose({ taskId: task.id, runId: finished.runId, letter: "B" });
   assert.deepEqual(fs.readdirSync(cwd).sort(), ["readme.md", "right.txt"]);
   assert.equal(fs.existsSync(finished.candidates[0].dir), false, "copies are cleaned up");
-  await api.undo({ taskId: task.id, before: events(task.id, "run/finished").at(-1).before });
+  await api.undo({ taskId: task.id, runId: finished.runId });
   assert.deepEqual(fs.readdirSync(cwd), ["readme.md"]);
 });
 

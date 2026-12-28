@@ -118,11 +118,14 @@ export function inScope(domains, host) {
  * per-task suffix: profiles that share a name across config layers merge, so a
  * guessable one could be widened by a file inside the project.
  */
-export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers = {} }) {
+export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers = {}, locked = [] }) {
   const walls = Object.fromEntries(
     [...PRIVATE_PATHS, dataDir].map((place) => [place, "deny"]),
   );
   const name = (kind) => `${kind}_${suffix}`;
+  // Settings and hooks in .git run later, outside the sandbox, when the user
+  // uses git. Locked files need exact paths: the engine takes no patterns here.
+  const workspace = { ".": "write", ".git": "read", ...Object.fromEntries(locked.map((file) => [file, "read"])) };
   const offline = { enabled: false };
   const online = (domains, mode = "full") => ({
     enabled: true,
@@ -133,8 +136,7 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
   });
   const files = (access) => ({
     ":root": "read",
-    // Settings and hooks in .git run later, outside the sandbox, when the user uses git.
-    ":workspace_roots": access === "write" ? { ".": "write", ".git": "read" } : "read",
+    ":workspace_roots": access === "write" ? workspace : "read",
     ...(access === "write" && { ":tmpdir": "write", ":slash_tmp": "write" }),
     ...walls,
   });
@@ -152,7 +154,7 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
       ":minimal": "read",
       "/opt/homebrew": "read",
       "/usr/local": "read",
-      ":workspace_roots": { ".": "write", ".git": "read" },
+      ":workspace_roots": workspace,
       ":tmpdir": "write",
       ...walls,
     };
@@ -180,7 +182,7 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
 }
 
 /** The per-turn settings for an access level. */
-export function accessSettings({ access, readOnly, engagement, name }) {
+export function accessSettings({ access, readOnly, engagement, name, locked }) {
   if (engagement) {
     return {
       permissions: name(readOnly ? "look" : engagement.passive ? "passive" : "scope"),
@@ -198,7 +200,8 @@ export function accessSettings({ access, readOnly, engagement, name }) {
   }
   return {
     permissions: name(ACCESS.includes(level) ? level : "look"),
-    approvalPolicy: "on-request",
+    // An approved request may write anywhere, locked files included.
+    approvalPolicy: locked ? { granular: { sandbox_approval: false, rules: true, skill_approval: false, request_permissions: false, mcp_elicitations: true } } : "on-request",
     approvalsReviewer: "user",
   };
 }

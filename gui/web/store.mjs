@@ -14,6 +14,7 @@ export const state = {
   models: [],
   hosts: [],
   modes: [],
+  runs: [], // how earlier requests ended
   engagements: [],
   findings: [],
   settings: {},
@@ -141,7 +142,7 @@ function announce() {
 
 /** Says once what changed: to screen readers, and as a notification if you are elsewhere. */
 function tell(task) {
-  const news = { waiting: "needs your permission", idle: task.yourTurn ? "is waiting for your decision" : "has finished" }[task.status];
+  const news = { waiting: "needs an answer from you", idle: task.yourTurn ? "is waiting for your decision" : "has finished" }[task.status];
   if (!news) return;
   state.said = `${task.title}: ${news}.`;
   if (!state.settings.notify || document.hasFocus()) return;
@@ -238,6 +239,16 @@ function apply(view, event) {
     case "context":
       lane.context = params;
       break;
+    case "app/undone": {
+      const from = lane.turns.findIndex((t) => t.id === params.runId);
+      for (const gone of from < 0 ? [] : lane.turns.slice(from)) {
+        gone.undone = true;
+        if (gone.runId) view.runs[gone.runId].undone = true;
+      }
+      const note = { id: `note-${at}`, type: "note", method, ...params };
+      lane.turns.push({ id: note.id, status: "completed", items: [note], at });
+      break;
+    }
     case "app/checked":
       if (turn) turn.checks = { ...turn.checks, [params.itemId]: params };
       break;
