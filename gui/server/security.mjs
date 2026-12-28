@@ -223,7 +223,7 @@ The app checks every command and blocks every other host. A block is an answer, 
     this.assertActive(task);
     if (tool === "report_finding") return this.#addFinding(task, lane, engagement, args);
     if (tool === "check_ports") {
-      const result = await this.#checkPorts(engagement, words(args.host), words(args.ports));
+      const result = await this.#checkPorts(engagement, words(args.host), words(args.ports), this.#app.tasks.signalOf(task));
       this.#record(task, lane, engagement, { command: `check_ports ${args.host} ${args.ports}`, exitCode: 0, output: result });
       return result;
     }
@@ -231,7 +231,7 @@ The app checks every command and blocks every other host. A block is an answer, 
   }
 
   /** Runs in our own process, outside the sandbox, so it checks scope itself. */
-  async #checkPorts(engagement, host, portText) {
+  async #checkPorts(engagement, host, portText, signal) {
     if (engagement.passive) throw new Error("This engagement is look-only. Port checks are not allowed.");
     const domains = parseScope(engagement.scope, engagement.exclude);
     // A resolver may stop at a NUL byte or fold look-alike letters, and then ask for another host.
@@ -244,6 +244,7 @@ The app checks every command and blocks every other host. A block is an answer, 
     }
     const open = [];
     for (let i = 0; i < ports.length; i += PORTS_AT_ONCE) {
+      signal?.throwIfAborted();
       const batch = ports.slice(i, i + PORTS_AT_ONCE);
       const results = await Promise.all(batch.map((port) => isOpen(address, port)));
       open.push(...batch.filter((_, n) => results[n]));
@@ -350,7 +351,7 @@ The app checks every command and blocks every other host. A block is an answer, 
       const check = await tasks.reviewCommand(task, task.lanes[0], command);
       if (check.decision === "deny") throw new Error(`The app does not run this: ${check.reason}`);
       if (check.decision === "ask" && !byHand) throw new Error(`Waiting for you to press Replay: ${check.reason}`);
-      const { exitCode, stdout, stderr } = await tasks.exec(task, command, { timeoutMs: REPLAY_TIMEOUT });
+      const { exitCode, stdout, stderr } = await tasks.exec(task, command, { timeoutMs: REPLAY_TIMEOUT, signal: tasks.signalOf(task) });
       const output = `${stdout}\n${stderr}`.trim();
       this.#record(task, { key: "replay", model: "the app" }, engagement, { command, exitCode, output, check });
       return output;
@@ -478,7 +479,7 @@ The app checks every command and blocks every other host. A block is an answer, 
     const evidence = this.evidence(id);
     const broken = this.checkEvidence(id);
     const { areas, untouched } = this.coverage(id);
-    const day = (time) => new Date(time).toISOString().slice(0, 10);
+    const day = (time) => new Date(time).toLocaleDateString("sv"); // YYYY-MM-DD, local time
     const cell = (text) => text.replaceAll("|", "\\|").replaceAll("\n", " ");
     const code = (text) => `\`\`\`text\n${text.replaceAll("```", "'''")}\n\`\`\``;
     const table = (head, rows) => `| ${head.join(" | ")} |\n|${"---|".repeat(head.length)}\n${rows.map((row) => `| ${row.map((text) => cell(String(text))).join(" | ")} |`).join("\n")}`;

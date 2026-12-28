@@ -9,7 +9,9 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const TIMEOUT = 60_000;
-const SKIP = ["node_modules", ".venv", "venv", "target", "dist", "build", ".next", "__pycache__", ".git", "*.sqlite-wal"];
+const SKIP = ["node_modules", ".venv", "venv", ".next", "__pycache__", ".git", "*.sqlite-wal"];
+// Usually output, but some projects keep source there, and their .gitignore knows.
+const OUTPUT = ["target", "dist", "build"];
 
 export class Snapshots {
   #dir;
@@ -49,6 +51,8 @@ export class Snapshots {
    */
   async #stage(cwd) {
     const store = await this.#store(cwd);
+    const knows = fs.existsSync(path.join(cwd, ".gitignore"));
+    fs.writeFileSync(path.join(store, "info/exclude"), [...SKIP, ...(knows ? [] : OUTPUT)].join("\n"));
     const empty = { GIT_INDEX_FILE: path.join(store, "no-index") }; // so every file counts as new
     const list = async (dir) => {
       const found = await this.#run(store, dir, ["ls-files", "-oz", "--exclude-standard"], { env: empty });
@@ -68,8 +72,16 @@ export class Snapshots {
     };
     const [kept, gone] = [known.filter((name) => isFolder(path.dirname(name))), known.filter((name) => !isFolder(path.dirname(name)))];
     if (gone.length) await this.#run(store, cwd, ["update-index", "-z", "--force-remove", "--stdin"], { input: gone.join("\0") });
-    const input = [...new Set([...kept, ...(await list(cwd))])].join("\0");
-    await this.#run(store, cwd, ["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], { input });
+    const files = new Set([...kept, ...(await list(cwd))]);
+    for (;;) {
+      try {
+        return await this.#run(store, cwd, ["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], { input: [...files].join("\0") });
+      } catch (error) {
+        // One file nobody may read is no reason to go without a checkpoint.
+        const locked = error.stderr?.match(/^error: open\("(.+)"\): (?:Permission denied|Operation not permitted)/m)?.[1];
+        if (!files.delete(locked)) throw error;
+      }
+    }
   }
 
   #store(cwd) {
@@ -78,7 +90,6 @@ export class Snapshots {
       const store = path.join(this.#dir, `${name}.git`);
       const create = async () => {
         await run("git", ["init", "--quiet", "--bare", store], { env: this.#env });
-        fs.writeFileSync(path.join(store, "info/exclude"), SKIP.join("\n"));
         // Keep the exact bytes, whatever line endings the project asks git for.
         fs.writeFileSync(path.join(store, "info/attributes"), "* -text !filter !ident !working-tree-encoding\n");
         return store;
@@ -115,10 +126,18 @@ export class Snapshots {
     await this.#git(cwd, "apply", "--whitespace=nowarn", patch);
   }
 
-  /** Puts files back as they were; files created since then are removed. */
-  async restore(cwd, id) {
+  /**
+   * Puts files back as they were; files created since then are removed. With
+   * `only`, other files stay as they are.
+   */
+  async restore(cwd, id, only) {
     await this.#stage(cwd);
-    await this.#git(cwd, "read-tree", "-u", "--reset", id);
+    if (!only) return void (await this.#git(cwd, "read-tree", "-u", "--reset", id));
+    const known = await this.#git(cwd, "diff", "--name-only", "--no-renames", "--cached", "-z", id);
+    const wanted = new Set(only);
+    const input = known.split("\0").filter((name) => wanted.has(name)).join("\0");
+    if (!input) return;
+    await this.#run(await this.#store(cwd), cwd, ["restore", `--source=${id}`, "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"], { input, env: { GIT_LITERAL_PATHSPECS: "1" } });
   }
 }
 

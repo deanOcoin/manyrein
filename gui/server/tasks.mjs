@@ -59,9 +59,17 @@ export class Tasks {
   /** The app was closed in the middle of this task. */
   #closeLeftover(task) {
     task.status = "idle";
-    const runId = this.log(task.id).findLast((event) => event.method === "run/started")?.params.runId;
+    // Tests that were locked for a builder must not stay locked for good.
+    task.locked = [];
+    task.suffix = newId();
+    const log = this.log(task.id);
+    const at = log.findLastIndex((event) => event.method === "run/started");
+    const { runId } = log[at]?.params ?? {};
+    const later = log.slice(at);
     this.note(task, undefined, "run/finished", {
       runId,
+      before: later.find((event) => event.params.runId === runId && event.params.before)?.params.before,
+      firstTurnId: later.find((event) => event.method === "turn/started" && event.lane === "main")?.params.turn.id,
       status: "stopped",
       error: "The app was closed while this was running. Send a message to continue.",
     });
@@ -190,13 +198,16 @@ export class Tasks {
     });
   }
 
+  /** Told at the start, and again whenever any of it changes. */
   #limits(task, lane) {
-    return describeLimits({
+    const { security } = this.#app;
+    const limits = describeLimits({
       cwd: lane.cwd,
       access: task.access,
       readOnly: lane.readOnly,
-      engagement: this.#app.security.engagementOf(task),
+      engagement: security.engagementOf(task),
     });
+    return [limits, security.instructionsFor(task)].filter(Boolean).join("\n\n");
   }
 
   #threadParams(task, lane) {
@@ -208,10 +219,7 @@ export class Tasks {
       model: native ? lane.model.slice(NATIVE.length) : lane.model,
       modelProvider: native ? "openai" : "gw",
       config: policy.config,
-      developerInstructions:
-        [this.#limits(task, lane), this.#app.security.instructionsFor(task)]
-          .filter(Boolean)
-          .join("\n\n"),
+      developerInstructions: this.#limits(task, lane),
       ...accessSettings({
         access: task.access,
         readOnly: lane.readOnly,
@@ -286,10 +294,19 @@ export class Tasks {
 
   async #load(task, lane) {
     if (this.#loaded.has(lane.threadId)) return;
-    await this.#app.engine.call("thread/resume", {
-      threadId: lane.threadId,
-      ...this.#threadParams(task, lane),
-    });
+    const { engine, security, modes } = this.#app;
+    const params = this.#threadParams(task, lane);
+    try {
+      await engine.call("thread/resume", { threadId: lane.threadId, ...params });
+    } catch (error) {
+      if (!/no rollout/i.test(error.message)) throw error;
+      // It was closed before its first turn, so there is nothing to go on from.
+      const dynamicTools = [...security.toolsFor(task), ...modes.toolsFor(task, lane)];
+      const { thread } = await engine.call("thread/start", { ...params, dynamicTools });
+      this.#lanes.delete(lane.threadId);
+      lane.threadId = thread.id;
+      this.#index(task, lane);
+    }
     this.#loaded.add(lane.threadId);
   }
 
@@ -370,6 +387,7 @@ export class Tasks {
     } finally {
       this.#turns.delete(main.threadId);
       this.#setStatus(task);
+      this.#sendNext(task);
     }
   }
 
@@ -421,9 +439,25 @@ export class Tasks {
         this.#runs.delete(id);
         this.#setStatus(task);
         this.#findBackground(task);
-        if (run.signal.aborted || !task.queue?.length) return;
-        this.send(id, this.unqueue(id, 0)).catch((error) => this.note(task, undefined, "run/failed", { message: error.message }));
+        if (!run.signal.aborted) this.#sendNext(task);
       });
+  }
+
+  /** The first of the messages that wait for their turn. */
+  #sendNext(task) {
+    if (!task.queue?.length || task.status !== "idle") return;
+    this.send(task.id, this.unqueue(task.id, 0)).catch((error) => this.note(task, undefined, "run/failed", { message: error.message }));
+  }
+
+  /** Aborted when the user stops what this task is doing. */
+  signalOf(task) {
+    return this.#runs.get(task.id)?.signal;
+  }
+
+  /** Putting files back would pull them away under a task that works on them. */
+  assertFolderFree(task) {
+    const other = this.list().find((entry) => entry.cwd === task.cwd && entry.status !== "idle");
+    if (other) throw new Error(other === task ? "Stop the task first." : `"${other.title}" is working in the same folder. Wait for it, or stop it first.`);
   }
 
   /** Messages that wait until the current work is done. */
@@ -527,6 +561,12 @@ export class Tasks {
 
   #finishTurn(task, lane, running, turn) {
     this.#turns.delete(lane.threadId);
+    // Questions about this turn are pointless now.
+    for (const [key, { view }] of this.#requests) {
+      if (view.taskId !== task.id || view.lane !== lane.key) continue;
+      this.#requests.delete(key);
+      this.#app.emit("answered", { key });
+    }
     this.#app.security.onTurnEnd(task, lane, running.open.values());
     const said = running.items.filter((item) => item.type === "agentMessage" && item.text);
     const text = said.at(-1)?.text ?? "";
@@ -577,9 +617,11 @@ export class Tasks {
       return engine.refuse(id, "This app does not support that kind of question.");
     }
     let check;
+    const isOver = () => !this.#turns.has(lane.threadId) || this.#turns.get(lane.threadId).stopping;
+    if (isOver()) return engine.reply(id, isTool ? { action: "cancel", content: null } : { decision: "cancel" });
     if (security.engagementOf(task)) {
       check = await this.#review(task, lane, method, params);
-      if (!this.#turns.has(lane.threadId)) return; // stopped in the meantime
+      if (isOver()) return; // stopped in the meantime
       if (check.decision !== "ask") return this.#settle(task, lane, id, params, check);
     }
     const key = randomUUID();
@@ -603,6 +645,11 @@ export class Tasks {
   /** In an engagement nothing may leave the scope, and no command runs unseen. */
   async #review(task, lane, method, params) {
     const no = (reason) => ({ decision: "deny", reason, by: "rule" });
+    try {
+      this.#app.security.assertActive(task); // the last day can pass while a task works
+    } catch (error) {
+      return no(error.message);
+    }
     if (method === "item/fileChange/requestApproval") {
       const inside = staysInside(lane.cwd, this.#edits.get(params.itemId) ?? []);
       return inside && !lane.readOnly ? { decision: "allow", reason: "It only changes files in this folder.", by: "rule" } : no("Only files inside this folder can be changed.");
@@ -736,11 +783,15 @@ export class Tasks {
   /** Files and conversation go back to before a request; later ones go with it. */
   async undo(id, runId) {
     const task = this.get(id);
-    if (task.status !== "idle") throw new Error("Stop the task before undoing its changes.");
-    const run = this.log(id).findLast((event) => event.method === "run/finished" && event.params.runId === runId)?.params;
+    this.assertFolderFree(task);
+    const finished = new Map(this.log(id).filter((event) => event.method === "run/finished").map(({ params }) => [params.runId, params]));
+    const run = finished.get(runId);
     if (!run?.before) throw new Error("There is no checkpoint for that request.");
+    // Only what this request and later ones of this task changed; your own edits elsewhere stay.
+    const undone = [...finished.values()].slice([...finished.keys()].indexOf(runId));
+    const files = undone.every((entry) => entry.files) ? undone.flatMap((entry) => entry.files.map((file) => file.path)) : undefined;
     const saved = await this.#app.snapshots.take(task.cwd);
-    await this.#app.snapshots.restore(task.cwd, run.before);
+    await this.#app.snapshots.restore(task.cwd, run.before, files);
     const main = task.lanes.find((lane) => lane.key === "main");
     if (main && run.firstTurnId) {
       await this.openLane(task, { ...main, from: main, beforeTurnId: run.firstTurnId }).catch(() => {
@@ -758,7 +809,7 @@ export class Tasks {
   /** Brings back a state of the folder that was set aside. */
   async restoreFiles(id, checkpoint) {
     const task = this.get(id);
-    if (task.status !== "idle") throw new Error("Stop the task first.");
+    this.assertFolderFree(task);
     const saved = await this.#app.snapshots.take(task.cwd);
     await this.#app.snapshots.restore(task.cwd, checkpoint);
     this.note(task, undefined, "app/restored", { saved });

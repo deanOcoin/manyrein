@@ -398,9 +398,11 @@ export class Modes {
   async _race(run) {
     const racers = ["main", "second", "racer3"].filter((role) => run.task.models[role]);
     const won = new AbortController(); // stops the others, if the user wants that
-    const results = await run.together(racers, (role, n) => run.racer(role, n, won));
+    // One that cannot even start is out; the others go on.
+    const results = await run.together(racers, (role, n) => run.racer(role, n, won).catch((error) => ({ error })));
+    run.signal.throwIfAborted();
     const finished = results.filter((result) => result.diff);
-    if (!finished.length) throw new Error("No racer changed any files.");
+    if (!finished.length) throw results.find((result) => result.error)?.error ?? new Error("No racer changed any files.");
     const passed = finished.filter((result) => result.check);
     const wasChecked = finished.some((result) => result.check !== undefined);
     const rivals = wasChecked ? passed : finished;
@@ -486,7 +488,12 @@ export class Modes {
     run.signal.throwIfAborted();
     // Also what the scout or an earlier task recorded and nobody has checked yet.
     const mine = () => known().filter((finding) => !settled.has(finding.id));
-    for (const finding of mine()) await this.verify(run, finding);
+    for (const finding of mine()) {
+      await this.verify(run, finding).catch((error) => {
+        run.signal.throwIfAborted();
+        security.setFinding(finding.id, { status: finding.status, by: "the app", note: `Could not be checked: ${error.message}` });
+      });
+    }
     await run.main(`The hunt is over. These are the recorded findings and their status after an independent agent tried to reproduce them:\n\n${mine().map((finding) => `- [${finding.status}] ${finding.severity}: ${finding.title} (${finding.target}). ${finding.history.at(-1).note}`).join("\n") || "- none"}\n\nWhat each hunter reported:\n\n${hunted.map(({ area, text }) => `## ${area.name}\n${area.skipped ? "Skipped by the user." : quote(text || "Did not finish.", 4000)}`).join("\n\n")}\n\nWrite a short summary for the user: what was tested, what is confirmed and how bad it is, what was rejected and why, and what was not covered.`, { name: "Summary" });
   }
 
@@ -548,6 +555,7 @@ export class Modes {
   async choose(taskId, runId, letter) {
     const { tasks, snapshots } = this.#app;
     const task = tasks.get(taskId);
+    tasks.assertFolderFree(task);
     const event = lastRun(tasks, taskId, runId);
     const pick = event?.params.candidates?.find((candidate) => candidate.letter === letter);
     if (!pick) throw new Error("That result is no longer available.");
@@ -574,9 +582,9 @@ const lastRun = (tasks, taskId, runId) => tasks.log(taskId).findLast((entry) => 
 
 /** Changed files with line counts, for the "Changes" panel. */
 export async function fileStats(snapshots, cwd, before, after) {
-  const text = await snapshots.diff(cwd, before, after, "--numstat");
+  const text = await snapshots.diff(cwd, before, after, "--numstat", "--no-renames", "-z");
   return text
-    .split("\n")
+    .split("\0")
     .filter(Boolean)
     .map((line) => {
       const [added, removed, ...name] = line.split("\t");
@@ -609,6 +617,7 @@ class Run {
     // Shown at once; the checkpoint of a large folder can take a while.
     this.#emit("run/started", { text: this.text, images: this.images, mode: this.mode.id, status: "running" });
     this.before = await this.#snapshot(this.task.cwd);
+    this.#emit("run/step", { steps: this.steps, before: this.before }); // known even if the app is closed now
   }
 
   /** Very large folders can be too slow to checkpoint; work goes on without. */
@@ -668,7 +677,10 @@ class Run {
   async #turn(lane, name, { until, ...options }, step = this.#begin(name, lane.model)) {
     this.#show(step, { lane: lane.key });
     const signal = until ? AbortSignal.any([this.signal, until]) : this.signal;
-    const result = await this.app.tasks.turn(this.task, lane, { ...options, signal });
+    const result = await this.app.tasks.turn(this.task, lane, { ...options, signal }).catch((error) => {
+      if (this.signal.aborted) throw error;
+      return { status: "failed", error: error.message }; // such as a host that needs a sign-in first
+    });
     if (lane.key !== "main") await this.app.tasks.cleanLane(lane);
     const ok = result.status === "completed";
     this.#show(step, { status: ok ? "done" : "failed", ms: Date.now() - step.at, cost: result.cost, note: until?.aborted ? "Stopped, because another result passed first" : result.error });
@@ -697,7 +709,7 @@ class Run {
     const main = this.task.lanes.find((lane) => lane.key === "main");
     await tasks.openLane(this.task, { ...main, model, from: main, beforeTurnId: this.firstTurnId });
     this.firstTurnId = undefined;
-    this.#show(step, { status: "done", setAside, note: setAside ? "The failed attempts were set aside. The stronger model starts from a clean copy." : "The stronger model starts a fresh conversation." });
+    this.#show(step, { status: "done", setAside, note: setAside ? "The failed attempts were set aside, together with any edits of your own since the start. The stronger model starts from a clean copy." : "The stronger model starts a fresh conversation." });
   }
 
   /** The lead may send several briefs at once; the helper takes them one by one. */
@@ -720,6 +732,10 @@ class Run {
   async step(name, role, { readOnly, cwd, from, model, ...options }) {
     const chosen = model ?? this.task.models[role] ?? this.task.models.main;
     const step = this.#begin(name, chosen);
+    const failed = (error) => {
+      this.#show(step, { status: "failed", note: error.message });
+      throw error;
+    };
     const lane = await this.app.tasks.openLane(this.task, {
       key: `${this.id}-${this.steps.length}-${randomBytes(2).toString("hex")}`,
       label: name,
@@ -727,7 +743,7 @@ class Run {
       readOnly,
       from,
       ...(cwd && { cwd }),
-    });
+    }).catch(failed);
     return { lane, ...(await this.#turn(lane, name, options, step)) };
   }
 

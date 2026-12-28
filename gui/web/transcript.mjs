@@ -144,6 +144,7 @@ function RunEnd({ task, run }) {
     ${run.tests && html`<${TestPlan} task=${task} run=${run} />`}
     ${run.steps?.filter((step) => step.setAside).map((step) => html`<${Notice} icon="back">The first model's failed attempt was set aside.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, step.setAside)} ...${tip("bringBack")}>Bring it back</button><//>`)}
     ${files?.length > 0 && (!candidates || chosen) && html`<${Changed} task=${task} run=${run} />`}
+    ${!files && run.status === "stopped" && run.before && html`<button type="button" class="button" style=${{ justifySelf: "start" }} disabled=${task.status !== "idle"} onClick=${() => undo(task, run)} ...${tip("undo")}>Undo what it did so far</button>`}
   `;
 }
 
@@ -208,21 +209,22 @@ export const Counts = ({ files }) => html`
   <span class="num"><span style=${{ color: "var(--ok)" }}>+${total(files, "added")}</span>${" "}<span style=${{ color: "var(--bad)" }}>−${total(files, "removed")}</span></span>
 `;
 
+async function undo(task, { runId, text }) {
+  if (!(await attempt("undo", { taskId: task.id, runId }))) return;
+  set({ refill: { taskId: task.id, text } });
+  toast("Files and conversation are back to before that request.");
+}
+
 /** The files a request changed, with the diff on demand and an undo. */
 export function Changed({ task, run, open = false }) {
-  const { files, before, after, runId, text } = run;
-  const undo = async () => {
-    if (!(await attempt("undo", { taskId: task.id, runId }))) return;
-    set({ refill: { taskId: task.id, text } });
-    toast("Files and conversation are back to before that request.");
-  };
+  const { files, before, after } = run;
   return html`
     <details class="step" open=${open}>
       <summary ...${tip("changes")}>
         <${Icon} name="edit" />
         <span>${files.length} ${files.length === 1 ? "file" : "files"} changed</span>
         <${Counts} files=${files} />
-        <button type="button" class="quiet push" disabled=${task.status !== "idle"} onClick=${(event) => (event.preventDefault(), undo())} ...${tip("undo")}>Undo</button>
+        <button type="button" class="quiet push" disabled=${task.status !== "idle"} onClick=${(event) => (event.preventDefault(), undo(task, run))} ...${tip("undo")}>Undo</button>
       </summary>
       <div class="step-body"><${LazyDiff} params=${{ taskId: task.id, before, after }} /></div>
     </details>

@@ -192,3 +192,48 @@ test("Stop also ends the check command that the app itself is running", live, as
   await wait(800);
   assert.equal(fs.statSync(beat).size, size, "the command is gone");
 });
+
+test("undo leaves your own edits alone, and waits for other tasks in the folder", live, async (t) => {
+  const host = await mockHost(async (body) => {
+    if (asked(body) === "Slow") await wait(2500);
+    return isNew(body) && asked(body) === "Add" ? add("made.txt", "x") : say("Done.");
+  }, { models: MODELS });
+  const { start, api, events, cwd, idle } = await testApp(t, { one: host });
+  const task = await start({ prompt: "Add" });
+  fs.writeFileSync(path.join(cwd, "mine.txt"), "written by hand\n");
+  const { runId } = events(task.id, "run/finished")[0];
+  const other = await api.newTask({ cwd, prompt: "Slow", mode: "solo", models: { main: model(2) } });
+  await assert.rejects(api.undo({ taskId: task.id, runId }), /"Slow" is working in the same folder/);
+  await idle(other.id);
+  await api.undo({ taskId: task.id, runId });
+  assert.ok(!fs.existsSync(path.join(cwd, "made.txt")));
+  assert.equal(fs.readFileSync(path.join(cwd, "mine.txt"), "utf8"), "written by hand\n");
+});
+
+test("closing the app in the middle unlocks tests and keeps an undo", live, async (t) => {
+  const host = await mockHost(async (body) => {
+    if (body.model === "mock-2") return isNew(body) ? add("check.sh", "test -f app.txt") : say("One test.");
+    if (outputs(body).length) await wait(20_000);
+    return isNew(body) ? add("half.txt", "x") : say("Done.");
+  }, { models: MODELS });
+  const { start, api, events, cwd, restart } = await testApp(t, { one: host });
+  const task = await start({ prompt: "Make app.txt", mode: "tests", check: "sh check.sh", models: { main: model(1), tester: model(2) } });
+  await api.startBuild({ taskId: task.id, runId: events(task.id, "run/finished")[0].runId });
+  for (let i = 0; i < 600 && !fs.existsSync(path.join(cwd, "half.txt")); i++) await wait(50);
+  const again = await restart();
+  const saved = again.app.tasks.get(task.id);
+  assert.deepEqual([saved.status, saved.locked], ["idle", []]);
+  const stopped = events(task.id, "run/finished").at(-1);
+  assert.equal(stopped.status, "stopped");
+  await again.api.undo({ taskId: task.id, runId: stopped.runId });
+  assert.deepEqual(fs.readdirSync(cwd).sort(), ["check.sh", "readme.md"]);
+});
+
+test("a racer that cannot start does not sink the race", live, async (t) => {
+  const host = await mockHost((body) => (isNew(body) ? add("ok.txt", "x") : say("Done.")), { models: MODELS });
+  const { start, events } = await testApp(t, { one: host });
+  const task = await start({ prompt: "Go", mode: "race", models: { main: "chatgpt/gpt-6.2-sol", second: model(2), judge: model(3) } });
+  const run = events(task.id, "run/finished")[0];
+  assert.deepEqual([run.status, run.candidates.map((entry) => entry.letter)], ["choosing", ["B"]]);
+  assert.match(events(task.id, "run/step").at(-1).steps.find((step) => step.name === "Racer A").note, /Sign in with your ChatGPT plan/);
+});

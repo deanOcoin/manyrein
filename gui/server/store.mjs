@@ -32,10 +32,15 @@ export class Store {
     fs.renameSync(`${file}.tmp`, file);
   }
 
+  #whole = new Set(); // files known to end with a complete line
+
   append(name, entry) {
     const file = this.path(name);
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    fs.appendFileSync(file, JSON.stringify(entry) + "\n", { mode: 0o600 });
+    // A crash can cut the last line short; the next one must not be glued to it.
+    const isCut = !this.#whole.has(file) && fs.existsSync(file) && !fs.readFileSync(file, "utf8").endsWith("\n") && fs.statSync(file).size > 0;
+    this.#whole.add(file);
+    fs.appendFileSync(file, `${isCut ? "\n" : ""}${JSON.stringify(entry)}\n`, { mode: 0o600 });
   }
 
   lines(name) {

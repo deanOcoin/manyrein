@@ -71,6 +71,7 @@ export async function testApp(t, hosts, settings = {}) {
     await new Promise((resolve) => setTimeout(resolve, 200));
     Object.assign(running, await startApp({ dataDir, bin: ENGINE, port: await freePort() }));
     await running.ready;
+    return running;
   };
   await restart();
   t.after(async () => {
