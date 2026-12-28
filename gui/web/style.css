@@ -386,7 +386,6 @@ dialog {
 }
 .menu {
   max-width: calc(100vw - 16px);
-  max-height: min(560px, 80vh);
   padding: 6px;
   border-radius: 11px;
   overflow: auto;
@@ -400,6 +399,43 @@ dialog {
   padding: 8px 9px;
   border-radius: 7px;
   text-align: left;
+}
+/* The Tools menu: one line per tool, and what is worth knowing below it. */
+.tools section + section {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.tools header,
+.tools p {
+  padding: 5px 9px 0;
+}
+.tools p {
+  padding: 1px 9px 5px;
+}
+.tools ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tool {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  gap: 1px 9px;
+  padding: 5px 9px;
+}
+.tool b {
+  font-weight: 520;
+}
+.tool.off b {
+  color: var(--muted);
+}
+.tool small {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .option:hover,
 .option:focus-visible {
@@ -429,6 +465,9 @@ dialog {
 #tip-card strong {
   display: block;
   font-weight: 620;
+}
+#tip-card span {
+  white-space: pre-line;
 }
 #tip-card strong:empty {
   display: none;
@@ -1051,11 +1090,13 @@ button.run-step:hover {
   outline: none;
   font-size: 14px;
 }
+.composer-tools .menu-button {
+  padding: 0 6px 0 7px;
+}
 .composer-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
   padding: 5px 8px 8px;
 }
 .composer-hint {

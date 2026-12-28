@@ -1,6 +1,7 @@
 // The start screen, spending and settings.
 import { Composer, defaultOptions, fillRoles, groupsFor } from "./composer.mjs";
 import { api, attempt, set, state, toast, useDraft } from "./store.mjs";
+import { lookAtServers } from "./tools.mjs";
 import { askToNotify, hostName, modelName } from "./transcript.mjs";
 import { Icon, TextField, ago, count, customTip, duration, html, money, tip, useEffect, useState } from "./ui.mjs";
 
@@ -198,10 +199,7 @@ export function SettingsPage() {
 
 function ExtraTools({ servers }) {
   const [form, setForm] = useState({ name: "", target: "" });
-  const [status, setStatus] = useState([]);
-  useEffect(() => {
-    if (servers.length) api("serverStatus").then(setStatus, () => {});
-  }, [servers]);
+  useEffect(() => void lookAtServers(), [servers]);
   const field = (key) => ({ value: form[key], onInput: (event) => setForm({ ...form, [key]: event.target.value }) });
   const add = async (event) => {
     event.preventDefault();
@@ -212,9 +210,9 @@ function ExtraTools({ servers }) {
       <h2 ...${tip("servers")}>Extra tools</h2>
       <p class="muted">Connect MCP tool servers. New tasks can use them right away.</p>
       ${servers.map(({ name, target }) => {
-        const now = status.find((entry) => entry.name === name);
+        const now = state.servers?.find((entry) => entry.name === name && !entry.unknown);
         return html`<div key=${name} class="row"><b>${name}</b><code class="clip" style=${{ flex: 1 }}>${target}</code>
-          ${now && html`<span class=${`chip ${now.error ? "bad" : "ok"}`} ...${customTip(name, now.error ?? now.tools.join(", "))}>${now.error ? "Not working" : `${now.tools.length} tools`}</span>`}
+          ${now && html`<span class=${`chip ${now.error ? "bad" : "ok"}`} ...${customTip(name, now.error ?? now.tools.join(", "))}>${now.error ? "Not working" : `${now.tools.length} ${now.tools.length === 1 ? "tool" : "tools"}`}</span>`}
           <button type="button" class="quiet" onClick=${() => attempt("removeServer", { name })} ...${tip("removeServer")}>Remove</button></div>`;
       })}
       <form class="row wrap" onSubmit=${add}>

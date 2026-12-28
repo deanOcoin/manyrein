@@ -29,6 +29,8 @@ let timer;
 /** Puts a floating element next to its anchor and keeps it on screen. */
 export function place(element, anchor, gap = 8) {
   const box = anchor.getBoundingClientRect();
+  // At most as tall as the roomier side, so it does not cover its anchor.
+  element.style.maxHeight = `min(560px, ${Math.max(240, box.top - gap - 8, innerHeight - box.bottom - gap - 8)}px)`;
   const { offsetWidth: width, offsetHeight: height } = element;
   const below = box.bottom + gap + height <= innerHeight || box.top < height + gap;
   const top = below ? box.bottom + gap : box.top - gap - height;

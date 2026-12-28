@@ -1,7 +1,8 @@
 // The model list, used both to pick a model and to manage hosts and prices.
-import { attempt, set, state, toast } from "./store.mjs";
+import { api, attempt, set, state, toast } from "./store.mjs";
+import { ToolChip, checkTools } from "./tools.mjs";
 import { hostName } from "./transcript.mjs";
-import { Dialog, Icon, IconButton, ago, count, customTip, duration, html, money, tip, useMemo, useState } from "./ui.mjs";
+import { Dialog, Icon, IconButton, ago, count, customTip, html, money, tip, useMemo, useState } from "./ui.mjs";
 
 const SHOWN = 120;
 const perMillion = (value) => (value == null ? "" : value === 0 ? "free" : `$${value < 0.1 ? value.toFixed(3) : value.toFixed(2)}`);
@@ -79,7 +80,6 @@ export function ModelTable({ onPick, current, startReady, security }) {
 }
 
 const TESTED = [
-  ["tools", "Uses tools", "No tools"],
   ["json", "Clean JSON", "Messy JSON"],
   ["security", "Does security work", "Declines security work"],
 ];
@@ -93,15 +93,9 @@ function trackRecord(slug) {
 const PRIVACY_NAMES = { sealed: "Sealed", private: "Private", "no training": "No training", "on this computer": "On this computer" };
 
 function ModelRow({ model, starred, star, onPick, current }) {
-  const [testing, setTesting] = useState(false);
   const usable = isUsable(model);
   const record = trackRecord(model.slug);
-  const test = async () => {
-    setTesting(true);
-    const result = await attempt("testModel", { slug: model.slug });
-    setTesting(false);
-    if (result) toast(result.tools ? `${model.name} can work as an agent. Checked in ${duration(result.ms)}.` : `${model.name} answered but did not use the tool. It cannot drive an agent.`, result.tools ? "ok" : "warn");
-  };
+  const testing = state.checking.includes(model.slug);
   return html`
     <tr>
       <td><button type="button" class="icon-button" aria-pressed=${starred} aria-label=${starred ? "Remove from favourites" : "Add to favourites"} onClick=${() => star(model.slug)} ...${tip("star")}><${Icon} name="star" /></button></td>
@@ -112,9 +106,10 @@ function ModelRow({ model, starred, star, onPick, current }) {
           ${model.security && html`<span class="chip accent" ...${tip("tagSecurity")}>Security</span>`}
           ${model.privacy && html`<span class="chip" ...${tip("tagPrivacy")}>${PRIVACY_NAMES[model.privacy]}</span>`}
           ${model.vision && html`<span class="chip" ...${tip("tagVision")}>Images</span>`}
-          ${model.tools === undefined && html`<span class="chip warn" ...${tip("tagUnknownTools")}>Tools not confirmed</span>`}
+          ${model.tools === undefined && !state.toolbox[model.slug]?.exec_command?.ok && html`<span class="chip warn" ...${tip("tagUnknownTools")}>Tools not confirmed</span>`}
+          <${ToolChip} slug=${model.slug} />
           ${record.total >= 3 && html`<span class="chip" ...${tip("trackRecord", `About ${money(record.each)} each.`)}>You kept ${record.kept} of ${record.total}</span>`}
-          ${model.tested && TESTED.map(([key, yes, no]) => html`<span key=${key} class=${`chip ${model.tested[key] ? "ok" : "warn"}`} ...${tip("tested", `Tested ${ago(model.tested.at)}.`)}>${model.tested[key] ? yes : no}</span>`)}
+          ${TESTED.filter(([key]) => model.tested?.[key] !== undefined).map(([key, yes, no]) => html`<span key=${key} class=${`chip ${model.tested[key] ? "ok" : "warn"}`} ...${tip("tested", `Tested ${ago(model.tested.at)}.`)}>${model.tested[key] ? yes : no}</span>`)}
           ${model.retires && html`<span class="chip warn" ...${tip("tagRetires")}>Ends ${String(model.retires).slice(0, 10)}</span>`}
         </div>
       </td>
@@ -128,7 +123,7 @@ function ModelRow({ model, starred, star, onPick, current }) {
           ? html`<button type="button" class="button" onClick=${() => set({ keyFor: model.host })} ...${tip("hostKey")}>Add key</button>`
           : onPick
             ? html`<button type="button" class=${`button ${current ? "" : "primary"}`} onClick=${() => onPick(model.slug)} ...${tip("chooseModel")}>${current ? "Chosen" : "Choose"}</button>`
-            : !model.plan && html`<button type="button" class="button" disabled=${testing} onClick=${test} ...${tip("testModel")}>${testing ? "Testing…" : "Test"}</button>`}
+            : !model.plan && html`<button type="button" class="button" disabled=${testing} onClick=${() => checkTools(model.slug)} ...${tip("testModel")}>${testing ? "Checking…" : "Check tools"}</button>`}
       </td>
     </tr>
   `;
@@ -139,36 +134,47 @@ export function ModelPicker() {
   const close = () => set({ picking: undefined });
   return html`<${Dialog} title=${title} wide onClose=${close}>
     ${optional && current && html`<div class="row"><button type="button" class="button" onClick=${() => (onPick(undefined), close())} ...${tip("leaveEmpty")}>Leave this role empty</button></div>`}
-    <${ModelTable} security=${security} startReady=${state.hosts.some((host) => host.usable) || Boolean(state.account)} current=${current} onPick=${(slug) => (onPick(slug), close())} /><//>`;
+    <${ModelTable} security=${security} startReady=${state.hosts.some((host) => host.usable) || Boolean(state.account)} current=${current} onPick=${(slug) => (onPick(slug), close())} />
+    <p class="muted small">Missing a model? <button type="button" class="link" onClick=${() => (close(), set({ page: "models" }))} ...${tip("navModels")}>Add or change keys</button></p><//>`;
 }
 
 export function KeyDialog() {
   const host = state.hosts.find((entry) => entry.id === state.keyFor);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState();
   const close = () => set({ keyFor: undefined });
+  const isOpen = () => state.keyFor === host.id; // while a host was being asked, you can have gone on
   if (!host) return null;
   const save = async (event) => {
     event.preventDefault();
     setBusy(true);
-    const saved = await attempt("saveKey", { host: host.id, key });
-    setBusy(false);
-    if (!saved) return;
-    if (saved.error) return toast(`${saved.error}. Check the key.`, "bad");
-    toast(`${host.name} is ready with ${saved.count} models.`);
-    close();
+    try {
+      const saved = await api("saveKey", { host: host.id, key });
+      // Any key may pass at a host that never looks at it, so only the known ones are said to accept it.
+      toast(saved.error ? `The key is saved, but could not be checked: ${saved.error}.` : `${host.custom ? `The key for ${host.name} is saved` : `${host.name} accepted the key`}. ${saved.count} models are ready.`, saved.error ? "warn" : "ok");
+      if (isOpen()) close();
+    } catch (error) {
+      if (!isOpen()) return toast(error.message, "bad");
+      setProblem(error.message);
+      setBusy(false);
+    }
   };
   return html`
-    <${Dialog} title=${`Key for ${host.name}`} onClose=${close}>
+    <${Dialog} title=${`${host.keyFrom ? "Change" : "Add"} the key for ${host.name}`} onClose=${close}>
       <form class="stack" onSubmit=${save}>
         ${host.note && html`<p class="muted">${host.note}</p>`}
-        <p>Create one at <a href=${host.site} target="_blank" rel="noopener noreferrer" ...${customTip(host.name, `Opens ${host.site} in a new tab.`)}>${host.site?.replace("https://", "")}</a>, then paste it here.</p>
-        <label class="field" ...${tip("hostKey")}><span>API key</span><input type="password" autofocus autocomplete="off" spellcheck="false" value=${key} onInput=${(event) => setKey(event.target.value)} /></label>
-        <div class="row"><button class="button primary" disabled=${busy || !key.trim()} ...${tip("saveKey")}>${busy ? "Checking…" : "Save key"}</button>${host.keyFrom === "app" && html`<button type="button" class="button danger" onClick=${() => (setKey(""), attempt("saveKey", { host: host.id }), close())} ...${tip("removeKey")}>Remove saved key</button>`}</div>
+        ${host.keyFrom && html`<p>In use now: ${keyInUse(host)}. A new one takes over at once, also in tasks that are running.</p>`}
+        <p>${host.site ? html`Create a key at <a href=${host.site} target="_blank" rel="noopener noreferrer" ...${customTip(host.name, `Opens ${host.site} in a new tab.`)}>${host.site.replace("https://", "")}</a>, then paste it here.` : "Paste the new key here."}</p>
+        <label class="field" ...${tip("hostKey")}><span>API key</span><input type="password" autofocus autocomplete="off" spellcheck="false" aria-invalid=${Boolean(problem)} value=${key} onInput=${(event) => (setKey(event.target.value), setProblem())} /></label>
+        ${problem && html`<p role="alert" class="small" style=${{ color: "var(--bad)" }}>${problem}</p>`}
+        <div class="row"><button class="button primary" disabled=${busy || !key.trim()} ...${tip("saveKey")}>${busy ? "Checking…" : "Check and save"}</button>${host.keyFrom === "app" && html`<button type="button" class="button danger" onClick=${() => (attempt("saveKey", { host: host.id }), close())} ...${tip("removeKey")}>Remove saved key</button>`}</div>
       </form>
     <//>
   `;
 }
+
+const keyInUse = ({ keyEnd, keyFrom, env }) => `the key ${keyEnd ? `ending in ${keyEnd}` : "you entered"}${keyFrom === "app" ? "" : `, from ${env} in your shell`}`;
 
 export function ModelsPage() {
   const [custom, setCustom] = useState(false);
@@ -180,8 +186,8 @@ export function ModelsPage() {
   return html`
     <div class="page"><div class="page-body">
       <header>
-        <h1>Models and hosts</h1>
-        <p>A host is a service that runs models. Add a key for any host you pay, and its models become available for every task. You pay the host directly; this app adds nothing on top.</p>
+        <h1>Models and keys</h1>
+        <p>A host is a service that runs models. Add or change the key of any host you pay, and its models become available for every task. You pay the host directly; this app adds nothing on top.</p>
       </header>
       <section class="stack">
         <div class="row"><h2>Hosts</h2><button type="button" class="button push" disabled=${busy} onClick=${refresh} ...${tip("refreshModels")}><${Icon} name="refresh" />${busy ? "Refreshing…" : "Refresh"}</button><button type="button" class="button" onClick=${() => setCustom(true)} ...${tip("customHost")}><${Icon} name="plus" />Your own host</button></div>
@@ -206,7 +212,8 @@ const HostCard = ({ host }) => html`
     <div class="row">
       ${host.count > 0 && html`<span class="muted small">${host.count} models</span>`}
       ${host.balance != null && html`<span class="muted small" ...${tip("hostBalance")}>${money(host.balance)} left</span>`}
-      ${!host.local && html`<button type="button" class=${`button push ${host.usable ? "" : "primary"}`} onClick=${() => set({ keyFor: host.id })} ...${tip("hostKey")}>${host.keyFrom === "app" ? "Change key" : host.usable ? "Use another key" : "Add key"}</button>`}
+      ${host.keyEnd && html`<span class="muted small" ...${customTip("Key in use", `This host gets ${keyInUse(host)}.`)}>Key …${host.keyEnd}</span>`}
+      ${(!host.local || host.custom) && html`<button type="button" class=${`button push ${host.usable ? "" : "primary"}`} onClick=${() => set({ keyFor: host.id })} ...${tip("hostKey")}>${host.keyFrom ? "Change key" : "Add key"}</button>`}
       ${host.custom && html`<${IconButton} icon="trash" tipKey="customHost" aria-label=${`Remove ${host.name}`} onClick=${() => confirm(`Remove ${host.name} and its key?`) && attempt("removeHost", { id: host.id })} />`}
     </div>
   </article>

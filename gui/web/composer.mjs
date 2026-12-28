@@ -1,6 +1,7 @@
 // Where requests are written, with every choice that shapes how they run.
 import { visible } from "./command.mjs";
 import { api, attempt, openTask, set, state, toast } from "./store.mjs";
+import { ToolsMenu } from "./tools.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
 import { Icon, Menu, TextField, count, customTip, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
 
@@ -147,6 +148,7 @@ export function Composer({ task, options, change, text, setText }) {
       <div class="composer-tools">
         <${ModeMenu} task=${task} options=${options} change=${change} />
         <${ModelsMenu} mode=${mode} options=${options} change=${change} />
+        <${ToolsMenu} task=${task} options=${options} roles=${mode?.roles ?? []} access=${ACCESS[options.access].name} />
         <${EffortMenu} options=${options} change=${change} />
         <${AccessMenu} options=${options} change=${change} />
         <${CapMenu} options=${options} change=${change} spent=${task?.spent} />

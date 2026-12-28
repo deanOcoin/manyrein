@@ -2,6 +2,7 @@
 import { plainCommand as unwrapped, visible } from "./command.mjs";
 import { Diff, markdown, parseDiff } from "./markdown.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
+import { TOOLS } from "./toolbox.mjs";
 import { Icon, IconButton, count, customTip, duration, html, money, quietTip, tip, useEffect, useLayoutEffect, useRef, useState } from "./ui.mjs";
 
 export const modelOf = (slug) => state.models.find((model) => model.slug === slug);
@@ -460,10 +461,12 @@ function Note({ note, task }) {
 }
 
 function TurnError({ error, task }) {
+  const { message } = error;
+  const host = state.hosts.find(({ id, name }) => message.startsWith(`${name} did not accept`) || message.startsWith(`No key for the host of "${id}/`));
   return html`
     <${Notice} tone="bad">
-      <span>${error.message}</span>
-      ${/API key|No key/.test(error.message) && html`<button type="button" class="button" onClick=${() => set({ page: "models" })}>Open Models and hosts</button>`}
+      <span>${message}</span>
+      ${host && html`<button type="button" class="button" onClick=${() => set({ keyFor: host.id })} ...${tip("hostKey")}>${host.keyFrom ? "Change" : "Add"} the key for ${host.name}</button>`}
     <//>
   `;
 }
@@ -481,6 +484,8 @@ function Receipt({ turn, task, isMain }) {
   const answer = turn.items.findLast((item) => item.type === "agentMessage")?.text;
   const last = isMain && task.status === "idle" && state.views[task.id].lanes.main.turns.findLast((entry) => !entry.kind) === turn;
   const rate = (good) => (setRated(good), attempt("rate", { taskId: task.id, model: receipt.model, good }));
+  const failures = Object.entries(receipt.tools ?? {}).filter(([, { failed }]) => failed);
+  const failed = failures.reduce((sum, [, tool]) => sum + tool.failed, 0);
   const other = () => set({ picking: { title: "Which model should do it instead?", current: task.models.main, security: true, onPick: (main) => attempt("updateTask", { taskId: task.id, patch: { models: { ...task.models, main } } }) } });
   return html`
     ${receipt.declined && html`<${Notice} tone="warn" icon="flag"><span ...${tip("declined")}><b>${modelName(receipt.model)} declined this.</b> That happens with authorized testing too. Nothing was sent to another model.</span>${isMain && html`<button type="button" class="button" onClick=${other} ...${tip("declined")}>Choose another model</button>`}<//>`}
@@ -494,6 +499,7 @@ function Receipt({ turn, task, isMain }) {
     <div class="receipt">
       ${receipt.estimated && html`<span class="chip" ...${tip("estimated")}>Estimate</span>`}
       <span ...${tip("receipt")}>${receipt.requests ? `${receipt.cost == null ? "Price unknown" : money(receipt.cost)} · ${count(receipt.input + receipt.output)} tokens${receipt.cached ? `, ${Math.round((receipt.cached / receipt.input) * 100)}% cached` : ""} · ` : ""}${duration(receipt.ms)} · ${modelName(receipt.model)}</span>
+      ${failed > 0 && html`<span ...${tip("failedCalls", failures.map(([id, tool]) => `\n${TOOLS[id]?.[0] ?? id} (${tool.failed}): ${tool.why}`).join(""))}>· ${failed} failed tool ${failed === 1 ? "call" : "calls"}</span>`}
       <span class="row push">
         ${answer && html`<button type="button" class="quiet" onClick=${() => navigator.clipboard.writeText(answer).then(() => toast("Copied."))} ...${tip("copyAnswer")}>Copy</button>`}
         ${last && html`<button type="button" class="quiet" onClick=${() => set({ picking: { title: "Who should give a second opinion?", onPick: (slug) => attempt("secondOpinion", { taskId: task.id, model: slug }) } })} ...${tip("opinion")}>Second opinion</button>`}

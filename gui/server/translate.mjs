@@ -45,6 +45,8 @@ function flattenTools(specs, namespace, found = new Map()) {
   return found;
 }
 
+export const toolNames = (specs) => [...flattenTools(specs).keys()];
+
 function chatTool([name, { spec }]) {
   const custom = spec.type === "custom";
   return {

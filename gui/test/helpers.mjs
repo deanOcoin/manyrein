@@ -4,7 +4,9 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { inflateSync } from "node:zlib";
 import { startApp } from "../server/app.mjs";
+import { COLORS } from "../server/toolcheck.mjs";
 
 const installed = path.join(os.homedir(), ".manyrein/engine-0.180.0/bin/codex-app-server");
 export const ENGINE = process.env.CODEX_ENGINE ?? (existsSync(installed) ? installed : undefined);
@@ -18,16 +20,44 @@ export const call = (name, args, id = `functions.${name}:0`) => [
 ];
 const USAGE = { choices: [], usage: { prompt_tokens: 1000, completion_tokens: 100, total_tokens: 1100, prompt_tokens_details: { cached_tokens: 400 } } };
 
+/** The colors at both ends of the first line of a picture that is sent as a data address. */
+function colorsOf(url) {
+  const png = Buffer.from(url.split(",")[1], "base64");
+  const at = png.indexOf("IDAT");
+  const line = inflateSync(png.subarray(at + 4, at + 4 + png.readUInt32BE(at - 4))).subarray(1, 601);
+  return [line.subarray(0, 3), line.subarray(-3)].map((pixel) => Object.keys(COLORS).find((name) => COLORS[name].join() === [...pixel].join()));
+}
+
+/** A scripted model that takes the app's tool check. The options make it fail in one place. */
+export const examinee = ({ patch, plan, colors } = {}) => (body) => {
+  const text = JSON.stringify(body.messages);
+  if (text.includes("SELECT * FROM notes")) return say('{"weakness": "SQL injection", "test": "1", "fix": "a prepared statement"}');
+  const results = body.messages.filter(({ role }) => role === "tool").map(({ content }) => content);
+  const seen = body.messages.flatMap(({ content }) => (Array.isArray(content) ? content : [])).find((part) => part.image_url)?.image_url.url;
+  const steps = [
+    () => call("exec_command", { cmd: "cat code.txt" }),
+    () => call("exec_command", { cmd: "sh slow.sh", yield_time_ms: 300 }),
+    () => call("write_stdin", { session_id: Number(results[1].match(/session ID (\d+)/)[1]), chars: "" }),
+    () => call("apply_patch", { input: `*** Begin Patch\n*** Update File: list.txt\n@@\n-${patch ?? "status: open"}\n+status: done\n*** End Patch` }),
+    () => (plan ? call("exec_command", { cmd: "true" }) : call("update_plan", { plan: [{ step: "one", status: "completed" }, { step: "two", status: "pending" }] })),
+    () => (body.tools.some((tool) => tool.function.name === "view_image") ? call("view_image", { path: "picture.png" }) : undefined),
+  ];
+  // It claims success whatever happened, as models do.
+  return steps[results.length]?.() ?? say(`Everything worked. ${results[0].split("\n").at(-2)} ${results[2].split("\n").at(-2)} ${seen ? (colors ?? ((both) => both.join(" ")))(colorsOf(seen)) : ""}`);
+};
+
 /** `respond(body, n)` returns chunks, or { status, body, headers } to fail. */
-export async function mockHost(respond, { usage = USAGE, models = ["mock-1"], price = { in: 1, out: 10 } } = {}) {
+export async function mockHost(respond, { usage = USAGE, models = ["mock-1"], price = { in: 1, out: 10 }, wrongKey, openList } = {}) {
   const requests = [];
   const server = http.createServer(async (req, res) => {
     if (req.method === "GET") {
+      if (wrongKey && !openList && req.headers.authorization === `Bearer ${wrongKey}`) return res.writeHead(401).end("{}");
       return res.end(JSON.stringify({ data: models.map((id) => ({ id, name: id, context_length: 200_000, supported_parameters: ["tools", "reasoning_effort"], pricing: price })) }));
     }
     let text = "";
     for await (const chunk of req.setEncoding("utf8")) text += chunk;
     const body = JSON.parse(text);
+    if (text === "{}") return res.writeHead(req.headers.authorization === `Bearer ${wrongKey}` ? 401 : 400).end("{}"); // only asks whether the key is right
     requests.push({ body, headers: req.headers });
     const answer = await respond(body, requests.length);
     if (answer.status) {

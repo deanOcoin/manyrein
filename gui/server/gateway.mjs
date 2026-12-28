@@ -15,8 +15,9 @@ import {
   startsStep,
   xray,
 } from "./guards.mjs";
-import { ChatStream, SILENCE_MS, readEvents, toChat, toUsage } from "./translate.mjs";
-import { askForSummary, compactionSink, isCompaction, pickEffort, shortenResults, spellOutCompaction, tune } from "./tuning.mjs";
+import { answersAt } from "./hosts.mjs";
+import { ChatStream, SILENCE_MS, readEvents, toChat, toUsage, toolNames } from "./translate.mjs";
+import { askForSummary, compactionSink, isCompaction, pickEffort, shortenResults, spellOutCompaction, tune, withoutPictures } from "./tuning.mjs";
 
 const KEEP_ALIVE_MS = 15_000;
 const USAGE_WAIT_MS = 3000;
@@ -94,7 +95,7 @@ export function explainFailure(status, text, host, retryAfter) {
   }
   if (status === 401) {
     return stop(
-      `${host.name} did not accept your API key. Check it under Models → Hosts. (${detail})`,
+      `${host.name} did not accept your API key. Change it under Models and keys. (${detail})`,
     );
   }
   if (status === 402 && !(retryAfter > 0)) {
@@ -137,7 +138,7 @@ function buildRequest(route, body, maxOutput, isPrivate) {
     const { client_metadata, ...rest } = body;
     rest.input = rest.input.filter((item) => !item.encrypted_content?.startsWith("gw1:")); // OpenAI refuses thinking it did not write
     return {
-      url: `${host.base}/responses`,
+      url: answersAt(host),
       payload: { ...rest, ...extra, ...(effort && { reasoning: { ...rest.reasoning, effort } }), model: model.id, max_output_tokens: maxOutput },
     };
   }
@@ -146,7 +147,7 @@ function buildRequest(route, body, maxOutput, isPrivate) {
     ...tune(request, { host, model, maxOutput, effort, session: body.prompt_cache_key }),
     ...extra,
   };
-  return { url: host.chat ?? `${host.base}/chat/completions`, payload, tools };
+  return { url: answersAt(host), payload, tools };
 }
 
 /**
@@ -226,10 +227,12 @@ async function answer(ctx, { body, threadId, send, signal }) {
     throw new Stop(
       task.private
         ? `Private routing is on, and the host of "${body.model}" does not promise to keep nothing. Choose a model from another host, or turn private routing off.`
-        : `No key for the host of "${body.model}". Add one under Models → Hosts.`,
+        : `No key for the host of "${body.model}". Add one under Models and keys.`,
     );
   }
 
+  const visible = (model, request) => (model.vision ? request : withoutPictures(request));
+  body = visible(routes[0].model, body);
   let input = ctx.settings.maskSecrets
     ? ctx.shield.maskInput(body.input)
     : body.input;
@@ -239,14 +242,18 @@ async function answer(ctx, { body, threadId, send, signal }) {
   input = checked.input;
   const repeats = repeatCount(input);
   const size = xray({ ...body, input });
-  ctx.emit("context", {
-    threadId,
-    ...size,
-    window: routes[0].model.context,
-    masked: ctx.settings.maskSecrets ? countMasked(input) : 0,
-    flagged: checked.flagged,
-    repeats,
-  });
+  const tellContext = (tools) =>
+    ctx.emit("context", {
+      threadId,
+      ...size,
+      model: routes[0].model.slug,
+      tools: toolNames(tools), // those that really go out with this step
+      window: routes[0].model.context,
+      masked: ctx.settings.maskSecrets ? countMasked(input) : 0,
+      flagged: checked.flagged,
+      repeats,
+    });
+  tellContext(body.tools);
   if (repeats >= LOOP_STOP) {
     throw new Stop(
       `Stopped a loop: the model made the same call ${repeats} times and got the same result every time. Tell it what to try instead, or switch model.`,
@@ -296,7 +303,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
       continue;
     }
     const cut = longest < 40_000;
-    const request = buildRequest(route, { ...body, tools, input: cut ? shortenResults(input, longest) : input }, maxOutput, task.private);
+    const request = buildRequest(route, visible(model, { ...body, tools, input: cut ? shortenResults(input, longest) : input }), maxOutput, task.private);
     const letGo = ctx.hold(task.id, costOf(model.price, { input: inputTokens, cached: 0, output: maxOutput }) ?? 0);
     let release = () => {};
     try {
@@ -332,6 +339,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
         if (host.wire === "responses" && /\b(?:custom|namespace)\b/.test(said) && tools?.some((tool) => tool.type !== "function")) {
           // Some hosts take function tools only. Edits then go through exec_command.
           tools = tools.filter((tool) => tool.type === "function");
+          tellContext(tools);
           i--;
           continue;
         }

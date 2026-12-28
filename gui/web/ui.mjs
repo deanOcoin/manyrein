@@ -14,6 +14,7 @@ const ICONS = {
   search: "M21 21l-4.3-4.3M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14z",
   send: "M12 19V5M6 11l6-6 6 6",
   stop: "M7 7h10v10H7z",
+  minus: "M6 12h12",
   down: "M6 9l6 6 6-6",
   right: "M9 6l6 6-6 6",
   back: "M15 6l-6 6 6 6",
@@ -77,11 +78,13 @@ export function Menu({ label, children, class: extra = "", width = 340, ...rest 
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
-    const fit = () => place(panel.current, button.current, 6);
+    const fit = () => button.current && place(panel.current, button.current, 6); // it can be gone with its page
     fit();
-    panel.current.querySelector("input, [aria-checked=true], button")?.focus();
+    panel.current.querySelector("input, [aria-checked=true], button")?.focus({ preventScroll: true });
+    const grown = new ResizeObserver(fit); // what is in it can still load
+    grown.observe(panel.current);
     addEventListener("resize", fit);
-    return () => removeEventListener("resize", fit);
+    return () => (grown.disconnect(), removeEventListener("resize", fit));
   }, [open]);
   const close = () => panel.current.hidePopover();
   const onKeyDown = (event) => {

@@ -281,6 +281,16 @@ export const shortenResults = (input, limit) => {
   );
 };
 
+const UNSEEN = { type: "input_text", text: "(There is a picture here, but this model cannot see pictures.)" };
+const unseen = (parts) => (Array.isArray(parts) ? parts.map((part) => (part.type === "input_image" ? UNSEEN : part)) : parts);
+
+/** For a model that cannot see: without the tool that opens pictures, which only fails, and without those another model has seen. */
+export const withoutPictures = ({ tools, input, ...body }) => ({
+  ...body,
+  tools: tools?.filter(({ name }) => name !== "view_image"),
+  input: input.map((item) => ({ ...item, ...(item.content && { content: unseen(item.content) }), ...(item.output && { output: unseen(item.output) }) })),
+});
+
 /** Codex forgets that the window was full, so its counter has to say so. */
 export const askForSummary = (send) => (event) =>
   send(event.type === "response.completed" ? { ...event, response: { ...event.response, usage: { ...event.response.usage, total_tokens: 1e9 } } } : event);

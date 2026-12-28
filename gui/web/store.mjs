@@ -12,6 +12,9 @@ export const state = {
   views: {}, // taskId -> what the transcript shows
   requests: [], // approvals waiting for an answer
   models: [],
+  toolbox: {}, // slug -> which tools were shown to work with that model
+  checking: [], // models whose tools are being checked right now
+  servers: undefined, // how the extra tool servers are doing, once somebody looked
   hosts: [],
   modes: [],
   runs: [], // how earlier requests ended

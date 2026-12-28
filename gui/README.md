@@ -18,8 +18,9 @@ the checksum in `engine.json`.
 
 The app opens in its own window. If you close it, run the command again: it opens
 the window of the copy that is already running. Keys that are already in your shell,
-such as `OPENROUTER_API_KEY` or `AUDN_API_KEY`, are picked up by themselves. Add
-others under **Models and hosts**.
+such as `OPENROUTER_API_KEY` or `AUDN_API_KEY`, are picked up by themselves. Add or
+change keys under **Models and keys**. A new key is checked first: if the host refuses
+it, the one you had stays in use.
 
 `npm start --prefix gui` works too. But npm keeps running beside the app with your
 shell's keys, where commands could read them; see [Limits](#limits).
@@ -71,8 +72,12 @@ the app shows you what your own requests cost.
 - **Loop breaker.** A model that repeats the same failing call is told so, then stopped.
 - **Silent swap alert.** Warns when a host puts another model behind the same name.
 - **Second opinion** from any other model, without letting it change anything.
-- **Model test and track record.** Does a model use tools, answer in clean JSON, and
-  help with security work? How often did you keep its results?
+- **Tools that are proven, not promised.** The button beside the model lists what it can
+  do here: run commands, edit files, keep a plan, look at pictures, go online, use extra
+  tools. *Check now* lets the model use each one once in a practice folder and looks at
+  what really happened. Your own tasks count too, with the failed calls that models
+  rarely mention.
+- **Track record.** How often did you keep a model's results, and what did they cost?
 - **Extra tools** over the open MCP standard, on any host. Each use asks first.
 
 ## Security work
@@ -134,7 +139,8 @@ where keys, budgets, secret masking, loop detection and receipts live.
 | `server/gateway.mjs`, `translate.mjs` | Route, translate and meter model requests |
 | `server/tuning.mjs` | What each model family needs to work well, with sources |
 | `server/guards.mjs` | Secrets, planted instructions, loops, context view |
-| `server/hosts.mjs` | Hosts, live catalogs, prices, fallbacks |
+| `server/hosts.mjs` | Hosts, keys, live catalogs, prices, fallbacks |
+| `server/toolcheck.mjs`, `web/toolbox.mjs` | Which tools a model gets, and which really work with it |
 | `server/policy.mjs` | What a task may read, write and reach |
 | `server/tasks.mjs`, `modes.mjs`, `snapshots.mjs` | Tasks, their conversations, the ways of working, checkpoints |
 | `server/claims.mjs` | Proof check: compares what a model says with what really ran |
@@ -174,7 +180,10 @@ CODEX_ENGINE=$PWD/codex-rs/target/release/codex-app-server node gui/start.mjs
 
 - Built and tested on macOS. Linux should work; Windows is untested.
 - On a ChatGPT plan, traffic goes straight from the engine to OpenAI. Secret
-  masking, the budget cap, the context view and "Take turns" do not apply there.
+  masking, the budget cap, the context view and "Take turns" do not apply there, and
+  a tool counts as working once the model has used it.
+- The tool check shows that a tool works with a model, not that the model uses it well.
+  In "Take turns", tool calls are not counted per model.
 - A host is in or out of an engagement as a whole. Lines with a path or port are
   refused; describe such limits under "Extra rules", which models are told but the
   network does not enforce.

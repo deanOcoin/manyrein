@@ -12,7 +12,7 @@ import { plainCommand } from "../web/command.mjs";
 import { fingerprint, reviewCommand, staysInside } from "./checks.mjs";
 import { checkClaims, isRefusal } from "./claims.mjs";
 import { cleanEnv } from "./engine.mjs";
-import { toolServer } from "./engine-home.mjs";
+import { MIX, toolServer } from "./engine-home.mjs";
 import {
   accessSettings,
   buildPolicy,
@@ -23,6 +23,7 @@ import {
 } from "./policy.mjs";
 import { fileStats } from "./modes.mjs";
 import { storeOf } from "./snapshots.mjs";
+import { PRACTICE, readCalls, readEvents, tally } from "./toolcheck.mjs";
 import { parse } from "./tuning.mjs";
 
 const NATIVE = "chatgpt/"; // models billed to a ChatGPT plan, not to a key
@@ -46,6 +47,7 @@ export class Tasks {
   #lanes = new Map(); // threadId -> { task, lane }
   #loaded = new Set(); // threads this engine process has open
   #turns = new Map(); // threadId -> the running turn
+  #transcripts = new Map(); // threadId -> the file the engine writes it to
   #requests = new Map(); // approvals waiting for the user
   #runs = new Map(); // taskId -> AbortController of the running mode
   #contexts = new Map(); // threadId -> what its last request was made of
@@ -61,6 +63,10 @@ export class Tasks {
       app.store.read("tasks.json", []).map((task) => [task.id, task]),
     );
     for (const task of this.#tasks.values()) {
+      if (task.exact) {
+        this.#cutOff.push(task);
+        continue;
+      }
       task.background = []; // they ended with the engine
       for (const lane of task.lanes) this.#index(task, lane);
       if (task.status === "idle") continue;
@@ -74,7 +80,7 @@ export class Tasks {
 
   /** The app was closed in the middle of these. Once the engine runs, their changes can be recorded. */
   closeCutOff() {
-    return Promise.all(this.#cutOff.map((task) => this.#close(task)));
+    return Promise.all(this.#cutOff.map((task) => (task.exact ? this.#endTrial(task) : this.#close(task))));
   }
 
   async #close(task) {
@@ -199,6 +205,7 @@ export class Tasks {
   fromGateway(type, { threadId, ...params }) {
     const { task, lane } = this.#lanes.get(threadId) ?? {};
     if (!task) return;
+    if (type === "rerouted" && this.#turns.has(threadId)) this.#turns.get(threadId).rerouted = true;
     if (type !== "context") return this.note(task, lane, `app/${type}`, params);
     this.#contexts.set(threadId, params);
     this.#app.emit("event", { taskId: task.id, lane: lane.key, method: type, params });
@@ -281,6 +288,7 @@ export class Tasks {
     const { thread } = await (from ? copy() : start());
     lane.hasHelper = from ? from.hasHelper : extra.length > 0;
     lane.threadId = thread.id;
+    this.#transcripts.set(thread.id, thread.path);
     // A copied conversation still holds the limits of the one it came from.
     lane.toldLimits = from ? null : this.#limits(task, lane);
     this.#loaded.add(thread.id);
@@ -332,7 +340,8 @@ export class Tasks {
         return resume(tries - 1);
       });
     try {
-      await resume(20);
+      const { thread } = await resume(20);
+      this.#transcripts.set(lane.threadId, thread.path);
     } catch (error) {
       if (!NEVER_USED.test(error.message)) throw error;
       // It was closed before its first turn, so there is nothing to go on from.
@@ -340,6 +349,7 @@ export class Tasks {
       const { thread } = await engine.call("thread/start", { ...params, dynamicTools });
       this.#lanes.delete(lane.threadId);
       lane.threadId = thread.id;
+      this.#transcripts.set(thread.id, thread.path);
       this.#index(task, lane);
     }
     this.#loaded.add(lane.threadId);
@@ -371,7 +381,7 @@ export class Tasks {
     await this.#load(task, lane);
     signal?.throwIfAborted();
     const finished = new Promise((resolve) => {
-      this.#turns.set(lane.threadId, { resolve, requests: [], items: [], open: new Map(), startedAt: Date.now() });
+      this.#turns.set(lane.threadId, { resolve, requests: [], items: [], plans: [], open: new Map(), startedAt: Date.now(), from: this.#transcriptSize(lane) });
     });
     this.#setStatus(task);
     const { cwd, model, permissions, approvalPolicy, approvalsReviewer } =
@@ -410,6 +420,38 @@ export class Tasks {
     }
   }
 
+  /** The engine keeps its own record of a conversation, from the first turn on. */
+  #transcriptSize = ({ threadId }) => fs.statSync(this.#transcripts.get(threadId) ?? "", { throwIfNoEntry: false })?.size ?? 0;
+
+  /** The tool calls that were added to it since it had `from` bytes. */
+  #callsSince(lane, from, items) {
+    if (!this.#transcriptSize(lane)) return [];
+    return readCalls(fs.readFileSync(this.#transcripts.get(lane.threadId)).subarray(from).toString(), items);
+  }
+
+  /** One turn in a folder of its own, to see what a model does. No list shows it, and nothing of it stays but its cost. */
+  async trial({ model, cwd, text, signal }) {
+    const task = this.create({ cwd, prompt: "Tool check", models: { main: model }, effort: "low", archived: true, exact: true });
+    try {
+      const lane = await this.openLane(task, { key: "main", label: "Main", model });
+      return { ...(await this.turn(task, lane, { text, signal })), tools: this.#contexts.get(lane.threadId)?.tools };
+    } finally {
+      await this.#endTrial(task);
+    }
+  }
+
+  async #endTrial(task) {
+    for (const lane of task.lanes) {
+      await this.cleanLane(lane);
+      await this.#app.engine.call("thread/delete", { threadId: lane.threadId }).catch(() => {});
+      for (const map of [this.#lanes, this.#loaded, this.#contexts, this.#transcripts]) map.delete(lane.threadId);
+    }
+    this.#tasks.delete(task.id);
+    this.#app.store.remove(`tasks/${task.id}.jsonl`);
+    if (task.cwd.startsWith(PRACTICE) && this.#cutOff.includes(task)) fs.rmSync(task.cwd, { recursive: true, force: true }); // otherwise the check still reads it
+    this.save(task); // writes the others
+  }
+
   /** Summarizes the main conversation now instead of when it is nearly full. */
   async compact(id) {
     const task = this.get(id);
@@ -417,7 +459,7 @@ export class Tasks {
     if (!main || task.status !== "idle") throw new Error("Wait until the task has finished its current work.");
     await this.#load(task, main);
     const finished = new Promise((resolve) => {
-      this.#turns.set(main.threadId, { resolve, requests: [], items: [], open: new Map(), startedAt: Date.now(), summary: true });
+      this.#turns.set(main.threadId, { resolve, requests: [], items: [], plans: [], open: new Map(), startedAt: Date.now(), summary: true });
     });
     this.#setStatus(task);
     try {
@@ -591,6 +633,7 @@ export class Tasks {
     const running = this.#turns.get(lane.threadId);
     if (method === "turn/started" && running) running.id = params.turn.id;
     if (method === "item/started") running?.open.set(params.item.id, params.item);
+    if (method === "turn/plan/updated") running?.plans.push({ type: "plan" });
     const field = { "item/agentMessage/delta": "text", "item/commandExecution/outputDelta": "aggregatedOutput" }[method];
     const growing = field && running?.open.get(params.itemId);
     if (growing) growing[field] = (growing[field] ?? "") + params.delta; // so a page opened now shows it too
@@ -625,6 +668,11 @@ export class Tasks {
     this.#app.security.onTurnEnd(task, lane, [...running.open.values()].filter((item) => item.type === "commandExecution"));
     const said = running.items.filter((item) => item.type === "agentMessage" && item.text);
     const text = said.at(-1)?.text ?? "";
+    const isPlan = lane.model.startsWith(NATIVE);
+    const calls = running.summary ? [] : isPlan ? readEvents([...running.items, ...running.plans]) : this.#callsSince(lane, running.from, running.items);
+    const tools = tally(calls);
+    // Two models in turn, or a spare host, prove nothing about this one.
+    if (lane.model !== MIX.slug && !running.rerouted) this.#app.toolbox.used(lane.model, tools);
     const sum = (key) => running.requests.reduce((total, entry) => total + (entry[key] ?? 0), 0);
     this.note(task, lane, "turn/receipt", {
       turnId: turn.id,
@@ -637,6 +685,7 @@ export class Tasks {
       requests: running.requests.length,
       hosts: [...new Set(running.requests.map((entry) => entry.host))],
       ms: Date.now() - running.startedAt,
+      tools,
       claims: turn.status === "completed" ? checkClaims(text, running.items) : [],
       declined: Boolean(task.engagementId) && isRefusal(text, running.items),
     });
@@ -645,6 +694,7 @@ export class Tasks {
       status: turn.status,
       error: turn.error?.message,
       text,
+      calls,
       cost: sum("cost"),
     });
   }
@@ -682,6 +732,7 @@ export class Tasks {
     }
     // A judge or adviser only reads. Asking whether it may write would hold up the run for nothing.
     if (lane.readOnly && !isTool) return engine.reply(id, { decision: "decline" });
+    if (task.archived) return engine.reply(id, isTool ? { action: "decline", content: null } : { decision: "decline" }); // nobody sees it
     if (params.command && !this.#app.escalated.has(params.itemId) && this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))) return engine.reply(id, { decision: "accept" });
     const key = randomUUID();
     const view = {

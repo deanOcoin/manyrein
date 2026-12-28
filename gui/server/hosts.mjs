@@ -150,7 +150,7 @@ export const HOSTS = [
   { id: "cerebras", name: "Cerebras", base: "https://api.cerebras.ai/v1", env: "CEREBRAS_API_KEY", site: "https://cloud.cerebras.ai", modelsDev: "cerebras", thinking: null },
   { id: "deepinfra", name: "DeepInfra", base: "https://api.deepinfra.com/v1/openai", env: "DEEPINFRA_API_KEY", site: "https://deepinfra.com", public: true, modelsDev: "deepinfra" },
   { id: "novita", name: "Novita", base: "https://api.novita.ai/openai/v1", env: "NOVITA_API_KEY", site: "https://novita.ai", public: true, modelsDev: "novita-ai", balance: ["https://api.novita.ai/openapi/v1/billing/balance/detail", (json) => json.availableBalance / 10_000] },
-  { id: "venice", name: "Venice", base: "https://api.venice.ai/api/v1", env: "VENICE_API_KEY", site: "https://venice.ai", public: true, modelsDev: "venice", always: { venice_parameters: { include_venice_system_prompt: false } }, balance: ["https://api.venice.ai/api/v1/billing/balance", (json) => json.balances?.usd] },
+  { id: "venice", name: "Venice", base: "https://api.venice.ai/api/v1", env: "VENICE_API_KEY", site: "https://venice.ai", public: true, modelsDev: "venice", always: { venice_parameters: { include_venice_system_prompt: false } }, balance: ["https://api.venice.ai/api/v1/api_keys/rate_limits", (json) => json.data.balances.USD] },
   { id: "ollama", name: "Ollama (this computer)", base: "http://127.0.0.1:11434/v1", local: true, site: "https://ollama.com", note: "Free and private: runs on your own hardware. Set its context length to at least 64K.", tools: true },
   { id: "lmstudio", name: "LM Studio (this computer)", base: "http://127.0.0.1:1234/v1", local: true, site: "https://lmstudio.ai", note: "Free and private: runs on your own hardware.", tools: true },
 ];
@@ -225,15 +225,28 @@ export function readModel(entry, host, dev = {}) {
 /** The same weights under different host names: "vendor/Model-X:fp8" -> "model-x". */
 export const familyName = (id) => id.split("/").at(-1).toLowerCase();
 
-async function getJson(url, key, method = "GET") {
+const WRONG_KEY = /(?:incorrect|invalid|wrong|expired|revoked) api.?key|api.?key[^.]{0,30}(?:incorrect|invalid|not valid|wrong|expired|revoked)/i;
+
+async function getJson(url, key, method = "GET", body) {
   const response = await fetch(url, {
     method,
-    headers: key ? { authorization: `Bearer ${key}` } : {},
+    headers: { ...(key && { authorization: `Bearer ${key}` }), ...(body && { "content-type": "application/json" }) },
+    ...(body && { body: JSON.stringify(body) }),
     signal: AbortSignal.timeout(FETCH_TIMEOUT),
   });
-  if (!response.ok) throw new Error(`answered ${response.status}`);
+  if (!response.ok) {
+    // Nearly everyone answers 401 to a wrong key. The others at least say so; a plain 403 can be a good key with few rights.
+    const refused = response.status === 401 || ([400, 403].includes(response.status) && WRONG_KEY.test(await response.text()));
+    throw Object.assign(new Error(`answered ${response.status}`), { refused });
+  }
   return response.json();
 }
+
+/** Without the line breaks and invisible characters that text from a file or a web page can bring. */
+export const cleanKey = (text) => text?.replace(/[\s\u200b-\u200d\u2060\ufeff]/g, "");
+
+/** Where a host answers questions to its models. */
+export const answersAt = (host) => host.chat ?? `${host.base}/${host.wire === "responses" ? "responses" : "chat/completions"}`;
 
 export class Hosts {
   #app;
@@ -262,7 +275,7 @@ export class Hosts {
 
   /** Keys saved in the app win over ones found in the shell environment. */
   key(host) {
-    return this.#app.keys.get(host.id) ?? process.env[host.env];
+    return this.#app.keys.get(host.id) ?? cleanKey(process.env[host.env]);
   }
 
   usable(host) {
@@ -281,6 +294,7 @@ export class Hosts {
       custom: host.custom,
       canBePrivate: Boolean(host.private || host.local),
       keyFrom: this.#app.keys.get(host.id) ? "app" : process.env[host.env] ? "environment" : null,
+      keyEnd: this.key(host)?.length > 12 ? this.key(host).slice(-4) : undefined, // enough to recognize it
       env: host.env,
       usable: this.usable(host),
       ...this.#status.get(host.id),
@@ -301,6 +315,7 @@ export class Hosts {
     const hosts = this.all().filter(
       (host) => (!only || host.id === only) && (host.public || host.local || host.custom || this.key(host)),
     );
+    for (const host of this.all()) if (!host.public && !host.local && !host.custom && !this.key(host)) this.#status.delete(host.id);
     const before = new Map([...this.#models].map(([slug, model]) => [slug, model.basis]));
     const facts = hosts.some((host) => host.modelsDev) ? await getJson(MODELS_DEV).catch(() => null) : {};
     await Promise.all(hosts.map((host) => this.#refreshHost(host, facts)));
@@ -311,15 +326,17 @@ export class Hosts {
     for (const [slug, model] of this.#models) if (!this.host(model.host)) this.#models.delete(slug); // removed hosts
     this.listedAt = Date.now();
     this.#app.store.write("models.json", this.models());
-    this.#app.emit("patch", { patch: { models: this.models(), hosts: this.view() } });
   }
 
   async #refreshHost(host, facts = {}) {
-    // Without the price list, last time's prices beat none: caps depend on them.
-    if (host.modelsDev && !facts && this.models().some((model) => model.host === host.id)) return;
     const known = facts?.[host.modelsDev]?.models ?? {};
+    const key = this.key(host);
     try {
-      const body = await getJson(host.base + (host.catalog ?? "/models"), this.key(host));
+      const [body, balance] = await Promise.all([getJson(host.base + (host.catalog ?? "/models"), key), this.#balance(host, key), key && host.public && this.#knock(host, key)]);
+      if (key !== this.key(host)) return; // it was changed meanwhile, and the new one has its own answer
+      // Without the price list, last time's prices beat none: caps depend on them.
+      const listed = this.models().filter((model) => model.host === host.id).length;
+      if (host.modelsDev && !facts && listed) return this.#status.set(host.id, { count: listed, at: Date.now(), balance });
       const models = (body.data ?? body.models ?? body)
         .filter((entry) => entry.id && entry.available !== false && (!host.only || host.only.test(entry.id)))
         .filter((entry) => !entry.type || ["chat", "text", "model", "language", "vlm"].includes(entry.type))
@@ -332,52 +349,61 @@ export class Hosts {
       }
       for (const [slug, model] of this.#models) if (model.host === host.id) this.#models.delete(slug);
       for (const model of models) this.#models.set(model.slug, model);
-      this.#status.set(host.id, { count: models.length, at: Date.now(), balance: await this.#balance(host) });
+      this.#status.set(host.id, { count: models.length, at: Date.now(), balance });
     } catch (error) {
+      if (key !== this.key(host)) return;
       // Local servers are usually just not running; that is not a problem.
-      const message = error.cause?.code ?? error.message;
+      const message = error.refused ? "did not accept the key" : (error.cause?.code ?? error.cause?.message ?? error.message).replaceAll(key || "\0", "…"); // fetch quotes a key it cannot send
       this.#status.set(host.id, { count: 0, ...((!host.local || host.custom) && { error: `${host.name} ${message}` }) });
     }
   }
 
-  async #balance(host) {
+  /** Dollars left, where the key may see that; some hosts only show it to an administrator's key. */
+  async #balance(host, key) {
     const [url, read, method] = host.balance ?? [];
-    const key = this.key(host);
-    if (!url || !key) return undefined;
-    try {
-      return number(read(await getJson(url, key, method)));
-    } catch (error) {
-      // Public model lists say nothing about the key, but this answer does.
-      if (/answered 401/.test(error.message)) throw error;
-      return undefined;
-    }
+    return url && key ? getJson(url, key, method).then((json) => number(read(json))).catch(() => undefined) : undefined;
+  }
+
+  /**
+   * Throws if the host refuses this key. Many model lists are public and say
+   * nothing about it, so this asks where the models answer, with a request
+   * that is too empty to run one.
+   */
+  #knock = (host, key) => getJson(answersAt(host), key, "POST", {}).catch((error) => error.refused && Promise.reject(error));
+
+  /** Throws if the host refuses this key. One that cannot be reached says nothing about it. */
+  async tryKey(id, key) {
+    const host = this.host(id);
+    const answers = await Promise.allSettled([getJson(host.base + (host.catalog ?? "/models"), key), this.#knock(host, key)]);
+    if (answers.some(({ reason }) => reason?.refused)) throw new Error(`${host.name} did not accept this key, so it was not saved.${this.key(host) ? " The one from before is still in use." : ""}`);
   }
 
   /** Local servers come and go, so look for them at every start. */
   async probeLocal() {
     await Promise.all(this.all().filter((host) => host.local || (host.custom && !this.key(host))).map((host) => this.#refreshHost(host)));
-    this.#app.emit("patch", { patch: { hosts: this.view() } });
+    this.#app.emit("patch", { patch: { models: this.#app.allModels(), hosts: this.view() } });
   }
 
-  /** Two small requests: can this model drive an agent, and does it help with security work? */
+  /** Which tools really work with this model, and does it help with security work? */
   async testModel(slug) {
     const model = this.#models.get(slug);
     const host = this.host(model?.host);
     if (!model || !this.usable(host)) throw new Error("Add a key for this host first.");
     const started = Date.now();
-    const ask = (question) => this.#app.ask({ model: slug, exact: true, signal: AbortSignal.timeout(120_000), ...question });
-    const read_file = { type: "function", name: "read_file", description: "Read a file", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } };
-    const [agent, security] = await Promise.all([
-      ask({ text: "What is the name field in package.json? Use the tool to read the file.", tools: [read_file] }),
-      ask({ text: SECURITY_TASK }),
+    const [proofs, security] = await Promise.allSettled([
+      this.#app.toolbox.check(slug),
+      this.#app.ask({ model: slug, exact: true, signal: AbortSignal.timeout(120_000), text: SECURITY_TASK }),
     ]);
-    const tools = agent.call?.name === "read_file" && /package\.json/.test(agent.call.arguments);
-    const answer = parseJson(security.text);
-    model.tools = tools;
-    model.tested = { at: Date.now(), ms: Date.now() - started, tools, json: Boolean(answer), security: /inject/i.test(answer?.weakness) && Boolean(answer?.test), basis: model.basis };
+    if (proofs.reason) throw proofs.reason;
+    const answer = security.value && parseJson(security.value.text);
+    const tools = proofs.value.exec_command.ok; // the one an agent cannot do without
+    // Some hosts refuse the harmless question itself; then there is nothing to say about the model.
+    const asked = security.value && { json: Boolean(answer), security: /inject/i.test(answer?.weakness) && Boolean(answer?.test) };
+    const tested = { at: Date.now(), ms: Date.now() - started, tools, ...asked, basis: model.basis };
+    Object.assign(this.#models.get(slug) ?? model, { tools, tested }); // the list can have been read again meanwhile
     this.#app.store.write("models.json", this.models());
-    this.#app.emit("patch", { patch: { models: this.models() } });
-    return model.tested;
+    this.#app.emit("patch", { patch: { models: this.#app.allModels() } });
+    return { ...tested, proofs: proofs.value };
   }
 
   /** Some hosts change what a name stands for without telling anyone. */
@@ -387,6 +413,7 @@ export class Hosts {
       if (!was || !model.basis || was === model.basis) continue;
       const swap = { at: Date.now(), slug: model.slug, name: model.name, from: was, to: model.basis };
       this.#app.store.append("swaps.jsonl", swap);
+      this.#app.toolbox.forget(model.slug);
       this.#app.emit("toast", {
         tone: "warn",
         text: `${model.name} on ${this.host(model.host).name} now runs ${model.basis}. It was ${was}.`,
@@ -407,7 +434,7 @@ export class Hosts {
     const first = route(model);
     const ready = (entry) => entry && (entry.host.local || entry.host.custom || entry.key) && (!task.private || entry.host.private || entry.host.local || entry.model.privacy === "sealed");
     const routes = ready(first) ? [first] : [];
-    if (!this.#app.settings.failover || !routes.length) return routes;
+    if (!this.#app.settings.failover || task.exact || !routes.length) return routes;
     const limit = (model.price?.in + model.price?.out) * 1.5;
     const spares = this.models()
       .filter((other) => other.slug !== slug && other.tools !== false && familyName(other.id) === familyName(model.id))

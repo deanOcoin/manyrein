@@ -9,13 +9,14 @@ import { Engine, cleanEnv } from "./engine.mjs";
 import { toolServer, writeConfig, writeModelList } from "./engine-home.mjs";
 import { askOnce, createGateway } from "./gateway.mjs";
 import { SecretShield } from "./guards.mjs";
-import { Hosts } from "./hosts.mjs";
+import { Hosts, cleanKey } from "./hosts.mjs";
 import { Modes } from "./modes.mjs";
 import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
 import { Security } from "./security.mjs";
 import { walledSnapshots } from "./snapshots.mjs";
 import { Store } from "./store.mjs";
 import { Tasks } from "./tasks.mjs";
+import { Toolbox } from "./toolcheck.mjs";
 import { parse, parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
 
@@ -49,6 +50,7 @@ export async function startApp({ dataDir, bin, port }) {
   };
   fs.mkdirSync(checkpointsOf(store.dir), { recursive: true, mode: 0o700 });
   app.hosts = new Hosts(app);
+  app.toolbox = new Toolbox(app);
   app.security = new Security(app);
   app.modes = new Modes(app);
   app.engine = new Engine();
@@ -83,7 +85,7 @@ export async function startApp({ dataDir, bin, port }) {
       const kept = app.modes.kept(task);
       const rest = task.cap - kept - task.spent - promised;
       const isPrivate = task.private || app.security.engagementOf(task)?.private;
-      return { id: task.id, cap: task.cap, spent: task.spent, kept, rest: task.cap == null ? null : rest, left: task.cap == null ? null : rest / Math.max(1, active - running), private: isPrivate, mix: [task.models.main, task.models.second] };
+      return { id: task.id, cap: task.cap, spent: task.spent, kept, rest: task.cap == null ? null : rest, left: task.cap == null ? null : rest / Math.max(1, active - running), private: isPrivate, exact: task.exact, mix: [task.models.main, task.models.second] };
     },
     askForBudget: (...args) => tasks.askForBudget(...args),
     hold(id, cost) {
@@ -182,7 +184,7 @@ export async function startApp({ dataDir, bin, port }) {
       : [];
     app.emit("patch", { patch: { account, models: allModels() } });
   }
-  const allModels = () => [...planModels, ...app.hosts.models()];
+  const allModels = (app.allModels = () => [...planModels, ...app.hosts.models()]);
 
   const saveSettings = (patch) => {
     Object.assign(app.settings, patch);
@@ -198,11 +200,13 @@ export async function startApp({ dataDir, bin, port }) {
 
   // -------------------------------------------------------------- actions
 
+  const newest = new Map(); // host id -> the key that was entered last, while hosts are still being asked about it
   const api = {
     state: async () => ({
       tasks: tasks.list(),
       requests: tasks.pending(),
       models: allModels(),
+      toolbox: app.toolbox.all(),
       hosts: app.hosts.view(),
       modes: app.modes.list(),
       runs: app.modes.history(),
@@ -274,7 +278,12 @@ export async function startApp({ dataDir, bin, port }) {
 
     // Models and hosts
     saveKey: async ({ host, key }) => {
-      key?.trim() ? keys.set(host, key.trim()) : keys.delete(host);
+      const next = cleanKey(key);
+      if (/[^\x21-\x7e]/.test(next) || (key && !next)) throw new Error("That is not a key: it is empty or has characters that no key has. Copy it again.");
+      newest.set(host, next);
+      if (next) await app.hosts.tryKey(host, next); // first, because a wrong key must not replace one that works
+      if (newest.get(host) !== next) throw new Error("You changed this key again meanwhile, so this one was not saved.");
+      next ? keys.set(host, next) : keys.delete(host);
       store.write("keys.json", Object.fromEntries(keys));
       await catalogsChanged(host);
       return app.hosts.view().find((entry) => entry.id === host);
@@ -285,8 +294,12 @@ export async function startApp({ dataDir, bin, port }) {
       const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
       if (url.protocol === "http:" && !local) throw new Error("Use https:// for hosts on the internet, so your key is not sent in the open.");
       const host = { id: id ?? `custom-${randomBytes(3).toString("hex")}`, name, base: base.replace(/\/+$/, ""), wire, local, custom: true };
-      saveSettings({ customHosts: [...app.settings.customHosts.filter((other) => other.id !== host.id), host] });
-      await api.saveKey({ host: host.id, key });
+      const others = () => app.settings.customHosts.filter((other) => other.id !== host.id);
+      saveSettings({ customHosts: [...others(), host] });
+      await api.saveKey({ host: host.id, key }).catch((error) => {
+        if (!id) saveSettings({ customHosts: others() }); // or the next try would add it a second time
+        throw error;
+      });
     },
     removeHost: async ({ id }) => {
       saveSettings({ customHosts: app.settings.customHosts.filter((host) => host.id !== id) });

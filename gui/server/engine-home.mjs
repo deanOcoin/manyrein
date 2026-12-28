@@ -85,6 +85,7 @@ export function writeModelList(home, models, bundled) {
 export const toolServer = ({ target }) => ({
   ...(/^https?:\/\//.test(target) ? { url: target } : { command: process.env.SHELL ?? "/bin/sh", args: ["-c", target] }),
   default_tools_approval_mode: "prompt", // otherwise a tool that calls itself harmless never asks
+  startup_timeout_sec: 20, // one that stays silent holds up the answer about all of them
 });
 
 const toolServers = (servers) =>
