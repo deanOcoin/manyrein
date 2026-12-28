@@ -31,7 +31,7 @@ const readyModels = () =>
 function suggestModel() {
   const ready = readyModels();
   const favorite = ready.find((model) => state.settings.favorites?.includes(model.slug));
-  const liked = [/^gpt-6\.\d+-(sol|astra)$/, /kimi-k3\.\d+-pro$/, /pingu/, /glm-5\.\d+$/, /./];
+  const liked = [/^gpt-6\.\d+-(sol|astra)$/, /kimi-k3\.\d+-pro$/, /warlock/, /pingu/, /glm-5\.\d+$/, /./];
   return favorite ?? liked.map((pattern) => ready.find((model) => pattern.test(model.id))).find(Boolean);
 }
 
