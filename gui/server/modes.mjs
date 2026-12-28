@@ -554,7 +554,7 @@ export class Modes {
     const pick = event?.params.candidates?.find((candidate) => candidate.letter === letter);
     if (!pick) throw new Error("That result is no longer available.");
     const before = await snapshots.take(task.cwd);
-    await snapshots.transfer(pick.dir, pick.before, pick.after, task.cwd).catch((error) => {
+    await snapshots.transfer(task.cwd, pick.dir, pick.before, pick.after).catch((error) => {
       throw new Error(`Your folder changed since the race started, so the result no longer fits. ${error.stderr ?? ""}`.trim());
     });
     // Follow-up questions continue the winner's own conversation.
@@ -770,7 +770,7 @@ class Run {
     fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
     // On macOS "-c" clones instantly and takes no extra disk space.
     const flags = process.platform === "darwin" ? ["-cRp"] : ["-a", "--reflink=auto"];
-    await this.app.tasks.helper(this.task.cwd, ["cp", ...flags, this.task.cwd, dir], undefined, COPY_TIMEOUT);
+    await this.app.tasks.helper(this.task.cwd, ["cp", ...flags, this.task.cwd, dir], COPY_TIMEOUT);
     return dir;
   }
 

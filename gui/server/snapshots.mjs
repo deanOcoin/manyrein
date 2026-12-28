@@ -11,55 +11,35 @@ const run = promisify(execFile);
 const TIMEOUT = 60_000;
 const SKIP = ["node_modules", ".venv", "venv", "target", "dist", "build", ".next", "__pycache__", ".git", "*.sqlite-wal"];
 
-/** Without walls, for tests; the app runs these commands in the engine's sandbox. */
-const direct = async (cwd, [program, ...args], env) => (await run(program, args, { cwd, env, timeout: TIMEOUT, maxBuffer: 64 * 1024 * 1024 })).stdout;
-
 export class Snapshots {
   #dir;
-  #exec;
   #ready = new Map(); // folder -> promise of its store
-  #busy = new Map(); // folder -> promise of the last job on it
 
-  /** `exec(cwd, command, env)` runs a command and gives back its output. */
-  constructor(dir, exec = direct) {
+  constructor(dir) {
     this.#dir = dir;
-    this.#exec = exec;
-  }
-
-  /** Two tasks can share a folder, but git allows one change of an index at a time. */
-  #inTurn(cwd, job) {
-    const next = (this.#busy.get(cwd) ?? Promise.resolve()).then(job, job);
-    this.#busy.set(cwd, next.catch(() => {}));
-    return next;
   }
 
   /** Packs stores that collected many small objects. Quick when there is nothing to do. */
   async tidy() {
-    const env = { PATH: process.env.PATH, HOME: this.#dir, GIT_CONFIG_NOSYSTEM: "1" };
     for (const name of fs.readdirSync(this.#dir)) {
-      if (name.endsWith(".git")) await run("git", [`--git-dir=${path.join(this.#dir, name)}`, "gc", "--auto", "--quiet"], { cwd: this.#dir, env });
+      if (name.endsWith(".git")) await run("git", [`--git-dir=${path.join(this.#dir, name)}`, "gc", "--auto", "--quiet"], { cwd: this.#dir, env: this.#env });
     }
+  }
+
+  get #env() {
+    // No hooks, filters or signing from the user's own git settings.
+    return { PATH: process.env.PATH, HOME: this.#dir, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "checkpoint", GIT_AUTHOR_EMAIL: "checkpoint@localhost", GIT_COMMITTER_NAME: "checkpoint", GIT_COMMITTER_EMAIL: "checkpoint@localhost" };
   }
 
   async #git(cwd, ...args) {
     return this.#run(await this.#store(cwd), cwd, args);
   }
 
-  #run(store, cwd, args, { input, env } = {}) {
-    const list = input === undefined ? "/dev/null" : path.join(store, "input");
-    if (input !== undefined) fs.writeFileSync(list, input);
-    const command = ["/bin/sh", "-c", 'exec git "$@" < "$INPUT"', "sh", `--git-dir=${store}`, `--work-tree=${cwd}`, ...args];
-    return this.#exec(cwd, command, {
-      PATH: process.env.PATH,
-      HOME: this.#dir, // no hooks, filters or signing from the user's config
-      INPUT: list,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_AUTHOR_NAME: "checkpoint",
-      GIT_AUTHOR_EMAIL: "checkpoint@localhost",
-      GIT_COMMITTER_NAME: "checkpoint",
-      GIT_COMMITTER_EMAIL: "checkpoint@localhost",
-      ...env,
-    });
+  async #run(store, cwd, args, { input = "", env } = {}) {
+    const job = run("git", [`--git-dir=${store}`, `--work-tree=${cwd}`, ...args], { cwd, timeout: TIMEOUT, maxBuffer: 256 * 1024 * 1024, env: { ...this.#env, ...env } });
+    job.child.stdin.on("error", () => {}); // git's own error is reported below
+    job.child.stdin.end(input);
+    return (await job).stdout;
   }
 
   /**
@@ -97,7 +77,7 @@ export class Snapshots {
       const name = createHash("sha256").update(cwd).digest("hex").slice(0, 16);
       const store = path.join(this.#dir, `${name}.git`);
       const create = async () => {
-        await run("git", ["init", "--quiet", "--bare", store], { env: { PATH: process.env.PATH, HOME: this.#dir, GIT_CONFIG_NOSYSTEM: "1" } });
+        await run("git", ["init", "--quiet", "--bare", store], { env: this.#env });
         fs.writeFileSync(path.join(store, "info/exclude"), SKIP.join("\n"));
         // Keep the exact bytes, whatever line endings the project asks git for.
         fs.writeFileSync(path.join(store, "info/attributes"), "* -text !filter !ident !working-tree-encoding\n");
@@ -109,15 +89,13 @@ export class Snapshots {
   }
 
   /** Records the folder as it is now and returns an id for that moment. */
-  take(cwd) {
-    return this.#inTurn(cwd, async () => {
-      await this.#stage(cwd);
-      const tree = (await this.#git(cwd, "write-tree")).trim();
-      // A commit keeps the tree from being garbage collected.
-      const commit = (await this.#git(cwd, "commit-tree", tree, "-m", "checkpoint")).trim();
-      await this.#git(cwd, "update-ref", `refs/checkpoints/${commit}`, commit);
-      return commit;
-    });
+  async take(cwd) {
+    await this.#stage(cwd);
+    const tree = (await this.#git(cwd, "write-tree")).trim();
+    // A commit keeps the tree from being garbage collected.
+    const commit = (await this.#git(cwd, "commit-tree", tree, "-m", "checkpoint")).trim();
+    await this.#git(cwd, "update-ref", `refs/checkpoints/${commit}`, commit);
+    return commit;
   }
 
   /** Everything that changed between two moments, however it was changed. Files go after "--". */
@@ -131,17 +109,41 @@ export class Snapshots {
    * stays a file, so text in any encoding survives. The other folder's own
    * repository is never opened: its settings could run code.
    */
-  async transfer(from, before, after, cwd) {
+  async transfer(cwd, from, before, after) {
     const patch = path.join(await this.#store(cwd), "patch");
     await this.#git(from, "diff", "--no-ext-diff", "--no-color", "--binary", `--output=${patch}`, before, after);
-    return this.#inTurn(cwd, () => this.#git(cwd, "apply", "--whitespace=nowarn", patch));
+    await this.#git(cwd, "apply", "--whitespace=nowarn", patch);
   }
 
   /** Puts files back as they were; files created since then are removed. */
-  restore(cwd, id) {
-    return this.#inTurn(cwd, async () => {
-      await this.#stage(cwd);
-      await this.#git(cwd, "read-tree", "-u", "--reset", id);
-    });
+  async restore(cwd, id) {
+    await this.#stage(cwd);
+    await this.#git(cwd, "read-tree", "-u", "--reset", id);
+  }
+}
+
+/**
+ * The same jobs, each as one process inside walls: `exec(cwd, command)` runs it
+ * there and gives back its output. One at a time per folder, because two tasks
+ * can share one, and git allows only one change of an index at a time.
+ */
+export function walledSnapshots(dir, exec) {
+  const busy = new Map(); // folder -> promise of the last job on it
+  const job = (method) => (cwd, ...args) => {
+    const start = () => exec(cwd, [process.execPath, import.meta.filename, dir, method, JSON.stringify([cwd, ...args])]);
+    const next = (busy.get(cwd) ?? Promise.resolve()).then(start, start);
+    busy.set(cwd, next.catch(() => {}));
+    return next;
+  };
+  return { take: job("take"), diff: job("diff"), transfer: job("transfer"), restore: job("restore"), tidy: () => new Snapshots(dir).tidy() };
+}
+
+if (process.argv[1] === import.meta.filename) {
+  const [dir, method, args] = process.argv.slice(2);
+  try {
+    process.stdout.write((await new Snapshots(dir)[method](...JSON.parse(args))) ?? "");
+  } catch (error) {
+    process.stderr.write(error.stderr || error.message);
+    process.exitCode = 1;
   }
 }

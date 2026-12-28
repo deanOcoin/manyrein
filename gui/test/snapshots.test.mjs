@@ -75,7 +75,7 @@ test("a repository inside the folder is recorded, and its settings never run", a
   assert.equal(fs.readFileSync(path.join(inner, "a.txt"), "utf8"), "a\n");
   assert.equal(fs.readFileSync(path.join(cwd, "swap"), "utf8"), "a file\n");
 
-  await snapshots.transfer(cwd, start, end, cwd);
+  await snapshots.transfer(cwd, cwd, start, end);
   assert.equal(fs.readFileSync(path.join(inner, "a.txt"), "utf8"), "b\n");
   assert.equal(fs.existsSync(ran), false);
 });

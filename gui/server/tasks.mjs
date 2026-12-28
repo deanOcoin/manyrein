@@ -771,7 +771,7 @@ export class Tasks {
   }
 
   /** Runs our own git and cp inside walls; see helperProfile. -> its output */
-  async helper(cwd, command, env, timeoutMs = 60_000) {
+  async helper(cwd, command, timeoutMs = 90_000) {
     const { engine, store, modes } = this.#app;
     if (!this.#helpers.has(cwd)) {
       const name = `helper_${newId()}`;
@@ -779,7 +779,7 @@ export class Tasks {
       await engine.call("config/batchWrite", { edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }], reloadUserConfig: true });
       this.#helpers.set(cwd, name);
     }
-    const { exitCode, stdout, stderr } = await engine.call("command/exec", { command, cwd, env, permissionProfile: this.#helpers.get(cwd), timeoutMs, disableOutputCap: true });
+    const { exitCode, stdout, stderr } = await engine.call("command/exec", { command, cwd, permissionProfile: this.#helpers.get(cwd), timeoutMs, disableOutputCap: true });
     if (exitCode) throw Object.assign(new Error(stderr.trim() || `exit code ${exitCode}`), { stderr });
     return stdout;
   }

@@ -13,7 +13,7 @@ import { Hosts } from "./hosts.mjs";
 import { Modes } from "./modes.mjs";
 import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
 import { Security } from "./security.mjs";
-import { Snapshots } from "./snapshots.mjs";
+import { walledSnapshots } from "./snapshots.mjs";
 import { Store } from "./store.mjs";
 import { Tasks } from "./tasks.mjs";
 import { parseJson } from "./tuning.mjs";
@@ -42,7 +42,7 @@ export async function startApp({ dataDir, bin, port }) {
     settings: { ...DEFAULTS, ...store.read("settings.json", {}) },
     shield: new SecretShield(lasting(store, "placeholders")),
     escalated: new Set(), // calls where the model asked to leave the sandbox
-    snapshots: new Snapshots(checkpointsOf(store.dir), (...args) => app.tasks.helper(...args)),
+    snapshots: walledSnapshots(checkpointsOf(store.dir), (...args) => app.tasks.helper(...args)),
     emit: () => {},
   };
   fs.mkdirSync(checkpointsOf(store.dir), { recursive: true, mode: 0o700 });
