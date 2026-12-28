@@ -1,0 +1,120 @@
+// Hover, focus or tap anything marked with a tip to read what it does.
+// The card follows WCAG 1.4.13: Esc dismisses it, the pointer can move onto it,
+// and it stays until the pointer or focus leaves.
+import { WORDS } from "./words.mjs";
+
+const OPEN_DELAY = 350;
+const CLOSE_DELAY = 120;
+
+/** Attributes for any element: <button ...${tip("send")}>. */
+export function tip(key, extra) {
+  const [title, text] = WORDS[key];
+  return { "data-tip": extra ? `${text} ${extra}` : text, "data-tip-title": title };
+}
+
+/** For explanations that depend on data, such as one particular model. */
+export const customTip = (title, text) => ({
+  "data-tip": text,
+  "data-tip-title": title,
+});
+
+let card;
+let owner;
+let timer;
+
+/** Puts a floating element next to its anchor and keeps it on screen. */
+export function place(element, anchor, gap = 8) {
+  const box = anchor.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = element;
+  const below = box.bottom + gap + height <= innerHeight || box.top < height + gap;
+  const top = below ? box.bottom + gap : box.top - gap - height;
+  const left = Math.min(Math.max(8, box.left), innerWidth - width - 8);
+  element.style.top = `${Math.max(8, Math.min(top, innerHeight - height - 8))}px`;
+  element.style.left = `${left}px`;
+}
+
+function show(target) {
+  clearTimeout(timer);
+  if (owner === target) return;
+  hide();
+  owner = target;
+  const title = document.createElement("strong");
+  title.textContent = target.dataset.tipTitle ?? "";
+  const text = document.createElement("span");
+  text.textContent = target.dataset.tip;
+  card.replaceChildren(title, text);
+  card.showPopover();
+  place(card, target);
+  target.setAttribute("aria-describedby", card.id);
+}
+
+function hide() {
+  clearTimeout(timer);
+  if (!owner) return;
+  owner.removeAttribute("aria-describedby");
+  owner = undefined;
+  card.hidePopover();
+}
+
+const explaining = () => document.documentElement.classList.contains("explaining");
+
+export function setExplaining(on) {
+  document.documentElement.classList.toggle("explaining", on);
+  if (!on) hide();
+  document.dispatchEvent(new CustomEvent("explaining", { detail: on }));
+}
+
+export function startTips() {
+  card = document.createElement("div");
+  card.id = "tip-card";
+  card.role = "tooltip";
+  card.popover = "manual"; // top layer, so it is never hidden behind a dialog
+  document.body.append(card);
+
+  const tipped = (event) => event.target.closest?.("[data-tip]");
+
+  document.addEventListener("pointerover", (event) => {
+    if (event.pointerType === "touch") return;
+    if (card.contains(event.target)) return clearTimeout(timer);
+    const target = tipped(event);
+    if (!target || target === owner) return clearTimeout(timer);
+    clearTimeout(timer);
+    timer = setTimeout(() => show(target), owner || explaining() ? 60 : OPEN_DELAY);
+  });
+  document.addEventListener("pointerout", (event) => {
+    if (event.relatedTarget && card.contains(event.relatedTarget)) return;
+    if (tipped(event)?.contains(event.relatedTarget)) return;
+    clearTimeout(timer);
+    timer = setTimeout(hide, CLOSE_DELAY);
+  });
+  document.addEventListener("focusin", (event) => {
+    const target = tipped(event);
+    if (target && event.target.matches(":focus-visible")) show(target);
+  });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("scroll", hide, true);
+
+  // While explaining, a click or tap explains a control instead of using it.
+  const intercept = (event) => {
+    if (!explaining() || event.target.closest("[data-explain-toggle]")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = tipped(event);
+    if (event.type === "click") target ? show(target) : hide();
+  };
+  for (const type of ["click", "mousedown", "submit"]) {
+    document.addEventListener(type, intercept, true);
+  }
+
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape") return;
+      if (owner) {
+        hide();
+        event.stopPropagation(); // the first Esc closes only the explanation
+      } else if (explaining()) setExplaining(false);
+    },
+    true,
+  );
+}

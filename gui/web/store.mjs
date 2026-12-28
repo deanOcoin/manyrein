@@ -1,0 +1,254 @@
+// Everything the screens know, and the only code that talks to the server.
+import { useEffect, useState } from "./ui.mjs";
+
+export const state = {
+  ready: false,
+  connected: false,
+  locked: false,
+  page: "task", // task | models | security | insights | settings
+  taskId: null, // null means the "new task" screen
+  laneKey: "main",
+  tasks: [],
+  views: {}, // taskId -> what the transcript shows
+  requests: [], // approvals waiting for an answer
+  models: [],
+  hosts: [],
+  modes: [],
+  engagements: [],
+  findings: [],
+  settings: {},
+  account: null,
+  toasts: [],
+};
+
+const listeners = new Set();
+let scheduled = false;
+
+/** Redraws once per frame at most, however fast tokens arrive. */
+export function changed() {
+  if (scheduled) return;
+  scheduled = true;
+  requestAnimationFrame(() => {
+    scheduled = false;
+    for (const listener of listeners) listener();
+  });
+}
+
+export function useStore() {
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const listener = () => redraw((n) => n + 1);
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }, []);
+  return state;
+}
+
+export function set(patch) {
+  Object.assign(state, patch);
+  changed();
+}
+
+// ----------------------------------------------------------------- server
+
+// The start command opens "/#key". A fragment is never sent over the network,
+// and local storage, unlike a cookie, is not shared with other local servers.
+if (location.hash.length > 20) {
+  localStorage.setItem("key", location.hash.slice(1));
+  history.replaceState(null, "", "/");
+}
+const authorization = `Bearer ${localStorage.getItem("key")}`;
+// Pasting the address into an open tab only changes the fragment.
+addEventListener("hashchange", () => location.reload());
+
+export async function api(name, params = {}) {
+  const response = await fetch(`/api/${name}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization },
+    body: JSON.stringify(params),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result;
+}
+
+/** For clicks: shows the problem instead of failing silently. */
+export async function attempt(name, params) {
+  try {
+    return await api(name, params);
+  } catch (error) {
+    toast(error.message, "bad");
+  }
+}
+
+let toastId = 0;
+export function toast(text, tone = "ok") {
+  const id = ++toastId;
+  set({ toasts: [...state.toasts, { id, text, tone }] });
+  setTimeout(() => dismissToast(id), tone === "bad" ? 12_000 : 5000);
+}
+export const dismissToast = (id) =>
+  set({ toasts: state.toasts.filter((entry) => entry.id !== id) });
+
+/** Follows the server's event stream, reconnecting whenever it drops. */
+export async function connect() {
+  for (;;) {
+    try {
+      const response = await fetch("/events", { headers: { authorization } });
+      if (response.status === 401) return set({ locked: true });
+      await load();
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const events = (buffer + value).split("\n\n");
+        buffer = events.pop();
+        for (const event of events) if (event.startsWith("data: ")) receive(event.slice(6));
+      }
+    } catch {
+      // The server is restarting or gone; the banner says so.
+    }
+    set({ connected: false });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+/** Runs after every reconnect too, so nothing missed stays missing. */
+async function load() {
+  Object.assign(state, await api("state"), { ready: true, connected: true, views: {} });
+  if (!state.tasks.some((task) => task.id === state.taskId)) state.taskId = null;
+  changed();
+  if (state.taskId) openTask(state.taskId, state.laneKey);
+}
+
+function receive(data) {
+  const { type, ...event } = JSON.parse(data);
+  HANDLERS[type]?.(event);
+  changed();
+}
+
+const HANDLERS = {
+  task({ task }) {
+    const others = state.tasks.filter((other) => other.id !== task.id);
+    state.tasks = task.archived
+      ? others
+      : [task, ...others].sort((a, b) => b.updatedAt - a.updatedAt);
+  },
+  event({ taskId, ...event }) {
+    const view = state.views[taskId];
+    if (view) apply(view, event);
+  },
+  request(view) {
+    state.requests = [...state.requests.filter((r) => r.key !== view.key), view];
+  },
+  answered({ key }) {
+    state.requests = state.requests.filter((request) => request.key !== key);
+  },
+  patch(patch) {
+    Object.assign(state, patch);
+  },
+  toast({ text, tone }) {
+    toast(text, tone);
+  },
+};
+
+// -------------------------------------------------------------- transcript
+
+export async function openTask(taskId, laneKey = "main") {
+  set({ page: "task", taskId, laneKey });
+  if (state.views[taskId]) return;
+  const view = { lanes: {}, runs: {}, context: {} };
+  const early = []; // events that arrive while the history loads
+  state.views[taskId] = { loading: true, early };
+  const events = await api("history", { taskId });
+  for (const event of [...events, ...early]) apply(view, event);
+  state.views[taskId] = view;
+  changed();
+}
+
+const laneOf = (view, key) => (view.lanes[key] ??= { turns: [] });
+
+/** Folds one event into a task's view. Live and saved events look the same. */
+function apply(view, event) {
+  if (view.loading) return view.early.push(event);
+  const { lane: key, method, params, at } = event;
+  const lane = laneOf(view, key);
+  const last = lane.turns.at(-1);
+  const turn = lane.turns.findLast((t) => t.id === params.turnId) ?? lane.turns.findLast((t) => !t.kind);
+  switch (method) {
+    case "turn/started":
+      lane.turns.push({ id: params.turn.id, status: "running", items: [], at });
+      break;
+    case "item/started":
+    case "item/completed":
+      upsert(turn, params.item, method === "item/completed");
+      break;
+    case "item/agentMessage/delta":
+      grow(turn, params.itemId, "text", params.delta);
+      break;
+    case "item/reasoning/textDelta":
+    case "item/reasoning/summaryTextDelta":
+      grow(turn, params.itemId, "thinking", params.delta);
+      break;
+    case "item/commandExecution/outputDelta":
+      grow(turn, params.itemId, "aggregatedOutput", params.delta);
+      break;
+    case "turn/plan/updated":
+      if (turn) turn.plan = params.plan;
+      break;
+    case "turn/diff/updated":
+      if (turn) turn.diff = params.diff;
+      break;
+    case "error":
+      if (turn) turn.notice = params.willRetry ? params.error : undefined;
+      break;
+    case "turn/completed":
+      if (!turn) break;
+      turn.status = params.turn.status;
+      turn.error = params.turn.error;
+      turn.notice = undefined;
+      break;
+    case "turn/receipt":
+      if (turn) turn.receipt = params;
+      break;
+    case "context":
+      lane.context = params;
+      break;
+    case "run/started":
+    case "run/step":
+    case "run/finished": {
+      const known = lane.turns.some((t) => t.id === `${params.runId}-end`);
+      view.runs[params.runId] = { ...view.runs[params.runId], ...params };
+      // The request and its result sit around the turns it caused.
+      if (method === "run/started") lane.turns.push({ id: params.runId, kind: "run", runId: params.runId, items: [] });
+      if (method === "run/finished" && !known) lane.turns.push({ id: `${params.runId}-end`, kind: "end", runId: params.runId, items: [] });
+      break;
+    }
+    default: {
+      // Notes from the app itself: rerouted, blocked, failed, steered.
+      if (!/^(?:app|user|run)\//.test(method)) return;
+      const note = { id: `note-${at}-${method}`, type: "note", method, ...params };
+      if (last && !last.kind) last.items.push(note);
+      else lane.turns.push({ id: note.id, status: "completed", items: [note], at });
+    }
+  }
+}
+
+function upsert(turn, item, done) {
+  if (!turn) return;
+  const at = turn.items.findIndex((other) => other.id === item.id);
+  const next = { ...turn.items[at], ...item, done };
+  if (item.type === "reasoning") {
+    next.thinking = item.content?.join("\n") || item.summary?.join("\n") || next.thinking || "";
+  }
+  if (at < 0) turn.items.push(next);
+  else turn.items[at] = next;
+}
+
+function grow(turn, id, field, delta) {
+  const at = turn?.items.findIndex((item) => item.id === id) ?? -1;
+  if (at < 0) return;
+  const item = turn.items[at];
+  turn.items[at] = { ...item, [field]: (item[field] ?? "") + delta };
+}

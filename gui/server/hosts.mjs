@@ -1,0 +1,434 @@
+// Where models come from. A host is an address plus the user's own key; its
+// models, prices and abilities are read live from its catalog.
+import { pickEffort } from "./tuning.mjs";
+
+// An open database of model prices and limits, for hosts that publish none.
+const MODELS_DEV = "https://models.dev/api.json";
+const FETCH_TIMEOUT = 15_000;
+
+const number = (value) => {
+  const n = Number(value);
+  return value == null || value === "" || Number.isNaN(n) || n < 0 ? undefined : n;
+};
+
+/** US dollars per million tokens, whatever unit the host publishes. */
+function priceOf(input, output, cached, factor = 1) {
+  const [i, o, c] = [input, output, cached].map(number);
+  if (i == null || o == null) return undefined;
+  return { in: i * factor, out: o * factor, ...(c != null && { cached: c * factor }) };
+}
+
+/** Some models charge more for the whole request once the prompt is long. */
+function withTier(price, above, input, output, cached, factor = 1) {
+  const tier = above && priceOf(input, output, cached, factor);
+  return price && tier ? { ...price, tier: { above, ...tier } } : price;
+}
+
+const perToken = (p) => {
+  const [long] = (p?.overrides ?? []).filter((entry) => entry.min_prompt_tokens);
+  return withTier(
+    priceOf(p?.prompt, p?.completion, p?.input_cache_read, 1e6),
+    long?.min_prompt_tokens,
+    long?.prompt,
+    long?.completion,
+    long?.input_cache_read,
+    1e6,
+  );
+};
+
+const plainEffort = (effort) => ({ reasoning_effort: effort });
+const noTraining = { provider: { zdr: true, data_collection: "deny" } };
+
+/**
+ * chat:      the full chat address, if it is not base + /chat/completions
+ * public:    the catalog can be read without a key
+ * price:     how to read a price from one catalog entry
+ * modelsDev: this host's id in models.dev, for prices it does not publish
+ * private:   request fields that make the host itself enforce no-retention
+ * always:    request fields every call to this host needs
+ * parallel:  requests the host allows at once
+ * maker:     the model maker's own API, which already uses the right sampling
+ * thinking:  the field that carries earlier thinking; null if it is refused
+ * session:   the field that keeps a conversation on one cache
+ * balance:   [url, read(json) -> dollars left, method]
+ */
+export const HOSTS = [
+  {
+    id: "nanogpt",
+    name: "NanoGPT",
+    base: "https://api.nano-gpt.com/api/v1",
+    env: "NANOGPT_API_KEY",
+    site: "https://nano-gpt.com/api",
+    note: "One prepaid balance for hundreds of models, including OrcaCyber's security models.",
+    catalog: "/models?detailed=true",
+    // This variant passes earlier thinking back to more models.
+    chat: "https://api.nano-gpt.com/api/v1legacy/chat/completions",
+    params: ["temperature", "top_p"], // it drops what a route cannot take
+    public: true,
+    price: ({ pricing: p }) =>
+      withTier(
+        priceOf(p?.prompt, p?.completion, p?.cacheReadInputPer1kTokens * 1000),
+        p?.highContextThresholdTokens,
+        p?.inputPer1kTokensAbove200k,
+        p?.outputPer1kTokensAbove200k,
+        p?.cacheReadInputPer1kTokensAbove200k,
+        1000,
+      ),
+    private: noTraining,
+    balance: ["https://api.nano-gpt.com/api/check-balance", (json) => json.usd_balance, "POST"],
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    base: "https://openrouter.ai/api/v1",
+    env: "OPENROUTER_API_KEY",
+    site: "https://openrouter.ai/keys",
+    note: "Routes each model to many providers and falls back between them.",
+    public: true,
+    // The listed price is the cheapest route; the receipt shows the real one.
+    price: ({ pricing }) => {
+      const price = perToken(pricing);
+      return price && { ...price, from: true };
+    },
+    effort: (effort) => ({ reasoning: { effort } }),
+    thinking: "reasoning",
+    session: "session_id",
+    private: noTraining,
+    balance: ["https://openrouter.ai/api/v1/key", (json) => json.data.limit_remaining],
+  },
+  {
+    id: "audn",
+    name: "Audn.ai",
+    base: "https://platform.audn.ai/api/v1",
+    env: "AUDN_API_KEY",
+    site: "https://platform.audn.ai",
+    note: "Security models for authorized testing. Answers from the reasoning models can take minutes.",
+    security: true,
+    price: ({ pricing: p }) => priceOf(p?.input, p?.output, p?.cached_input),
+    // Every model answered a live tool-call test on 2026-12-28, although the
+    // docs promise it for only one of them.
+    tools: true,
+    // The whole reserve is checked against the balance before each request.
+    maxOutput: 16_000,
+    parallel: 3,
+  },
+  {
+    id: "orcarouter",
+    name: "OrcaRouter",
+    base: "https://api.orcarouter.ai/v1",
+    env: "ORCAROUTER_API_KEY",
+    site: "https://www.orcarouter.ai",
+    note: "Home of the OrcaCyber security models. Those appear once OrcaRouter has approved your workspace.",
+    public: true,
+    price: ({ pricing }) => perToken(pricing),
+  },
+  {
+    id: "openai",
+    name: "OpenAI API",
+    base: "https://api.openai.com/v1",
+    env: "OPENAI_API_KEY",
+    site: "https://platform.openai.com/api-keys",
+    note: "GPT models billed to an API key. To use a ChatGPT plan instead, sign in under Settings.",
+    wire: "responses",
+    modelsDev: "openai",
+    only: /^gpt-\d|^o\d|codex/,
+  },
+  { id: "moonshot", name: "Moonshot (Kimi)", base: "https://api.moonshot.ai/v1", env: "MOONSHOT_API_KEY", site: "https://platform.moonshot.ai", modelsDev: "moonshotai", maker: true, session: "prompt_cache_key", balance: ["https://api.moonshot.ai/v1/users/me/balance", (json) => json.data.available_balance] },
+  { id: "deepseek", name: "DeepSeek", base: "https://api.deepseek.com/v1", env: "DEEPSEEK_API_KEY", site: "https://platform.deepseek.com", modelsDev: "deepseek", maker: true, note: "Prices double on weekdays from 01:00 to 04:00 and 06:00 to 10:00 UTC.", balance: ["https://api.deepseek.com/user/balance", (json) => json.balance_infos?.find((entry) => entry.currency === "USD")?.total_balance] },
+  { id: "zai", name: "Z.ai (GLM)", base: "https://api.z.ai/api/paas/v4", env: "ZAI_API_KEY", site: "https://z.ai/manage-apikey", modelsDev: "zai", maker: true, always: { thinking: { type: "enabled", clear_thinking: false }, tool_stream: true } },
+  { id: "minimax", name: "MiniMax", base: "https://api.minimax.io/v1", env: "MINIMAX_API_KEY", site: "https://platform.minimax.io", modelsDev: "minimax", maker: true },
+  { id: "alibaba", name: "Alibaba (Qwen)", base: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", env: "DASHSCOPE_API_KEY", site: "https://modelstudio.console.alibabacloud.com", modelsDev: "alibaba", maker: true, always: { preserve_thinking: true }, maxOutput: 32_000 },
+  { id: "xai", name: "xAI (Grok)", base: "https://api.x.ai/v1", env: "XAI_API_KEY", site: "https://console.x.ai", modelsDev: "xai" },
+  { id: "mistral", name: "Mistral", base: "https://api.mistral.ai/v1", env: "MISTRAL_API_KEY", site: "https://console.mistral.ai", modelsDev: "mistral", maker: true, thinking: null, session: "prompt_cache_key" },
+  { id: "together", name: "Together", base: "https://api.together.ai/v1", env: "TOGETHER_API_KEY", site: "https://api.together.ai", modelsDev: "togetherai" },
+  { id: "fireworks", name: "Fireworks", base: "https://api.fireworks.ai/inference/v1", env: "FIREWORKS_API_KEY", site: "https://fireworks.ai", modelsDev: "fireworks-ai" },
+  { id: "groq", name: "Groq", base: "https://api.groq.com/openai/v1", env: "GROQ_API_KEY", site: "https://console.groq.com", modelsDev: "groq", thinking: null },
+  { id: "cerebras", name: "Cerebras", base: "https://api.cerebras.ai/v1", env: "CEREBRAS_API_KEY", site: "https://cloud.cerebras.ai", modelsDev: "cerebras", thinking: null },
+  { id: "deepinfra", name: "DeepInfra", base: "https://api.deepinfra.com/v1/openai", env: "DEEPINFRA_API_KEY", site: "https://deepinfra.com", public: true, modelsDev: "deepinfra" },
+  { id: "novita", name: "Novita", base: "https://api.novita.ai/openai/v1", env: "NOVITA_API_KEY", site: "https://novita.ai", public: true, modelsDev: "novita-ai", balance: ["https://api.novita.ai/openapi/v1/billing/balance/detail", (json) => json.availableBalance / 10_000] },
+  { id: "venice", name: "Venice", base: "https://api.venice.ai/api/v1", env: "VENICE_API_KEY", site: "https://venice.ai", public: true, modelsDev: "venice", always: { venice_parameters: { include_venice_system_prompt: false } }, balance: ["https://api.venice.ai/api/v1/billing/balance", (json) => json.balances?.usd] },
+  { id: "ollama", name: "Ollama (this computer)", base: "http://127.0.0.1:11434/v1", local: true, site: "https://ollama.com", note: "Free and private: runs on your own hardware. Set its context length to at least 64K.", tools: true },
+  { id: "lmstudio", name: "LM Studio (this computer)", base: "http://127.0.0.1:1234/v1", local: true, site: "https://lmstudio.ai", note: "Free and private: runs on your own hardware.", tools: true },
+];
+
+const SECURITY = /cyber|pingu|necromicon|warlock|\bkong\b|\bomen\b|foundation-sec|daybreak|pentest|redteam/i;
+const PRIVACY = { tee: "sealed", zdr: "private", private: "private", no_training: "no training" };
+
+/** One catalog entry, whatever the host calls its fields; `dev` is models.dev's. */
+export function readModel(entry, host, dev = {}) {
+  const spec = entry.model_spec ?? {};
+  const behavior = entry.x_behavior ?? {};
+  const meta = entry.metadata ?? {};
+  const abilities = entry.capabilities ?? spec.capabilities ?? {};
+  const listed = [
+    ...(Array.isArray(abilities) ? abilities : Object.keys(abilities).filter((key) => abilities[key] === true)),
+    ...(entry.supported_parameters ?? []),
+    ...(dev.tool_call ? ["tools"] : []),
+  ];
+  const can = (...names) => names.some((name) => listed.includes(name));
+  const states = listed.length > 0 || dev.id; // some hosts say nothing at all
+  const inputs = entry.architecture?.input_modalities ?? entry.input_modalities ?? dev.modalities?.input ?? [];
+  const steps = dev.reasoning_options?.find((option) => option.type === "effort")?.values;
+  const efforts =
+    entry.reasoning?.supported_efforts ??
+    entry.reasoning_efforts ??
+    behavior.supported_reasoning_efforts ??
+    spec.capabilities?.reasoningEffortOptions ??
+    steps ??
+    (can("reasoning_effort") ? ["low", "medium", "high"] : []);
+  const id = entry.id;
+  const name = entry.name ?? entry.display_name ?? spec.name ?? dev.name ?? id.split("/").at(-1);
+  const { cost, limit } = dev;
+  const long = cost?.tiers?.find((tier) => tier.tier?.type === "context");
+  const scores = entry.benchmarks?.artificial_analysis;
+  return {
+    slug: `${host.id}/${id}`,
+    host: host.id,
+    id,
+    name: name.replace(/^[\w .-]+: /, ""),
+    context: entry.context_length ?? entry.context_window ?? entry.context_size ?? entry.max_context_length ?? spec.availableContextTokens ?? meta.context_length ?? entry.max_model_len ?? limit?.input ?? limit?.context,
+    maxOutput: entry.max_output_tokens ?? entry.top_provider?.max_completion_tokens ?? entry.max_completion_tokens ?? behavior.max_output_tokens ?? spec.maxCompletionTokens ?? meta.max_tokens ?? limit?.output,
+    minOutput: behavior.min_output_tokens,
+    price: host.local
+      ? { in: 0, out: 0 }
+      : (host.price?.(entry) ??
+        withTier(priceOf(cost?.input, cost?.output, cost?.cache_read), long?.tier.size, long?.input, long?.output, long?.cache_read)),
+    // undefined means the host does not say; the model can still be tried.
+    tools: host.tools ?? (states ? can("tools", "tool_calling", "function_calling", "supportsFunctionCalling") : undefined),
+    params: ["temperature", "top_p", "top_k"].filter((name) => can(name) || host.params?.includes(name)),
+    vision: inputs.includes("image") || can("vision", "supportsVision"),
+    efforts: [...new Set(efforts)].filter((effort) => effort !== "none"),
+    privacy: host.local
+      ? "on this computer"
+      : /(^|\/)tee\/|:tee$|-tee$/i.test(id)
+        ? "sealed"
+        : PRIVACY[entry.privacy?.providers?.length === 1 ? entry.privacy.providers[0].classification : spec.privacy],
+    security: host.security || SECURITY.test(id),
+    scores: scores && { coding: scores.coding_agent_index ?? undefined, cyber: scores.cyber_index ?? undefined },
+    created: entry.created || undefined,
+    retires: entry.expiration_date ?? entry.retirement_date ?? undefined,
+    basis: entry.base_model,
+  };
+}
+
+/** The same weights under different host names: "vendor/Model-X:fp8" -> "model-x". */
+export const familyName = (id) => id.split("/").at(-1).toLowerCase();
+
+async function getJson(url, key, method = "GET") {
+  const response = await fetch(url, {
+    method,
+    headers: key ? { authorization: `Bearer ${key}` } : {},
+    signal: AbortSignal.timeout(FETCH_TIMEOUT),
+  });
+  if (!response.ok) throw new Error(`answered ${response.status}`);
+  return response.json();
+}
+
+export class Hosts {
+  #app;
+  #models = new Map(); // slug -> model
+  #status = new Map(); // host id -> { count, error, at }
+  #busy = new Map(); // host id -> requests in flight, for hosts with a limit
+
+  constructor(app) {
+    this.#app = app;
+    // Last known catalogs, so the app works at once and while offline.
+    for (const model of app.store.read("models.json", [])) this.#models.set(model.slug, model);
+  }
+
+  all() {
+    return [...HOSTS, ...(this.#app.settings.customHosts ?? [])].map((host) => ({
+      wire: "chat",
+      effort: plainEffort,
+      ...host,
+    }));
+  }
+
+  host(id) {
+    return this.all().find((host) => host.id === id);
+  }
+
+  /** Keys saved in the app win over ones found in the shell environment. */
+  key(host) {
+    return this.#app.keys.get(host.id) ?? process.env[host.env];
+  }
+
+  usable(host) {
+    return Boolean(host.local ? this.#status.get(host.id)?.count : this.key(host));
+  }
+
+  view() {
+    return this.all().map((host) => ({
+      id: host.id,
+      name: host.name,
+      base: host.base,
+      site: host.site,
+      note: host.note,
+      local: host.local,
+      custom: host.custom,
+      canBePrivate: Boolean(host.private || host.local),
+      keyFrom: this.#app.keys.get(host.id) ? "app" : process.env[host.env] ? "environment" : null,
+      env: host.env,
+      usable: this.usable(host),
+      ...this.#status.get(host.id),
+    }));
+  }
+
+  models() {
+    return [...this.#models.values()];
+  }
+
+  model(slug) {
+    return this.#models.get(slug);
+  }
+
+  // ------------------------------------------------------------- catalogs
+
+  async refresh(only) {
+    const hosts = this.all().filter(
+      (host) => (!only || host.id === only) && (host.public || host.local || this.key(host)),
+    );
+    const before = new Map([...this.#models].map(([slug, model]) => [slug, model.basis]));
+    const facts = hosts.some((host) => host.modelsDev) ? await getJson(MODELS_DEV).catch(() => ({})) : {};
+    await Promise.all(hosts.map((host) => this.#refreshHost(host, facts)));
+    this.#reportSwaps(before);
+    this.#app.store.write("models.json", this.models());
+    this.#app.emit("patch", { patch: { models: this.models(), hosts: this.view() } });
+  }
+
+  async #refreshHost(host, facts = {}) {
+    const known = facts[host.modelsDev]?.models ?? {};
+    try {
+      const body = await getJson(host.base + (host.catalog ?? "/models"), host.public ? undefined : this.key(host));
+      const models = (body.data ?? body.models ?? body)
+        .filter((entry) => entry.id && entry.available !== false && (!host.only || host.only.test(entry.id)))
+        .filter((entry) => !entry.type || ["chat", "text", "model", "language", "vlm"].includes(entry.type))
+        .filter((entry) => !/embed|whisper|tts|rerank|moderation|:batch$|image-gen/i.test(entry.id))
+        .map((entry) => readModel(entry, host, known[entry.id]));
+      for (const [slug, model] of this.#models) if (model.host === host.id) this.#models.delete(slug);
+      for (const model of models) this.#models.set(model.slug, model);
+      this.#status.set(host.id, { count: models.length, at: Date.now(), balance: await this.#balance(host) });
+    } catch (error) {
+      // Local servers are usually just not running; that is not a problem.
+      const message = error.cause?.code ?? error.message;
+      this.#status.set(host.id, { count: 0, ...(!host.local && { error: `${host.name} ${message}` }) });
+    }
+  }
+
+  async #balance(host) {
+    const [url, read, method] = host.balance ?? [];
+    const key = this.key(host);
+    if (!url || !key) return undefined;
+    try {
+      return number(read(await getJson(url, key, method)));
+    } catch {
+      return undefined; // nice to have, never worth an error
+    }
+  }
+
+  /** Local servers come and go, so look for them at every start. */
+  async probeLocal() {
+    await Promise.all(this.all().filter((host) => host.local).map((host) => this.#refreshHost(host)));
+    this.#app.emit("patch", { patch: { hosts: this.view() } });
+  }
+
+  /** One small request that shows whether a model can really drive an agent. */
+  async testModel(slug) {
+    const model = this.#models.get(slug);
+    const host = this.host(model?.host);
+    if (!model || !this.usable(host)) throw new Error("Add a key for this host first.");
+    const started = Date.now();
+    const response = await fetch(`${host.base}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${this.key(host)}` },
+      body: JSON.stringify({
+        model: model.id,
+        max_tokens: Math.max(2000, model.minOutput ?? 0),
+        messages: [{ role: "user", content: "What is the name field in package.json? Use the tool to read the file." }],
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "read_file",
+              description: "Read a file",
+              parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+            },
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(120_000),
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error(`${host.name} answered ${response.status}: ${text.slice(0, 200)}`);
+    const call = JSON.parse(text).choices?.[0]?.message?.tool_calls?.[0]?.function;
+    let works = false;
+    try {
+      works = call?.name === "read_file" && /package\.json/.test(JSON.parse(call.arguments).path);
+    } catch {
+      // Malformed arguments are exactly what this looks for.
+    }
+    model.tools = works;
+    this.#app.store.write("models.json", this.models());
+    return { works, ms: Date.now() - started };
+  }
+
+  /** Some hosts change what a name stands for without telling anyone. */
+  #reportSwaps(before) {
+    for (const model of this.models()) {
+      const was = before.get(model.slug);
+      if (!was || !model.basis || was === model.basis) continue;
+      const swap = { at: Date.now(), slug: model.slug, name: model.name, from: was, to: model.basis };
+      this.#app.store.append("swaps.jsonl", swap);
+      this.#app.emit("toast", {
+        tone: "warn",
+        text: `${model.name} on ${this.host(model.host).name} now runs ${model.basis}. It was ${was}.`,
+      });
+    }
+  }
+
+  // -------------------------------------------------------------- routing
+
+  /** The chosen host first, then others selling the same model. */
+  routes(slug, task) {
+    const model = this.#models.get(slug);
+    if (!model) return [];
+    const route = (candidate) => {
+      const host = this.host(candidate.host);
+      return host && { host, model: candidate, key: this.key(host) };
+    };
+    const first = route(model);
+    const ready = (entry) => entry && (entry.host.local || entry.key) && (!task.private || entry.host.private || entry.host.local || entry.model.privacy === "sealed");
+    const routes = ready(first) ? [first] : [];
+    if (!this.#app.settings.failover || !routes.length) return routes;
+    const limit = (model.price?.in + model.price?.out) * 1.5;
+    const spares = this.models()
+      .filter((other) => other.slug !== slug && other.tools !== false && familyName(other.id) === familyName(model.id))
+      .filter((other) => other.price && other.price.in + other.price.out <= limit)
+      .sort((a, b) => a.price.in + a.price.out - (b.price.in + b.price.out))
+      .map(route)
+      .filter(ready);
+    return [...routes, ...spares.filter((spare) => spare.host.id !== first.host.id).slice(0, 2)];
+  }
+
+  effortFor(slug, wanted) {
+    return pickEffort(wanted, this.#models.get(slug)?.efforts);
+  }
+
+  /** Waits for a free slot on hosts that only allow a few requests at once. */
+  async slot(host, signal) {
+    if (!host.parallel) return () => {};
+    const state = this.#busy.get(host.id) ?? { active: 0, queue: [] };
+    this.#busy.set(host.id, state);
+    if (state.active >= host.parallel) {
+      await new Promise((resolve, reject) => {
+        state.queue.push(resolve);
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    }
+    state.active++;
+    return () => {
+      state.active--;
+      state.queue.shift()?.();
+    };
+  }
+}

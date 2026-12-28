@@ -1,0 +1,310 @@
+// Puts the parts together and defines every action the browser may ask for.
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { Engine } from "./engine.mjs";
+import { writeEngineHome } from "./engine-home.mjs";
+import { createGateway } from "./gateway.mjs";
+import { SecretShield } from "./guards.mjs";
+import { Hosts } from "./hosts.mjs";
+import { Modes } from "./modes.mjs";
+import { inScope, parseScope } from "./policy.mjs";
+import { Security } from "./security.mjs";
+import { Snapshots } from "./snapshots.mjs";
+import { Store } from "./store.mjs";
+import { Tasks } from "./tasks.mjs";
+import { createWeb } from "./web.mjs";
+
+const run = promisify(execFile);
+const REPO = path.join(import.meta.dirname, "../..");
+const CATALOG_AGE = 6 * 60 * 60_000;
+const DEFAULTS = { maskSecrets: true, failover: true, theme: "system", favorites: [], customHosts: [] };
+
+/** A secret that survives restarts, so open tabs and placeholders keep working. */
+function lasting(store, name) {
+  const saved = store.read("secrets.json", {});
+  if (!saved[name]) store.write("secrets.json", { ...saved, [name]: randomBytes(32).toString("hex") });
+  return store.read("secrets.json")[name];
+}
+
+export async function startApp({ dataDir, bin, port }) {
+  const store = new Store(dataDir);
+  const gatewayKey = randomBytes(32).toString("hex");
+  const uiKey = lasting(store, "ui");
+  const keys = new Map(Object.entries(store.read("keys.json", {})));
+  const app = {
+    store,
+    keys,
+    settings: { ...DEFAULTS, ...store.read("settings.json", {}) },
+    shield: new SecretShield(lasting(store, "placeholders")),
+    escalated: new Set(), // calls where the model asked to leave the sandbox
+    snapshots: new Snapshots(store.path("checkpoints")),
+    emit: () => {},
+  };
+  fs.mkdirSync(store.path("checkpoints"), { recursive: true });
+  app.hosts = new Hosts(app);
+  app.security = new Security(app);
+  app.modes = new Modes(app);
+  app.engine = new Engine();
+  app.tasks = new Tasks(app);
+
+  const protectKeys = () => {
+    for (const host of app.hosts.all()) app.shield.protect("provider-key", app.hosts.key(host));
+  };
+  protectKeys();
+
+  // -------------------------------------------------------------- gateway
+
+  const gateway = createGateway({
+    shield: app.shield,
+    settings: app.settings,
+    slot: (host, signal) => app.hosts.slot(host, signal),
+    routes: (slug, task) => app.hosts.routes(slug, task),
+    taskFor(threadId) {
+      const task = app.tasks.taskFor(threadId);
+      // Racers and members share their task's budget.
+      return task ? { id: task.id, cap: task.cap, spent: task.spent, private: task.private } : { spent: 0 };
+    },
+    record(entry) {
+      store.append("ledger.jsonl", entry);
+      app.tasks.addCost(entry.threadId, entry);
+    },
+    sawCall(item) {
+      if (/"sandbox_permissions"\s*:\s*"require_escalated"/.test(item.arguments ?? "")) app.escalated.add(item.call_id);
+    },
+    emit: (type, data) => app.tasks.fromGateway(type, data),
+  });
+
+  // --------------------------------------------------------------- engine
+
+  const { engine, tasks } = app;
+  let engineVersion;
+  const home = store.path("engine");
+  const bundledCatalog = JSON.parse(fs.readFileSync(path.join(REPO, "codex-rs/models-manager/models.json"), "utf8"));
+  const writeHome = () => writeEngineHome({ home, port, gatewayKey, models: app.hosts.models(), bundledCatalog });
+  let restarts = [];
+  async function startEngine() {
+    writeHome();
+    const { userAgent } = await engine.start({ bin, home });
+    engineVersion = userAgent.match(/\/([\w.-]+)/)?.[1];
+  }
+  engine.on("notification", (message) => {
+    if (message.method === "configWarning") app.emit("toast", { tone: "bad", text: `Engine: ${message.params.summary} ${message.params.details ?? ""}` });
+    if (/^account\/(login\/completed|updated)$/.test(message.method)) refreshAccount();
+    tasks.onNotification(message);
+  });
+  engine.on("request", (message) => tasks.onRequest(message));
+  engine.on("exit", async (reason) => {
+    if (app.closing) return;
+    tasks.onEngineExit(reason);
+    restarts = [...restarts.filter((at) => Date.now() - at < 60_000), Date.now()];
+    if (restarts.length > 3) return app.emit("toast", { tone: "bad", text: `The engine keeps stopping: ${reason}` });
+    await startEngine().catch((error) => app.emit("toast", { tone: "bad", text: error.message }));
+  });
+
+  // ---------------------------------------------------------- ChatGPT plan
+
+  let account = null;
+  let planModels = [];
+  async function refreshAccount() {
+    const signedIn = await engine.call("account/read", {}).catch(() => ({}));
+    // The engine reports no account while a custom provider is active.
+    const file = path.join(home, "auth.json");
+    const hasPlan = fs.existsSync(file) && Boolean(JSON.parse(fs.readFileSync(file, "utf8")).tokens);
+    account = signedIn.account ?? (hasPlan ? { type: "chatgpt" } : null);
+    planModels = account
+      ? bundledCatalog.models
+          .filter((model) => model.visibility === "list")
+          .map((model) => ({
+            slug: `chatgpt/${model.slug}`,
+            host: "chatgpt",
+            id: model.slug,
+            name: model.display_name,
+            context: model.context_window,
+            tools: true,
+            vision: true,
+            efforts: model.supported_reasoning_levels.map((level) => level.effort).filter((effort) => ["low", "medium", "high", "xhigh", "max"].includes(effort)),
+            plan: true,
+          }))
+      : [];
+    app.emit("patch", { patch: { account, models: allModels() } });
+  }
+  const allModels = () => [...planModels, ...app.hosts.models()];
+
+  const saveSettings = (patch) => {
+    Object.assign(app.settings, patch);
+    store.write("settings.json", app.settings);
+    app.emit("patch", { patch: { settings: app.settings, hosts: app.hosts.view() } });
+  };
+  const catalogsChanged = async (id) => {
+    protectKeys();
+    await app.hosts.refresh(id);
+    writeHome(); // new tasks read the new list
+    app.emit("patch", { patch: { models: allModels(), hosts: app.hosts.view() } });
+  };
+
+  // -------------------------------------------------------------- actions
+
+  const api = {
+    state: async () => ({
+      tasks: tasks.list(),
+      requests: tasks.pending(),
+      models: allModels(),
+      hosts: app.hosts.view(),
+      modes: app.modes.list(),
+      engagements: app.security.engagements(),
+      findings: app.security.findings(),
+      settings: app.settings,
+      account,
+      suggestedFolder: tasks.list()[0]?.cwd ?? "",
+      dataDir,
+      engineVersion,
+    }),
+    history: async ({ taskId }) => tasks.log(taskId),
+
+    // Work
+    newTask: async ({ prompt, images, ...options }) => {
+      const task = tasks.create({ prompt, ...options });
+      await tasks.send(task.id, { text: prompt, images });
+      return task;
+    },
+    send: async ({ taskId, text, images, options }) => {
+      if (options) tasks.update(taskId, options);
+      await tasks.send(taskId, { text, images });
+    },
+    secondOpinion: async ({ taskId, model }) => {
+      tasks.get(taskId).opinion = model;
+      await tasks.send(taskId, { text: "", mode: "opinion" });
+    },
+    stop: async ({ taskId }) => tasks.stop(taskId),
+    compact: async ({ taskId }) => tasks.compact(taskId),
+    updateTask: async ({ taskId, patch }) => tasks.update(taskId, patch),
+    answer: async ({ key, decision }) => tasks.answer(key, decision),
+    choose: async ({ taskId, runId, letter }) => app.modes.choose(taskId, runId, letter),
+
+    // Files
+    changes: async ({ taskId, before, after, dir }) => {
+      const cwd = dir ?? tasks.get(taskId).cwd;
+      return { diff: await app.snapshots.diff(cwd, before, after) };
+    },
+    undo: async ({ taskId, before }) => {
+      const task = tasks.get(taskId);
+      if (task.status !== "idle") throw new Error("Stop the task before undoing its changes.");
+      const saved = await app.snapshots.take(task.cwd);
+      await app.snapshots.restore(task.cwd, before);
+      tasks.note(task, undefined, "app/undone", { before, saved });
+    },
+    pickFolder: async () => {
+      if (process.platform !== "darwin") throw new Error("Type or paste the folder's path instead.");
+      const script = 'POSIX path of (choose folder with prompt "Choose the project folder")';
+      const { stdout } = await run("osascript", ["-e", script]).catch(() => ({ stdout: "" }));
+      return { folder: stdout.trim().replace(/\/$/, "") };
+    },
+    folderInfo: async ({ cwd }) => {
+      const has = (name) => fs.existsSync(path.join(cwd, name));
+      const read = (name) => (has(name) ? fs.readFileSync(path.join(cwd, name), "utf8") : "");
+      const scripts = has("package.json") ? (JSON.parse(read("package.json")).scripts ?? {}) : {};
+      const check = scripts.test
+        ? "npm test"
+        : has("Cargo.toml")
+          ? "cargo test"
+          : has("go.mod")
+            ? "go test ./..."
+            : has("pyproject.toml") || has("pytest.ini") || has("tests")
+              ? "python3 -m pytest -q"
+              : /^test:/m.test(read("Makefile"))
+                ? "make test"
+                : "";
+      return { exists: fs.existsSync(cwd), check, instructions: ["AGENTS.md", ".codex"].filter(has) };
+    },
+
+    // Models and hosts
+    saveKey: async ({ host, key }) => {
+      key?.trim() ? keys.set(host, key.trim()) : keys.delete(host);
+      store.write("keys.json", Object.fromEntries(keys));
+      await catalogsChanged(host);
+      return app.hosts.view().find((entry) => entry.id === host);
+    },
+    saveHost: async ({ id, name, base, wire, key }) => {
+      const url = new URL(base);
+      if (!["http:", "https:"].includes(url.protocol)) throw new Error("The address must start with https:// or http://.");
+      const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+      if (url.protocol === "http:" && !local) throw new Error("Use https:// for hosts on the internet, so your key is not sent in the open.");
+      const host = { id: id ?? `custom-${randomBytes(3).toString("hex")}`, name, base: base.replace(/\/+$/, ""), wire, local, custom: true };
+      saveSettings({ customHosts: [...app.settings.customHosts.filter((other) => other.id !== host.id), host] });
+      await api.saveKey({ host: host.id, key });
+    },
+    removeHost: async ({ id }) => {
+      saveSettings({ customHosts: app.settings.customHosts.filter((host) => host.id !== id) });
+      await api.saveKey({ host: id });
+    },
+    refreshModels: async () => catalogsChanged(),
+    testModel: async ({ slug }) => app.hosts.testModel(slug),
+    saveSettings: async (patch) => saveSettings(patch),
+
+    // ChatGPT plan
+    login: async () => {
+      const { authUrl } = await engine.call("account/login/start", { type: "chatgpt" });
+      return { url: authUrl };
+    },
+    logout: async () => {
+      await engine.call("account/logout");
+      await refreshAccount();
+    },
+
+    // Security
+    saveEngagement: async (engagement) => app.security.saveEngagement(engagement),
+    removeEngagement: async ({ id }) => app.security.removeEngagement(id),
+    testScope: async ({ scope, exclude }) => testScope(scope, exclude),
+    setFinding: async ({ id, status, note }) => app.security.setFinding(id, { status, note }),
+    evidence: async ({ id }) => ({ entries: app.security.evidence(id).slice(-300), broken: app.security.checkEvidence(id), total: app.security.evidence(id).length }),
+    report: async ({ id, format }) => (format === "sarif" ? { text: JSON.stringify(app.security.sarif(id), null, 2) } : { text: app.security.report(id) }),
+
+    // Spending and results
+    insights: async () => ({ ledger: store.lines("ledger.jsonl"), swaps: store.lines("swaps.jsonl"), ratings: store.lines("ratings.jsonl") }),
+    rate: async ({ taskId, model, good }) => store.append("ratings.jsonl", { at: Date.now(), taskId, model, good }),
+  };
+
+  /** Shows that the lock holds before any model gets to run. */
+  async function testScope(scope, exclude) {
+    const domains = parseScope(scope, exclude);
+    const name = `selftest_${randomBytes(6).toString("hex")}`;
+    const value = { filesystem: { ":minimal": "read", "~/.ssh": "deny" }, network: { enabled: true, mode: "full", allow_local_binding: false, allow_upstream_proxy: false, domains } };
+    await engine.call("config/batchWrite", { edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }], reloadUserConfig: true });
+    const curl = (args) => engine.call("command/exec", { command: ["/usr/bin/curl", "-sS", "-m", "6", ...args], permissionProfile: name, timeoutMs: 10_000 });
+    const outside = "scope-check.invalid";
+    const [proxied, direct] = await Promise.all([curl(["-D", "-", "-o", "/dev/null", `http://${outside}/`]), curl(["--noproxy", "*", "-o", "/dev/null", "https://1.1.1.1/"])]);
+    const locked = /blocked-by-allowlist/.test(proxied.stdout) && direct.exitCode !== 0 && !inScope(domains, outside);
+    return { locked, hosts: Object.keys(domains).length };
+  }
+
+  // ---------------------------------------------------------------- start
+
+  const web = createWeb({ port, uiKey, gatewayKey, api, gateway });
+  app.emit = web.emit;
+  await new Promise((resolve, reject) => {
+    web.server.once("error", reject);
+    web.server.listen(port, "127.0.0.1", resolve);
+  });
+  await startEngine();
+  await refreshAccount();
+  const listed = fs.statSync(store.path("models.json"), { throwIfNoEntry: false });
+  const fresh = listed && Date.now() - listed.mtimeMs < CATALOG_AGE;
+  const ready = fresh ? app.hosts.probeLocal() : catalogsChanged();
+  ready.catch((error) => app.emit("toast", { tone: "bad", text: error.message }));
+
+  return {
+    app,
+    api,
+    url: `http://127.0.0.1:${port}/#${uiKey}`,
+    ready,
+    close() {
+      app.closing = true;
+      engine.stop();
+      web.server.closeAllConnections();
+      web.server.close();
+    },
+  };
+}

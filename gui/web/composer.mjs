@@ -1,0 +1,253 @@
+// Where requests are written, with every choice that shapes how they run.
+import { api, attempt, openTask, set, state, toast } from "./store.mjs";
+import { hostName, modelName, modelOf } from "./transcript.mjs";
+import { Icon, IconButton, Menu, count, html, money, tip, useEffect, useRef, useState } from "./ui.mjs";
+
+export const ACCESS = {
+  look: { name: "Look only", icon: "eye", text: "Reads the folder. Cannot change anything or go online." },
+  edit: { name: "Edit folder", icon: "edit", text: "Changes files in this folder only. No internet. Asks before anything wider." },
+  internet: { name: "Edit and internet", icon: "globe", text: "Also reaches public websites, for example to install packages. Your own local services stay blocked." },
+  full: { name: "Everything", icon: "alert", text: "No sandbox at all. You approve every single command. Only for work that cannot run any other way." },
+};
+export const EFFORTS = { low: "Quick", medium: "Balanced", high: "Deep", max: "Maximum" };
+const CAPS = [null, 0.25, 1, 5, 20];
+const LAST = "last-choices";
+
+/** What a new task starts with: whatever was used last. */
+export function defaultOptions() {
+  const last = JSON.parse(localStorage.getItem(LAST) ?? "{}");
+  const ready = readyModels();
+  const models = Object.fromEntries(Object.entries(last.models ?? {}).filter(([, slug]) => ready.some((model) => model.slug === slug)));
+  models.main ??= suggestModel()?.slug;
+  return { mode: "solo", effort: "high", access: "edit", cap: null, private: false, trusted: false, check: "", cwd: state.suggestedFolder, ...last, models, engagementId: undefined };
+}
+
+const readyModels = () =>
+  state.models.filter((model) => model.tools !== false && (model.plan || state.hosts.find((host) => host.id === model.host)?.usable));
+
+/** A sensible first pick among models the user can already pay for. */
+function suggestModel() {
+  const ready = readyModels();
+  const favorite = ready.find((model) => state.settings.favorites?.includes(model.slug));
+  const liked = [/^gpt-6\.\d+-(sol|astra)$/, /kimi-k3\.\d+-pro$/, /pingu/, /glm-5\.\d+$/, /./];
+  return favorite ?? liked.map((pattern) => ready.find((model) => pattern.test(model.id))).find(Boolean);
+}
+
+/**
+ * Gives every empty role a model, so a mode works with one click. Prefers a
+ * model that is not used yet, because a second model has other blind spots,
+ * and never one that costs far more than the user's own choice.
+ */
+export function fillRoles(modeId, models) {
+  const filled = { ...models };
+  const main = modelOf(models.main);
+  const cost = (model) => (model.price ? model.price.in * 10 + model.price.out : 0);
+  const fair = readyModels().filter((model) => !main?.price || cost(model) <= cost(main) * 2);
+  const roles = state.modes.find((mode) => mode.id === modeId)?.roles ?? [];
+  for (const role of roles) {
+    if (filled[role.id] || role.optional || role.id === "stronger") continue;
+    const used = roles.map((other) => filled[other.id]); // other modes' roles don't count
+    const value = (model) => (used.includes(model.slug) ? -100 : 0) + (role.id === "hunter" && model.security ? 50 : 0) + (model.scores?.coding ?? 0) / 10 + (state.settings.favorites?.includes(model.slug) ? 20 : 0);
+    filled[role.id] = fair.toSorted((a, b) => value(b) - value(a))[0]?.slug ?? models.main;
+  }
+  return filled;
+}
+
+export const remember = ({ mode, effort, access, cap, private: isPrivate, models, cwd }) =>
+  localStorage.setItem(LAST, JSON.stringify({ mode, effort, access: access === "full" ? "edit" : access, cap, private: isPrivate, models, cwd }));
+
+/** `task` is undefined on the start screen. */
+export function Composer({ task, options, change, text, setText }) {
+  const [images, setImages] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const input = useRef();
+  const mode = state.modes.find((entry) => entry.id === options.mode);
+  const running = task && task.status !== "idle";
+  const fits = (role) => role.optional || options.models[role.id];
+  const missing = mode?.roles.find((role) => !fits(role) && role.id !== "stronger");
+  const blocked = !options.models.main ? "Choose a model first." : missing ? `Choose a model for "${missing.name}".` : mode?.needsCheck && !options.check ? "Add a check command first." : !task && !options.cwd ? "Choose a folder first." : undefined;
+
+  useEffect(() => input.current.focus(), [task?.id]);
+  useEffect(() => {
+    input.current.style.height = "auto";
+    input.current.style.height = `${input.current.scrollHeight + 2}px`;
+  }, [text]);
+
+  const addImages = (files) => {
+    for (const file of files) {
+      if (!file.type.startsWith("image/")) continue;
+      const reader = new FileReader();
+      reader.onload = () => setImages((list) => [...list, reader.result]);
+      reader.readAsDataURL(file);
+    }
+  };
+  const send = async () => {
+    const optionalText = mode?.id === "sweep" || mode?.id === "fix";
+    if (busy || (!text.trim() && !images.length && !optionalText)) return;
+    if (blocked && !running) return toast(blocked, "warn");
+    setBusy(true);
+    try {
+      if (task) await api("send", { taskId: task.id, text, images, options: running ? undefined : options });
+      else {
+        remember(options);
+        const created = await api("newTask", { ...options, prompt: text || mode.name, images });
+        openTask(created.id);
+      }
+      setText("");
+      setImages([]);
+    } catch (error) {
+      toast(error.message, "bad");
+    }
+    setBusy(false);
+  };
+  const onKey = (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      send();
+    }
+  };
+
+  return html`
+    <div class="composer" onDragOver=${(event) => event.preventDefault()} onDrop=${(event) => (event.preventDefault(), addImages(event.dataTransfer.files))}>
+      ${images.length > 0 &&
+      html`<div class="attachments">${images.map((url, n) => html`<button type="button" key=${n} aria-label="Remove picture" onClick=${() => setImages(images.filter((_, i) => i !== n))}><img src=${url} alt="" /></button>`)}</div>`}
+      <textarea
+        ref=${input}
+        rows="1"
+        aria-label="Your request"
+        placeholder=${running ? "Steer the running task…" : task ? "Ask for the next thing…" : "What should be done?"}
+        value=${text}
+        onInput=${(event) => setText(event.target.value)}
+        onKeyDown=${onKey}
+        onPaste=${(event) => event.clipboardData.files.length && (event.preventDefault(), addImages(event.clipboardData.files))}
+      ></textarea>
+      ${(mode?.needsCheck || mode?.takesCheck) &&
+      html`<label class="row" style=${{ padding: "0 14px 4px" }} ...${tip("check")}>
+        <span class="small muted" style=${{ whiteSpace: "nowrap" }}>Done when this passes</span>
+        <input class="mono" placeholder=${mode.needsCheck ? "npm test" : "npm test (optional)"} value=${options.check} onInput=${(event) => change({ check: event.target.value })} />
+      </label>`}
+      <div class="composer-tools">
+        <${ModeMenu} options=${options} change=${change} />
+        <${ModelsMenu} mode=${mode} options=${options} change=${change} />
+        <${EffortMenu} options=${options} change=${change} />
+        <${AccessMenu} options=${options} change=${change} />
+        <${CapMenu} options=${options} change=${change} spent=${task?.spent} />
+        <label class="icon-button" ...${tip("attach")}>
+          <${Icon} name="image" />
+          <input type="file" class="sr" accept="image/*" multiple aria-label="Add an image" onChange=${(event) => (addImages(event.target.files), (event.target.value = ""))} />
+        </label>
+        <span class="push row">
+          ${running && html`<button type="button" class="send stop" aria-label="Stop" onClick=${() => attempt("stop", { taskId: task.id })} ...${tip("stop")}><${Icon} name="stop" /></button>`}
+          <button type="button" class="send" aria-label="Send" disabled=${busy} onClick=${send} ...${tip(running ? "steer" : "send")}><${Icon} name="send" /></button>
+        </span>
+      </div>
+    </div>
+    <${Hint} task=${task} options=${options} blocked=${running ? undefined : blocked} />
+  `;
+}
+
+function Hint({ task, options, blocked }) {
+  const model = modelOf(options.models.main);
+  const context = task && state.views[task.id]?.lanes?.main?.context;
+  const tokens = context ? Object.values(context.parts).reduce((a, b) => a + b, 0) : 1600;
+  const price = model?.price;
+  const step = price && (tokens * (context ? (price.cached ?? price.in) : price.in) + 800 * price.out) / 1e6;
+  return html`
+    <p class="composer-hint">
+      ${blocked ? html`<span style=${{ color: "var(--warn)" }}>${blocked}</span>` : price ? html`<span ...${tip("nextStep")}>${price.in === 0 && price.out === 0 ? "This model is free to use" : `About ${money(step)} for the next step`}</span>` : model?.plan ? html`<span>Uses your ChatGPT plan</span>` : null}
+      ${options.private && html`<span class="row" style=${{ gap: "4px" }} ...${tip("private")}><${Icon} name="lock" size=${12} />Private routing</span>`}
+      <span class="push">Enter to send, Shift+Enter for a new line</span>
+    </p>
+  `;
+}
+
+// ------------------------------------------------------------------ menus
+
+/** One choice in a menu: a name and one plain sentence. */
+const Option = ({ on, icon, name, text, note, onClick, disabled }) => html`
+  <button type="button" class="option" role="menuitemradio" aria-checked=${on} disabled=${disabled} onClick=${onClick}>
+    ${on ? html`<${Icon} name="check" />` : icon ? html`<${Icon} name=${icon} />` : html`<span></span>`}
+    <b>${name}</b><span class="muted small">${note}</span><small>${text}</small>
+  </button>
+`;
+
+/** Security modes only appear once an engagement sets the scope. */
+export const modesFor = (engagementId) => state.modes.filter((mode) => !mode.hidden && (!mode.security || engagementId));
+
+function ModeMenu({ options, change }) {
+  const mode = state.modes.find((entry) => entry.id === options.mode);
+  const shown = modesFor(options.engagementId);
+  return html`
+    <${Menu} width=${400} label=${html`<${Icon} name="steps" />${mode?.name}`} ...${tip("mode")}>
+      ${(close) => shown.map((entry) => html`<${Option} key=${entry.id} on=${entry.id === options.mode} name=${entry.name} text=${entry.tip} note=${entry.cost} onClick=${() => (change({ mode: entry.id, models: fillRoles(entry.id, options.models) }), close())} />`)}
+    <//>
+  `;
+}
+
+function ModelsMenu({ mode, options, change }) {
+  const roles = mode?.roles ?? [];
+  const chosen = roles.filter((role) => options.models[role.id]).length;
+  const needed = roles.filter((role) => !role.optional && role.id !== "stronger").length;
+  const pick = (role) => set({ picking: { title: `${role.name}: choose a model`, current: options.models[role.id], onPick: (slug) => change({ models: { ...options.models, [role.id]: slug } }) } });
+  if (roles.length === 1) {
+    return html`<button type="button" class="menu-button" onClick=${() => pick(roles[0])} ...${tip("models")}><${Icon} name="layers" />${options.models.main ? modelName(options.models.main) : "Choose a model"}<${Icon} name="down" size=${13} /></button>`;
+  }
+  return html`
+    <${Menu} width=${380} label=${html`<${Icon} name="layers" />${chosen < needed ? `${chosen} of ${needed} models` : `${chosen} models`}`} ...${tip("models")}>
+      ${(close) =>
+        roles.map(
+          (role) => html`
+            <button type="button" key=${role.id} class="option" onClick=${() => (close(), pick(role))}>
+              <span></span><b>${role.name}</b><span class="muted small">${options.models[role.id] ? `${modelName(options.models[role.id])} · ${hostName(modelOf(options.models[role.id])?.host)}` : role.optional ? "Optional" : "Choose…"}</span><small>${role.tip}</small>
+            </button>
+          `,
+        )}
+    <//>
+  `;
+}
+
+const EffortMenu = ({ options, change }) => {
+  const efforts = modelOf(options.models.main)?.efforts ?? [];
+  if (!efforts.length) return null;
+  return html`
+    <${Menu} width=${300} label=${EFFORTS[options.effort]} ...${tip("effort", `This model offers: ${efforts.join(", ")}.`)}>
+      ${(close) =>
+        Object.entries(EFFORTS).map(
+          ([id, name]) => html`<${Option} key=${id} on=${id === options.effort} name=${name} text=${{ low: "Fast and cheap. Good for small, clear jobs.", medium: "A bit of thinking before acting.", high: "Thinks problems through. A good default for real work.", max: "As long as it needs. Slow and dear; for the hardest problems." }[id]} onClick=${() => (change({ effort: id }), close())} />`,
+        )}
+    <//>
+  `;
+};
+
+function AccessMenu({ options, change }) {
+  if (options.engagementId) {
+    const engagement = state.engagements.find((entry) => entry.id === options.engagementId);
+    return html`<button type="button" class="menu-button" onClick=${() => set({ page: "security" })} ...${tip("scope")}><${Icon} name="target" /><span class="clip" style=${{ maxWidth: "110px" }}>${engagement?.name}</span></button>`;
+  }
+  const current = ACCESS[options.access];
+  return html`
+    <${Menu} width=${360} label=${html`<${Icon} name=${current.icon} />${current.name}`} ...${tip("access")}>
+      ${(close) => html`
+        ${Object.entries(ACCESS).map(([id, entry]) => html`<${Option} key=${id} on=${id === options.access} icon=${entry.icon} name=${entry.name} text=${entry.text} onClick=${() => (change({ access: id }), close())} />`)}
+        <hr style=${{ margin: "6px 0" }} />
+        <${Option} on=${options.private} icon="lock" name="Private routing" text="Only hosts that promise to keep nothing, enforced by the host." note=${options.private ? "On" : "Off"} onClick=${() => change({ private: !options.private })} />
+      `}
+    <//>
+  `;
+}
+
+function CapMenu({ options, change, spent }) {
+  const [own, setOwn] = useState("");
+  const label = options.cap == null ? "No cap" : `Cap ${money(options.cap)}`;
+  return html`
+    <${Menu} width=${260} label=${html`<${Icon} name="coin" />${label}`} ...${tip("cap", spent ? `Spent so far: ${money(spent)}.` : "")}>
+      ${(close) => html`
+        ${CAPS.map((cap) => html`<${Option} key=${cap} on=${cap === options.cap} name=${cap == null ? "No cap" : money(cap)} text=${cap == null ? "Runs until the work is done." : "Stops before going over."} onClick=${() => (change({ cap }), close())} />`)}
+        <form class="row" style=${{ padding: "8px" }} onSubmit=${(event) => (event.preventDefault(), Number(own) > 0 && (change({ cap: Number(own) }), close()))}>
+          <input type="number" min="0.01" step="0.01" placeholder="Other amount in $" aria-label="Other amount in dollars" value=${own} onInput=${(event) => setOwn(event.target.value)} />
+          <button class="button">Set</button>
+        </form>
+      `}
+    <//>
+  `;
+}

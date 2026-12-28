@@ -1,0 +1,110 @@
+// The details panel beside a task: changes, context, cost and findings.
+import { attempt, set, state } from "./store.mjs";
+import { FindingCard } from "./security.mjs";
+import { Changed, modelName, modelOf } from "./transcript.mjs";
+import { IconButton, count, customTip, html, money, tip, useState } from "./ui.mjs";
+
+const PARTS = {
+  instructions: ["Instructions", "var(--muted)"],
+  tools: ["Tool descriptions", "var(--line-strong)"],
+  you: ["Your messages", "var(--accent)"],
+  answers: ["Answers", "var(--info)"],
+  thinking: ["Thinking", "light-dark(#8a63b8, #bb9ae0)"],
+  calls: ["Commands and edits", "var(--warn)"],
+  results: ["Command results", "var(--bad)"],
+  images: ["Pictures", "var(--ok)"],
+};
+
+export function Panel({ task, close }) {
+  const [tab, setTab] = useState("changes");
+  const tabs = [
+    ["changes", "Changes"],
+    ["context", "Context"],
+    ["cost", "Cost"],
+    ...(task.engagementId ? [["findings", "Findings"]] : []),
+  ];
+  const view = state.views[task.id];
+  return html`
+    <aside class="panel" aria-label="Task details">
+      <div class="tabs" role="tablist">
+        ${tabs.map(([id, name]) => html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${() => setTab(id)} ...${tip(id === "findings" ? "taskFindings" : id)}>${name}</button>`)}
+        <span class="push" style=${{ alignSelf: "center" }}><${IconButton} icon="close" tipKey="panelToggle" onClick=${close} /></span>
+      </div>
+      <div class="panel-body">
+        ${tab === "changes" && html`<${Changes} task=${task} view=${view} />`}
+        ${tab === "context" && html`<${Context} view=${view} task=${task} />`}
+        ${tab === "cost" && html`<${Cost} view=${view} task=${task} />`}
+        ${tab === "findings" && html`<${Findings} task=${task} />`}
+      </div>
+    </aside>
+  `;
+}
+
+function Changes({ task, view }) {
+  const runs = Object.values(view?.runs ?? {}).filter((run) => run.files?.length && (!run.candidates || run.chosen));
+  if (!runs.length) return html`<div class="empty">No files changed yet. Every request gets a checkpoint first, so changes can always be undone here.</div>`;
+  return runs.reverse().map(
+    (run, n) => html`
+      <section key=${run.runId} class="stack" style=${{ gap: "6px" }}>
+        <p class="clip muted small">${run.text || "Request"}</p>
+        <${Changed} task=${task} run=${run} open=${n === 0} />
+      </section>
+    `,
+  );
+}
+
+function Context({ view, task }) {
+  const context = view?.lanes?.[state.laneKey]?.context;
+  if (!context) return html`<div class="empty">This fills in with the next step. It shows what the model is being sent and which parts take the most room.</div>`;
+  const entries = Object.entries(context.parts).filter(([, tokens]) => tokens > 0);
+  const total = entries.reduce((sum, [, tokens]) => sum + tokens, 0);
+  const share = context.window ? total / context.window : 0;
+  return html`
+    <div class="stack" ...${tip("context")}>
+      <p><b class="num">${count(total)}</b> <span class="muted">of ${count(context.window)} tokens (${(share * 100).toFixed(share < 0.1 ? 1 : 0)}%)</span></p>
+      <div class="meter" style=${{ height: "10px" }}>${entries.map(([id, tokens]) => html`<i key=${id} style=${{ width: `${(tokens / total) * 100}%`, background: PARTS[id][1] }}></i>`)}</div>
+    </div>
+    <table>
+      <tbody>
+        ${entries.sort((a, b) => b[1] - a[1]).map(([id, tokens]) => html`<tr key=${id} ...${tip("contextPart")}><td><span class="row"><span class="dot" style=${{ background: PARTS[id][1] }}></span>${PARTS[id][0]}</span></td><td class="num">${count(tokens)}</td><td class="num muted">${Math.round((tokens / total) * 100)}%</td></tr>`)}
+      </tbody>
+    </table>
+    ${context.masked > 0 && html`<p class="row" ...${tip("masked")}><span class="chip ok">${context.masked} hidden</span>${context.masked === 1 ? "secret was" : "secrets were"} kept from the host</p>`}
+    ${context.flagged?.length > 0 && html`<div class="notice warn" ...${tip("flagged")}><div><b>Suspicious text in command output</b>${context.flagged.map((entry) => html`<code key=${entry.callId}>${entry.text}</code>`)}</div></div>`}
+    ${state.laneKey === "main" && html`<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => attempt("compact", { taskId: task.id })} ...${tip("compact")}>Summarize now</button>`}
+    <section class="stack" style=${{ gap: "6px" }}>
+      <h3>Largest pieces</h3>
+      ${context.largest.map((item, n) => html`<div key=${n} class="row" ...${customTip(PARTS[item.kind][0], item.label)}><span class="clip small" style=${{ flex: 1 }}>${item.label}</span><span class="num small muted">${count(item.tokens)}</span></div>`)}
+    </section>
+  `;
+}
+
+function Cost({ view, task }) {
+  const receipts = Object.values(view?.lanes ?? {}).flatMap((lane) => lane.turns.map((turn) => turn.receipt).filter(Boolean));
+  const models = Map.groupBy(receipts, (receipt) => receipt.model);
+  const sum = (list, key) => list.reduce((total, receipt) => total + (receipt[key] ?? 0), 0);
+  const used = task.cap ? Math.min(1, task.spent / task.cap) : 0;
+  return html`
+    <div class="stack" ...${tip("cost")}>
+      <div class="stat"><b>${money(task.spent)}</b><span>${task.cap == null ? "No cap set" : `of ${money(task.cap)} allowed`}</span></div>
+      ${task.cap != null && html`<div class=${`meter ${used > 0.9 ? "bad" : used > 0.7 ? "warn" : ""}`}><i style=${{ width: `${used * 100}%` }}></i></div>`}
+    </div>
+    ${models.size > 0 &&
+    html`<table>
+      <thead><tr><th>Model</th><th class="num" ...${tip("receipt")}>Tokens</th><th class="num" ...${tip("cachedShare")}>Cached</th><th class="num">Cost</th></tr></thead>
+      <tbody>
+        ${[...models].map(([slug, list]) => {
+          const input = sum(list, "input");
+          return html`<tr key=${slug}><td>${modelName(slug)}</td><td class="num">${count(input + sum(list, "output"))}</td><td class="num">${input ? Math.round((sum(list, "cached") / input) * 100) : 0}%</td><td class="num">${modelOf(slug)?.plan ? "plan" : money(sum(list, "cost"))}</td></tr>`;
+        })}
+      </tbody>
+    </table>`}
+    <button type="button" class="quiet" onClick=${() => set({ page: "insights" })}>All spending</button>
+  `;
+}
+
+function Findings({ task }) {
+  const findings = state.findings.filter((finding) => finding.engagementId === task.engagementId);
+  if (!findings.length) return html`<div class="empty">No findings yet. Models record them here as they work.</div>`;
+  return findings.map((finding) => html`<${FindingCard} key=${finding.id} finding=${finding} />`);
+}
