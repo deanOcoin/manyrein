@@ -169,14 +169,23 @@ test("a plan model's wish for wider access is read from the engine's own transcr
 
 test("a check that the app runs itself is reviewed and logged like any other command", live, async (t) => {
   const host = await mockHost(() => say("Done."), { models: MODELS });
-  const { start, api, events } = await testApp(t, { one: host });
-  const engagement = await api.saveEngagement(ENGAGEMENT);
-  const check = (command) => start({ prompt: "Go", mode: "loop", check: command, engagementId: engagement.id, models: { main: model(1) } });
-  const [refused, fine] = [await check("curl -sS -X DELETE http://127.0.0.1:9/x"), await check("cat readme.md")];
-  assert.match(events(refused.id, "run/finished")[0].error, /does not run "curl .*" without you: It sends a delete request/);
-  assert.equal(events(fine.id, "run/finished")[0].status, "done");
+  const { start, api, app, events, idle } = await testApp(t, { one: host });
+  const engagement = await api.saveEngagement({ ...ENGAGEMENT, check: "all" });
+  const check = async (command, ...answers) => {
+    const task = await start({ prompt: "Go", mode: "loop", check: command, engagementId: engagement.id, models: { main: model(1) } });
+    for (const decision of answers) {
+      const [{ key, check: why }] = app.tasks.pending();
+      assert.match(why.reason, /You chose to approve every command|It sends a delete request/);
+      await api.answer({ key, decision });
+      await idle(task.id);
+    }
+    return events(task.id, "run/finished")[0];
+  };
+  assert.match((await check("curl -sS -X DELETE http://127.0.0.1:9/x", "decline")).error, /You did not allow it/);
+  assert.equal((await check("test -f readme.md", "accept")).status, "done");
+  assert.equal((await check("cat readme.md")).status, "done", "reading needs no answer");
   const { entries } = await api.evidence({ id: engagement.id });
-  assert.deepEqual(entries.map((entry) => [entry.command, entry.model]), [["cat readme.md", "the app"]]);
+  assert.deepEqual(entries.map((entry) => [entry.command, entry.model, entry.check.by]), [["test -f readme.md", "the app", "you"], ["cat readme.md", "the app", "rule"]]);
 });
 
 test("sweep: you approve the plan, and a finding needs evidence that was really printed", live, async (t) => {

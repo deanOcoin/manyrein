@@ -740,6 +740,29 @@ export class Tasks {
     return reviewCommand({ command, cwd, folder: lane.cwd, engagement, model, ask: (question) => this.#app.ask({ ...question, model, threadId: lane.threadId }) });
   }
 
+  /** Whether the app itself may run a command of this task. You are asked wherever a model's command would ask you. */
+  async mayRun(task, command, cwd, signal) {
+    const lane = task.lanes.find((entry) => entry.key === "main") ?? task.lanes[0];
+    const params = { command, cwd };
+    if (this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))) return { decision: "allow", reason: "You allowed it for this task.", by: "you" };
+    const check = await this.reviewCommand(task, { ...lane, cwd }, command);
+    if (check.decision !== "ask") return check;
+    const yes = await this.#askUser(task, lane, { method: "item/commandExecution/requestApproval", params, check }, signal);
+    return { decision: yes ? "allow" : "deny", reason: yes ? `You allowed it. ${check.reason}` : "You did not allow it.", by: "you" };
+  }
+
+  /** A question of the app itself, shown like those of the engine. -> whether you agree */
+  #askUser(task, lane, question, signal, open = { view: { key: randomUUID(), taskId: task.id, lane: lane.key, ...question } }) {
+    if (!open.answer) {
+      open.answer = new Promise((resolve) => (open.decide = resolve));
+      this.#requests.set(open.view.key, open);
+      this.#app.emit("request", open.view);
+      this.#setStatus(task);
+    }
+    const gone = new Promise((resolve) => signal?.addEventListener("abort", () => resolve(false), { once: true }));
+    return Promise.race([open.answer, gone]);
+  }
+
   #settle(task, lane, id, params, check) {
     this.#app.security.checked(params.itemId, check);
     this.note(task, lane, "app/checked", { itemId: params.itemId, ...check });
@@ -766,17 +789,17 @@ export class Tasks {
     // A script or file can change after you saw it, so wider access is given one time only.
     if (decision === "acceptForSession" && (view.escalated || view.changes)) decision = "accept";
     const allow = decision.startsWith("accept");
-    if (request.decide) {
-      request.decide(allow);
-      this.#app.emit("answered", { key });
-      return this.#setStatus(this.get(view.taskId));
-    }
     const task = this.get(view.taskId);
     const lane = task.lanes.find((entry) => entry.key === view.lane);
     // The engine would remember the words of a command. What its scripts say now is part of it, too.
     if (decision === "acceptForSession" && view.params.command) {
       this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(this.#fingerprint(lane, view.params)));
       decision = "accept";
+    }
+    if (request.decide) {
+      request.decide(allow);
+      this.#app.emit("answered", { key });
+      return this.#setStatus(task);
     }
     if (view.check) {
       this.#settle(task, lane, request.id, view.params, { decision: allow ? "allow" : "deny", reason: allow ? `You allowed it. ${view.check.reason}` : "The user does not want this.", by: "you" });
@@ -842,16 +865,8 @@ export class Tasks {
     const { task, lane } = this.#lanes.get(threadId) ?? {};
     if (!task || signal.aborted) return false;
     // Racers run out of money together; one question is enough.
-    let open = [...this.#requests.values()].find(({ view }) => view.taskId === task.id && view.method === "app/budget");
-    if (!open) {
-      open = { view: { key: randomUUID(), taskId: task.id, lane: lane.key, method: "app/budget", params: {} } };
-      open.answer = new Promise((resolve) => (open.decide = resolve));
-      this.#requests.set(open.view.key, open);
-      this.#app.emit("request", open.view);
-      this.#setStatus(task);
-    }
-    const gone = new Promise((resolve) => signal.addEventListener("abort", () => resolve(false), { once: true }));
-    return Promise.race([open.answer, gone]);
+    const open = [...this.#requests.values()].find(({ view }) => view.taskId === task.id && view.method === "app/budget");
+    return this.#askUser(task, lane, { method: "app/budget", params: {} }, signal, open);
   }
 
   /** Files and conversation go back to before a request; later ones go with it. */

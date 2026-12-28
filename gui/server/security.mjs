@@ -337,11 +337,11 @@ The app checks every command and blocks every other host. A block is an answer, 
     }
   }
 
-  /** A command that the app itself runs for a task: in an engagement checked like a model's, and logged. */
-  async run(task, command, { byHand, cwd = task.cwd, ...options }) {
+  /** A command that the app itself runs for a task: in an engagement checked like a model's, and logged. `ask`: wait for an answer if one is needed. */
+  async run(task, command, { byHand, ask, cwd = task.cwd, ...options }) {
     const { tasks } = this.#app;
     const engagement = this.engagementOf(task);
-    const check = engagement && (await tasks.reviewCommand(task, { ...task.lanes[0], cwd }, command));
+    const check = engagement && (await (ask ? tasks.mayRun(task, command, cwd, options.signal) : tasks.reviewCommand(task, { ...task.lanes[0], cwd }, command)));
     if (check?.decision === "deny") throw new Error(`The app does not run this: ${check.reason}`);
     if (check?.decision === "ask" && !byHand) throw new Error(`The app does not run "${command.slice(0, 80)}" without you: ${check.reason}`);
     const result = await tasks.exec(task, command, { cwd, ...options });
