@@ -12,6 +12,7 @@ const exec = promisify(execFile);
 const CACHE = path.join(os.homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache", "manyrein");
 const MAX_ROUNDS = 6;
 const MAX_AREAS = 8;
+const KEPT_FOR_CHECKING = 0.35; // of a sweep's budget; an unchecked finding is only a lead
 const CHECK_TIMEOUT = 10 * 60_000;
 
 const MODES = [
@@ -246,6 +247,11 @@ export class Modes {
     return this.#running.get(task.id)?.width ?? 0;
   }
 
+  /** Money that the current step may not touch, because a later one needs it. */
+  kept(task) {
+    return (task.cap ?? 0) * (this.#running.get(task.id)?.keep ?? 0);
+  }
+
   async askHelper(task, brief) {
     const run = this.#running.get(task.id);
     if (run?.mode.id !== "lead") throw new Error("There is no helper right now. Do this yourself.");
@@ -470,12 +476,14 @@ export class Modes {
   async #hunt(run, areas) {
     const { security } = this.#app;
     const before = new Set(security.findings().map((finding) => finding.id));
+    run.keep = KEPT_FOR_CHECKING;
     const tested = await run.together(areas.filter((area) => !area.skipped), async (area) => {
       const text = `Test one area of this engagement and nothing else.\n\nArea: ${area.name}\nWhere: ${area.where}\nWhy: ${area.why}\nApproach: ${area.how}\n\nRecord every issue you can demonstrate with report_finding. Finish with what you tested, what you found, and what you checked and found clean.`;
       const result = await run.step(`Hunt: ${area.name}`, "hunter", { text, optional: true }).catch(() => ({}));
       return { area, ...result };
     });
     const hunted = [...tested, ...areas.filter((area) => area.skipped).map((area) => ({ area }))];
+    run.keep = 0;
     security.addCoverage(run.task, hunted);
     run.signal.throwIfAborted();
     const mine = () => security.findings().filter((finding) => !before.has(finding.id) && finding.engagementId === run.task.engagementId);

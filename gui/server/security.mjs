@@ -52,9 +52,9 @@ const FINDING_TOOL = {
       steps: { type: "string", description: "Exact numbered steps or commands that reproduce it" },
       evidence: { type: "string", description: "The output that shows it, copied exactly" },
       proof_command: { type: "string", description: "One shell command that shows the issue" },
-      proof_shows: { type: "string", description: "Text it prints only because of the issue" },
+      proof_shows: { type: "string", description: "One short piece of its output that is there only because of the issue. Copied exactly, nothing added" },
       control_command: { type: "string", description: "The same command without the attack, as a normal user would do it" },
-      control_shows: { type: "string", description: "Text it prints when everything is normal" },
+      control_shows: { type: "string", description: "One short piece of its normal output. Copied exactly, nothing added" },
       impact: { type: "string", description: "What an attacker gains" },
       remediation: { type: "string", description: "The specific fix" },
       cvss_vector: { type: "string", description: "CVSS 4.0 base vector, for example CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N. Score what you showed, not the worst case. The app calculates the number." },
@@ -274,7 +274,7 @@ The app checks every command and blocks every other host. A block is an answer, 
     if (!proven && parts.some(Boolean)) throw new Error("A proof needs all four: proof_command, proof_shows, control_command and control_shows.");
 
     const same = this.findings().find((entry) => entry.engagementId === engagement.id && entry.title === given.title && entry.target === given.target);
-    if (same && same.status !== "unverified") return `Already recorded as ${same.id}, status: ${same.status}.`;
+    if (same && (same.status !== "unverified" || same.proof?.result?.verdict === "proven")) return `Already recorded as ${same.id}. It is settled; go on with something else or finish.`;
     const { title, target, description, steps, evidence, impact, remediation } = given;
     const finding = {
       id: same?.id ?? newId(),
@@ -301,8 +301,9 @@ The app checks every command and blocks every other host. A block is an answer, 
     this.#changed();
     const recorded = `Recorded as ${finding.id}: ${severity} (CVSS ${score}). It stays unverified until another agent confirms it.`;
     if (!proven) return recorded;
-    const { verdict, why } = await this.replay(finding);
-    return `${recorded} The app replayed the proof: ${verdict}. ${why}${verdict === "proven" ? "" : " If the proof is wrong, correct it by reporting the same title and target again."}`;
+    const { verdict, why, printed } = await this.replay(finding);
+    if (verdict === "proven") return `${recorded} The app replayed the proof: ${why} Do not report this one again.`;
+    return `${recorded} But the app could not confirm the proof. ${why}${printed === undefined ? "" : ` What it printed:\n${printed.slice(0, 600) || "(nothing)"}\n`} To correct the proof, report the same title and target again, with text copied exactly from the output.`;
   }
 
   #change(id, patch) {
@@ -310,14 +311,21 @@ The app checks every command and blocks every other host. A block is an answer, 
     this.#changed();
   }
 
-  /** The newest logged output that contains a line of `text`, so a quote cannot be made up. */
+  /**
+   * The newest logged output that `text` quotes, so a quote cannot be made up.
+   * Models often write a sentence around it, so either may contain the other.
+   */
   receipt(engagementId, text, lane) {
-    const quotes = this.#app.shield.mask(text).split("\n").map(oneLine).filter((line) => /[a-z0-9]/i.test(line));
+    const said = this.#app.shield.mask(text);
+    const quotes = said.split("\n").map(oneLine).filter((line) => /[a-z0-9]/i.test(line));
+    const all = oneLine(said);
     for (const entry of this.evidence(engagementId).reverse()) {
       if (lane && entry.lane !== lane) continue;
-      const lines = new Set(entry.output.split("\n").map(oneLine));
+      const printed = entry.output.split("\n").map(oneLine);
       const flat = oneLine(entry.output);
-      const quote = quotes.find((line) => lines.has(line) || (line.length >= MIN_QUOTE && flat.includes(line)));
+      const quote =
+        quotes.find((line) => printed.includes(line) || (line.length >= MIN_QUOTE && flat.includes(line))) ??
+        printed.find((line) => line.length >= MIN_QUOTE && all.includes(line));
       if (quote) return { hash: entry.hash, command: entry.command, quote };
     }
   }
@@ -341,17 +349,19 @@ The app checks every command and blocks every other host. A block is an answer, 
       this.#record(task, { key: "replay", model: "the app" }, engagement, { command, exitCode, output, check });
       return output;
     };
+    const prints = (output, text) => oneLine(output).includes(oneLine(text));
     const decide = async () => {
       const normal = await run(proof.control.command);
-      if (!normal.includes(proof.control.shows)) return { verdict: "inconclusive", why: `The normal command did not print "${proof.control.shows}", so the target may be down or the proof is wrong.` };
-      if (normal.includes(proof.shows)) return { verdict: "inconclusive", why: "The normal command prints the same text, so that text proves nothing." };
+      if (!prints(normal, proof.control.shows)) return { verdict: "inconclusive", why: `The normal command did not print "${proof.control.shows}", so the target may be down or the proof is wrong.`, printed: normal };
+      if (prints(normal, proof.shows)) return { verdict: "inconclusive", why: "The normal command prints the same text, so that text proves nothing.", printed: normal };
       let good = 0;
-      for (let i = 0; i < REPLAYS; i++) if ((await run(proof.command)).includes(proof.shows)) good++;
-      return { verdict: good === REPLAYS ? "proven" : good ? "flaky" : "failed", why: `The attack worked in ${good} of ${REPLAYS} runs, and the normal command behaved.` };
+      let attack;
+      for (let i = 0; i < REPLAYS; i++) if (prints((attack = await run(proof.command)), proof.shows)) good++;
+      return { verdict: good === REPLAYS ? "proven" : good ? "flaky" : "failed", why: `The attack worked in ${good} of ${REPLAYS} runs, and the normal command behaved.`, printed: attack };
     };
-    const result = await decide().catch((error) => ({ verdict: "inconclusive", why: error.message }));
+    const { printed, ...result } = await decide().catch((error) => ({ verdict: "inconclusive", why: error.message }));
     this.#change(finding.id, { proof: { ...proof, result: { ...result, at: Date.now() } } });
-    return result;
+    return { ...result, printed };
   }
 
   /** status: unverified | confirmed | rejected | fixed */

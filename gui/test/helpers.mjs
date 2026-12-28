@@ -81,7 +81,7 @@ export async function testApp(t, hosts, settings = {}) {
   });
   const { api, app } = running;
   const idle = async (id) => {
-    for (let i = 0; i < 600; i++) {
+    for (let i = 0; i < 2000; i++) {
       const task = running.app.tasks.get(id);
       if (["idle", "waiting"].includes(task.status)) return task;
       await new Promise((resolve) => setTimeout(resolve, 25));

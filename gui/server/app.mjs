@@ -72,9 +72,10 @@ export async function startApp({ dataDir, bin, port }) {
       // are being written right now may still cost.
       const [running, promised] = held.get(task.id) ?? [0, 0];
       const active = Math.max(tasks.parallel(task), app.modes.width(task));
-      const rest = task.cap - task.spent - promised;
+      const kept = app.modes.kept(task);
+      const rest = task.cap - kept - task.spent - promised;
       const isPrivate = task.private || app.security.engagementOf(task)?.private;
-      return { id: task.id, cap: task.cap, spent: task.spent, rest: task.cap == null ? null : rest, left: task.cap == null ? null : rest / Math.max(1, active - running), private: isPrivate, mix: [task.models.main, task.models.second] };
+      return { id: task.id, cap: task.cap, spent: task.spent, kept, rest: task.cap == null ? null : rest, left: task.cap == null ? null : rest / Math.max(1, active - running), private: isPrivate, mix: [task.models.main, task.models.second] };
     },
     askForBudget: (...args) => tasks.askForBudget(...args),
     hold(id, cost) {

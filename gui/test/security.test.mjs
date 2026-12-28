@@ -176,7 +176,14 @@ test("the app replays a proof itself, and a dead server never counts as fixed", 
   const proof = { proof_command: "cat page.txt", proof_shows: "secret settings", control_command: "cat readme.md", control_shows: "hello" };
   const host = await mockHost((body) => {
     if (body.model === "mock-3") return say('{"result": "not reproduced", "evidence": "", "note": "The page now asks for a login."}');
-    return [run("cat page.txt"), call("report_finding", { ...FINDING, evidence: "secret settings", ...proof }), say("Done.")][step(body)] ?? say("Done.");
+    // As real models do it: a sentence around the quote, and a comment in the first proof.
+    const evidence = "Reading page.txt returned secret settings for everyone";
+    return [
+      run("cat page.txt"),
+      call("report_finding", { ...FINDING, evidence, ...proof, control_shows: "hello (only the greeting)" }),
+      call("report_finding", { ...FINDING, evidence, ...proof }),
+      say("Done."),
+    ][step(body)] ?? say("Done.");
   }, { models: MODELS });
   const { start, api, app, cwd } = await testApp(t, { one: host });
   const page = path.join(cwd, "page.txt");
@@ -185,6 +192,8 @@ test("the app replays a proof itself, and a dead server never counts as fixed", 
   const roles = { models: { main: model(1), verifier: model(3) }, engagementId: engagement.id };
   await start({ prompt: "Go", ...roles });
   const finding = () => app.security.findings()[0];
+  assert.equal(app.security.findings().length, 1, "a corrected report replaces the first one");
+  assert.match(results(host.requests.at(-1).body)[1], /could not confirm the proof[\s\S]*What it printed:\nhello/);
   assert.deepEqual([finding().proof.result.verdict, finding().proof.result.why], ["proven", "The attack worked in 3 of 3 runs, and the normal command behaved."]);
 
   // Nobody fixed anything, so the replay overrules the model that says it is gone.
@@ -248,4 +257,22 @@ test("the engagement's scope is enforced and its evidence log shows tampering", 
   await assert.rejects(api.saveEngagement({ ...ENGAGEMENT, scope: ["*"] }), /is not a host/);
   await assert.rejects(api.saveEngagement({ ...ENGAGEMENT, kind: "client", check: "off" }), /only for your own systems and labs/);
   assert.ok(app.tasks.get(task.id).engagementId);
+});
+
+test("hunters cannot spend the money that checking their findings needs", live, async (t) => {
+  const host = await mockHost((body) => {
+    if (body.model === "mock-1") return say(asked(body).startsWith("Map") ? '{"areas": [{"name": "Web", "where": "/", "why": "x", "how": "y"}]}' : "Summary.");
+    if (body.model === "mock-3") return step(body) ? say('{"result": "reproduced", "evidence": "secret settings", "note": "Yes."}') : run("cat page.txt");
+    // This hunter finds something and then never stops.
+    return step(body) === 1 ? call("report_finding", { ...FINDING, evidence: "secret settings" }) : run(`cat page.txt; echo ${step(body)}`);
+  }, { models: MODELS });
+  const { start, idle, api, app, events, cwd } = await testApp(t, { one: host });
+  fs.writeFileSync(path.join(cwd, "page.txt"), "secret settings\n");
+  const engagement = await api.saveEngagement({ ...ENGAGEMENT, check: "off" }); // no plan to approve
+  const task = await start({ prompt: "Go", mode: "sweep", cap: 0.04, engagementId: engagement.id, models: { main: model(1), hunter: model(2), verifier: model(3) } });
+  await idle(task.id);
+  assert.match(events(task.id, "run/step").at(-1).steps.find((entry) => entry.name === "Hunt: Web").note, /kept for checking/);
+  assert.equal(app.security.findings()[0].status, "confirmed", "there was money left for the verifier");
+  assert.equal(events(task.id, "run/finished")[0].status, "done");
+  assert.ok(app.tasks.get(task.id).spent <= 0.04);
 });

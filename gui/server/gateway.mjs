@@ -151,8 +151,8 @@ function buildRequest(route, body, maxOutput, isPrivate) {
 
 /**
  * ctx.routes(slug, task) -> [{ host, model, key }], best first
- * ctx.taskFor(threadId)  -> { id, cap, spent, rest, left, private, mix }; `left` is
- *                           this conversation's fair share of the rest
+ * ctx.taskFor(threadId)  -> { id, cap, spent, kept, rest, left, private, mix };
+ *                           `kept` is for a later step, `left` this one's fair share
  * ctx.askForBudget(threadId, signal) -> whether the cap was raised
  * ctx.slot(host, signal) -> release(), for hosts that limit parallel requests
  * ctx.hold(taskId, dollars) -> letGo(), while an answer is being written
@@ -247,7 +247,9 @@ async function answer(ctx, { body, threadId, send, signal }) {
   const inputTokens = Object.values(size.parts).reduce((a, b) => a + b, 0);
   const pays = (left, { price }) => affordableOutput({ left, price, inputTokens, limit: Infinity }) >= MIN_USEFUL_OUTPUT;
   while (!pays(task.rest, routes[0].model)) {
-    const more = (await ctx.moneyBack(task.id, signal)) || (await ctx.askForBudget(threadId, signal));
+    const freed = await ctx.moneyBack(task.id, signal);
+    if (!freed && task.kept) throw new Stop("This step has used up its share of the budget. The rest is kept for checking the findings.");
+    const more = freed || (await ctx.askForBudget(threadId, signal));
     if (signal.aborted) return;
     if (!more) break;
     task = ctx.taskFor(threadId);
