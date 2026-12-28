@@ -69,6 +69,9 @@ test("tests first: you approve the tests, and the builder cannot touch them", li
   assert.equal(fs.readFileSync(path.join(cwd, "check.sh"), "utf8"), "test -f app.txt\n");
   assert.match(outputs(host.requests.at(-1).body).join("\n"), /[Oo]peration not permitted/);
   assert.deepEqual(app.tasks.get(task.id).locked, [], "unlocked again afterwards");
+  const { runs } = await api.state();
+  assert.deepEqual(runs.map((run) => [run.mode, run.kept]), [["tests", true]], "both halves count as one request");
+  assert.ok(Math.abs(runs[0].cost - app.tasks.get(task.id).spent) < 1e-9);
 });
 
 test("lead and helper: briefs go one by one to a helper that remembers them", live, async (t) => {
@@ -163,4 +166,13 @@ test("a running answer's share comes back before anyone is asked for more money"
   assert.deepEqual(app.tasks.pending(), [], "no question while the money is only reserved");
   assert.equal(events(task.id, "run/finished")[0].status, "done");
   assert.ok(app.tasks.get(task.id).spent <= 0.025);
+});
+
+test("a checker without a clear answer is reported, not a crash", live, async (t) => {
+  const host = await mockHost((body) => (body.model === "mock-3" ? say("Looks fine to me!") : say("Done.")), { models: MODELS });
+  const { start, events } = await testApp(t, { one: host });
+  const task = await start({ prompt: "Do it", mode: "relay", models: { main: model(1), planner: model(2), checker: model(3) } });
+  const run = events(task.id, "run/finished")[0];
+  assert.deepEqual([run.status, run.message.tone], ["done", "warn"]);
+  assert.match(run.message.text, /no clear answer/);
 });

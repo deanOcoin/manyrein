@@ -30,6 +30,10 @@ const PRIVATE_PATHS = [
   "~/.zprofile",
   "~/.bashrc",
   "~/.bash_profile",
+  "~/.profile",
+  "~/.zlogin",
+  "~/.config/fish",
+  "~/Library/LaunchAgents", // programs that start by themselves
   "~/Library/Keychains",
   "~/Library/Application Support",
   "~/Library/Cookies",

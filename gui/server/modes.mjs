@@ -203,12 +203,13 @@ export class Modes {
   }
 
   /** How earlier requests ended and what they cost. */
-  history() {
+  history(all) {
     const runs = new Map();
     for (const line of this.#app.store.lines("runs.jsonl")) runs.set(line.id, { ...runs.get(line.id), ...line });
+    if (all) return [...runs.values()];
     const shown = new Set(MODES.filter((mode) => !mode.hidden).map((mode) => mode.id));
     return [...runs.values()]
-      .filter((run) => shown.has(run.mode) && run.status !== "stopped")
+      .filter((run) => shown.has(run.mode) && ["done", "failed"].includes(run.status))
       .slice(-1000)
       .map(({ mode, model, won, cost, status, undone }) => ({ mode, main: model, model: won ?? model, cost, kept: status !== "failed" && !undone }));
   }
@@ -272,7 +273,9 @@ export class Modes {
     } finally {
       this.#running.delete(task.id);
       await run.finish(status);
-      this.remember({ id: run.id, at: Date.now(), taskId: task.id, mode: mode.id, model: task.models.main, status, cost: run.cost, passed: run.passed });
+      // The second half of a request that waited for approval completes the first.
+      const begun = run.begun ?? { id: run.id, cost: 0 };
+      this.remember({ id: begun.id, ...(!run.begun && { mode: mode.id, model: task.models.main, taskId: task.id }), at: Date.now(), status, cost: (begun.cost ?? 0) + run.cost, passed: run.passed });
       if (status === "choosing") task.races = [...(task.races ?? []), run.id];
       else this.#removeCopies(run.id);
       task.yourTurn = ["choosing", "planning"].includes(status);
@@ -298,11 +301,11 @@ export class Modes {
       // In its own copy it can run tests and write a small proof of a bug.
       const cwd = await run.copy(`check-${round}`).catch(() => undefined);
       const verdict = await run.judge("Check", "checker", `Try to prove this finished work wrong. You did not write it, and this is a throwaway copy, so you may run anything and write files. Read the code around the changes, run the project's checks, and write a small reproducer for anything you suspect.\n\n<request>\n${run.text}\n</request>\n\n<changes>\n${quote(await run.changes())}\n</changes>\n\nLook for: parts of the request that are missing, bugs, broken callers, and things changed that nobody asked for. Ignore style. Only report problems you have shown or can point to in the code.\n\nEnd with JSON: {"ok": true or false, "problems": ["file: what is wrong, how you know, and what to do"]}`, { cwd });
-      if (verdict.ok || !verdict.problems?.length || round === 1) {
-        run.note(verdict.ok ? "The checker found no problems." : `Still open after one round of fixes: ${verdict.problems.join(" · ")}`);
-        return;
-      }
-      await run.main(`A reviewer checked the result and found these problems. Fix the ones that are real; if one is wrong, explain why.\n\n${verdict.problems.map((problem) => `- ${problem}`).join("\n")}`, { name: "Fix" });
+      const problems = [verdict.problems ?? []].flat().map((problem) => (typeof problem === "string" ? problem : Object.values(problem).join(": ")));
+      if (verdict.ok) return run.note("The checker found no problems.");
+      if (!problems.length) return run.note("The checker gave no clear answer. Read its step before you rely on the result.", "warn");
+      if (round === 1) return run.note(`Still open after one round of fixes: ${problems.join(" · ")}`, "warn");
+      await run.main(`A reviewer checked the result and found these problems. Fix the ones that are real; if one is wrong, explain why.\n\n${problems.map((problem) => `- ${problem}`).join("\n")}`, { name: "Fix" });
     }
   }
 
@@ -346,7 +349,8 @@ export class Modes {
     const files = [...new Set([...earlier.files, ...(await run.changedFiles())])];
     if (!files.length) throw new Error("No tests were written.");
     if ((await run.check(undefined, "", { shouldFail: true })).passed) throw new Error("The new tests already pass, so they would prove nothing. Say more precisely what should change.");
-    run.tests = task.build = { files, list, text }; // the user decides whether these are the right tests
+    run.tests = { files, list, text }; // the user decides whether these are the right tests
+    task.build = { ...run.tests, begun: { id: run.id, cost: (earlier.begun?.cost ?? 0) + run.cost } };
   }
 
   /** The user approved the tests, perhaps after editing them. */
@@ -362,6 +366,7 @@ export class Modes {
     const { tasks, snapshots } = this.#app;
     const { task } = run;
     const { cwd } = task;
+    run.begun = task.build.begun;
     const files = task.build.files.filter((file) => fs.existsSync(path.join(cwd, file)));
     await tasks.lock(task, files);
     try {
@@ -436,14 +441,15 @@ export class Modes {
 
   async _sweep(run) {
     const map = await run.judge("Scout", "main", `Map what is worth testing in this engagement. Look at the project folder and, lightly, at the in-scope targets. Do not try to exploit anything yet.\n\n<request>\n${run.text || "Assess everything in scope."}\n</request>\n\nPick up to 4 areas where a real weakness is most likely, for example access control, injection, session handling, secrets, unsafe deserialization, dependencies or configuration.\n\nEnd with JSON: {"areas": [{"name": "short name", "where": "files, hosts or endpoints", "why": "what makes it worth testing", "how": "how to test it safely"}]}`, { onMain: true });
-    const areas = (map.areas ?? []).slice(0, 4);
+    const areas = [map.areas ?? []].flat().filter((area) => area.name).slice(0, 4);
     if (!areas.length) throw new Error("The scout found nothing to test.");
     if (this.#app.security.engagementOf(run.task).check === "off") return this.#hunt(run, areas);
     run.areas = areas; // the user decides what is really worth testing
   }
 
   async _hunt(run) {
-    await this.#hunt(run, run.task.hunt);
+    run.begun = run.task.hunt.begun;
+    await this.#hunt(run, run.task.hunt.areas);
   }
 
   /** The user approved the scout's list, after any changes. */
@@ -455,9 +461,10 @@ export class Modes {
     const short = (text) => String(text ?? "").trim().slice(0, 1000);
     const hunt = areas.slice(0, MAX_AREAS).map(({ name, where, why, how, skipped }) => ({ name: short(name), where: short(where), why: short(why), how: short(how), skipped: Boolean(skipped) }));
     if (!hunt.some((area) => area.name && !area.skipped)) throw new Error("Keep at least one area to test.");
-    tasks.update(taskId, { hunt: hunt.filter((area) => area.name) });
+    const { cost } = this.history(true).find((run) => run.id === runId) ?? {};
+    tasks.update(taskId, { hunt: { areas: hunt.filter((area) => area.name), begun: { id: runId, cost } } });
     await tasks.send(taskId, { text: "", mode: "hunt" });
-    tasks.note(task, undefined, "run/finished", { ...event.params, status: "done", areas: task.hunt });
+    tasks.note(task, undefined, "run/finished", { ...event.params, status: "done", areas: task.hunt.areas });
   }
 
   async #hunt(run, areas) {
@@ -556,7 +563,7 @@ export class Modes {
     const after = await snapshots.take(task.cwd);
     tasks.note(task, undefined, "run/finished", { ...event.params, status: "done", chosen: letter, firstTurnId: pick.turnId, before, after, files: await fileStats(snapshots, task.cwd, before, after) });
     this.#removeCopies(runId);
-    this.remember({ id: runId, won: winner?.model });
+    this.remember({ id: runId, status: "done", won: winner?.model });
     task.races = task.races?.filter((race) => race !== runId);
     task.yourTurn = false;
     tasks.save(task);
@@ -599,8 +606,9 @@ class Run {
   }
 
   async start() {
+    // Shown at once; the checkpoint of a large folder can take a while.
+    this.#emit("run/started", { text: this.text, images: this.images, mode: this.mode.id, status: "running" });
     this.before = await this.#snapshot(this.task.cwd);
-    this.#emit("run/started", { text: this.text, images: this.images, mode: this.mode.id, before: this.before, status: "running" });
   }
 
   /** Very large folders can be too slow to checkpoint; work goes on without. */

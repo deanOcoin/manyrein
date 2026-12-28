@@ -390,7 +390,7 @@ function Item({ item, task, isMain, check }) {
   }
 }
 
-const diffLines = ({ kind, diff }) => (kind.type === "add" ? diff.replace(/^/gm, "+") : diff).split("\n");
+const diffLines = ({ kind, diff }) => (kind.type === "add" ? diff.replace(/\n$/, "").replace(/^/gm, "+") : diff).split("\n");
 
 const checkTip = (check) => check && customTip(check.by === "you" ? "Your decision" : check.by === "rule" ? "Safety rule" : `Checked by ${modelName(check.by)}`, check.reason);
 
