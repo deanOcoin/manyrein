@@ -224,6 +224,17 @@ test("after a crash the engine comes back by itself, however often it crashed", 
   assert.ok(!app.engine.running, "after four crashes in a minute it waits for you");
   await send(task.id, "Still there?");
   assert.deepEqual(events(task.id, "run/finished").map((run) => [run.status, Boolean(run.after)]), [["done", true], ["done", true]]);
+
+  const { diff } = app.snapshots;
+  app.snapshots.diff = (...args) => {
+    const result = diff(...args);
+    if (events(task.id, "turn/completed").length < 3) return result;
+    app.snapshots.diff = diff;
+    app.engine.stop(); // in the very last step of the run
+    return result;
+  };
+  await send(task.id, "And now?");
+  assert.deepEqual(events(task.id, "run/finished").map((run) => [run.status, run.files?.length]), [["done", 0], ["done", 0], ["done", 0]]);
 });
 
 test("a host that never hangs up does not block the turn", live, async (t) => {

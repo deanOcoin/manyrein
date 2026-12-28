@@ -153,6 +153,20 @@ test("in an engagement every command is checked, and nothing leaves the folder",
   assert.equal(spent.requests, host.requests.length - 1, "checks are on the receipt, except the one the busy host refused");
 });
 
+test("a plan model's wish for wider access is read from the engine's own transcript", live, async (t) => {
+  let lab;
+  const host = await mockHost((_body, n) => {
+    if (n > 1) return say("Done.");
+    lab.app.tasks.list()[0].lanes[0].model = "chatgpt/some-model"; // the traffic of such a model skips the gateway
+    return run("cp readme.md .git/x", { sandbox_permissions: "require_escalated" });
+  });
+  lab = await testApp(t, { one: host });
+  lab.app.engine.prependListener("request", ({ params }) => lab.app.escalated.delete(params.itemId));
+  const engagement = await lab.api.saveEngagement(ENGAGEMENT);
+  const task = await lab.start({ prompt: "Go", engagementId: engagement.id });
+  assert.match(lab.events(task.id, "app/checked")[0].reason, /may run outside its limits/);
+});
+
 test("a check that the app runs itself is reviewed and logged like any other command", live, async (t) => {
   const host = await mockHost(() => say("Done."), { models: MODELS });
   const { start, api, events } = await testApp(t, { one: host });

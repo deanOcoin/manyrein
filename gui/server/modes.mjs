@@ -664,7 +664,7 @@ class Run {
     this.#emit("run/finished", {
       status,
       after,
-      files: after ? await fileStats(this.app.snapshots, this.task.cwd, this.before, after) : undefined,
+      files: after ? await fileStats(this.app.snapshots, this.task.cwd, this.before, after).catch(() => undefined) : undefined,
       error: this.error,
       message: this.message,
       candidates: this.candidates,

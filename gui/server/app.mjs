@@ -43,7 +43,8 @@ export async function startApp({ dataDir, bin, port }) {
     settings: { ...DEFAULTS, ...store.read("settings.json", {}) },
     shield: new SecretShield(lasting(store, "placeholders")),
     escalated: new Set(), // calls where the model asked to leave the sandbox
-    snapshots: walledSnapshots(checkpointsOf(store.dir), (...args) => app.tasks.helper(...args)),
+    // Each job can be done again, so one that a crash of the engine cut off is.
+    snapshots: walledSnapshots(checkpointsOf(store.dir), (...args) => app.tasks.helper(...args).catch((error) => (/engine stopped/i.test(error.message) ? app.tasks.helper(...args) : Promise.reject(error)))),
     emit: () => {},
   };
   fs.mkdirSync(checkpointsOf(store.dir), { recursive: true, mode: 0o700 });
@@ -62,6 +63,11 @@ export async function startApp({ dataDir, bin, port }) {
 
   const held = new Map(); // task id -> [answers being written, what they may cost at most]
   const freed = new EventEmitter().setMaxListeners(0); // a task's id, whenever one of its answers is done
+  app.sawCall = (item) => {
+    // Read the way the engine reads it: JSON can spell the same wish in many ways.
+    const { sandbox_permissions: wish } = parse(item.arguments ?? "") ?? {};
+    if (wish && wish !== "use_default") app.escalated.add(item.call_id);
+  };
   const traffic = {
     shield: app.shield,
     settings: app.settings,
@@ -98,11 +104,7 @@ export async function startApp({ dataDir, bin, port }) {
       store.append("ledger.jsonl", entry);
       app.tasks.addCost(entry.threadId, entry);
     },
-    sawCall(item) {
-      // Read the way the engine reads it: JSON can spell the same wish in many ways.
-      const { sandbox_permissions: wish } = parse(item.arguments ?? "") ?? {};
-      if (wish && wish !== "use_default") app.escalated.add(item.call_id);
-    },
+    sawCall: (item) => app.sawCall(item),
     emit: (type, data) => app.tasks.fromGateway(type, data),
   };
   const gateway = createGateway(traffic);

@@ -192,6 +192,6 @@ export const WORDS = {
   servers: ["Extra tools", "Connects tool servers that use the open MCP standard, for example to reach GitHub, a database or a browser. They run outside the sandbox, so they ask before each use, and they are switched off in security engagements."],
   serverName: ["Name", "A short name with small letters, digits and dashes. Models see it in front of the server's tools."],
   removeServer: ["Remove", "Disconnects this tool server. You can add it again at any time."],
-  serverTarget: ["Command or address", "Either the command that starts the server on this computer, or the https:// address of one that is already running. Do not write a token into the command: on a Mac, every command a model runs can read it there."],
+  serverTarget: ["Command or address", "Either the command that starts the server on this computer, or the https:// address of one that is already running. On a Mac, commands that models run can read a token in that command or in its environment. Prefer a server that reads its token from a file in ~/.config, which they cannot open."],
   dataFolder: ["Data folder", "Where tasks, keys and logs are kept. Your normal Codex folder is never touched."],
 };

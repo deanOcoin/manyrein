@@ -185,8 +185,8 @@ CODEX_ENGINE=$PWD/codex-rs/target/release/codex-app-server node gui/start.mjs
 - On a Mac, even a sandboxed command can read the arguments and the start environment
   of your other programs. The app keeps its own keys out of both. But a key that your
   shell profile exports is in every program you start from a terminal, so it is safer
-  to save it in the app and remove it there. Never write a token into the command of an
-  extra tool.
+  to save it in the app and remove it there. The same goes for a token that you give an
+  extra tool in its command or environment; one in a file under `~/.config` is safe.
 - A program that detaches itself can outlive Stop, still inside the sandbox. The next
   request shows what changed in between.
 - Hiding secrets prevents accidents. A dishonest model could still encode a value that

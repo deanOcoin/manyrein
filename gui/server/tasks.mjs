@@ -23,6 +23,7 @@ import {
 } from "./policy.mjs";
 import { fileStats } from "./modes.mjs";
 import { storeOf } from "./snapshots.mjs";
+import { parse } from "./tuning.mjs";
 
 const NATIVE = "chatgpt/"; // models billed to a ChatGPT plan, not to a key
 const NEVER_USED = /no rollout/i; // what the engine says about a conversation that has not run a turn
@@ -323,8 +324,15 @@ export class Tasks {
     if (this.#loaded.has(lane.threadId)) return;
     const { engine, security, modes } = this.#app;
     const params = this.#threadParams(task, lane);
+    const resume = (tries) =>
+      engine.call("thread/resume", { threadId: lane.threadId, ...params }).catch(async (error) => {
+        // Right after a restart, the engine from before can still be busy writing its last lines.
+        if (!tries || !/active writer/i.test(error.message)) throw error;
+        await sleep(300);
+        return resume(tries - 1);
+      });
     try {
-      await engine.call("thread/resume", { threadId: lane.threadId, ...params });
+      await resume(20);
     } catch (error) {
       if (!NEVER_USED.test(error.message)) throw error;
       // It was closed before its first turn, so there is nothing to go on from.
@@ -666,6 +674,7 @@ export class Tasks {
     let check;
     const isOver = () => !this.#turns.has(lane.threadId) || this.#turns.get(lane.threadId).stopping;
     if (isOver()) return engine.reply(id, isTool ? { action: "cancel", content: null } : { decision: "cancel" });
+    if (lane.model.startsWith(NATIVE) && !isTool) await this.#lookUpCall(lane, params.itemId);
     if (security.engagementOf(task)) {
       check = await this.#review(task, lane, method, params);
       if (isOver()) return; // stopped in the meantime
@@ -692,6 +701,14 @@ export class Tasks {
     this.#setStatus(task);
   }
 
+  /** A plan model's traffic skips the gateway, so what it asked for is read from the engine's own transcript. */
+  async #lookUpCall({ threadId }, itemId) {
+    const { thread } = await this.#app.engine.call("thread/read", { threadId });
+    const lines = fs.readFileSync(thread.path, "utf8").split("\n").filter((text) => text.includes(itemId));
+    const call = lines.map((text) => parse(text)?.payload).find((item) => item?.call_id === itemId && /_call$/.test(item.type));
+    this.#app.sawCall(call ?? { call_id: itemId, arguments: '{"sandbox_permissions": "unknown"}' });
+  }
+
   /** In an engagement nothing may leave the scope, and no command runs unseen. */
   async #review(task, lane, method, params) {
     const no = (reason) => ({ decision: "deny", reason, by: "rule" });
@@ -704,8 +721,7 @@ export class Tasks {
       const inside = staysInside(lane.cwd, this.#edits.get(params.itemId) ?? []);
       return inside && !lane.readOnly ? { decision: "allow", reason: "It only changes files in this folder.", by: "rule" } : no("Only files inside this folder can be changed.");
     }
-    // A plan model's traffic skips the gateway, but only wider access needs a reason.
-    const wider = this.#app.escalated.has(params.itemId) || (lane.model.startsWith(NATIVE) && params.reason);
+    const wider = this.#app.escalated.has(params.itemId);
     if (method !== "item/commandExecution/requestApproval" || !params.command || params.approvalId || wider) {
       return no("Nothing in an engagement may run outside its limits. Leave out sandbox_permissions.");
     }
