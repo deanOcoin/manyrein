@@ -149,3 +149,18 @@ test("undo rewinds the files and the conversation together", live, async (t) => 
   await api.restoreFiles({ taskId: task.id, checkpoint: events(task.id, "app/undone")[0].saved });
   assert.ok(fs.existsSync(path.join(cwd, "new.txt")), "and the undo can be undone");
 });
+
+test("a running answer's share comes back before anyone is asked for more money", live, async (t) => {
+  const long = "word ".repeat(4000); // about 5,000 tokens at $1 per million: half a cent
+  const host = await mockHost(async (body) => {
+    if (body.model === "mock-1") return say("Combined.");
+    if (body.model === "mock-2") await wait(1500);
+    return say("Mine.");
+  }, { models: MODELS, usage: { choices: [], usage: { prompt_tokens: 6000, completion_tokens: 10, total_tokens: 6010 } } });
+  const { start, app, events, idle } = await testApp(t, { one: host });
+  const task = await start({ prompt: long, mode: "council", cap: 0.025, models: { main: model(1), second: model(2), third: model(3) } });
+  await idle(task.id);
+  assert.deepEqual(app.tasks.pending(), [], "no question while the money is only reserved");
+  assert.equal(events(task.id, "run/finished")[0].status, "done");
+  assert.ok(app.tasks.get(task.id).spent <= 0.025);
+});

@@ -52,7 +52,8 @@ export class Engine extends EventEmitter {
 
     const info = await this.call("initialize", {
       clientInfo: { name: "manyrein", title: "Manyrein", version: "1.0.0" },
-      capabilities: { experimentalApi: true },
+      // The whole diff after every single edit; checkpoints show changes better.
+      capabilities: { experimentalApi: true, optOutNotificationMethods: ["turn/diff/updated"] },
     });
     this.#send({ method: "initialized" });
     return info;

@@ -16,42 +16,96 @@ You need Node 22 or newer. There is nothing to install. The first start download
 the Codex engine (140 MB) from OpenAI's GitHub release and checks it against the
 checksum in `engine.json`.
 
-The app opens in its own window. If you close it, open the address the command
-printed. Keys that are already in your shell, such as `OPENROUTER_API_KEY` or
-`AUDN_API_KEY`, are picked up by themselves. Add others under **Models and hosts**.
+The app opens in its own window. If you close it, run the command again: it opens
+the window of the copy that is already running. Keys that are already in your shell,
+such as `OPENROUTER_API_KEY` or `AUDN_API_KEY`, are picked up by themselves. Add
+others under **Models and hosts**.
 
 Not sure what something does? Hover over it, or press the **?** at the top left
 and click anything.
 
 ## Ways of working
 
-| Mode | What happens | Good for |
+The start page asks what matters most and offers the ways that fit.
+
+| | Mode | What happens |
 |---|---|---|
-| Solo | One model does the work | Everyday requests |
-| Plan, build, check | A planner, a builder, and a checker that has not seen the work | Changes across several files |
-| Until it passes | The app runs your check command after every attempt; a stronger model takes over after two failures | Anything with a test |
-| Race | Models work in private copies; the app checks each, a judge compares them blind, you pick | Hard or open-ended work |
-| Council | Several models answer alone; one combines them and lists the disagreements | Decisions and reviews |
-| Security sweep | Map, hunt in parallel, then a different model must reproduce every finding | Authorized testing |
-| Fix and retest | Patch a finding, then repeat the attack | Closing findings |
+| Just do it | Solo | One model does the work |
+| Spend less | Lead and helper | A strong model decides and reviews, a cheaper one does the legwork |
+| | Until it passes | The app runs your check after every attempt. After two failures a stronger model starts over from a clean copy |
+| Be sure | Plan, build, check | A checker that has not seen the work tries to prove it wrong, in its own copy of the folder |
+| | Tests first | One model writes failing tests and you approve them. The sandbox locks them while another model makes them pass |
+| | Race | Models work in private copies. The app checks each one, a judge compares them blind and in both orders, you pick |
+| Get more ideas | Council | Several models answer alone. One combines them and lists the disagreements |
+| | Take turns | Two models share one conversation and alternate every step |
+| Security | Security sweep | A scout proposes a plan, you approve it, hunters test it side by side, and every finding must be reproduced |
+| | Fix and retest | Patch a finding, replay the attack, try variations |
+| | Verify a finding | A fresh model assumes the report is wrong and tries to show it |
+
+The choices follow published measurements, not taste. For example, handing a failed
+attempt to a stronger model costs more and solves less than starting clean
+([arXiv 2608.24358](https://arxiv.org/abs/2608.24358)), and debates between models do
+not beat plain sampling ([arXiv 2611.17610](https://arxiv.org/abs/2611.17610)), so
+there is no debate mode. How much each mode saves with your models is not measured;
+the app shows you what your own requests cost.
+
+## What it adds to Codex
+
+- **Proof check.** When a model says the tests pass, the app looks for a test run
+  after the last change, and says "backed up", "out of date", "not true" or "no proof".
+- **Budget that pauses.** A cap in dollars limits how long each answer may be. When it
+  is used up, the task waits and asks you, and then goes on where it stopped.
+- **Undo for files and conversation.** Every request gets a checkpoint. Undo can itself
+  be undone. Your git history is never touched.
+- **Locked tests**, enforced by the sandbox rather than by asking nicely.
+- **Any host, any time.** Switch model in the middle of a conversation, also to another
+  host. If a host is down, the same model continues elsewhere.
+- **Cost you can see.** What the next step costs, what similar requests usually cost,
+  what switching models costs, and what each piece of the conversation has cost so far.
+- **Hidden secrets.** Passwords and keys become placeholders before text leaves the
+  computer. Commands still get the real values.
+- **Loop breaker.** A model that repeats the same failing call is told so, then stopped.
+- **Silent swap alert.** Warns when a host puts another model behind the same name.
+- **Second opinion** from any other model, without letting it change anything.
+- **Model test and track record.** Does a model use tools, answer in clean JSON, and
+  help with security work? How often did you keep its results?
+- **Extra tools** over the open MCP standard, on any host. Each use asks first.
+
+## Security work
+
+An engagement records who authorized the test, the targets and the dates. Ideas come
+from tools that do this for a living; no code or prompts were copied from them.
+
+| Feature | Seen in |
+|---|---|
+| Scope lock: the sandbox blocks every other address, also for tools that ignore proxy settings. **Test the lock** proves it first | OrcaPod, XBOW |
+| Every command is checked before it runs: "check for me", "ask me" or "hands-off" | XBOW, Burp AT, Strix |
+| Proof by replay: the app runs the attack three times and the normal request once, and compares the output itself | XBOW, Anthropic's harness |
+| Evidence receipts: a finding is refused unless its quote was really printed | PentestGPT |
+| A second model must reproduce each finding, starting from the assumption that it is wrong | Anthropic's harness, RAPTOR |
+| Test plan you approve | PentestGPT, Simbian |
+| Coverage worked out from what ran, including what nobody looked at | Strix, Codex Security |
+| Retest after a fix. A server that is down never counts as fixed | XBOW |
+| Hash-chained evidence log | OrcaPod |
+| CVSS 4.0, CWE and OWASP looked up, never taken from the model | Strix, Codex Security |
+| Reports in Markdown and SARIF, including what was not confirmed | Shannon, OrcaPod |
+
+These limits prevent mistakes and leave a record. They do not stop someone who edits
+the source, and they do not make a test legal: that is what the authorization is for.
+Load tests, hiding traffic and similar tools are refused in every setting.
 
 ## What protects you
 
 - **Files.** Commands run in the operating system's sandbox. By default they can
-  change only the project folder and have no internet. Folders with keys and
-  passwords are blocked at every access level except "Everything", which has no
-  sandbox and asks you before every command.
-- **Secrets.** Passwords and keys are replaced with placeholders before text goes
-  to a model host. Commands still get the real values.
-- **Money.** A budget cap limits how long each answer may be, so one long answer
-  cannot run past it.
-- **Claims.** When a model says the tests pass, the app checks whether a test
-  really ran after the last change.
-- **Undo.** Every request gets a checkpoint in a separate store. Your git history
-  is never touched.
-- **Security work.** An engagement names who authorized the test, the targets and
-  the dates. The sandbox blocks every other address, also for tools that ignore
-  proxy settings. **Test the lock** proves it before you start.
+  change only the project folder and have no internet. The folder's `.git` is
+  read-only, so a commit asks first. Folders with keys and passwords are blocked at
+  every access level except "Everything", which has no sandbox and asks you before
+  every command.
+- **The app itself.** The local server accepts only its own page: fixed address, no
+  cookies, a new key at every start. It never lets git open a repository that a model
+  could have prepared.
+- **Privacy.** No telemetry. Keys are in one file that only you can read, and go only
+  to their own host. "Private routing" uses only hosts that promise to keep nothing.
 
 ## How it is built
 
@@ -77,12 +131,13 @@ where keys, budgets, secret masking, loop detection and receipts live.
 | `server/guards.mjs` | Secrets, planted instructions, loops, context view |
 | `server/hosts.mjs` | Hosts, live catalogs, prices, fallbacks |
 | `server/policy.mjs` | What a task may read, write and reach |
-| `server/tasks.mjs`, `modes.mjs` | Tasks, their conversations, and the ways of working |
-| `server/security.mjs`, `cvss.mjs` | Engagements, findings, evidence, reports |
+| `server/tasks.mjs`, `modes.mjs`, `snapshots.mjs` | Tasks, their conversations, the ways of working, checkpoints |
+| `server/security.mjs`, `checks.mjs`, `cvss.mjs`, `cwe.mjs` | Engagements, findings, evidence, reports; the check of each command |
 | `web/words.mjs` | Every hover explanation, in one place |
 
-There are no npm dependencies. `web/vendor` holds Preact and htm (17 KB), and
-`server/vendor/cvss4` holds FIRST's official CVSS 4.0 calculator.
+There are no npm dependencies. `web/vendor` holds Preact and htm (17 KB),
+`server/vendor/cvss4` FIRST's CVSS 4.0 calculator with one rounding fix, and
+`server/vendor/cwe` the names from MITRE's CWE list.
 
 Your data is in `~/.manyrein` (set `MANYREIN_HOME` to move it). An existing Codex
 install and its `~/.codex` folder are never touched.
@@ -112,12 +167,22 @@ cd codex-rs && cargo build --release -p codex-app-server
 
 - Built and tested on macOS. Linux should work; Windows is untested.
 - On a ChatGPT plan, traffic goes straight from the engine to OpenAI. Secret
-  masking, the budget cap and the context view do not apply there.
-- Ports cannot be part of an engagement's scope: a host is in or out.
+  masking, the budget cap, the context view and "Take turns" do not apply there.
+- A host is in or out of an engagement as a whole. Lines with a path or port are
+  refused; describe such limits under "Extra rules", which models are told but the
+  network does not enforce.
+- The command check is done by a model, so it can be wrong. The scope lock does not
+  depend on it.
 - `nmap` gives false results inside the sandbox. Models get a scoped port check
   instead.
 - Prices marked "from" are a host's cheapest route. Receipts show the real charge
   when the host reports one, and say "Estimate" when it does not.
+
+## Before you publish a copy
+
+- `SECURITY.md` at the top of the repository still sends reports to OpenAI. Replace it.
+- Keep `LICENSE` and `NOTICE`. Do not use OpenAI's, Codex's or ChatGPT's names or logos
+  as your own.
 
 ## Licence
 

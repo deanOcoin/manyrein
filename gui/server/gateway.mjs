@@ -151,10 +151,12 @@ function buildRequest(route, body, maxOutput, isPrivate) {
 
 /**
  * ctx.routes(slug, task) -> [{ host, model, key }], best first
- * ctx.taskFor(threadId)  -> { id, cap, spent, left, private, mix }
- * ctx.askForBudget(threadId, params, signal) -> whether the cap was raised
+ * ctx.taskFor(threadId)  -> { id, cap, spent, rest, left, private, mix }; `left` is
+ *                           this conversation's fair share of the rest
+ * ctx.askForBudget(threadId, signal) -> whether the cap was raised
  * ctx.slot(host, signal) -> release(), for hosts that limit parallel requests
  * ctx.hold(taskId, dollars) -> letGo(), while an answer is being written
+ * ctx.moneyBack(taskId, signal) -> whether another answer just let go
  * ctx.record(entry), ctx.sawCall(item), ctx.emit(type, data), ctx.shield, ctx.settings
  */
 export function createGateway(ctx) {
@@ -243,8 +245,13 @@ async function answer(ctx, { body, threadId, send, signal }) {
   if (repeats >= LOOP_NUDGE) input = [...input, loopNudge(repeats)];
 
   const inputTokens = Object.values(size.parts).reduce((a, b) => a + b, 0);
-  const isBroke = () => affordableOutput({ left: task.left, price: routes[0].model.price, inputTokens, limit: Infinity }) < MIN_USEFUL_OUTPUT;
-  while (isBroke() && (await ctx.askForBudget(threadId, { spent: task.spent, cap: task.cap }, signal))) task = ctx.taskFor(threadId);
+  const pays = (left, { price }) => affordableOutput({ left, price, inputTokens, limit: Infinity }) >= MIN_USEFUL_OUTPUT;
+  while (!pays(task.rest, routes[0].model)) {
+    const more = (await ctx.moneyBack(task.id, signal)) || (await ctx.askForBudget(threadId, signal));
+    if (signal.aborted) return;
+    if (!more) break;
+    task = ctx.taskFor(threadId);
+  }
   // Many hosts refuse a request whose prompt plus max_tokens passes the window.
   const room = (model) => Math.max(2000, (model.context || Infinity) - Math.ceil(inputTokens * 1.2));
   let failure;
@@ -256,7 +263,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
       continue;
     }
     const maxOutput = affordableOutput({
-      left: task.left,
+      left: pays(task.left, model) ? task.left : task.rest, // too little to share: first come, first served
       price: model.price,
       inputTokens,
       limit: Math.min(model.maxOutput || Infinity, host.maxOutput ?? DEFAULT_MAX_OUTPUT, room(model)),

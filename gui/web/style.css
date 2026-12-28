@@ -1257,6 +1257,9 @@ button.run-step:hover {
   .column {
     padding-inline: 14px;
   }
+  .page {
+    grid-row: 2 / -1; /* below the menu button */
+  }
 }
 @media (min-width: 721px) {
   .only-narrow {

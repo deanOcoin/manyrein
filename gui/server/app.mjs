@@ -1,6 +1,7 @@
 // Puts the parts together and defines every action the browser may ask for.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -58,6 +59,7 @@ export async function startApp({ dataDir, bin, port }) {
   // -------------------------------------------------------------- gateway
 
   const held = new Map(); // task id -> [answers being written, what they may cost at most]
+  const freed = new EventEmitter().setMaxListeners(0); // a task's id, whenever one of its answers is done
   const traffic = {
     shield: app.shield,
     settings: app.settings,
@@ -70,9 +72,9 @@ export async function startApp({ dataDir, bin, port }) {
       // are being written right now may still cost.
       const [running, promised] = held.get(task.id) ?? [0, 0];
       const active = Math.max(tasks.parallel(task), app.modes.width(task));
-      const share = (task.cap - task.spent - promised) / Math.max(1, active - running);
+      const rest = task.cap - task.spent - promised;
       const isPrivate = task.private || app.security.engagementOf(task)?.private;
-      return { id: task.id, cap: task.cap, spent: task.spent, left: task.cap == null ? null : share, private: isPrivate, mix: [task.models.main, task.models.second] };
+      return { id: task.id, cap: task.cap, spent: task.spent, rest: task.cap == null ? null : rest, left: task.cap == null ? null : rest / Math.max(1, active - running), private: isPrivate, mix: [task.models.main, task.models.second] };
     },
     askForBudget: (...args) => tasks.askForBudget(...args),
     hold(id, cost) {
@@ -81,7 +83,13 @@ export async function startApp({ dataDir, bin, port }) {
         held.set(id, [running + n, promised + n * cost]);
       };
       add(1);
-      return () => add(-1);
+      return () => (add(-1), freed.emit(id));
+    },
+    /** Waits until money that a running answer had reserved is free again. -> whether there was any */
+    async moneyBack(id, signal) {
+      if (!held.get(id)?.[0]) return false;
+      await once(freed, id, { signal }).catch(() => {});
+      return true;
     },
     record(entry) {
       store.append("ledger.jsonl", entry);
@@ -344,6 +352,7 @@ export async function startApp({ dataDir, bin, port }) {
   const fresh = listed && Date.now() - listed.mtimeMs < CATALOG_AGE;
   const ready = fresh ? app.hosts.probeLocal().then(listModels) : catalogsChanged();
   app.modes.cleanCopies();
+  app.snapshots.tidy().catch(() => {}); // only saves space
   ready.catch((error) => app.emit("toast", { tone: "bad", text: error.message }));
 
   return {

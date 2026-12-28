@@ -15,6 +15,13 @@ function App() {
   useStore();
   const [panel, setPanel] = useState(innerWidth > 1240);
   const [sidebar, setSidebar] = useState(false);
+  useEffect(() => {
+    // Beside the conversation when there is room, never on top of it uninvited.
+    const roomy = matchMedia("(min-width: 1101px)");
+    const adapt = () => setPanel(roomy.matches);
+    roomy.addEventListener("change", adapt);
+    return () => roomy.removeEventListener("change", adapt);
+  }, []);
   const task = state.page === "task" && state.tasks.find((entry) => entry.id === state.taskId);
   useEffect(() => {
     const { theme } = state.settings;

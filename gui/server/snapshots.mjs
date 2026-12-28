@@ -19,6 +19,13 @@ export class Snapshots {
     this.#dir = dir;
   }
 
+  /** Packs stores that collected many small objects. Quick when there is nothing to do. */
+  async tidy() {
+    for (const name of fs.readdirSync(this.#dir)) {
+      if (name.endsWith(".git")) await run("git", [`--git-dir=${path.join(this.#dir, name)}`, "gc", "--auto", "--quiet"], { cwd: this.#dir, env: { PATH: process.env.PATH, HOME: this.#dir, GIT_CONFIG_NOSYSTEM: "1" } });
+    }
+  }
+
   async #git(cwd, ...args) {
     return this.#run(await this.#store(cwd), cwd, args);
   }

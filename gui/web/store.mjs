@@ -230,9 +230,6 @@ function apply(view, event) {
     case "turn/plan/updated":
       if (turn) turn.plan = params.plan;
       break;
-    case "turn/diff/updated":
-      if (turn) turn.diff = params.diff;
-      break;
     case "error":
       if (turn) turn.notice = params.willRetry ? params.error : undefined;
       break;

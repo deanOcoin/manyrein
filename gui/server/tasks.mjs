@@ -22,7 +22,6 @@ const LOGGED = new Set([
   "turn/started",
   "item/completed",
   "turn/plan/updated",
-  "turn/diff/updated",
   "turn/completed",
   "thread/compacted",
   "error",
@@ -710,13 +709,13 @@ export class Tasks {
    * The budget is used up: the model's request stays open while the user
    * decides, so nothing is lost. -> whether to go on
    */
-  askForBudget(threadId, params, signal) {
+  askForBudget(threadId, signal) {
     const { task, lane } = this.#lanes.get(threadId) ?? {};
-    if (!task) return false;
+    if (!task || signal.aborted) return false;
     // Racers run out of money together; one question is enough.
     let open = [...this.#requests.values()].find(({ view }) => view.taskId === task.id && view.method === "app/budget");
     if (!open) {
-      open = { view: { key: randomUUID(), taskId: task.id, lane: lane.key, method: "app/budget", params } };
+      open = { view: { key: randomUUID(), taskId: task.id, lane: lane.key, method: "app/budget", params: {} } };
       open.answer = new Promise((resolve) => (open.decide = resolve));
       this.#requests.set(open.view.key, open);
       this.#app.emit("request", open.view);
