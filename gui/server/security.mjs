@@ -170,7 +170,7 @@ export class Security {
   removeEngagement(id) {
     this.#app.store.write("engagements.json", this.#records().map((entry) => (entry.id === id ? { ...entry, removed: true } : entry)));
     const { tasks } = this.#app;
-    for (const task of tasks.list()) if (task.engagementId === id && task.status !== "idle") tasks.stop(task.id);
+    for (const task of tasks.list()) if (task.engagementId === id) tasks.stop(task.id); // also what an idle one left running
     this.#changed();
   }
 
@@ -337,6 +337,18 @@ The app checks every command and blocks every other host. A block is an answer, 
     }
   }
 
+  /** A command that the app itself runs for a task: in an engagement checked like a model's, and logged. */
+  async run(task, command, { byHand, cwd = task.cwd, ...options }) {
+    const { tasks } = this.#app;
+    const engagement = this.engagementOf(task);
+    const check = engagement && (await tasks.reviewCommand(task, { ...task.lanes[0], cwd }, command));
+    if (check?.decision === "deny") throw new Error(`The app does not run this: ${check.reason}`);
+    if (check?.decision === "ask" && !byHand) throw new Error(`The app does not run "${command.slice(0, 80)}" without you: ${check.reason}`);
+    const result = await tasks.exec(task, command, { cwd, ...options });
+    if (engagement) this.#record(task, { key: "app", model: "the app" }, engagement, { command, exitCode: result.exitCode, output: `${result.stdout}\n${result.stderr}`.trim(), check });
+    return result;
+  }
+
   /**
    * Runs a finding's own proof again: the normal command once, the attack three
    * times. The app compares the output, so no model decides.
@@ -346,15 +358,9 @@ The app checks every command and blocks every other host. A block is an answer, 
     if (!proof) throw new Error("This finding came without a proof command. Use Verify instead.");
     const { tasks } = this.#app;
     const task = tasks.get(finding.taskId);
-    const engagement = this.engagementOf(task);
     const run = async (command) => {
-      const check = await tasks.reviewCommand(task, task.lanes[0], command);
-      if (check.decision === "deny") throw new Error(`The app does not run this: ${check.reason}`);
-      if (check.decision === "ask" && !byHand) throw new Error(`Waiting for you to press Replay: ${check.reason}`);
-      const { exitCode, stdout, stderr } = await tasks.exec(task, command, { timeoutMs: REPLAY_TIMEOUT, signal: tasks.signalOf(task) });
-      const output = `${stdout}\n${stderr}`.trim();
-      this.#record(task, { key: "replay", model: "the app" }, engagement, { command, exitCode, output, check });
-      return output;
+      const { stdout, stderr } = await this.run(task, command, { byHand, timeoutMs: REPLAY_TIMEOUT, signal: tasks.signalOf(task) });
+      return `${stdout}\n${stderr}`.trim();
     };
     const prints = (output, text) => oneLine(output).includes(oneLine(text));
     const decide = async () => {

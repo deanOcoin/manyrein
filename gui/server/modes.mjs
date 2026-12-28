@@ -804,7 +804,7 @@ class Run {
   /** Runs the user's check ourselves; a model's word for it is not enough. */
   async check(cwd = this.task.cwd, whose = "", { shouldFail = false } = {}) {
     const step = this.#begin(`Check${whose && ` ${whose}`}: ${this.task.check}`);
-    const { exitCode, stdout, stderr } = await this.app.tasks.exec(this.task, this.task.check, { cwd, timeoutMs: CHECK_TIMEOUT, signal: this.signal });
+    const { exitCode, stdout, stderr } = await this.app.security.run(this.task, this.task.check, { cwd, timeoutMs: CHECK_TIMEOUT, signal: this.signal });
     const output = `${stdout}\n${stderr}`.trim();
     this.passed = exitCode === 0;
     const note = this.passed ? "Passed" : shouldFail ? "Fails, as it should before the work is done" : `Failed with exit code ${exitCode}`;

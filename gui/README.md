@@ -178,6 +178,8 @@ CODEX_ENGINE=$PWD/codex-rs/target/release/codex-app-server node gui/start.mjs
 - A host is in or out of an engagement as a whole. Lines with a path or port are
   refused; describe such limits under "Extra rules", which models are told but the
   network does not enforce.
+- Checkpoints leave out what `.gitignore` lists and installed packages. Changes there are
+  not shown and not undone.
 - The command check is done by a model, so it can be wrong. The scope lock does not
   depend on it.
 - On a Mac, even a sandboxed command can read the arguments and the start environment

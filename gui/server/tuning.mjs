@@ -124,7 +124,7 @@ export function pickEffort(wanted = "high", offered = []) {
 
 // ------------------------------------------------------------ tool calls
 
-function parse(text) {
+export function parse(text) {
   try {
     return JSON.parse(text);
   } catch {

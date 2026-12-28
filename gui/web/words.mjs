@@ -70,7 +70,7 @@ export const WORDS = {
 
   // Approvals
   approve: ["Allow once", "Runs exactly this command, one time."],
-  approveTask: ["Allow for this task", "Runs it, and does not ask again for the same command in this task."],
+  approveTask: ["Allow for this task", "Runs it, and does not ask again for the same command in this task, as long as the scripts it names stay as they are now. For an extra tool, this covers the same call."],
   decline: ["Do not allow", "The command does not run. The model is told and looks for another way."],
   risk: ["What this does", "Worked out from the command itself, not from what the model says about it."],
   safetyCheck: ["Safety check", "In an engagement every command is reviewed before it runs. This one could have an effect on the target that you should decide about."],
@@ -91,8 +91,8 @@ export const WORDS = {
   checkFailed: ["Check failed", "The app ran your check command on this copy and it failed."],
 
   // Panel
-  changes: ["Changes", "Every file this task changed, however it was changed, compared with a checkpoint from before each request."],
-  undo: ["Undo", "Puts the files and the conversation back to before this request, including new and deleted files. Later requests go with it. Your own edits to other files and your git history stay, and you can bring the files back."],
+  changes: ["Changes", "Every file this task changed, however it was changed, compared with a checkpoint from before each request. Files that git ignores and installed packages are not in it."],
+  undo: ["Undo", "Puts the files and the conversation back to before this request, including new and deleted files. Later requests go with it. Your own edits to other files, files that git ignores and your git history stay, and you can bring the files back."],
   since: ["Changed in between", "These files are different from when the last request ended. You, another task, or a program that a model left running changed them."],
   undone: ["Undone", "This request and its changes were taken back. The model does not remember it."],
   bringBack: ["Bring back", "Puts that state of the files in your folder. The current state is saved first."],

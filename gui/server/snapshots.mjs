@@ -24,7 +24,7 @@ export class Snapshots {
 
   get #env() {
     // No hooks, filters or signing from the user's own git settings.
-    return { PATH: process.env.PATH, HOME: this.#dir, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "checkpoint", GIT_AUTHOR_EMAIL: "checkpoint@localhost", GIT_COMMITTER_NAME: "checkpoint", GIT_COMMITTER_EMAIL: "checkpoint@localhost" };
+    return { PATH: process.env.PATH, HOME: this.#dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: "/dev/null", GIT_AUTHOR_NAME: "checkpoint", GIT_AUTHOR_EMAIL: "checkpoint@localhost", GIT_COMMITTER_NAME: "checkpoint", GIT_COMMITTER_EMAIL: "checkpoint@localhost" };
   }
 
   async #git(cwd, ...args) {
@@ -164,7 +164,7 @@ export function walledSnapshots(dir, exec) {
   };
   /** Packs stores that collected many small objects, each within its own walls. */
   const tidy = async () => {
-    const gc = ["env", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "git", "--git-dir=.", "-c", "gc.autoDetach=false", "gc", "--auto", "--quiet"];
+    const gc = ["env", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "git", "--git-dir=.", "-c", "gc.autoDetach=false", "-c", "core.hooksPath=/dev/null", "gc", "--auto", "--quiet"];
     for (const name of fs.readdirSync(dir)) {
       const some = path.join(dir, name, "objects/17"); // git, too, guesses from this one of 256 folders
       if (fs.existsSync(some) && fs.readdirSync(some).length > 26) await exec(path.join(dir, name), gc);

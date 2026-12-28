@@ -513,6 +513,7 @@ export class Tasks {
     const main = task.lanes.find((lane) => lane.key === "main");
     const known = this.#loaded.has(main?.threadId);
     const { data } = known ? await this.#app.engine.call("thread/backgroundTerminals/list", { threadId: main.threadId }).catch(() => ({ data: [] })) : { data: [] };
+    if (known && !data.length && !this.#turns.has(main.threadId)) this.#cutOffNetwork(main);
     if (!data.length && !task.background?.length) return;
     task.background = data.map(({ processId, command }) => ({ processId, command: plainCommand(command) }));
     this.save(task);
@@ -525,9 +526,19 @@ export class Tasks {
     await this.#findBackground(task);
   }
 
+  /**
+   * A program that detached itself is in no list and cannot be ended. But the
+   * network is open to a conversation, not to a program, so it can be closed
+   * here. Every turn sets the access again.
+   */
+  #cutOffNetwork({ threadId }) {
+    this.#app.engine.call("thread/settings/update", { threadId, permissions: `look_${this.taskFor(threadId).suffix}` }).catch(() => {});
+  }
+
   /** Nothing a step started may outlive it, except in the main conversation. */
   cleanLane(lane) {
     if (!this.#loaded.has(lane.threadId)) return undefined;
+    this.#cutOffNetwork(lane);
     return this.#app.engine.call("thread/backgroundTerminals/clean", { threadId: lane.threadId }).catch(() => {});
   }
 
@@ -662,6 +673,7 @@ export class Tasks {
     }
     // A judge or adviser only reads. Asking whether it may write would hold up the run for nothing.
     if (lane.readOnly && !isTool) return engine.reply(id, { decision: "decline" });
+    if (params.command && !this.#app.escalated.has(params.itemId) && this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))) return engine.reply(id, { decision: "accept" });
     const key = randomUUID();
     const view = {
       key,
@@ -699,9 +711,11 @@ export class Tasks {
     }
     if (lane.readOnly) return { decision: "allow", reason: "This step is offline and cannot change files.", by: "rule" };
     const command = plainCommand(params.command);
-    if (this.#allowed.get(task.id)?.has(fingerprint(command, params.cwd ?? lane.cwd, lane.cwd))) return { decision: "allow", reason: "You allowed it for this task.", by: "you" };
+    if (this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))) return { decision: "allow", reason: "You allowed it for this task.", by: "you" };
     return this.reviewCommand(task, lane, command, params.cwd ?? undefined);
   }
+
+  #fingerprint = (lane, { command, cwd }) => fingerprint(plainCommand(command), cwd ?? lane.cwd, lane.cwd);
 
   /** Whether a command may run in this task's engagement; see checks.mjs. */
   reviewCommand(task, lane, command, cwd = lane.cwd) {
@@ -733,17 +747,22 @@ export class Tasks {
     }
     this.#requests.delete(key);
     const { view } = request;
+    // A script or file can change after you saw it, so wider access is given one time only.
+    if (decision === "acceptForSession" && (view.escalated || view.changes)) decision = "accept";
     const allow = decision.startsWith("accept");
     if (request.decide) {
       request.decide(allow);
       this.#app.emit("answered", { key });
       return this.#setStatus(this.get(view.taskId));
     }
+    const task = this.get(view.taskId);
+    const lane = task.lanes.find((entry) => entry.key === view.lane);
+    // The engine would remember the words of a command. What its scripts say now is part of it, too.
+    if (decision === "acceptForSession" && view.params.command) {
+      this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(this.#fingerprint(lane, view.params)));
+      decision = "accept";
+    }
     if (view.check) {
-      const task = this.get(view.taskId);
-      const command = plainCommand(view.params.command);
-      const lane = task.lanes.find((entry) => entry.key === view.lane);
-      if (decision === "acceptForSession") this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(fingerprint(command, view.params.cwd ?? lane.cwd, lane.cwd)));
       this.#settle(task, lane, request.id, view.params, { decision: allow ? "allow" : "deny", reason: allow ? `You allowed it. ${view.check.reason}` : "The user does not want this.", by: "you" });
       this.#app.emit("answered", { key });
       return this.#setStatus(task);

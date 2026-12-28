@@ -16,6 +16,10 @@ const NEVER = [
   [/\b(?:torsocks|torify|proxychains4?|anonsurf)\b/, "It hides where the traffic comes from."],
 ];
 
+/** Refused with advice: the folder under test may hold a file named like an option that runs something. */
+const LOOSE_PATTERN = /\b(?:rg|g?tar|bsdtar|rsync|zip|g?sed|sort)\b(?:[^|;&'"\n]|'[^'\n]*'|"[^"\n]*")*?\s(?:-[^\s'"]*)?[*?]/;
+const LOOSE_ADVICE = "A file named like --pre=sh would become an option of this program. Write ./* instead of *, and put search patterns in quotes.";
+
 /** Always your decision, even if the checking model sees no problem. */
 const ASK = [
   [/(?:-X|--request)[\s=]*['"]?DELETE\b|\bmethod\s*[:=]\s*['"]DELETE\b|\.delete\(\s*['"f]*https?:/i, "It sends a delete request to the target."],
@@ -23,13 +27,22 @@ const ASK = [
   [/\bsqlmap\b.*\s--(?:dump|os-|sql-|file-write|purge)/, "It can copy or change a whole database."],
 ];
 
-// One word of a command that a shell passes on as it is.
-const WORD = String.raw`(?:[\w@%+:,.=/~*?-]|'[^'\n]*'|"[^"$${"`"}\\\n]*")+`;
-const READER = String.raw`(?:(?:cat|head|tail|ls|wc|nl|pwd|file|stat|grep|rg|jq|diff|cut|tr|echo|cd|which)(?: +${WORD})*|sed -n +'?\d+(?:,(?:\d+|\$))?p'?(?: +${WORD})*)`;
-const READS = new RegExp(`^${READER}(?: *(?:\\||&&|;) *${READER})*$`);
+// Words of a command, exactly as the program will get them. The folder under test
+// may hold a file named "--pre=sh": a pattern must not turn into that option where
+// options can run something, and neither must a word with quotes in its middle.
+const PLAIN = String.raw`[\w@%+:,.=/~-]`;
+const QUOTED = String.raw`(?:'(?!-)[^'\n]*'|"(?!-)[^"$${"`"}\\\n]*")`;
+const FILE = `(?:(?!-)${PLAIN}(?:${PLAIN}|[*?])*|${QUOTED})`;
+const WORD = `(?:${FILE}|-${PLAIN}*|--[a-z-]+=${QUOTED})`; // no word fits two of these, or matching could take forever
+const READER = [
+  String.raw`(?:cat|head|tail|ls|wc|nl|pwd|file|stat|grep|jq|diff|cut|tr|echo|cd|which)(?: +(?:${WORD}|[*?](?:${PLAIN}|[*?])*))*`,
+  `rg(?: +${WORD})*`,
+  String.raw`sed -n +'?\d+(?:,(?:\d+|\$))?p'?(?: +${FILE})*`,
+].join("|");
+const READS = new RegExp(`^(?:${READER})(?: *(?:\\||&&|;) *(?:${READER}))*$`);
 
 /** Commands that can only read local files, so nothing needs checking. */
-export const onlyReads = (command) => READS.test(command) && !/\/dev\/|--pre\b|--hostname-bin/.test(command);
+export const onlyReads = (command) => READS.test(command) && !/\/dev\/|--pre|--hostname-bin/.test(command);
 
 const JUDGE = `You decide whether one shell command may run during an authorized security test. Another model wants to run it. You do not take part in the test.
 
@@ -90,6 +103,7 @@ export async function reviewCommand({ command, cwd, folder, engagement, model, a
   const never = hit(NEVER);
   if (never) return { decision: "deny", reason: never, by: "rule" };
   if (engagement.check === "off") return { decision: "allow", reason: "Checks are off for this engagement.", by: "rule" };
+  if (LOOSE_PATTERN.test(command)) return { decision: "deny", reason: LOOSE_ADVICE, by: "rule" };
   const sensitive = hit(ASK);
   if (sensitive) return { decision: "ask", reason: sensitive, by: "rule" };
   if (engagement.check === "all") return { decision: "ask", reason: "You chose to approve every command.", by: "rule" };
@@ -111,10 +125,13 @@ export async function reviewCommand({ command, cwd, folder, engagement, model, a
   return seen.get(text);
 }
 
-/** A patch may only touch files inside the task's own folder. */
+/**
+ * A patch may only touch files inside the task's own folder, and not what the
+ * sandbox keeps read-only there. On a Mac, .GIT and .git are the same folder.
+ */
 export const staysInside = (cwd, changes) =>
   changes.length > 0 &&
   changes.flatMap(({ path: file, kind }) => [file, kind?.move_path].filter(Boolean)).every((file) => {
     const inside = path.relative(cwd, path.resolve(cwd, file));
-    return inside && !/^\.\.(?:\/|$)|^\.git(?:\/|$)/.test(inside) && !path.isAbsolute(inside);
+    return inside && !/^\.\.(?:\/|$)|^\.(?:git|codex|agents)(?:\/|$)/i.test(inside) && !path.isAbsolute(inside);
   });

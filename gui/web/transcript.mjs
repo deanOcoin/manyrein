@@ -549,7 +549,7 @@ function Approval({ request, task, more }) {
       </div>
       <div class="row wrap">
         <button type="button" class=${`button ${careful ? "" : "primary"}`} onClick=${() => answer("accept")} ...${tip("approve")}>Allow once</button>
-        <button type="button" class="button" onClick=${() => answer("acceptForSession")} ...${tip("approveTask")}>Allow for this task</button>
+        ${!escalated && !changes && html`<button type="button" class="button" onClick=${() => answer("acceptForSession")} ...${tip("approveTask")}>Allow for this task</button>`}
         <button type="button" class="button danger" onClick=${() => answer("decline")} ...${tip("decline")}>Do not allow</button>
       </div>
     </section>

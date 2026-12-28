@@ -155,6 +155,24 @@ test("full access has no sandbox, so every command waits for the user", live, as
   assert.equal(fs.readFileSync(outside, "utf8"), "1\n", "a refused command does not run");
 });
 
+test("allowed for this task means the script as you saw it", live, async (t) => {
+  const steps = ["sh go.sh", "sh go.sh", "echo 'echo changed >> log.txt' > go.sh", "sh go.sh"];
+  const host = await mockHost((_body, n) => (n <= 4 ? call("exec_command", { cmd: steps[n - 1] }, `c:${n}`) : say("Done.")));
+  const { start, api, app, idle, cwd } = await testApp(t, { one: host });
+  fs.writeFileSync(path.join(cwd, "go.sh"), "echo ran >> log.txt\n");
+  const task = await start({ prompt: "Go", access: "full" });
+  const asked = [];
+  while (app.tasks.get(task.id).status === "waiting") {
+    const [{ key, params }] = app.tasks.pending();
+    asked.push(params.command.includes("changed") ? "write" : "run");
+    await api.answer({ key, decision: asked.length === 3 ? "decline" : "acceptForSession" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await idle(task.id);
+  }
+  assert.deepEqual(asked, ["run", "write", "run"], "not asked for the second run, but again once the script changed");
+  assert.equal(fs.readFileSync(path.join(cwd, "log.txt"), "utf8"), "ran\nran\n");
+});
+
 test("pictures reach the model, and a message can steer a running task", live, async (t) => {
   const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const host = await mockHost(async (_body, n) => {

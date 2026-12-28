@@ -66,7 +66,7 @@ const SECRET_PATTERNS = [
   ["slack-token", /\b(xox[abprs]-[A-Za-z0-9-]{10,})\b/g],
   ["google-key", /\b(AIza[0-9A-Za-z_-]{35})\b/g],
   ["password", /\b[a-z][a-z\d+.-]{0,20}:\/\/[^\s:@\/"']{0,200}:(?!\[\[)([^\s@\/"']{8,500})@/gi], // in an address: postgres://user:password@host
-  ["jwt", /\b(eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,})\b/g],
+  ["jwt", /\b(eyJ[\w-]{10,3000}\.eyJ[\w-]{10,3000}\.[\w-]{10,})\b/g],
   ["password", /(?:passw(?:or)?d|secret|api[_-]?key|token)[\w-]{0,40}\\?["']?\s{0,20}[:=]\s{0,20}\\?["'](?!\[\[)(?=[^\s"']{0,200}\d)(?=[^\s"']{0,200}[A-Za-z])([^\s"'\\]{12,})/gi], // in quotes, whatever is in it
   ["password", /^(?:export )?[A-Z_\d]{0,60}(?:PASSW(?:OR)?D|SECRET|API_?KEY|TOKEN)[A-Z_\d]{0,60}=(?!\[\[)(?=\S{0,200}\d)(?=\S{0,200}[A-Za-z])([^\s"']{12,})$/gm], // .env files
   [

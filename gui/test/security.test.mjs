@@ -44,10 +44,12 @@ test("scope lines never allow more than they say", () => {
 });
 
 test("only commands that cannot do anything else count as reading", () => {
-  for (const command of ["ls -la", "rg --files; cat src/a.js | head -5", "sed -n '1,200p' a.js", 'grep -rn "foo bar" src && pwd']) assert.ok(onlyReads(command), command);
+  for (const command of ["ls -la", "rg --files; cat src/a.js | head -5", "sed -n '1,200p' a.js", 'grep -rn "foo bar" src && pwd', "cat *.md", "rg -n password src/*.js", "rg -g '*.js' foo", "grep --include='*.js' -rn foo ."]) assert.ok(onlyReads(command), command);
+  // What a shell turns into "--pre=sh", which makes rg run a file; and sed's own ways to run something.
+  for (const command of ["rg --p''re=sh x", "rg x *", "rg x --p*", "rg '--pre=sh' x", 'rg "--pre"=sh x', "rg x ?-pre=sh", "sed -n 1p -e '1e id' a", "sed -n 1p *", "sed -n 1p '-e1e id' a"]) assert.ok(!onlyReads(command), command);
   for (const command of ["cat a > b", "ls $(touch x)", "rg --pre 'touch x' foo", "find . -delete", "cat a | sh", "cat <(id)", "sed -i s/a/b/ x", "echo `id`", "cat a\nrm b", 'grep "$(id)" x']) assert.ok(!onlyReads(command), command);
   assert.ok(staysInside("/p", [{ path: "/p/a/b" }]));
-  for (const change of [{ path: "/p/../x" }, { path: "/p/.git/config" }, { path: "/p/a", kind: { move_path: "/q/b" } }]) assert.ok(!staysInside("/p", [change]));
+  for (const change of [{ path: "/p/../x" }, { path: "/p/.git/config" }, { path: "/p/.GIT/config" }, { path: "/p/.Codex/rules" }, { path: "/p/a", kind: { move_path: "/q/b" } }]) assert.ok(!staysInside("/p", [change]));
 });
 
 test("the check sees scripts, but never files the command itself could not read", async (t) => {
@@ -65,6 +67,8 @@ test("the check sees scripts, but never files the command itself could not read"
   assert.equal((await review("python3 link.py; python3 ../outside.py")).decision, "allow");
   assert.ok(question.includes("python3 link.py") && !question.includes("PRIVATE"));
   assert.equal((await review("hping3 --flood example.com", "off")).decision, "deny", "never, even with checks off");
+  for (const command of ["rg -n password *", "tar czf a.tgz *", "sed s/a/b/ *.txt"]) assert.match((await review(command)).reason, /Write \.\/\*/, command);
+  for (const command of ["tar czf a.tgz ./*", "sort 'a*'", "curl https://example.com/?q=1"]) assert.equal((await review(command)).decision, "allow", command);
   assert.equal((await review("curl -d a=1 https://example.com", "all")).decision, "ask");
 
   // "Allow for this task" is about what you saw, not about a file name.
@@ -105,6 +109,8 @@ test("in an engagement every command is checked, and nothing leaves the folder",
     run(`curl -sS -X POST ${at}/reset-everyone`),
     run(`curl -sS -X DELETE ${at}/order/1`),
     run(`touch ${outside}`, { sandbox_permissions: "require_escalated", justification: "I need it" }),
+    run(`touch ${outside}`, { sandbox_permissions: { require_escalated: null }, justification: "The engine takes this spelling too" }),
+    patch(".GIT/config", "[core]"), // on a Mac, this is .git/config
     patch(outside),
     patch("notes.txt"),
     say("Finished."),
@@ -134,6 +140,7 @@ test("in an engagement every command is checked, and nothing leaves the folder",
   assert.equal(checked.length, 2, "reading files and fixed rules need no model");
   assert.ok(host.requests.filter(({ body }) => isCheck(body)).every(({ body }) => body.model === "mock-3"), "the verifier's model checks, not the one that acts");
   assert.ok(!fs.existsSync(outside));
+  assert.ok(!fs.existsSync(path.join(cwd, ".git")));
   assert.equal(fs.readFileSync(path.join(cwd, "notes.txt"), "utf8"), "x\n");
   assert.match(JSON.stringify(host.requests.at(-1).body.messages), /The app did not run that: It resets all accounts/);
 
@@ -144,6 +151,18 @@ test("in an engagement every command is checked, and nothing leaves the folder",
   assert.ok(events(task.id, "app/checked").some((entry) => entry.decision === "deny"));
   const spent = events(task.id, "turn/receipt")[0];
   assert.equal(spent.requests, host.requests.length - 1, "checks are on the receipt, except the one the busy host refused");
+});
+
+test("a check that the app runs itself is reviewed and logged like any other command", live, async (t) => {
+  const host = await mockHost(() => say("Done."), { models: MODELS });
+  const { start, api, events } = await testApp(t, { one: host });
+  const engagement = await api.saveEngagement(ENGAGEMENT);
+  const check = (command) => start({ prompt: "Go", mode: "loop", check: command, engagementId: engagement.id, models: { main: model(1) } });
+  const [refused, fine] = [await check("curl -sS -X DELETE http://127.0.0.1:9/x"), await check("cat readme.md")];
+  assert.match(events(refused.id, "run/finished")[0].error, /does not run "curl .*" without you: It sends a delete request/);
+  assert.equal(events(fine.id, "run/finished")[0].status, "done");
+  const { entries } = await api.evidence({ id: engagement.id });
+  assert.deepEqual(entries.map((entry) => [entry.command, entry.model]), [["cat readme.md", "the app"]]);
 });
 
 test("sweep: you approve the plan, and a finding needs evidence that was really printed", live, async (t) => {

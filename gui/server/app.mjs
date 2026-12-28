@@ -16,7 +16,7 @@ import { Security } from "./security.mjs";
 import { walledSnapshots } from "./snapshots.mjs";
 import { Store } from "./store.mjs";
 import { Tasks } from "./tasks.mjs";
-import { parseJson } from "./tuning.mjs";
+import { parse, parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
 
 const run = promisify(execFile);
@@ -99,7 +99,9 @@ export async function startApp({ dataDir, bin, port }) {
       app.tasks.addCost(entry.threadId, entry);
     },
     sawCall(item) {
-      if (/"sandbox_permissions"\s*:\s*"require_escalated"/.test(item.arguments ?? "")) app.escalated.add(item.call_id);
+      // Read the way the engine reads it: JSON can spell the same wish in many ways.
+      const { sandbox_permissions: wish } = parse(item.arguments ?? "") ?? {};
+      if (wish && wish !== "use_default") app.escalated.add(item.call_id);
     },
     emit: (type, data) => app.tasks.fromGateway(type, data),
   };
