@@ -2,7 +2,7 @@
 import { plainCommand as unwrapped, visible } from "./command.mjs";
 import { Diff, markdown, parseDiff } from "./markdown.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
-import { Icon, IconButton, count, customTip, duration, html, money, tip, useEffect, useLayoutEffect, useRef, useState } from "./ui.mjs";
+import { Icon, IconButton, count, customTip, duration, html, money, quietTip, tip, useEffect, useLayoutEffect, useRef, useState } from "./ui.mjs";
 
 export const modelOf = (slug) => state.models.find((model) => model.slug === slug);
 export const hostName = (id) => (id === "chatgpt" ? "ChatGPT plan" : (state.hosts.find((host) => host.id === id)?.name ?? id));
@@ -537,11 +537,11 @@ function Approval({ request, task, more }) {
   return html`
     <section class="approval" role="alertdialog" aria-label="Permission needed" onClickCapture=${once}>
       <div class="row"><${Icon} name="shield" /><h3>May I ${tool ? `use ${params.serverName}: ${tool}` : params.command ? "run this" : "make this change"}?</h3>${more > 0 && html`<span class="muted small push">${more} more waiting</span>`}</div>
-      ${check && html`<p ...${tip("safetyCheck")}><b>Why you are asked:</b> ${check.reason}</p>`}
+      ${check && html`<p ...${quietTip("safetyCheck")}><b>Why you are asked:</b> ${check.reason}</p>`}
       ${params.reason && html`<p>The model says: ${params.reason}</p>`}
       ${command && html`<pre class="output">${command}</pre>`}
       ${changes && html`<div class="wanted">${changes.map((change) => html`<div key=${change.path}><code>${visible(change.path)}</code><${Diff} lines=${diffLines(change)} /></div>`)}</div>`}
-      <div class="stack" style=${{ gap: "5px" }} ...${tip("risk")}>
+      <div class="stack" style=${{ gap: "5px" }} ...${quietTip("risk")}>
         ${changes && task.access !== "full" && html`<span class="row"><span class="chip warn">Wider access</span>This writes outside the project folder, or into a protected part of it.</span>`}
         ${escalated && !changes && task.access !== "full" && html`<span class="row"><span class="chip warn">Wider access</span>Could change files outside this folder. Blocked folders stay blocked.</span>`}
         ${risks.map((risk) => html`<span key=${risk.text} class="row"><span class=${`chip ${risk.tone}`}>${risk.tone === "bad" ? "Careful" : "Note"}</span>${risk.text}</span>`)}
