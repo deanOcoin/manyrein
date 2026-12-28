@@ -101,7 +101,8 @@ export const helperProfile = ({ cwd, dataDir, tight, read, write }) => ({
     // Unless the project is one of them, which must stay writable.
     ...Object.fromEntries(read.filter((place) => !`${place}/`.startsWith(`${cwd}/`)).map((place) => [place, "read"])),
     ...Object.fromEntries([...PRIVATE_PATHS, dataDir].map((place) => [place, "deny"])),
-    ...Object.fromEntries([cwd, ...write].map((place) => [place, "write"])),
+    ":workspace_roots": "write", // the folder itself; written out, a [ or * in its name would be a pattern
+    ...Object.fromEntries(write.map((place) => [place, "write"])),
   },
   network: { enabled: false },
 });
@@ -302,4 +303,5 @@ export function checkWorkspace(cwd) {
       "Pick a project folder, not your whole home folder or disk. The model can change anything inside the folder you choose.",
     );
   }
+  if (cwd.includes('"')) throw new Error("The sandbox cannot handle a double quote in a folder's path. Rename the folder first.");
 }

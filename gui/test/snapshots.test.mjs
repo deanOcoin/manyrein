@@ -103,7 +103,7 @@ test("a folder that became a link does not break the checkpoint, and bytes stay 
   assert.equal(fs.readFileSync(path.join(cwd, "windows.txt"), "utf8"), "one\r\ntwo\r\n");
 });
 
-test("source in folders named build is kept when the project says so, and one unreadable file is skipped", async (t) => {
+test("source in folders named build is kept, compiler output is not, and one unreadable file is skipped", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "snap-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, "project");
@@ -115,8 +115,9 @@ test("source in folders named build is kept when the project says so, and one un
   const snapshots = new Snapshots(path.join(root, "store"));
   const plain = await snapshots.take(cwd);
   fs.writeFileSync(path.join(cwd, "build/config.js"), "two\n");
-  assert.equal(await snapshots.diff(cwd, plain, await snapshots.take(cwd)), "", "without a .gitignore, build is taken for output");
-  fs.writeFileSync(path.join(cwd, ".gitignore"), "node_modules\n");
+  fs.mkdirSync(path.join(cwd, "target"));
+  for (const name of ["CACHEDIR.TAG", "big.o"]) fs.writeFileSync(path.join(cwd, "target", name), "x");
+  assert.equal(await snapshots.diff(cwd, plain, await snapshots.take(cwd), "--name-only"), "build/config.js\n");
   const start = await snapshots.take(cwd);
   for (const name of ["build/config.js", "a.txt", "naïve new.txt"]) fs.writeFileSync(path.join(cwd, name), "three\n");
   await snapshots.restore(cwd, start, ["build/config.js", "naïve new.txt"]);

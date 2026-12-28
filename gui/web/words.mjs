@@ -23,7 +23,7 @@ export const WORDS = {
   models: ["Models", "Who does the work. You can change models in the middle of a task, even to one from a different host; the conversation carries over."],
   effort: ["Thinking effort", "How long the model may think before it acts. More effort costs more and is slower, but helps on hard problems. Hosts that lack a step use the nearest one."],
   access: ["Access", "What commands may touch. The operating system enforces this, so it holds even if a model misbehaves. Folders with passwords and keys are always blocked."],
-  cap: ["Budget cap", "A hard limit in dollars for this task. Each answer may only be as long as the remaining budget can pay for. When it is used up, the work pauses and asks you."],
+  cap: ["Budget cap", "A hard limit in dollars for this task. Each answer may only be as long as the remaining budget can pay for. When too little is left for a useful one, the work pauses and asks you."],
   private: ["Private routing", "Only uses hosts that promise not to keep or train on your data, and tells the host to enforce it. Some models become unavailable."],
   check: ["Check command", "A command that succeeds only when the work is right, such as npm test. The app runs it itself, so a model cannot just claim it passed."],
   attach: ["Add an image", "Attach a screenshot or picture. You can also paste one. Only models that can see images use it."],

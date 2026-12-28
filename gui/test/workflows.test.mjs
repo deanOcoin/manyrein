@@ -142,7 +142,10 @@ test("undo rewinds the files and the conversation together", live, async (t) => 
   const lab = await testApp(t, { one: host });
   const { start, api, events, cwd } = lab;
   const task = await start({ prompt: "Hello KEEP-ME" });
-  await follow(lab, task, "FORGET-ME: add a file", {});
+  // A model that cannot start must not take the conversation with it.
+  await follow(lab, task, "With my plan", { models: { main: "chatgpt/gpt-6.2-sol" } });
+  assert.match(events(task.id, "run/finished").at(-1).error, /Sign in with your ChatGPT plan/);
+  await follow(lab, task, "FORGET-ME: add a file", { models: { main: model(1) } });
   assert.ok(fs.existsSync(path.join(cwd, "new.txt")));
   await api.undo({ taskId: task.id, runId: events(task.id, "run/finished").at(-1).runId });
   assert.ok(!fs.existsSync(path.join(cwd, "new.txt")));
@@ -177,6 +180,22 @@ test("a checker without a clear answer is reported, not a crash", live, async (t
   assert.match(run.message.text, /no clear answer/);
 });
 
+test("a judge or checker that fails does not cost you the finished work", live, async (t) => {
+  const host = await mockHost((body) => {
+    if (body.model === "mock-3") return { status: 400, body: { error: { message: "no such model" } } };
+    return isNew(body) && asked(body).startsWith("Make") ? add(`${body.model}.txt`, "x") : say("Done.");
+  }, { models: MODELS });
+  const { start, events } = await testApp(t, { one: host });
+  const race = await start({ prompt: "Make it", mode: "race", models: { main: model(1), second: model(2), judge: model(3) } });
+  const [run] = events(race.id, "run/finished");
+  assert.deepEqual([run.status, run.candidates.length], ["choosing", 2]);
+  assert.match(run.advice.why, /judge could not compare them: .*no such model/);
+  const relay = await start({ prompt: "Make it", mode: "relay", models: { main: model(1), planner: model(2), checker: model(3) } });
+  const [built] = events(relay.id, "run/finished");
+  assert.deepEqual([built.status, built.message.tone], ["done", "warn"]);
+  assert.match(built.message.text, /nobody has checked it: .*no such model/);
+});
+
 test("Stop also ends the check command that the app itself is running", live, async (t) => {
   const host = await mockHost(() => say("Done."), { models: MODELS });
   const { api, app, cwd, events } = await testApp(t, { one: host });
@@ -198,8 +217,12 @@ test("undo leaves your own edits alone, and waits for other tasks in the folder"
     if (asked(body) === "Slow") await wait(2500);
     return isNew(body) && asked(body) === "Add" ? add("made.txt", "x") : say("Done.");
   }, { models: MODELS });
-  const { start, api, events, cwd, idle } = await testApp(t, { one: host });
-  const task = await start({ prompt: "Add" });
+  const { start, api, events, root, idle } = await testApp(t, { one: host });
+  const cwd = path.join(root, "it's [new] * (1)"); // characters that mean something elsewhere
+  const quoted = path.join(root, 'a "b"');
+  for (const folder of [cwd, quoted]) fs.mkdirSync(folder);
+  await assert.rejects(api.newTask({ cwd: quoted, prompt: "x" }), /double quote/);
+  const task = await start({ prompt: "Add", cwd });
   fs.writeFileSync(path.join(cwd, "mine.txt"), "written by hand\n");
   const { runId } = events(task.id, "run/finished")[0];
   const other = await api.newTask({ cwd, prompt: "Slow", mode: "solo", models: { main: model(2) } });

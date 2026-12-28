@@ -304,7 +304,8 @@ export class Modes {
     for (let round = 0; ; round++) {
       // In its own copy it can run tests and write a small proof of a bug.
       const cwd = await run.copy(`check-${round}`).catch(() => undefined);
-      const verdict = await run.judge("Check", "checker", `Try to prove this finished work wrong. You did not write it, and this is a throwaway copy, so you may run anything and write files. Read the code around the changes, run the project's checks, and write a small reproducer for anything you suspect.\n\n<request>\n${run.text}\n</request>\n\n<changes>\n${quote(await run.changes())}\n</changes>\n\nLook for: parts of the request that are missing, bugs, broken callers, and things changed that nobody asked for. Ignore style. Only report problems you have shown or can point to in the code.\n\nEnd with JSON: {"ok": true or false, "problems": ["file: what is wrong, how you know, and what to do"]}`, { cwd });
+      const verdict = await run.judge("Check", "checker", `Try to prove this finished work wrong. You did not write it, and this is a throwaway copy, so you may run anything and write files. Read the code around the changes, run the project's checks, and write a small reproducer for anything you suspect.\n\n<request>\n${run.text}\n</request>\n\n<changes>\n${quote(await run.changes())}\n</changes>\n\nLook for: parts of the request that are missing, bugs, broken callers, and things changed that nobody asked for. Ignore style. Only report problems you have shown or can point to in the code.\n\nEnd with JSON: {"ok": true or false, "problems": ["file: what is wrong, how you know, and what to do"]}`, { cwd }).catch((error) => (run.signal.throwIfAborted(), { error }));
+      if (verdict.error instanceof Error) return run.note(`The work is done, but nobody has checked it: ${verdict.error.message}`, "warn");
       const problems = [verdict.problems ?? []].flat().map((problem) => (typeof problem === "string" ? problem : Object.values(problem).join(": ")));
       if (verdict.ok) return run.note("The checker found no problems.");
       if (!problems.length) return run.note("The checker gave no clear answer. Read its step before you rely on the result.", "warn");
@@ -412,7 +413,8 @@ export class Modes {
     const passed = finished.filter((result) => result.check);
     const wasChecked = finished.some((result) => result.check !== undefined);
     const rivals = wasChecked ? passed : finished;
-    if (rivals.length > 1) run.advice = await this.#compare(run, rivals);
+    const alone = (error) => (run.signal.throwIfAborted(), { why: `The judge could not compare them: ${error.message}`, notes: {} });
+    if (rivals.length > 1) run.advice = await this.#compare(run, rivals).catch(alone); // the results are there either way
     else if (wasChecked) run.advice = passed.length ? { best: passed[0].letter, why: "It is the only one that passed the check.", notes: {} } : { why: "None of the results passed the check.", notes: {} };
     run.choosing = true;
     run.candidates = finished.map(({ letter, lane, turnId, check, dir, before, after, stats }) => ({ letter, lane, turnId, check, dir, before, after, stats }));
@@ -564,7 +566,7 @@ export class Modes {
     tasks.assertFolderFree(task);
     const event = lastRun(tasks, taskId, runId);
     const pick = event?.params.candidates?.find((candidate) => candidate.letter === letter);
-    if (!pick) throw new Error("That result is no longer available.");
+    if (!pick || !fs.existsSync(pick.dir)) throw new Error("That result is no longer available.");
     await tasks.alone(task, () => this.#use(task, event, pick));
     tasks.sendNext(task); // what you wrote meanwhile is about the result you chose
   }

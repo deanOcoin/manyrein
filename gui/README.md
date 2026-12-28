@@ -56,8 +56,9 @@ the app shows you what your own requests cost.
 
 - **Proof check.** When a model says the tests pass, the app looks for a test run
   after the last change, and says "backed up", "out of date", "not true" or "no proof".
-- **Budget that pauses.** A cap in dollars limits how long each answer may be. When it
-  is used up, the task waits and asks you, and then goes on where it stopped.
+- **Budget that pauses.** A cap in dollars limits how long each answer may be. When too
+  little is left for a useful one, the task waits and asks you, and then goes on where it
+  stopped.
 - **Undo for files and conversation.** Every request gets a checkpoint. Undo can itself
   be undone. Your own edits to other files and your git history are never touched.
 - **Locked tests**, enforced by the sandbox rather than by asking nicely.

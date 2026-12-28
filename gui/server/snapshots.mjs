@@ -10,8 +10,6 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const TIMEOUT = 60_000;
 const SKIP = ["node_modules", ".venv", "venv", ".next", "__pycache__", ".git", "*.sqlite-wal"];
-// Usually output, but some projects keep source there, and their .gitignore knows.
-const OUTPUT = ["target", "dist", "build"];
 
 /** Where the checkpoints of one folder are kept. */
 export const storeOf = (dir, cwd) => path.join(dir, `${createHash("sha256").update(cwd).digest("hex").slice(0, 16)}.git`);
@@ -47,8 +45,9 @@ export class Snapshots {
    */
   async #stage(cwd) {
     const store = await this.#store(cwd);
-    const knows = fs.existsSync(path.join(cwd, ".gitignore"));
-    fs.writeFileSync(path.join(store, "info/exclude"), [...SKIP, ...(knows ? [] : OUTPUT)].join("\n"));
+    // Cargo marks its output, which can be gigabytes. Any other folder may hold source, unless .gitignore lists it.
+    const output = fs.existsSync(path.join(cwd, "target/CACHEDIR.TAG")) ? ["/target"] : [];
+    fs.writeFileSync(path.join(store, "info/exclude"), [...SKIP, ...output].join("\n"));
     const empty = { GIT_INDEX_FILE: path.join(store, "no-index") }; // so every file counts as new
     const list = async (dir) => {
       const found = await this.#run(store, dir, ["ls-files", "-oz", "--exclude-standard"], { env: empty });
@@ -157,7 +156,7 @@ export function walledSnapshots(dir, exec) {
       if (fs.existsSync(some) && fs.readdirSync(some).length > 26) await exec(path.join(dir, name), gc);
     }
   };
-  const transfer = job("transfer", (from) => ({ read: [from, storeOf(dir, from)] }));
+  const transfer = job("transfer", (from) => ({ read: [path.dirname(from), storeOf(dir, from)] }));
   return { take: job("take"), diff: job("diff"), transfer, restore: job("restore"), tidy };
 }
 

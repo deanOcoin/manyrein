@@ -24,6 +24,7 @@ import {
 import { storeOf } from "./snapshots.mjs";
 
 const NATIVE = "chatgpt/"; // models billed to a ChatGPT plan, not to a key
+const NEVER_USED = /no rollout/i; // what the engine says about a conversation that has not run a turn
 const MAX_OUTPUT_LOGGED = 60_000;
 const LOGGED = new Set([
   "turn/started",
@@ -254,14 +255,17 @@ export class Tasks {
       from = undefined;
     }
     const extra = this.#app.modes.toolsFor(task, lane);
-    lane.hasHelper = from ? from.hasHelper : extra.length > 0;
     const params = this.#threadParams(task, lane);
-    const { thread } = from
-      ? await this.#fork(from, { ...params, beforeTurnId })
-      : await this.#app.engine.call("thread/start", {
-          ...params,
-          dynamicTools: [...this.#app.security.toolsFor(task), ...extra],
-        });
+    const start = () => this.#app.engine.call("thread/start", { ...params, dynamicTools: [...this.#app.security.toolsFor(task), ...extra] });
+    const copy = () =>
+      this.#fork(from, { ...params, beforeTurnId }).catch((error) => {
+        if (!NEVER_USED.test(error.message)) throw error;
+        lane.news = this.#retell(task, beforeTurnId);
+        from = undefined;
+        return start();
+      });
+    const { thread } = await (from ? copy() : start());
+    lane.hasHelper = from ? from.hasHelper : extra.length > 0;
     lane.threadId = thread.id;
     // A copied conversation still holds the limits of the one it came from.
     lane.toldLimits = from ? null : this.#limits(task, lane);
@@ -309,7 +313,7 @@ export class Tasks {
     try {
       await engine.call("thread/resume", { threadId: lane.threadId, ...params });
     } catch (error) {
-      if (!/no rollout/i.test(error.message)) throw error;
+      if (!NEVER_USED.test(error.message)) throw error;
       // It was closed before its first turn, so there is nothing to go on from.
       const dynamicTools = [...security.toolsFor(task), ...modes.toolsFor(task, lane)];
       const { thread } = await engine.call("thread/start", { ...params, dynamicTools });
@@ -323,6 +327,7 @@ export class Tasks {
   /** Changes model. A different billing route needs a copy of the thread. */
   async #switchModel(task, lane, model) {
     if (lane.model === model) return lane;
+    this.#assertSignedIn(model); // before the conversation is copied for it
     // An open conversation keeps the model list it started with.
     const moved = lane.model.startsWith(NATIVE) !== model.startsWith(NATIVE) || !(lane.openedAt > this.#app.hosts.listedAt);
     if (moved) return this.openLane(task, { ...lane, model, from: lane });
@@ -330,15 +335,17 @@ export class Tasks {
     return lane;
   }
 
+  /** The engine would retry for a while and then show a raw HTTP error. */
+  #assertSignedIn(model) {
+    if (model.startsWith(NATIVE) && !this.#app.signedIn()) throw new Error("Sign in with your ChatGPT plan under Settings, or choose another model.");
+  }
+
   // --------------------------------------------------------------- turns
 
   /** Runs one turn and resolves with its outcome; it never rejects on model errors. */
   async turn(task, lane, { text, images = [], effort = task.effort, signal }) {
     this.#app.security.assertActive(task);
-    // The engine would retry for a while and then show a raw HTTP error.
-    if (lane.model.startsWith(NATIVE) && !this.#app.signedIn()) {
-      throw new Error("Sign in with your ChatGPT plan under Settings, or choose another model.");
-    }
+    this.#assertSignedIn(lane.model);
     await this.#load(task, lane);
     signal?.throwIfAborted();
     const finished = new Promise((resolve) => {
@@ -776,7 +783,7 @@ export class Tasks {
   }
 
   /**
-   * The budget is used up: the model's request stays open while the user
+   * Too little budget is left: the model's request stays open while the user
    * decides, so nothing is lost. -> whether to go on
    */
   askForBudget(threadId, signal) {

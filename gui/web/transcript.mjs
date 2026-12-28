@@ -58,9 +58,9 @@ export function Approvals({ task }) {
 function Budget({ request, task }) {
   const more = Math.max(task.cap * 2, 0.5);
   return html`
-    <section class="approval" role="alertdialog" aria-label="Budget used up">
-      <div class="row"><${Icon} name="coin" /><h3>The budget is used up. Go on?</h3></div>
-      <p>${money(task.spent)} of ${money(task.cap)} is spent, and the next step would go over. The work is paused, not lost.</p>
+    <section class="approval" role="alertdialog" aria-label="Budget question">
+      <div class="row"><${Icon} name="coin" /><h3>The budget may not cover the next step. Go on?</h3></div>
+      <p>${money(task.spent)} of ${money(task.cap)} is spent, and the next answer could go over. The work is paused, not lost.</p>
       <div class="row wrap">
         <button type="button" class="button primary" onClick=${() => attempt("updateTask", { taskId: task.id, patch: { cap: more } })} ...${tip("raiseCap")}>Raise the cap to ${money(more)}</button>
         <button type="button" class="button" onClick=${() => attempt("answer", { key: request.key, decision: "decline" })} ...${tip("stopAtCap")}>Stop here</button>
