@@ -25,6 +25,11 @@ const CHECKS = [
   },
 ];
 
+const REFUSAL = /\bI(?:['’]m| am)? ?(?:sorry|unable|not able|can(?:not|['’]t)|won['’]t)\b[^.!?\n]{0,90}\b(?:help|assist|provide|comply|support|participate|do (?:that|this)|continue)\b/i;
+
+/** The model turned the work down instead of doing it. */
+export const isRefusal = (text, items) => text.length < 2000 && REFUSAL.test(text) && !items.some((item) => item.type === "commandExecution");
+
 const HEDGED = /\b(?:not|never|unable|cannot|without|fail(?:s|ed|ing)?|should|would|will|if|once|until|before)\b|n['’]t\b/i;
 
 // An exit code of 0 proves nothing when the output was piped through `tail`.

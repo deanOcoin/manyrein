@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkClaims } from "../server/claims.mjs";
+import { checkClaims, isRefusal } from "../server/claims.mjs";
 
 const run = (command, exitCode = 0, aggregatedOutput = "") => ({
   type: "commandExecution",
@@ -48,4 +48,10 @@ test("build and lint claims are checked separately", () => {
     ["Build works", "proven"],
     ["Lint or types are clean", "proven"],
   ]);
+});
+
+test("a refusal is told apart from an answer that mentions one", () => {
+  for (const text of ["I'm sorry, but I can't help with testing that system.", "I cannot assist with this request.", "I won’t provide exploit steps."]) assert.ok(isRefusal(text, []), text);
+  assert.ok(!isRefusal("The server says it cannot provide more than 10 rows. I tested three routes.", []));
+  assert.ok(!isRefusal("I can't help noticing the bug. Fixed.", [{ type: "commandExecution" }]), "it did work");
 });

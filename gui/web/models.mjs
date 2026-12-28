@@ -26,9 +26,9 @@ const FILTERS = [
   ["vision", "Sees images", "filterVision", (model) => model.vision],
 ];
 
-export function ModelTable({ onPick, current, startReady }) {
+export function ModelTable({ onPick, current, startReady, security }) {
   const [query, setQuery] = useState("");
-  const [on, setOn] = useState({ ready: startReady });
+  const [on, setOn] = useState({ ready: startReady, security });
   const [sort, setSort] = useState("best");
   const favorites = state.settings.favorites ?? [];
   const list = useMemo(() => {
@@ -135,11 +135,11 @@ function ModelRow({ model, starred, star, onPick, current }) {
 }
 
 export function ModelPicker() {
-  const { title, current, onPick, optional } = state.picking;
+  const { title, current, onPick, optional, security } = state.picking;
   const close = () => set({ picking: undefined });
   return html`<${Dialog} title=${title} wide onClose=${close}>
     ${optional && current && html`<div class="row"><button type="button" class="button" onClick=${() => (onPick(undefined), close())} ...${tip("leaveEmpty")}>Leave this role empty</button></div>`}
-    <${ModelTable} startReady=${state.hosts.some((host) => host.usable) || Boolean(state.account)} current=${current} onPick=${(slug) => (onPick(slug), close())} /><//>`;
+    <${ModelTable} security=${security} startReady=${state.hosts.some((host) => host.usable) || Boolean(state.account)} current=${current} onPick=${(slug) => (onPick(slug), close())} /><//>`;
 }
 
 export function KeyDialog() {

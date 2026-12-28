@@ -477,7 +477,9 @@ function Receipt({ turn, task, isMain }) {
   const answer = turn.items.findLast((item) => item.type === "agentMessage")?.text;
   const last = isMain && task.status === "idle" && state.views[task.id].lanes.main.turns.findLast((entry) => !entry.kind) === turn;
   const rate = (good) => (setRated(good), attempt("rate", { taskId: task.id, model: receipt.model, good }));
+  const other = () => set({ picking: { title: "Which model should do it instead?", current: task.models.main, security: true, onPick: (main) => attempt("updateTask", { taskId: task.id, patch: { models: { ...task.models, main } } }) } });
   return html`
+    ${receipt.declined && html`<${Notice} tone="warn" icon="flag"><span ...${tip("declined")}><b>${modelName(receipt.model)} declined this.</b> That happens with authorized testing too. Nothing was sent to another model.</span>${isMain && html`<button type="button" class="button" onClick=${other} ...${tip("declined")}>Choose another model</button>`}<//>`}
     ${receipt.claims?.length > 0 &&
     html`<div class="row wrap">
       ${receipt.claims.map(({ label, verdict, detail }) => {

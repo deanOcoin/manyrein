@@ -173,6 +173,7 @@ export const WORDS = {
   evidence: ["Evidence log", "Every command run in this engagement, who allowed it, and its result. Each entry is locked to the one before it, so a later change is visible."],
   report: ["Report", "A finished document with scope, what was and was not tested, confirmed findings with proof, and fixes. Unproven leads are listed separately."],
   sarif: ["SARIF", "A standard file that GitHub code scanning and most issue trackers can import."],
+  declined: ["Declined", "Some models refuse security work even when it is authorized. The app never rewords your request or switches models behind your back. You decide who does it."],
   sweep: ["Start a sweep", "Opens a new task that maps the scope, shows you a plan, tests it in parallel and verifies every finding."],
 
   // Spending

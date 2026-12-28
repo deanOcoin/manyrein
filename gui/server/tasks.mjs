@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { plainCommand } from "../web/command.mjs";
 import { reviewCommand, staysInside } from "./checks.mjs";
-import { checkClaims } from "./claims.mjs";
+import { checkClaims, isRefusal } from "./claims.mjs";
 import { toolServer } from "./engine-home.mjs";
 import {
   accessSettings,
@@ -537,6 +537,7 @@ export class Tasks {
       hosts: [...new Set(running.requests.map((entry) => entry.host))],
       ms: Date.now() - running.startedAt,
       claims: turn.status === "completed" ? checkClaims(text, running.items) : [],
+      declined: Boolean(task.engagementId) && isRefusal(text, running.items),
     });
     running.resolve({
       turnId: turn.id,
