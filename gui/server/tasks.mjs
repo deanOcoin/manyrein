@@ -789,7 +789,7 @@ export class Tasks {
   }
 
   /** Runs one command ourselves, inside the same walls the model works in. */
-  async exec(task, command, { cwd = task.cwd, timeoutMs = 60_000 } = {}) {
+  async exec(task, command, { cwd = task.cwd, timeoutMs = 60_000, signal } = {}) {
     this.#app.security.assertActive(task);
     await this.#publish(task);
     const { permissions } = accessSettings({
@@ -797,11 +797,22 @@ export class Tasks {
       engagement: this.#app.security.engagementOf(task),
       name: this.#policy(task, cwd).name,
     });
-    return this.#app.engine.call("command/exec", {
-      command: [process.env.SHELL ?? "/bin/sh", "-c", command],
-      cwd,
-      permissionProfile: permissions,
-      timeoutMs,
-    });
+    signal?.throwIfAborted();
+    const { engine } = this.#app;
+    const processId = newId();
+    const end = () => engine.call("command/exec/terminate", { processId }).catch(() => {});
+    signal?.addEventListener("abort", end, { once: true });
+    try {
+      return await engine.call("command/exec", {
+        processId,
+        command: [process.env.SHELL ?? "/bin/sh", "-c", command],
+        cwd,
+        permissionProfile: permissions,
+        timeoutMs,
+      });
+    } finally {
+      signal?.removeEventListener("abort", end);
+      signal?.throwIfAborted();
+    }
   }
 }

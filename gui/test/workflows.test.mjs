@@ -176,3 +176,19 @@ test("a checker without a clear answer is reported, not a crash", live, async (t
   assert.deepEqual([run.status, run.message.tone], ["done", "warn"]);
   assert.match(run.message.text, /no clear answer/);
 });
+
+test("Stop also ends the check command that the app itself is running", live, async (t) => {
+  const host = await mockHost(() => say("Done."), { models: MODELS });
+  const { api, app, cwd, events } = await testApp(t, { one: host });
+  const beat = path.join(cwd, "beat.txt");
+  const task = await api.newTask({ cwd, prompt: "Go", mode: "loop", check: "while true; do date >> beat.txt; sleep 0.2; done", models: { main: model(1) } });
+  for (let i = 0; i < 600 && !fs.existsSync(beat); i++) await wait(50);
+  const pressed = Date.now();
+  await api.stop({ taskId: task.id });
+  while (app.tasks.get(task.id).status !== "idle" && Date.now() - pressed < 20_000) await wait(50);
+  assert.ok(Date.now() - pressed < 10_000, `idle only after ${Date.now() - pressed} ms`);
+  assert.equal(events(task.id, "run/finished")[0].status, "stopped");
+  const size = fs.statSync(beat).size;
+  await wait(800);
+  assert.equal(fs.statSync(beat).size, size, "the command is gone");
+});
