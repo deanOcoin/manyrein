@@ -92,7 +92,7 @@ export const WORDS = {
 
   // Panel
   changes: ["Changes", "Every file this task changed, however it was changed, compared with a checkpoint from before each request. Files that git ignores and installed packages are not in it."],
-  undo: ["Undo", "Puts the files and the conversation back to before this request, including new and deleted files. Later requests go with it. Your own edits to other files, files that git ignores and your git history stay, and you can bring the files back."],
+  undo: ["Undo", "Puts the files and the conversation back to before this request, including new and deleted files. Later requests go with it. Your own edits to other files, files that git ignores and your git history stay, and you can bring the files back. Works for 30 days."],
   since: ["Changed in between", "These files are different from when the last request ended. You, another task, or a program that a model left running changed them."],
   undone: ["Undone", "This request and its changes were taken back. The model does not remember it."],
   bringBack: ["Bring back", "Puts that state of the files in your folder. The current state is saved first."],

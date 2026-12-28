@@ -11,6 +11,18 @@ const run = promisify(execFile);
 const TIMEOUT = 60_000;
 const SKIP = ["node_modules", ".venv", "venv", ".next", "__pycache__", ".git", "*.sqlite-wal"];
 
+const DAY = 86_400;
+const KEEP_DAYS = 30;
+/** Forgets old checkpoints and gives their space back. Runs inside a store; what a request is writing right now is newer than an hour. */
+const TIDY = `
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+old=$(($(date +%s) - ${KEEP_DAYS * DAY}))
+git --git-dir=. for-each-ref --format='%(committerdate:unix) %(refname)' refs/checkpoints |
+  while read -r at ref; do if [ "$at" -lt "$old" ]; then echo "delete $ref"; fi; done |
+  git --git-dir=. -c core.hooksPath=/dev/null update-ref --stdin
+git --git-dir=. -c gc.autoDetach=false -c core.hooksPath=/dev/null gc --quiet --prune=1.hour.ago
+touch tidied`;
+
 /** Where the checkpoints of one folder are kept. */
 export const storeOf = (dir, cwd) => path.join(dir, `${createHash("sha256").update(cwd).digest("hex").slice(0, 16)}.git`);
 
@@ -35,7 +47,10 @@ export class Snapshots {
     const job = run("git", [`--git-dir=${store}`, `--work-tree=${cwd}`, ...args], { cwd, timeout: TIMEOUT, maxBuffer: 256 * 1024 * 1024, env: { ...this.#env, ...env } });
     job.child.stdin.on("error", () => {}); // git's own error is reported below
     job.child.stdin.end(input);
-    return (await job).stdout;
+    const { stdout } = await job.catch((error) => {
+      throw /bad object|unknown revision/.test(error.stderr) ? new Error(`Checkpoints are kept for ${KEEP_DAYS} days, and this one is older.`) : error;
+    });
+    return stdout;
   }
 
   /**
@@ -162,12 +177,12 @@ export function walledSnapshots(dir, exec) {
     busy.set(cwd, next.catch(() => {}));
     return next;
   };
-  /** Packs stores that collected many small objects, each within its own walls. */
+  /** Once a week for every store, each within its own walls. */
   const tidy = async () => {
-    const gc = ["env", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "git", "--git-dir=.", "-c", "gc.autoDetach=false", "-c", "core.hooksPath=/dev/null", "gc", "--auto", "--quiet"];
-    for (const name of fs.readdirSync(dir)) {
-      const some = path.join(dir, name, "objects/17"); // git, too, guesses from this one of 256 folders
-      if (fs.existsSync(some) && fs.readdirSync(some).length > 26) await exec(path.join(dir, name), gc);
+    for (const name of fs.readdirSync(dir).filter((entry) => entry.endsWith(".git"))) {
+      const store = path.join(dir, name);
+      const last = fs.statSync(path.join(store, "tidied"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+      if (Date.now() - last > 7 * DAY * 1000) await exec(store, ["/bin/sh", "-c", TIDY], { timeoutMs: 600_000 }).catch(() => {}); // again next time
     }
   };
   const transfer = job("transfer", (from) => ({ read: [path.dirname(from), storeOf(dir, from)] }));

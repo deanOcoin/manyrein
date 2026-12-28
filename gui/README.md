@@ -59,8 +59,8 @@ the app shows you what your own requests cost.
 - **Budget that pauses.** A cap in dollars limits how long each answer may be. When too
   little is left for a useful one, the task waits and asks you, and then goes on where it
   stopped.
-- **Undo for files and conversation.** Every request gets a checkpoint. Undo can itself
-  be undone. Your own edits to other files and your git history are never touched.
+- **Undo for files and conversation.** Every request gets a checkpoint, kept for 30 days.
+  Undo can itself be undone. Your own edits to other files and your git history are never touched.
 - **Locked tests**, enforced by the sandbox rather than by asking nicely.
 - **Any host, any time.** Switch model in the middle of a conversation, also to another
   host. If a host is down, the same model continues elsewhere.

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Snapshots } from "../server/snapshots.mjs";
+import { Snapshots, storeOf, walledSnapshots } from "../server/snapshots.mjs";
 
 test("a checkpoint restores edits, deletions and new files, and leaves git alone", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "snap-"));
@@ -122,6 +122,31 @@ test("what the project ignored stays untouched and unseen, also when a new .giti
   await snapshots.take(cwd);
   await snapshots.restore(cwd, before);
   for (const name of ["prod.env", "data/deep/local.db"]) assert.ok(fs.existsSync(path.join(cwd, name)), name);
+});
+
+test("checkpoints older than 30 days are forgotten, and their space comes back", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "snap-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const [cwd, dir] = [path.join(root, "project"), path.join(root, "store")];
+  for (const folder of [cwd, dir]) fs.mkdirSync(folder);
+  const store = storeOf(dir, cwd);
+  const git = (...args) => execFileSync("git", [`--git-dir=${store}`, ...args], { encoding: "utf8" }).trim();
+  const snapshots = walledSnapshots(dir, async (at, [program, ...args]) => execFileSync(program, args, { cwd: at, encoding: "utf8", stdio: "pipe" }));
+  fs.writeFileSync(path.join(cwd, "a.txt"), "old\n");
+  const before = await snapshots.take(cwd);
+  fs.writeFileSync(path.join(cwd, "a.txt"), "new\n");
+  const now = await snapshots.take(cwd);
+  // The same state, but saved 40 days ago.
+  const env = { ...process.env, GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) - 40 * 86_400} +0000`, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const old = execFileSync("git", [`--git-dir=${store}`, "commit-tree", `${before}^{tree}`, "-m", "x"], { env, encoding: "utf8" }).trim();
+  git("update-ref", `refs/checkpoints/${old}`, old);
+  await snapshots.tidy();
+  assert.deepEqual(git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/checkpoints").split("\n").sort(), [before, now].sort());
+  fs.writeFileSync(path.join(cwd, "a.txt"), "changed\n");
+  await snapshots.restore(cwd, before);
+  assert.equal(fs.readFileSync(path.join(cwd, "a.txt"), "utf8"), "old\n");
+  await assert.rejects(snapshots.restore(cwd, "0".repeat(39) + "1"), /kept for 30 days/);
+  assert.ok(fs.existsSync(path.join(store, "tidied")), "not again for a week");
 });
 
 test("source in folders named build is kept, compiler output is not, and one unreadable file is skipped", async (t) => {
