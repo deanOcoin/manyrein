@@ -255,6 +255,20 @@ test("undo leaves your own edits alone, and waits for other tasks in the folder"
   assert.equal(fs.readFileSync(path.join(cwd, "mine.txt"), "utf8"), "and changed\n");
 });
 
+test("undoing one of two tasks that worked side by side keeps the work of the other", live, async (t) => {
+  const host = await mockHost(async (body) => {
+    await wait(isNew(body) ? 300 : 900);
+    return isNew(body) ? add(`${asked(body)}.txt`, "x") : say("Done.");
+  }, { models: MODELS });
+  const { api, events, cwd, idle } = await testApp(t, { one: host });
+  const both = await Promise.all(["alpha", "beta"].map((prompt, n) => api.newTask({ cwd, prompt, mode: "solo", models: { main: model(n + 1) } })));
+  for (const task of both) await idle(task.id);
+  const [{ runId, files }] = events(both[0].id, "run/finished");
+  assert.deepEqual(files.map((file) => file.path), ["alpha.txt", "beta.txt"], "a checkpoint cannot tell who wrote what");
+  await api.undo({ taskId: both[0].id, runId });
+  assert.deepEqual(fs.readdirSync(cwd).sort(), ["beta.txt", "readme.md"]);
+});
+
 test("what you write during a race waits for your choice, and what you write after Stop is a new request", live, async (t) => {
   const host = await mockHost(async (body) => {
     if (body.model === "mock-3") return say('{"best": "A", "why": "Fine.", "notes": {}}');

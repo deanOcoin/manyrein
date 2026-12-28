@@ -869,6 +869,15 @@ export class Tasks {
     return this.#askUser(task, lane, { method: "app/budget", params: {} }, signal, open);
   }
 
+  /** Those of `files` that this task's patches and commands name, from a request on. The others are yours, or another task's. */
+  touched(task, runId, files) {
+    const log = this.log(task.id);
+    const items = log.slice(log.findIndex((event) => event.params.runId === runId)).flatMap(({ method, params }) => (method === "item/completed" ? [params.item] : []));
+    // The engine tells reading, listing and searching apart from commands that can do more.
+    const said = items.flatMap((item) => [...(item.changes ?? []).map((change) => change.path), ...(item.commandActions ?? []).filter((action) => action.type === "unknown").map((action) => action.command)]).join("\n");
+    return files.filter((file) => said.includes(path.basename(file)));
+  }
+
   /** Files and conversation go back to before a request; later ones go with it. */
   async undo(id, runId) {
     const task = this.get(id);
@@ -878,7 +887,11 @@ export class Tasks {
     if (!run?.before) throw new Error("There is no checkpoint for that request.");
     // Only what this request and later ones of this task changed; your own edits elsewhere stay.
     const undone = [...finished.values()].slice([...finished.keys()].indexOf(runId));
-    const only = undone.every((entry) => entry.after) ? undone.map(({ before, after }) => [before, after]) : undefined;
+    const since = this.log(id).find((event) => event.params.runId === runId).at;
+    const isShared = [...this.#tasks.values()].some((other) => other !== task && other.cwd === task.cwd && other.updatedAt > since);
+    let only = undone.every((entry) => entry.after) ? undone.map(({ before, after }) => [before, after]) : undefined;
+    // Another task's work can be in these checkpoints too.
+    if (isShared && undone.every((entry) => entry.files)) only = this.touched(task, runId, undone.flatMap((entry) => entry.files.map((file) => file.path)));
     await this.alone(task, () => this.#rewind(task, run, only));
   }
 

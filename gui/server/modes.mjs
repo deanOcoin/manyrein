@@ -737,8 +737,7 @@ class Run {
     const setAside = this.before && (await snapshots.take(cwd, this.before));
     if (setAside) {
       // You, or another task, may have worked in this folder too, so only files that the attempts named go back.
-      const done = tasks.log(this.task.id).flatMap(({ method, params: { item } }) => (method !== "item/completed" ? [] : item.type === "fileChange" ? item.changes.map((change) => change.path) : [item.command ?? ""])).join("\n");
-      await snapshots.restore(cwd, this.before, (await this.changedFiles("")).filter((file) => done.includes(path.basename(file))));
+      await snapshots.restore(cwd, this.before, tasks.touched(this.task, this.id, await this.changedFiles("")));
     }
     const main = this.task.lanes.find((lane) => lane.key === "main");
     await tasks.openLane(this.task, { ...main, model, from: main, beforeTurnId: this.firstTurnId });
