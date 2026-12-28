@@ -50,7 +50,7 @@ export class Engine extends EventEmitter {
     child.on("exit", (code, signal) => gone(signal ?? `exit code ${code}`));
 
     const info = await this.call("initialize", {
-      clientInfo: { name: "codex-fork-gui", title: "GUI", version: "1.0.0" },
+      clientInfo: { name: "manyrein", title: "Manyrein", version: "1.0.0" },
       capabilities: { experimentalApi: true },
     });
     this.#send({ method: "initialized" });

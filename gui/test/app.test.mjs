@@ -130,3 +130,65 @@ test("a summary keeps the tools in place and replaces the old conversation", liv
   assert.match(later, /This is your own summary[\s\S]*SUMMARY: echoed once/);
   assert.ok(!later.includes("old-output"));
 });
+
+test("full access has no sandbox, so every command waits for the user", live, async (t) => {
+  const host = await mockHost((_body, n) => (n <= 2 ? call("exec_command", { cmd: `echo ${n} >> ../outside.txt` }) : say("Done.")));
+  const { start, api, app, idle, root } = await testApp(t, { one: host });
+  const outside = path.join(root, "outside.txt");
+  const task = await start({ prompt: "Write outside", access: "full" });
+  assert.equal(task.status, "waiting");
+  assert.equal(fs.existsSync(outside), false);
+  await api.answer({ key: app.tasks.pending()[0].key, decision: "accept" });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(fs.readFileSync(outside, "utf8"), "1\n");
+  await api.answer({ key: app.tasks.pending()[0].key, decision: "decline" });
+  await idle(task.id);
+  assert.equal(fs.readFileSync(outside, "utf8"), "1\n", "a refused command does not run");
+});
+
+test("pictures reach the model, and a message can steer a running task", live, async (t) => {
+  const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const host = await mockHost(async (_body, n) => {
+    if (n > 1) return say("Understood.");
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    return call("exec_command", { cmd: "echo one" });
+  });
+  const { api, app, cwd, idle, events } = await testApp(t, { one: host });
+  const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Look", images: [pixel] });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await api.send({ taskId: task.id, text: "Use French, please" });
+  await idle(task.id);
+  const first = host.requests[0].body.messages.at(-1).content;
+  assert.ok(first.some((part) => part.image_url?.url.startsWith("data:image/png")));
+  assert.match(JSON.stringify(host.requests.at(-1).body.messages), /Use French, please/);
+  assert.equal(events(task.id, "run/started").length, 1, "steering does not start a second run");
+  assert.equal(app.tasks.get(task.id).status, "idle");
+});
+
+test("a task survives closing the app in the middle and picks up where it was", live, async (t) => {
+  const host = await mockHost(async (_body, n) => {
+    if (n === 1) return call("exec_command", { cmd: "echo first-result" });
+    if (n === 2) await new Promise((resolve) => setTimeout(resolve, 5000));
+    return say("Continued.");
+  });
+  const { api, cwd, events, restart, send } = await testApp(t, { one: host });
+  const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Begin" });
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await restart();
+  const [stopped] = events(task.id, "run/finished");
+  assert.equal(stopped.status, "stopped");
+  assert.match(stopped.error, /closed while this was running/);
+  const after = await send(task.id, "Go on");
+  assert.equal(after.status, "idle");
+  assert.equal(events(task.id, "run/finished").at(-1).status, "done");
+  assert.match(JSON.stringify(host.requests.at(-1).body.messages), /first-result[\s\S]*Go on/);
+});
+
+test("a host that never hangs up does not block the turn", live, async (t) => {
+  const host = await mockHost(() => Object.assign(say("Finished."), { hang: true }));
+  const { start, events } = await testApp(t, { one: host });
+  const task = await start({ prompt: "Hi" });
+  const [receipt] = events(task.id, "turn/receipt");
+  assert.ok(receipt.ms < 2500, `took ${receipt.ms} ms`);
+  assert.ok(receipt.cost > 0);
+});

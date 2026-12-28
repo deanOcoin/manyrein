@@ -291,6 +291,9 @@ export class Hosts {
     const before = new Map([...this.#models].map(([slug, model]) => [slug, model.basis]));
     const facts = hosts.some((host) => host.modelsDev) ? await getJson(MODELS_DEV).catch(() => ({})) : {};
     await Promise.all(hosts.map((host) => this.#refreshHost(host, facts)));
+    // Only OpenRouter publishes scores; the same model elsewhere earns them too.
+    const scores = new Map(this.models().filter((model) => model.scores).map((model) => [familyName(model.id), model.scores]));
+    for (const model of this.#models.values()) model.scores ??= scores.get(familyName(model.id));
     this.#reportSwaps(before);
     this.#app.store.write("models.json", this.models());
     this.#app.emit("patch", { patch: { models: this.models(), hosts: this.view() } });

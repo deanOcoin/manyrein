@@ -3,7 +3,7 @@
 export const WORDS = {
   // Frame
   newTask: ["New task", "Start fresh work in any folder. Each task keeps its own conversation, models, limits and costs."],
-  taskItem: ["Task", "Click to open it. A pulsing dot means it is working, a yellow dot means it needs an answer from you, a red dot means it was cut off."],
+  taskItem: ["Task", "Click to open it. A pulsing dot means it is working, a yellow dot means it needs an answer from you."],
   navModels: ["Models and hosts", "Add keys for the services you pay, see prices, and star the models you like."],
   navSecurity: ["Security work", "Engagements with an enforced scope, findings, the evidence log and reports."],
   navSpending: ["Spending", "What each model has cost you, how fast it is, and how you rated its work."],

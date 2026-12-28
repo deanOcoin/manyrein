@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { startApp } from "../server/app.mjs";
 
-const installed = path.join(os.homedir(), ".codex-fork/engine-0.180.0/bin/codex-app-server");
+const installed = path.join(os.homedir(), ".manyrein/engine-0.180.0/bin/codex-app-server");
 export const ENGINE = process.env.CODEX_ENGINE ?? (existsSync(installed) ? installed : undefined);
 
 export const say = (content) => [{ choices: [{ delta: { content } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] }];
@@ -36,7 +36,7 @@ export async function mockHost(respond, { usage = USAGE, models = ["mock-1"], pr
     }
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const chunk of [...answer, ...(usage ? [usage] : [])]) res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-    res.end("data: [DONE]\n\n");
+    if (!answer.hang) res.end("data: [DONE]\n\n");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { base: `http://127.0.0.1:${server.address().port}`, requests, price, models, close: () => server.close() };
@@ -64,8 +64,15 @@ export async function testApp(t, hosts, settings = {}) {
   write("keys.json", Object.fromEntries(Object.keys(hosts).map((id) => [id, `key-for-${id}-0123456789`])));
   // Already listed, so the test does not depend on public catalogs.
   write("models.json", Object.entries(hosts).flatMap(([id, host]) => (host.models ?? ["mock-1"]).map((model) => ({ slug: `${id}/${model}`, host: id, id: model, name: model, context: 200_000, price: host.price, tools: true, efforts: ["low", "high"], vision: true, ...host.model }))));
-  const running = await startApp({ dataDir, bin: ENGINE, port: await freePort() });
-  await running.ready;
+  const running = {};
+  /** Starts the server, or closes it and starts it again with the same data. */
+  const restart = async () => {
+    running.close?.();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    Object.assign(running, await startApp({ dataDir, bin: ENGINE, port: await freePort() }));
+    await running.ready;
+  };
+  await restart();
   t.after(async () => {
     running.close();
     for (const host of Object.values(hosts)) host.close();
@@ -75,7 +82,8 @@ export async function testApp(t, hosts, settings = {}) {
   const { api, app } = running;
   const idle = async (id) => {
     for (let i = 0; i < 600; i++) {
-      if (["idle", "waiting"].includes(app.tasks.get(id).status)) return app.tasks.get(id);
+      const task = running.app.tasks.get(id);
+      if (["idle", "waiting"].includes(task.status)) return task;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     throw new Error("The task never finished.");
@@ -84,7 +92,7 @@ export async function testApp(t, hosts, settings = {}) {
   const send = async (taskId, text) => {
     const runs = () => events(taskId, "run/finished").length;
     const before = runs();
-    await api.send({ taskId, text });
+    await running.api.send({ taskId, text });
     for (let i = 0; i < 400 && runs() === before; i++) await new Promise((resolve) => setTimeout(resolve, 25));
     return idle(taskId);
   };
@@ -93,6 +101,6 @@ export async function testApp(t, hosts, settings = {}) {
     await new Promise((resolve) => setTimeout(resolve, 30));
     return idle(task.id);
   };
-  const events = (id, method) => app.tasks.log(id).filter((event) => !method || event.method === method).map((event) => event.params);
-  return { ...running, cwd, dataDir, root, start, send, idle, events };
+  const events = (id, method) => running.app.tasks.log(id).filter((event) => !method || event.method === method).map((event) => event.params);
+  return { api, app, cwd, dataDir, root, start, send, idle, events, restart };
 }

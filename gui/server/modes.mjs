@@ -8,6 +8,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
+// Racers may write to temporary folders, so their copies live elsewhere.
+const COPIES = path.join(os.homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache", "manyrein");
 const MAX_ROUNDS = 6;
 const CHECK_TIMEOUT = 10 * 60_000;
 
@@ -443,11 +445,11 @@ class Run {
     return { passed: exitCode === 0, output };
   }
 
-  /** Works in a private copy, so racers never see or disturb each other. */
+  /** Works in a private copy that the other racers cannot change. */
   async racer(role, n) {
     const letter = "ABC"[n];
-    const dir = path.join(fs.realpathSync(os.tmpdir()), `race-${this.id}`, letter, path.basename(this.task.cwd));
-    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    const dir = path.join(COPIES, this.id, letter, path.basename(this.task.cwd));
+    fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
     // On macOS "-c" clones instantly and takes no extra disk space.
     const flags = process.platform === "darwin" ? ["-cRp"] : ["-a", "--reflink=auto"];
     await exec("cp", [...flags, this.task.cwd, dir]);

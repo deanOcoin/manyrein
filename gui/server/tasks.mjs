@@ -44,8 +44,19 @@ export class Tasks {
     );
     for (const task of this.#tasks.values()) {
       for (const lane of task.lanes) this.#index(task, lane);
-      if (task.status !== "idle") task.status = "interrupted";
+      if (task.status !== "idle") this.#closeLeftover(task);
     }
+  }
+
+  /** The app was closed in the middle of this task. */
+  #closeLeftover(task) {
+    task.status = "idle";
+    const runId = this.log(task.id).findLast((event) => event.method === "run/started")?.params.runId;
+    this.note(task, undefined, "run/finished", {
+      runId,
+      status: "stopped",
+      error: "The app was closed while this was running. Send a message to continue.",
+    });
   }
 
   // ------------------------------------------------------------- records
@@ -76,6 +87,11 @@ export class Tasks {
 
   taskFor(threadId) {
     return this.#lanes.get(threadId)?.task;
+  }
+
+  /** How many of a task's conversations are working at this moment. */
+  parallel(task) {
+    return task.lanes.filter((lane) => this.#turns.has(lane.threadId)).length;
   }
 
   create({ cwd, prompt, ...options }) {
@@ -160,6 +176,14 @@ export class Tasks {
     });
   }
 
+  #limits(task, lane) {
+    return describeLimits({
+      cwd: lane.cwd,
+      access: lane.readOnly ? "look" : task.access,
+      engagement: this.#app.security.engagementOf(task),
+    });
+  }
+
   #threadParams(task, lane) {
     const engagement = this.#app.security.engagementOf(task);
     const policy = this.#policy(task, lane.cwd);
@@ -170,9 +194,9 @@ export class Tasks {
       modelProvider: native ? "openai" : "gw",
       config: policy.config,
       developerInstructions:
-        [this.#app.security.instructionsFor(task), lane.instructions]
+        [this.#limits(task, lane), this.#app.security.instructionsFor(task)]
           .filter(Boolean)
-          .join("\n\n") || undefined,
+          .join("\n\n"),
       ...accessSettings({
         access: lane.readOnly ? "look" : task.access,
         engagement,
@@ -195,6 +219,8 @@ export class Tasks {
           dynamicTools: this.#app.security.toolsFor(task),
         });
     lane.threadId = thread.id;
+    // A copied conversation still holds the limits of the one it came from.
+    lane.toldLimits = from ? null : this.#limits(task, lane);
     this.#loaded.add(thread.id);
     this.#index(task, lane);
     task.lanes = [...task.lanes.filter((other) => other.key !== key), lane];
@@ -234,6 +260,10 @@ export class Tasks {
   async turn(task, lane, { text, images = [], effort = task.effort, signal }) {
     signal?.throwIfAborted();
     this.#app.security.assertActive(task);
+    // The engine would retry for a while and then show a raw HTTP error.
+    if (lane.model.startsWith(NATIVE) && !this.#app.signedIn()) {
+      throw new Error("Sign in with your ChatGPT plan under Settings, or choose another model.");
+    }
     await this.#load(task, lane);
     const finished = new Promise((resolve) => {
       this.#turns.set(lane.threadId, { resolve, requests: [], items: [], startedAt: Date.now() });
@@ -243,12 +273,8 @@ export class Tasks {
       this.#threadParams(task, lane);
     const stop = () => this.#interrupt(lane.threadId);
     signal?.addEventListener("abort", stop, { once: true });
-    // Said once, and again whenever the user changes the access level.
-    const limits = describeLimits({
-      cwd,
-      access: lane.readOnly ? "look" : task.access,
-      engagement: this.#app.security.engagementOf(task),
-    });
+    // Said at the start, and again whenever the user changes the access level.
+    const limits = this.#limits(task, lane);
     const news = limits !== lane.toldLimits;
     try {
       const { turn } = await this.#app.engine.call("turn/start", {
@@ -377,6 +403,8 @@ export class Tasks {
       }
       running?.items.push(item);
       this.#app.security.onItem(task, lane, item);
+      // Later changes of the limits may not have survived the summary.
+      if (item.type === "contextCompaction") lane.toldLimits = null;
     }
     if (LOGGED.has(method)) this.note(task, lane, method, params);
     else this.#app.emit("event", { taskId: task.id, lane: lane.key, method, params });
@@ -392,6 +420,7 @@ export class Tasks {
       turnId: turn.id,
       model: lane.model,
       cost: running.requests.some((entry) => entry.cost != null) ? sum("cost") : null,
+      estimated: running.requests.some((entry) => entry.estimated),
       input: sum("input"),
       cached: sum("cached"),
       output: sum("output"),

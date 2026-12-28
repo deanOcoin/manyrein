@@ -464,25 +464,36 @@ function isJson(text) {
 export async function* readEvents(stream) {
   const decoder = new TextDecoder();
   let buffer = "";
-  for await (const bytes of stream) {
-    buffer += decoder.decode(bytes, { stream: true });
-    const blocks = buffer.split(/\r?\n\r?\n/);
-    buffer = blocks.pop();
-    for (const block of blocks) yield* parseBlock(block);
+  try {
+    for await (const bytes of stream) {
+      buffer += decoder.decode(bytes, { stream: true });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop();
+      for (const block of blocks) {
+        const event = parseBlock(block);
+        if (event === DONE) return;
+        if (event) yield event;
+      }
+    }
+  } catch (error) {
+    if (!stream.destroyed) throw error; // we hung up ourselves
   }
-  yield* parseBlock(buffer);
+  const last = parseBlock(buffer);
+  if (last && last !== DONE) yield last;
 }
 
-function* parseBlock(block) {
+const DONE = Symbol("done");
+
+function parseBlock(block) {
   const data = block
     .split(/\r?\n/)
     .filter((line) => line.startsWith("data:"))
     .map((line) => line.slice(5).trimStart())
     .join("\n");
-  if (!data || data === "[DONE]") return;
+  if (data === "[DONE]") return DONE;
   try {
-    yield JSON.parse(data);
+    return data ? JSON.parse(data) : undefined;
   } catch {
-    // Keep-alives and comments are not JSON.
+    return undefined; // keep-alives and comments are not JSON
   }
 }

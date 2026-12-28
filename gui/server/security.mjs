@@ -383,7 +383,7 @@ ${evidence.length} commands were recorded. ${broken < 0 ? `The hash chain is int
       version: "2.1.0",
       runs: [
         {
-          tool: { driver: { name: "codex-fork-gui", rules: [...new Set(findings.map((f) => f.cwe || "finding"))].map((rule) => ({ id: rule })) } },
+          tool: { driver: { name: "Manyrein", rules: [...new Set(findings.map((f) => f.cwe || "finding"))].map((rule) => ({ id: rule })) } },
           results: findings.map((f) => {
             const [, file, line] = f.target.match(/^([^\s:]+\.\w+):(\d+)/) ?? [];
             return {

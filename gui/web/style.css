@@ -580,9 +580,6 @@ dialog::backdrop {
 .dot.waiting {
   background: var(--warn);
 }
-.dot.interrupted {
-  background: var(--bad);
-}
 @keyframes pulse {
   50% {
     opacity: 0.3;

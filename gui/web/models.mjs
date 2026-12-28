@@ -9,8 +9,10 @@ const isUsable = (model) => model.plan || state.hosts.find((host) => host.id ===
 /** Agents mostly read: weigh input about ten to one. */
 const typical = (model) => (model.price ? model.price.in * 10 + model.price.out : model.plan ? 0 : Infinity);
 
+const rank = ({ scores }) => (scores?.coding ?? 0) + (scores?.cyber ?? 0) / 2;
+
 const SORTS = {
-  best: ["Suggested", (a, b) => (b.scores?.coding ?? 0) + (b.scores?.cyber ?? 0) / 2 - (a.scores?.coding ?? 0) - (a.scores?.cyber ?? 0) / 2],
+  best: ["Suggested", (a, b) => rank(b) - rank(a) || (b.created ?? 0) - (a.created ?? 0)],
   price: ["Cheapest", (a, b) => typical(a) - typical(b)],
   newest: ["Newest", (a, b) => (b.created ?? 0) - (a.created ?? 0)],
   context: ["Most context", (a, b) => (b.context ?? 0) - (a.context ?? 0)],

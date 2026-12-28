@@ -16,6 +16,7 @@ import { ChatStream, readEvents, toChat, toUsage } from "./translate.mjs";
 import { compactionSink, isCompaction, spellOutCompaction, tune } from "./tuning.mjs";
 
 const KEEP_ALIVE_MS = 15_000;
+const USAGE_WAIT_MS = 3000;
 // A cut-off answer ends the turn with an error, so leave plenty of room.
 const DEFAULT_MAX_OUTPUT = 64_000;
 const MIN_USEFUL_OUTPUT = 400;
@@ -115,12 +116,12 @@ export function explainFailure(status, text, host, retryAfter) {
 }
 
 /** What the remaining budget can still pay for, as a max output size. */
-export function affordableOutput({ cap, spent, price, inputTokens, limit }) {
-  if (cap == null || !price) return limit;
+export function affordableOutput({ left, price, inputTokens, limit }) {
+  if (left == null || !price) return limit;
   const p = rate(price, inputTokens);
-  const left = cap - spent - (inputTokens * p.in) / 1e6;
-  if (left <= 0) return 0;
-  return p.out ? Math.min(limit, Math.floor((left * 1e6) / p.out)) : limit;
+  const forOutput = left - (inputTokens * p.in) / 1e6;
+  if (forOutput <= 0) return 0;
+  return p.out ? Math.min(limit, Math.floor((forOutput * 1e6) / p.out)) : limit;
 }
 
 function buildRequest(route, body, maxOutput, isPrivate) {
@@ -144,7 +145,7 @@ function buildRequest(route, body, maxOutput, isPrivate) {
 
 /**
  * ctx.routes(slug, task) -> [{ host, model, key }], best first
- * ctx.taskFor(threadId)  -> { id, cap, spent, private }
+ * ctx.taskFor(threadId)  -> { id, cap, spent, left, private }
  * ctx.slot(host, signal) -> release(), for hosts that limit parallel requests
  * ctx.record(entry), ctx.sawCall(item), ctx.emit(type, data), ctx.shield, ctx.settings
  */
@@ -213,7 +214,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
   for (const route of routes) {
     const { host, model, key } = route;
     const maxOutput = affordableOutput({
-      ...task,
+      left: task.left,
       price: model.price,
       inputTokens,
       limit: Math.min(model.maxOutput || Infinity, host.maxOutput ?? DEFAULT_MAX_OUTPUT),
@@ -323,6 +324,7 @@ async function relay(ctx, options) {
       const chunks = upstream.headers["content-type"]?.includes("json")
         ? [JSON.parse(await readText(upstream))]
         : readEvents(upstream);
+      let hangup;
       for await (const chunk of chunks) {
         if (chunk.error) throw brokeOff(chunk.error);
         // Z.ai reports failures with status 200 and a body like this.
@@ -332,7 +334,12 @@ async function relay(ctx, options) {
           usage = toUsage(chunk.usage);
           reportedCost = chunk.usage.cost;
         }
+        if (!stream.finishReason) continue;
+        if (usage) break;
+        // Some hosts never close the connection, or never send the usage.
+        hangup ??= setTimeout(() => upstream.destroy(), USAGE_WAIT_MS);
       }
+      clearTimeout(hangup);
       if (!stream.finishReason) throw brokeOff();
       stream.end(estimate());
     } else {
@@ -345,6 +352,7 @@ async function relay(ctx, options) {
         }
         forward(event);
         if (event.type === "response.failed") return;
+        if (finished) break;
       }
       if (!finished) throw brokeOff();
     }

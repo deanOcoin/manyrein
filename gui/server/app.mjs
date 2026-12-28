@@ -64,8 +64,10 @@ export async function startApp({ dataDir, bin, port }) {
     routes: (slug, task) => app.hosts.routes(slug, task),
     taskFor(threadId) {
       const task = app.tasks.taskFor(threadId);
-      // Racers and members share their task's budget.
-      return task ? { id: task.id, cap: task.cap, spent: task.spent, private: task.private } : { spent: 0 };
+      if (!task) return { spent: 0 };
+      // Conversations that work side by side share what is left of the budget.
+      const share = (task.cap - task.spent) / Math.max(1, tasks.parallel(task));
+      return { id: task.id, cap: task.cap, spent: task.spent, left: task.cap == null ? null : share, private: task.private };
     },
     record(entry) {
       store.append("ledger.jsonl", entry);
@@ -107,6 +109,7 @@ export async function startApp({ dataDir, bin, port }) {
   // ---------------------------------------------------------- ChatGPT plan
 
   let account = null;
+  app.signedIn = () => Boolean(account);
   let planModels = [];
   async function refreshAccount() {
     const signedIn = await engine.call("account/read", {}).catch(() => ({}));

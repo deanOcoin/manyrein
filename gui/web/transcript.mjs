@@ -83,7 +83,7 @@ function Steps({ task, run, mode }) {
       ${run.steps.map(
         (step, n) => html`
           <button key=${n} type="button" class="run-step" onClick=${() => open(step)} ...${tip("runStep")}>
-            ${{ running: html`<span class="dot running"></span>`, done: html`<${Icon} name="check" />`, failed: html`<${Icon} name="alert" />` }[step.status]}
+            ${{ running: html`<span class=${`dot ${run.status === "running" ? "running" : ""}`}></span>`, done: html`<${Icon} name="check" />`, failed: html`<${Icon} name="alert" />` }[step.status]}
             <span class="clip">${step.name}</span>
             <span class="muted small num">${step.ms ? duration(step.ms) : ""}${step.cost ? ` · ${money(step.cost)}` : ""}</span>
             <small class="clip">${step.model ? modelName(step.model) : ""}${step.note ? `${step.model ? " · " : ""}${step.note}` : ""}</small>
@@ -380,6 +380,7 @@ function Receipt({ turn, task, isMain }) {
       })}
     </div>`}
     <div class="receipt">
+      ${receipt.estimated && html`<span class="chip" ...${tip("estimated")}>Estimate</span>`}
       <span ...${tip("receipt")}>${receipt.requests ? `${receipt.cost == null ? "Price unknown" : money(receipt.cost)} · ${count(receipt.input + receipt.output)} tokens${receipt.cached ? `, ${Math.round((receipt.cached / receipt.input) * 100)}% cached` : ""} · ` : ""}${duration(receipt.ms)} · ${modelName(receipt.model)}</span>
       <span class="row push">
         ${answer && html`<button type="button" class="quiet" onClick=${() => navigator.clipboard.writeText(answer).then(() => toast("Copied."))} ...${tip("copyAnswer")}>Copy</button>`}
