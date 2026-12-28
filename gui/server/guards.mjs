@@ -64,6 +64,7 @@ const SECRET_PATTERNS = [
   ["api-key", /\b(sk[-_][A-Za-z0-9_-]{20,})\b/g],
   ["slack-token", /\b(xox[abprs]-[A-Za-z0-9-]{10,})\b/g],
   ["google-key", /\b(AIza[0-9A-Za-z_-]{35})\b/g],
+  ["password", /\b[a-z][a-z\d+.-]*:\/\/[^\s:@\/"']*:(?!\[\[)([^\s@\/"']{8,})@/gi], // in an address: postgres://user:password@host
   ["jwt", /\b(eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,})\b/g],
   ["password", /(?:passw(?:or)?d|secret|api[_-]?key|token)[\w-]*\\?["']?\s*[:=]\s*\\?["'](?!\[\[)(?=[^\s"']*\d)(?=[^\s"']*[A-Za-z])([^\s"'\\]{12,})/gi], // in quotes, whatever is in it
   ["password", /^(?:export )?[A-Z_\d]*(?:PASSW(?:OR)?D|SECRET|API_?KEY|TOKEN)[A-Z_\d]*=(?!\[\[)(?=\S*\d)(?=\S*[A-Za-z])([^\s"']{12,})$/gm], // .env files

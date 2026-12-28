@@ -19,7 +19,7 @@ const STATUS = {
 };
 
 const CHECKS = {
-  auto: ["Check for me", "A separate model reads each command first. Harmless ones run, risky ones wait for you."],
+  auto: ["Check for me", "A model that sees only the command reads it first. Harmless ones run, risky ones wait for you."],
   all: ["Ask me", "You approve every command that does more than read files."],
   off: ["Hands-off", "Nothing waits, and sweeps start without showing you the plan. Only for your own systems and labs."],
 };

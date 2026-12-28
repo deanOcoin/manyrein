@@ -7,7 +7,7 @@ import { SecurityPage } from "./security.mjs";
 import { attempt, connect, dismissToast, openTask, set, state, useDraft, useStore } from "./store.mjs";
 import { setExplaining, startTips } from "./tips.mjs";
 import { Approvals, Transcript } from "./transcript.mjs";
-import { Icon, IconButton, ago, customTip, html, money, render, tip, useEffect, useState } from "./ui.mjs";
+import { Icon, IconButton, ago, customTip, html, money, render, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 const NAME = document.title;
 
@@ -28,6 +28,12 @@ function App() {
     if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
     else delete document.documentElement.dataset.theme;
   }, [state.settings.theme]);
+  const toasts = useRef();
+  useEffect(() => {
+    if (!state.toasts.length) return;
+    toasts.current?.hidePopover(); // shown again, it lies above a dialog that opened meanwhile
+    toasts.current?.showPopover();
+  }, [state.toasts]);
   if (state.locked) {
     return html`<div class="welcome" style=${{ height: "100vh", alignContent: "center" }}><h1>This page is locked</h1><p>Open the app with its start command. The address it prints signs you in.</p></div>`;
   }
@@ -47,7 +53,7 @@ function App() {
     </div>
     ${state.picking && html`<${ModelPicker} />`}
     ${state.keyFor && html`<${KeyDialog} />`}
-    <div class="toasts" role="status">
+    <div class="toasts" role="status" ref=${toasts} popover="manual">
       ${state.toasts.map(({ id, text, tone }) => html`<div key=${id} class=${`toast ${tone}`}><span>${text}</span><${IconButton} icon="close" tipKey="close" onClick=${() => dismissToast(id)} /></div>`)}
     </div>
     <div class="sr" role="status">${state.said}</div>

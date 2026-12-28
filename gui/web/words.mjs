@@ -33,7 +33,7 @@ export const WORDS = {
   queued: ["Waiting messages", "They run one after another once the current work is done."],
   unqueue: ["Remove", "Takes this message off the waiting list."],
   removePicture: ["Remove picture", "Takes this picture out of your message."],
-  stop: ["Stop", "Stops every model working on this task and every command they started. Finished steps stay; you can undo them under Changes."],
+  stop: ["Stop", "Stops every model working on this task and the commands they started. A program that detached itself can go on, still inside the sandbox. Finished steps stay; you can undo them under Changes."],
   background: ["Still running", "The model started this command and left it on, for example a development server. It ends when you end it here, press Stop, or close the app."],
   nextStep: ["Cost of the next step", "Everything in the conversation is sent again with each step, so steps get dearer as a task grows. This is an estimate from the current size and the listed price."],
   usualCost: ["What this usually costs", "The middle half of what your own requests with this model and way of working have cost so far. A big job can cost much more."],
@@ -64,7 +64,7 @@ export const WORDS = {
   runStep: ["Step", "One model's part of the work. Click to read that conversation."],
   backToMain: ["Back", "Returns to the main conversation."],
   flagged: ["Suspicious text", "Command output contained text that reads like orders to an AI. It was marked as untrusted before the model saw it."],
-  masked: ["Hidden secrets", "Passwords and keys found in the conversation were replaced with placeholders before anything left this computer. Commands still get the real values."],
+  masked: ["Hidden secrets", "Passwords and keys found in the conversation were replaced with placeholders before anything left this computer. Commands still get the real values. This prevents accidents; a dishonest model could still encode a value that it uses in a command."],
   rerouted: ["Switched host", "The first host could not answer, so the same model continued on another host you have a key for. You can turn this off in Settings."],
   blocked: ["Blocked address", "The network lock stopped a connection that is outside what this task may reach."],
 
@@ -92,7 +92,8 @@ export const WORDS = {
 
   // Panel
   changes: ["Changes", "Every file this task changed, however it was changed, compared with a checkpoint from before each request."],
-  undo: ["Undo", "Puts the files and the conversation back to before this request, including new and deleted files. Later requests go with it. Your git history is not touched, and you can bring the files back."],
+  undo: ["Undo", "Puts the files and the conversation back to before this request, including new and deleted files. Later requests go with it. Your own edits to other files and your git history stay, and you can bring the files back."],
+  since: ["Changed in between", "These files are different from when the last request ended. You, another task, or a program that a model left running changed them."],
   undone: ["Undone", "This request and its changes were taken back. The model does not remember it."],
   bringBack: ["Bring back", "Puts that state of the files in your folder. The current state is saved first."],
   context: ["Context", "What the model was sent with its last step. When it fills up, older parts are summarized automatically."],
@@ -131,7 +132,7 @@ export const WORDS = {
   sort: ["Order", "How the list is sorted. Price order uses a typical agent mix of about ten parts reading to one part writing."],
   refreshModels: ["Refresh", "Reads every host's current models and prices again. This also happens by itself every six hours."],
   hostKey: ["Key", "The app sends it only to this host. It is stored on this computer in a file only you can read, and models never see it."],
-  hostEnvironment: ["From your shell", "Found in your terminal's settings, so there is nothing to paste. A key you add here is used instead."],
+  hostEnvironment: ["From your shell", "Found in your terminal's settings, so there is nothing to paste. On a Mac it is safer to add the key here and remove it there: commands can read the settings that other programs were started with."],
   hostBalance: ["Balance", "What is left on this account, as reported by the host."],
   customHost: ["Your own host", "Any service or server with an OpenAI-compatible address, such as a company gateway or vLLM."],
   wire: ["API type", "Chat Completions works almost everywhere. Choose Responses only if the host says it supports it."],
@@ -185,12 +186,12 @@ export const WORDS = {
 
   // Settings
   theme: ["Theme", "Light, dark, or whatever your computer uses."],
-  maskSecrets: ["Hide secrets", "Replaces passwords, keys and tokens with placeholders before text leaves this computer. Leave it on unless it gets in the way."],
+  maskSecrets: ["Hide secrets", "Replaces passwords, keys and tokens with placeholders before text leaves this computer. Leave it on unless it gets in the way. It prevents accidents; a dishonest model could still encode a value that it uses in a command."],
   failover: ["Switch hosts automatically", "If a host is down or out of balance, continue with the same model on another host you have a key for, at no more than one and a half times the price."],
   chatgpt: ["ChatGPT plan", "Uses GPT models through your ChatGPT subscription instead of an API key. This traffic goes straight from the Codex engine to OpenAI, so secret hiding, the budget cap and the context view do not apply to it."],
   servers: ["Extra tools", "Connects tool servers that use the open MCP standard, for example to reach GitHub, a database or a browser. They run outside the sandbox, so they ask before each use, and they are switched off in security engagements."],
   serverName: ["Name", "A short name with small letters, digits and dashes. Models see it in front of the server's tools."],
   removeServer: ["Remove", "Disconnects this tool server. You can add it again at any time."],
-  serverTarget: ["Command or address", "Either the command that starts the server on this computer, or the https:// address of one that is already running."],
+  serverTarget: ["Command or address", "Either the command that starts the server on this computer, or the https:// address of one that is already running. Do not write a token into the command: on a Mac, every command a model runs can read it there."],
   dataFolder: ["Data folder", "Where tasks, keys and logs are kept. Your normal Codex folder is never touched."],
 };

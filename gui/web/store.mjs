@@ -64,8 +64,10 @@ export function useDraft(key) {
 
 // The start command opens "/#key". A fragment is never sent over the network,
 // and local storage, unlike a cookie, is not shared with other local servers.
+// Any web page can link here with a made-up key, so the server has to know it.
 if (location.hash.length > 20) {
-  localStorage.setItem("key", location.hash.slice(1));
+  const response = await fetch("/enter", { method: "POST", body: JSON.stringify({ code: location.hash.slice(1) }) });
+  if (response.ok) localStorage.setItem("key", (await response.json()).key);
   history.replaceState(null, "", "/");
 }
 // Every start makes a new key. Tabs that are still open pick it up from the new one.
@@ -85,12 +87,18 @@ export async function api(name, params = {}) {
   return result;
 }
 
-/** For clicks: shows the problem instead of failing silently. */
+const going = new Set();
+/** For clicks: shows the problem instead of failing silently, and ignores the second half of a double-click. */
 export async function attempt(name, params) {
+  const same = JSON.stringify([name, params]);
+  if (going.has(same)) return;
+  going.add(same);
   try {
     return await api(name, params);
   } catch (error) {
     toast(error.message, "bad");
+  } finally {
+    going.delete(same);
   }
 }
 

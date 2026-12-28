@@ -11,14 +11,17 @@ import { promisify } from "node:util";
 import { plainCommand } from "../web/command.mjs";
 import { fingerprint, reviewCommand, staysInside } from "./checks.mjs";
 import { checkClaims, isRefusal } from "./claims.mjs";
+import { cleanEnv } from "./engine.mjs";
 import { toolServer } from "./engine-home.mjs";
 import {
   accessSettings,
   buildPolicy,
   checkWorkspace,
+  checkpointsOf,
   describeLimits,
   helperProfile,
 } from "./policy.mjs";
+import { storeOf } from "./snapshots.mjs";
 
 const NATIVE = "chatgpt/"; // models billed to a ChatGPT plan, not to a key
 const MAX_OUTPUT_LOGGED = 60_000;
@@ -94,11 +97,13 @@ export class Tasks {
   }
 
   log(id) {
-    const contexts = this.get(id).lanes.flatMap((lane) => {
+    const live = this.get(id).lanes.flatMap((lane) => {
       const params = this.#contexts.get(lane.threadId);
-      return params ? [{ at: 0, lane: lane.key, method: "context", params }] : [];
+      const { id: turnId, open = new Map() } = this.#turns.get(lane.threadId) ?? {};
+      const unfinished = [...open.values()].map((item) => ({ at: 0, lane: lane.key, method: "item/started", params: { turnId, item } }));
+      return [...(params ? [{ at: 0, lane: lane.key, method: "context", params }] : []), ...unfinished];
     });
-    return [...this.#app.store.lines(`tasks/${id}.jsonl`), ...contexts];
+    return [...this.#app.store.lines(`tasks/${id}.jsonl`), ...live];
   }
 
   pending() {
@@ -148,6 +153,7 @@ export class Tasks {
     for (const key of allowed) if (key in patch) task[key] = patch[key];
     this.save(task);
     if (patch.archived) this.stop(id); // out of sight must not mean still spending
+    else if ("access" in patch && task.status !== "idle") this.#app.emit("toast", { tone: "warn", text: "This applies from the next step on. What is running now keeps its old access; press Stop to end it." });
     // Raising the cap answers the question whether to go on.
     const asked = "cap" in patch && this.pending().find((view) => view.taskId === id && view.method === "app/budget");
     if (asked) this.answer(asked.key, "accept");
@@ -391,7 +397,7 @@ export class Tasks {
     } finally {
       this.#turns.delete(main.threadId);
       this.#setStatus(task);
-      this.#sendNext(task);
+      this.sendNext(task);
     }
   }
 
@@ -412,9 +418,11 @@ export class Tasks {
     const mainLane = () => task.lanes.find((lane) => lane.key === "main");
     const mainTurn = () => this.#turns.get(mainLane()?.threadId);
     const busy = this.#runs.get(id);
-    // A message sent while a turn is still starting waits for it.
-    for (let i = 0; i < 50 && this.#runs.has(id) && !mainTurn()?.id; i++) await sleep(100);
-    if (busy?.signal.aborted) throw new Error("The task was stopped, so this message was not sent.");
+    const next = busy?.signal.aborted; // written after Stop, so it is a new request
+    // A turn that is still starting can be steered in a moment. Steps in other conversations never can.
+    const starting = () => !mainTurn()?.id && (mainTurn() || !this.parallel(task));
+    for (let i = 0; i < 50 && this.#runs.has(id) && (next || starting()); i++) await sleep(100);
+    if (busy?.signal.aborted && !next) throw new Error("The task was stopped, so this message was not sent.");
     const main = mainLane();
     const running = mainTurn();
     if (running?.id) {
@@ -443,13 +451,13 @@ export class Tasks {
         this.#runs.delete(id);
         this.#setStatus(task);
         this.#findBackground(task);
-        if (!run.signal.aborted) this.#sendNext(task);
+        if (!run.signal.aborted) this.sendNext(task);
       });
   }
 
   /** The first of the messages that wait for their turn. */
-  #sendNext(task) {
-    if (!task.queue?.length || task.status !== "idle") return;
+  sendNext(task) {
+    if (!task.queue?.length || task.status !== "idle" || task.yourTurn) return; // your choice comes first
     this.send(task.id, this.unqueue(task.id, 0)).catch((error) => this.note(task, undefined, "run/failed", { message: error.message }));
   }
 
@@ -542,7 +550,10 @@ export class Tasks {
     const { task, lane } = found;
     const running = this.#turns.get(lane.threadId);
     if (method === "turn/started" && running) running.id = params.turn.id;
-    if (method === "item/started" && params.item.type === "commandExecution") running?.open.set(params.item.id, params.item);
+    if (method === "item/started") running?.open.set(params.item.id, params.item);
+    const field = { "item/agentMessage/delta": "text", "item/commandExecution/outputDelta": "aggregatedOutput" }[method];
+    const growing = field && running?.open.get(params.itemId);
+    if (growing) growing[field] = (growing[field] ?? "") + params.delta; // so a page opened now shows it too
     if (method === "item/started" && params.item.type === "fileChange") this.#edits.set(params.item.id, params.item.changes);
     if (method === "item/completed") {
       const { item } = params;
@@ -571,7 +582,7 @@ export class Tasks {
       this.#requests.delete(key);
       this.#app.emit("answered", { key });
     }
-    this.#app.security.onTurnEnd(task, lane, running.open.values());
+    this.#app.security.onTurnEnd(task, lane, [...running.open.values()].filter((item) => item.type === "commandExecution"));
     const said = running.items.filter((item) => item.type === "agentMessage" && item.text);
     const text = said.at(-1)?.text ?? "";
     const sum = (key) => running.requests.reduce((total, entry) => total + (entry[key] ?? 0), 0);
@@ -794,6 +805,23 @@ export class Tasks {
     // Only what this request and later ones of this task changed; your own edits elsewhere stay.
     const undone = [...finished.values()].slice([...finished.keys()].indexOf(runId));
     const files = undone.every((entry) => entry.files) ? undone.flatMap((entry) => entry.files.map((file) => file.path)) : undefined;
+    await this.alone(task, () => this.#rewind(task, run, files));
+  }
+
+  /** Keeps a task busy meanwhile: a second press would save the new state over the one to come back to. */
+  async alone(task, job) {
+    this.#runs.set(task.id, new AbortController());
+    this.#setStatus(task);
+    try {
+      await job();
+    } finally {
+      this.#runs.delete(task.id);
+      this.#setStatus(task);
+    }
+  }
+
+  async #rewind(task, run, files) {
+    const { runId } = run;
     const saved = await this.#app.snapshots.take(task.cwd);
     await this.#app.snapshots.restore(task.cwd, run.before, files);
     const main = task.lanes.find((lane) => lane.key === "main");
@@ -807,16 +835,18 @@ export class Tasks {
     task.yourTurn = false; // a plan that waited for an answer is gone too
     delete task.build;
     this.save(task);
-    this.note(task, undefined, "app/undone", { runId, saved });
+    this.note(task, undefined, "app/undone", { runId, saved, files });
   }
 
   /** Brings back a state of the folder that was set aside. */
-  async restoreFiles(id, checkpoint) {
+  async restoreFiles(id, checkpoint, files) {
     const task = this.get(id);
     this.assertFolderFree(task);
-    const saved = await this.#app.snapshots.take(task.cwd);
-    await this.#app.snapshots.restore(task.cwd, checkpoint);
-    this.note(task, undefined, "app/restored", { saved });
+    await this.alone(task, async () => {
+      const saved = await this.#app.snapshots.take(task.cwd);
+      await this.#app.snapshots.restore(task.cwd, checkpoint, files);
+      this.note(task, undefined, "app/restored", { saved });
+    });
   }
 
   /** A scope edit takes effect on the next turn, under new profile names. */
@@ -830,21 +860,22 @@ export class Tasks {
   }
 
   /** Runs our own git and cp inside walls; see helperProfile. -> its output */
-  async helper(cwd, command, timeoutMs = 90_000) {
+  async helper(cwd, command, { timeoutMs = 90_000, read = [], write = [] } = {}) {
     const { engine, store, modes } = this.#app;
     if (!this.#git) {
       // The real git: Apple's stand-in for it takes seconds to find it from inside walls.
-      const { stdout } = await promisify(execFile)("git", ["--exec-path"], { cwd: store.dir }).catch((error) => {
+      const { stdout } = await promisify(execFile)("git", ["--exec-path"], { cwd: store.dir, env: cleanEnv(process.env) }).catch((error) => {
         throw error.code === "ENOENT" ? new Error("git is not installed") : error;
       });
       this.#git = path.resolve(stdout.trim(), "../../bin");
     }
     const tight = cwd.startsWith(modes.copies) || [...this.#tasks.values()].some((task) => task.engagementId && task.cwd === cwd);
-    const key = `${tight} ${cwd}`;
+    const key = JSON.stringify([tight, cwd, read, write]);
     if (!this.#helpers.has(key)) {
       const name = `helper_${newId()}`;
       const programs = [path.dirname(this.#git), path.resolve(fs.realpathSync(process.execPath), "../.."), import.meta.dirname];
-      const value = helperProfile({ cwd, dataDir: store.dir, tight, programs, places: [modes.copies] });
+      // Only this folder's own checkpoints: git runs hooks that lie in a store.
+      const value = helperProfile({ cwd, dataDir: store.dir, tight, read: [...programs, ...read], write: [storeOf(checkpointsOf(store.dir), cwd), ...write] });
       await engine.call("config/batchWrite", { edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }], reloadUserConfig: true });
       this.#helpers.set(key, name);
     }

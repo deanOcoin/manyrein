@@ -5,7 +5,7 @@ import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { Engine } from "./engine.mjs";
+import { Engine, cleanEnv } from "./engine.mjs";
 import { toolServer, writeConfig, writeModelList } from "./engine-home.mjs";
 import { askOnce, createGateway } from "./gateway.mjs";
 import { SecretShield } from "./guards.mjs";
@@ -35,6 +35,7 @@ export async function startApp({ dataDir, bin, port }) {
   const store = new Store(dataDir);
   const gatewayKey = randomBytes(32).toString("hex");
   const uiKey = randomBytes(32).toString("hex");
+  const code = randomBytes(32).toString("hex");
   const keys = new Map(Object.entries(store.read("keys.json", {})));
   const app = {
     store,
@@ -235,11 +236,11 @@ export async function startApp({ dataDir, bin, port }) {
       return { diff: await app.snapshots.diff(cwd, before, after) };
     },
     undo: async ({ taskId, runId }) => tasks.undo(taskId, runId),
-    restoreFiles: async ({ taskId, checkpoint }) => tasks.restoreFiles(taskId, checkpoint),
+    restoreFiles: async ({ taskId, checkpoint, files }) => tasks.restoreFiles(taskId, checkpoint, files),
     pickFolder: async () => {
       if (process.platform !== "darwin") throw new Error("Type or paste the folder's path instead.");
       const script = 'POSIX path of (choose folder with prompt "Choose the project folder")';
-      const { stdout } = await run("osascript", ["-e", script]).catch(() => ({ stdout: "" }));
+      const { stdout } = await run("osascript", ["-e", script], { env: cleanEnv(process.env) }).catch(() => ({ stdout: "" }));
       return { folder: stdout.trim().replace(/\/$/, "") };
     },
     folderInfo: async ({ cwd }) => {
@@ -353,7 +354,7 @@ export async function startApp({ dataDir, bin, port }) {
 
   // ---------------------------------------------------------------- start
 
-  const web = createWeb({ port, uiKey, gatewayKey, api, gateway });
+  const web = createWeb({ port, uiKey, code, gatewayKey, api, gateway });
   app.emit = web.emit;
   await new Promise((resolve, reject) => {
     web.server.once("error", reject);
@@ -372,6 +373,7 @@ export async function startApp({ dataDir, bin, port }) {
     app,
     api,
     url: `http://127.0.0.1:${port}/#${uiKey}`,
+    urlOnce: `http://127.0.0.1:${port}/#${code}`,
     ready,
     close() {
       app.closing = true;

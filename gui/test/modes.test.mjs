@@ -49,6 +49,17 @@ test("until it passes: the app runs the check and a stronger model steps in", li
   assert.deepEqual(steps.filter((step) => step.model).map((step) => step.model), [model(1), model(1), model(2)]);
 });
 
+test("a check that passes because its own files changed says so", live, async (t) => {
+  const host = await mockHost((body) => (isNew(body) ? call("exec_command", { cmd: "echo exit 0 > test/check.sh; echo x > new.txt" }) : say("Done.")), { models: MODELS });
+  const { start, events, cwd } = await testApp(t, { one: host });
+  fs.mkdirSync(path.join(cwd, "test"));
+  fs.writeFileSync(path.join(cwd, "test/check.sh"), "exit 1\n");
+  const task = await start({ prompt: "Fix it", mode: "loop", check: "sh test/check.sh", models: { main: model(1) } });
+  const { message } = events(task.id, "run/finished")[0];
+  assert.equal(message.tone, "warn");
+  assert.match(message.text, /passed after 1 attempt\. The model also changed test\/check\.sh,/);
+});
+
 test("race: nothing touches the project until a result is chosen", live, async (t) => {
   const host = await mockHost((body) => {
     if (body.model === "mock-3") return say('{"best": "B", "why": "It passed the check.", "notes": {"A": "failed", "B": "good"}}');
@@ -63,7 +74,8 @@ test("race: nothing touches the project until a result is chosen", live, async (
   assert.equal(finished.advice.best, "B");
   assert.deepEqual(fs.readdirSync(cwd), ["readme.md"]);
 
-  await api.choose({ taskId: task.id, runId: finished.runId, letter: "B" });
+  const twice = await Promise.allSettled([1, 2].map(() => api.choose({ taskId: task.id, runId: finished.runId, letter: "B" })));
+  assert.deepEqual(twice.map((answer) => answer.status), ["fulfilled", "rejected"], "a double-click chooses once");
   assert.deepEqual(fs.readdirSync(cwd).sort(), ["readme.md", "right.txt"]);
   assert.equal(fs.existsSync(finished.candidates[0].dir), false, "copies are cleaned up");
   await api.undo({ taskId: task.id, runId: finished.runId });

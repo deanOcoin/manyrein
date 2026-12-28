@@ -5,11 +5,28 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { findEngine } from "./server/engine-binary.mjs";
 import { startApp } from "./server/app.mjs";
+import { cleanEnv } from "./server/engine.mjs";
+import { findEngine } from "./server/engine-binary.mjs";
 
 const dataDir = process.env.MANYREIN_HOME ?? path.join(os.homedir(), ".manyrein");
 const lock = path.join(dataDir, "running.json");
+
+// On macOS every program of yours, sandboxed or not, can read the environment
+// that another one was started with. So this starts again without keys in it.
+const held = path.join(dataDir, "shell-keys.json");
+const clean = cleanEnv(process.env);
+const keys = Object.entries(process.env).filter(([name]) => !(name in clean));
+if (keys.length && process.platform === "darwin" && process.execve) {
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(held, JSON.stringify(Object.fromEntries(keys)), { mode: 0o600 });
+  process.execve(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)], clean);
+}
+if (fs.existsSync(held)) {
+  Object.assign(process.env, JSON.parse(fs.readFileSync(held, "utf8"))); // what is set later stays private
+  fs.rmSync(held);
+  if (process.env.npm_command) console.log(`\n  npm keeps your shell's keys where commands of a model can read them. Better: node ${process.argv[1]}`);
+}
 
 function openWindow(url) {
   if (process.argv.includes("--no-open")) return;
@@ -18,7 +35,7 @@ function openWindow(url) {
   const [command, ...args] = fs.existsSync(chrome)
     ? [chrome, `--app=${url}`]
     : [{ darwin: "open", win32: "explorer" }[process.platform] ?? "xdg-open", url];
-  spawn(command, args, { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+  spawn(command, args, { stdio: "ignore", detached: true, env: clean }).on("error", () => {}).unref();
 }
 
 /** Two copies would overwrite each other's tasks, so a second start only opens the window. */
@@ -44,7 +61,7 @@ const isFree = (port) =>
 const already = await runningCopy();
 if (already) {
   console.log(`\n  Already running: ${already}\n`);
-  openWindow(already);
+  openWindow(new URL(already).origin); // the browser still knows the key
   process.exit();
 }
 
@@ -53,10 +70,10 @@ let port = Number(process.env.PORT ?? 4178);
 while (!(await isFree(port))) port++;
 
 const bin = await findEngine(dataDir);
-const { url, close } = await startApp({ dataDir, bin, port });
+const { url, urlOnce, close } = await startApp({ dataDir, bin, port });
 fs.writeFileSync(lock, JSON.stringify({ url }), { mode: 0o600 });
 console.log(`\n  Ready: ${url}\n\n  Keep this window open. Press Ctrl+C to quit.\n`);
-openWindow(url);
+openWindow(urlOnce);
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     close();

@@ -1,6 +1,8 @@
 // What each model family needs to work well as an agent. Codex is tuned for
 // GPT models only; these are the corrections other families need.
 
+import { createHash } from "node:crypto";
+
 // Security models often hide what they are built on, so the base the host
 // reports is checked too. Some aliases change their base without notice.
 const FAMILIES = [
@@ -10,6 +12,7 @@ const FAMILIES = [
   ["glm", /(?:^|[^a-z])glm/],
   ["minimax", /minimax/],
   ["qwen", /qwen|qwq/],
+  ["mistral", /mistral|devstral|codestral|ministral|magistral|pixtral/],
 ];
 export const familyOf = ({ id, basis = "" }) =>
   FAMILIES.find(([, pattern]) => pattern.test(`${id} ${basis}`.toLowerCase()))?.[0];
@@ -35,6 +38,14 @@ const CONTROL_TOKENS = {
   "gpt-oss": [/<\|(?=(?:start|end|message|channel|constrain|return|call)\|>)/g, "<\\|"],
 };
 
+/** Mistral refuses call ids that are not nine letters or digits, also those of other hosts. */
+const shortId = (id) => (/^[a-z0-9]{9}$/i.test(id) ? id : createHash("sha256").update(id).digest("hex").slice(0, 9));
+const shortIds = (message) => ({
+  ...message,
+  ...(message.tool_call_id && { tool_call_id: shortId(message.tool_call_id) }),
+  ...(message.tool_calls && { tool_calls: message.tool_calls.map((call) => ({ ...call, id: shortId(call.id) })) }),
+});
+
 function tuneMessage(message, family, field) {
   const { reasoning_content: thinking, ...rest } = message;
   if (message.role === "assistant") {
@@ -59,7 +70,7 @@ export function tune(request, { host, model, effort, maxOutput, session }) {
   return {
     ...request,
     model: model.id,
-    messages: request.messages.map((message) =>
+    messages: request.messages.map((message) => (family === "mistral" ? shortIds(message) : message)).map((message) =>
       tuneMessage(message, family, host.thinking === undefined ? "reasoning_content" : host.thinking),
     ),
     max_tokens: maxOutput,
@@ -127,6 +138,13 @@ const RENAMES = {
   write_stdin: { input: "chars" },
 };
 
+/** A command sent as a list of words, as one line for the shell. */
+function commandOf(words) {
+  if (words.length === 1) return words[0];
+  if (/^(?:\/\S*\/)?(?:ba|z|da)?sh$/.test(words[0]) && /^-l?c$/.test(words[1])) return words[2];
+  return words.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)).join(" ");
+}
+
 /**
  * Codex ignores argument names it does not know, so {"cmd": "rm -rf build",
  * "cwd": "tmp"} would run in the project folder without any error. It also
@@ -141,7 +159,7 @@ export function repairArguments(name, json, schema = {}) {
     if (wrong in args) delete args[wrong];
   }
   if (name === "exec_command") {
-    if (Array.isArray(args.cmd)) args.cmd = /^-l?c$/.test(args.cmd[1]) ? args.cmd[2] : args.cmd.map((word) => (/[\s"'`$;&|<>()*?#\\]/.test(word) ? `'${word.replaceAll("'", `'\\''`)}'` : word)).join(" ");
+    if (Array.isArray(args.cmd)) args.cmd = commandOf(args.cmd.map(String));
     if (!args.sandbox_permissions) delete args.justification; // refused on its own
   }
   for (const [key, value] of Object.entries(args)) {
@@ -185,53 +203,19 @@ export function repairPatch(args) {
 
 // ----------------------------------------------- tool calls sent as text
 
-/** Reads <name>value</name> style arguments; `isText` keeps strings as they are. */
-function pairs(text, pattern, isText) {
-  const args = {};
-  for (const [, key, kind, value] of text.matchAll(pattern)) {
-    args[key] = isText(key, kind) ? value : (parse(value) ?? value);
-  }
-  return args;
-}
-
-const FORMATS = [
-  // Kimi K2
-  [/<\|tool_call_begin\|>\s*(?:functions\.)?([\w-]+?)(?::\d+)?\s*<\|tool_call_argument_begin\|>\s*([\s\S]*?)\s*<\|tool_call_end\|>/g, parse],
-  // Kimi K3
-  [/<\|open\|>call tool="([^"]+)"[^<]*<\|sep\|>([\s\S]*?)<\|close\|>call<\|sep\|>/g, (body) => pairs(body, /<\|open\|>argument key="([^"]+)" type="([^"]+)"<\|sep\|>([\s\S]*?)<\|close\|>argument<\|sep\|>/g, (_key, type) => type === "string")],
-  // DeepSeek V4
-  [/<｜DSML｜ ?invoke name="([^"]+)">([\s\S]*?)<\/｜DSML｜ ?invoke>/g, (body) => pairs(body, /<｜DSML｜ ?parameter name="([^"]+)" string="(true|false)">([\s\S]*?)<\/｜DSML｜ ?parameter>/g, (_key, type) => type === "true")],
-  // GLM
-  [/<tool_call>\s*([\w.-]+)\s*(<arg_key>[\s\S]*?)<\/tool_call>/g, (body, isText) => pairs(body, /<arg_key>([\s\S]*?)<\/arg_key>\s*<arg_value>()([\s\S]*?)<\/arg_value>/g, isText)],
-  // Qwen and Hermes
-  [/<tool_call>\s*()(\{[\s\S]*?\})\s*<\/tool_call>/g, parse],
-];
+/** Some hosts now and then fail to separate a call from the text. */
 export const LEAKED_CALL = /<\|(?:tool_calls?_(?:section_)?begin|open)\|>|<｜DSML｜|<tool_call>/;
+const CALL_END = /(?:<\|tool_calls?_(?:section_)?end\|>|<\|close\|>\w*<\|sep\|>|<\/｜DSML｜[^<>]*>|<\/tool_call>)\s*$/;
 
 /**
- * Calls a host failed to separate from the text. A file or web page can contain
- * exactly this markup to make a model repeat it, so nothing is run if the call
- * already appears anywhere in `history`.
+ * Whether an answer ends in such a call. It is never run, because a page the
+ * model read may have planted it. Text after it, or the same call in `history`,
+ * means that the model is only quoting.
  */
-export function recoverCalls(text, schemas, history = "") {
-  for (const [pattern, read] of FORMATS) {
-    const calls = [];
-    const found = [...text.matchAll(pattern)];
-    // A leaked call ends the answer. Text after it means the model is quoting.
-    const rest = found.length ? text.slice(found.at(-1).index + found.at(-1)[0].length) : "";
-    if (rest.replace(/<[^<>]*>|\s/g, "")) continue;
-    for (const [raw, name, body] of found) {
-      let args = read(body, (key) => (schemas.get(name)?.properties?.[key]?.type ?? "string") === "string");
-      const tool = name || args?.name;
-      if (!name) args = args?.arguments ?? args?.parameters;
-      const known = schemas.get(tool);
-      const complete = isObject(args) && known && (known.required ?? []).every((key) => key in args);
-      if (!complete || bare(history).includes(bare(raw))) return [];
-      calls.push({ name: tool, arguments: JSON.stringify(args) });
-    }
-    if (calls.length) return calls;
-  }
-  return [];
+export function endsInCall(text, tools, history) {
+  const at = text.search(LEAKED_CALL);
+  const call = text.slice(at);
+  return at >= 0 && CALL_END.test(call) && tools.some((name) => call.includes(name)) && !bare(history).includes(bare(call));
 }
 
 /** A page and a quote of it differ in escapes and spacing; letters and digits stay. */
@@ -286,6 +270,20 @@ export function compactionSink(send) {
     if (!/output|reasoning/.test(event.type)) send(event);
   };
 }
+
+/** Shorter command output, for a conversation that has outgrown the window. */
+export const shortenResults = (input, limit) => {
+  const short = (text) => (text.length > limit ? `${text.slice(0, limit / 2)}\n… (cut, the conversation is too long) …\n${text.slice(-limit / 2)}` : text);
+  return input.map((item) =>
+    typeof item.output === "string"
+      ? { ...item, output: short(item.output) }
+      : Array.isArray(item.output) ? { ...item, output: item.output.map((part) => (part.text ? { ...part, text: short(part.text) } : part)) } : item,
+  );
+};
+
+/** Codex forgets that the window was full, so its counter has to say so. */
+export const askForSummary = (send) => (event) =>
+  send(event.type === "response.completed" ? { ...event, response: { ...event.response, usage: { ...event.response.usage, total_tokens: 1e9 } } } : event);
 
 /** Models wrap JSON in prose or fences; take the last complete object. */
 export function parseJson(text) {

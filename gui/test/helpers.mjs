@@ -42,7 +42,7 @@ export async function mockHost(respond, { usage = USAGE, models = ["mock-1"], pr
   return { base: `http://127.0.0.1:${server.address().port}`, requests, price, models, close: () => server.close() };
 }
 
-const freePort = () =>
+export const freePort = () =>
   new Promise((resolve) => {
     const probe = net.createServer().listen(0, "127.0.0.1", () => {
       const { port } = probe.address();

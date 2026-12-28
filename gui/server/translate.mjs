@@ -5,7 +5,7 @@ import {
   LEAKED_CALL,
   portableSchema,
   readFinish,
-  recoverCalls,
+  endsInCall,
   repairArguments,
   repairPatch,
 } from "./tuning.mjs";
@@ -229,7 +229,8 @@ export function toChat(body) {
 /** Hosts disagree on where usage lives; Codex wants one shape. */
 export function toUsage(usage = {}) {
   const input = usage.prompt_tokens ?? 0;
-  const output = usage.completion_tokens ?? 0;
+  // xAI counts thinking beside the answer; only the total has both.
+  const output = Math.max(usage.completion_tokens ?? 0, (usage.total_tokens ?? 0) - input);
   return {
     input_tokens: input,
     input_tokens_details: {
@@ -354,7 +355,8 @@ export class ChatStream {
     // Some hosts leave the index out, others give every call the same one.
     const key = delta.index ?? (delta.id || this.#lastCall);
     let call = this.#calls.get(key);
-    if (!call || (delta.id && call.id && delta.id !== call.id && delta.function?.name)) {
+    const isOther = delta.id && call?.id ? delta.id !== call.id : isJson(call?.arguments);
+    if (!call || (delta.function?.name && call.name && isOther)) {
       if (call) this.#calls.set(newId("done"), call), this.#calls.delete(key);
       this.#calls.set(key, (call = { name: "", arguments: "" }));
     }
@@ -380,7 +382,6 @@ export class ChatStream {
   #text(delta) {
     this.#pending += delta;
     for (;;) {
-      if (LEAKED_CALL.test(this.#pending)) return; // decided in #flushText
       const marker = this.#thinking ? CLOSE_THINK : OPEN_THINK;
       const at = this.#pending.indexOf(marker);
       // Only a leading <think> is markup; later ones are just text about it.
@@ -391,6 +392,7 @@ export class ChatStream {
         this.#thinking = !this.#thinking;
         continue;
       }
+      if (!this.#thinking && LEAKED_CALL.test(this.#pending)) return; // decided in #flushText
       // Keep a tail that could still grow into a marker.
       const tail = this.#pending.match(/<[^<>\s]{0,28}$/)?.[0].length ?? 0;
       const ready = this.#pending.length - tail;
@@ -403,13 +405,10 @@ export class ChatStream {
   #flushText() {
     const text = this.#pending;
     this.#pending = "";
-    const schemas = new Map([...this.#tools].map(([name, { spec }]) => [name, spec.parameters ?? {}]));
-    const calls = LEAKED_CALL.test(text) ? recoverCalls(text, schemas, this.#history) : [];
-    this.#write(
-      this.#kind(),
-      calls.length ? text.slice(0, text.search(LEAKED_CALL)) : text,
-    );
-    for (const call of calls) this.#calls.set(newId("leak"), call);
+    if (endsInCall(text, [...this.#tools.keys()], this.#history)) {
+      throw new Error("The host sent a tool call as plain text, so it was not run. If this keeps happening, turn on tool calling on that host.");
+    }
+    this.#write(this.#kind(), text);
   }
 
   #kind() {
@@ -477,9 +476,13 @@ function isJson(text) {
   }
 }
 
-/** Parses a server-sent-event byte stream into JSON payloads. */
+/** No model is quiet for this long, but a connection that died without a word is. */
+export const SILENCE_MS = 30 * 60_000;
+
+/** Parses a server-sent-event byte stream into JSON payloads. Hangs up when only keep-alives come. */
 export async function* readEvents(stream) {
   const decoder = new TextDecoder();
+  const silence = setTimeout(() => stream.destroy(), SILENCE_MS);
   let buffer = "";
   try {
     for await (const bytes of stream) {
@@ -489,11 +492,13 @@ export async function* readEvents(stream) {
       for (const block of blocks) {
         const event = parseBlock(block);
         if (event === DONE) return;
-        if (event) yield event;
+        if (event) yield (silence.refresh(), event);
       }
     }
   } catch (error) {
     if (!stream.destroyed) throw error; // we hung up ourselves
+  } finally {
+    clearTimeout(silence);
   }
   const last = parseBlock(buffer);
   if (last && last !== DONE) yield last;

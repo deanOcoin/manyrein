@@ -2,7 +2,7 @@
 import { Composer, defaultOptions, fillRoles, groupsFor } from "./composer.mjs";
 import { api, attempt, set, state, toast, useDraft } from "./store.mjs";
 import { askToNotify, hostName, modelName } from "./transcript.mjs";
-import { Icon, ago, count, customTip, duration, html, money, tip, useEffect, useState } from "./ui.mjs";
+import { Icon, TextField, ago, count, customTip, duration, html, money, tip, useEffect, useState } from "./ui.mjs";
 
 const STARTERS = [
   ["Explain this project", "Give me a tour of this project: what it does, how it is organized, how to run it, and the three files I should read first."],
@@ -97,7 +97,7 @@ function FolderPicker({ cwd, change, missing }) {
   return html`
     <label class="row" style=${{ flex: "1 1 340px" }} ...${tip("folder")}>
       <${Icon} name="folder" />
-      <input list="recent-folders" class="mono" placeholder="/path/to/your/project" aria-label="Project folder" aria-invalid=${missing} value=${cwd ?? ""} onChange=${(event) => change({ cwd: event.target.value.trim() })} />
+      <${TextField} list="recent-folders" class="mono" placeholder="/path/to/your/project" aria-label="Project folder" aria-invalid=${missing} value=${cwd} onSave=${(cwd) => change({ cwd })} />
       <datalist id="recent-folders">${recent.map((folder) => html`<option key=${folder} value=${folder} />`)}</datalist>
     </label>
     <button type="button" class="button" onClick=${pick} ...${tip("folder")}>Choose…</button>

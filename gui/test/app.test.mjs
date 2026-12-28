@@ -48,14 +48,14 @@ test("a budget cap limits the next answer and then stops the task", live, async 
   // Each answer costs $0.0016 (600 fresh, 400 cached, 100 out).
   const host = await mockHost((_body, n) => call("exec_command", { cmd: `echo ${n}` }), { price: { in: 1, out: 10 } });
   const { start, events, api, app, idle } = await testApp(t, { one: host });
-  const task = await start({ prompt: "Never stop", cap: 0.02 });
+  const task = await start({ prompt: "Never stop", cap: 0.05 }); // of which the last answer must be able to cost $0.04
   await api.answer({ key: app.tasks.pending()[0].key, decision: "decline" });
   await new Promise((resolve) => setTimeout(resolve, 200));
   await idle(task.id);
   const [{ turn }] = events(task.id, "turn/completed");
   assert.equal(turn.status, "failed");
-  assert.match(turn.error.message, /Budget cap reached: \$0\.0\d of \$0\.02/);
-  assert.ok(task.spent <= 0.02, `spent ${task.spent}`);
+  assert.match(turn.error.message, /Budget cap reached: \$0\.0\d of \$0\.05/);
+  assert.ok(task.spent <= 0.05, `spent ${task.spent}`);
   const sizes = host.requests.map(({ body }) => body.max_tokens);
   assert.ok(sizes.at(-1) < sizes[0], "the allowed answer shrinks with the budget");
 });
@@ -244,7 +244,12 @@ test("a command left running is shown and can be ended, and messages can wait th
   await api.queue({ taskId: task.id, text: "First" });
   await api.queue({ taskId: task.id, text: "Second" });
   await api.unqueue({ taskId: task.id, n: 0 });
-  for (let i = 0; i < 200 && events(task.id, "run/finished").length < 2; i++) await wait(100);
+  let seen = false; // a page that is opened now must show the command that is running
+  for (let i = 0; i < 200 && events(task.id, "run/finished").length < 2; i++) {
+    seen ||= (await api.history({ taskId: task.id })).some(({ method, params }) => method === "item/started" && params.item.command?.includes("beat.txt"));
+    await wait(100);
+  }
+  assert.ok(seen);
   await idle(task.id);
   assert.match(JSON.stringify(events(task.id, "item/completed").at(-1)), /Heard: Second/);
   assert.deepEqual(app.tasks.get(task.id).queue, []);

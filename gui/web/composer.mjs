@@ -2,7 +2,7 @@
 import { visible } from "./command.mjs";
 import { api, attempt, openTask, set, state, toast } from "./store.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
-import { Icon, Menu, count, customTip, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
+import { Icon, Menu, TextField, count, customTip, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 export const ACCESS = {
   look: { name: "Look only", icon: "eye", text: "Reads the folder. Cannot change anything or go online." },
@@ -84,10 +84,12 @@ export function Composer({ task, options, change, text, setText }) {
     }
   };
   const send = async () => {
-    const optionalText = mode?.id === "sweep" || mode?.id === "fix";
+    const optionalText = mode?.security; // the engagement or the finding says what to do
     if (busy || (!text.trim() && !images.length && !optionalText)) return;
     if (blocked && !running) return toast(blocked, "warn");
     setBusy(true);
+    setText(""); // sending can take seconds, and people go on typing
+    setImages([]);
     try {
       if (task) await api("send", { taskId: task.id, text, images, options: running ? undefined : options });
       else {
@@ -95,16 +97,16 @@ export function Composer({ task, options, change, text, setText }) {
         const created = await api("newTask", { ...options, prompt: text || mode.name, images });
         openTask(created.id);
       }
-      setText("");
-      setImages([]);
     } catch (error) {
+      setText([text, input.current?.value].filter(Boolean).join("\n"));
+      setImages(images);
       toast(error.message, "bad");
     }
     setBusy(false);
   };
   const queue = async () => {
     if (!text.trim() && !images.length) return;
-    await attempt("queue", { taskId: task.id, text, images });
+    if (!(await attempt("queue", { taskId: task.id, text, images }))) return;
     setText("");
     setImages([]);
   };
@@ -139,7 +141,7 @@ export function Composer({ task, options, change, text, setText }) {
       ${(mode?.needsCheck || mode?.takesCheck) &&
       html`<label class="row" style=${{ padding: "0 14px 4px" }} ...${tip("check")}>
         <span class="small muted" style=${{ whiteSpace: "nowrap" }}>Done when this passes</span>
-        <input class="mono" placeholder=${mode.needsCheck ? "npm test" : "npm test (optional)"} value=${options.check} onInput=${(event) => change({ check: event.target.value })} />
+        <${TextField} class="mono" placeholder=${mode.needsCheck ? "npm test" : "npm test (optional)"} value=${options.check} onSave=${(check) => change({ check })} />
       </label>`}
       ${mode?.id === "race" && options.check && html`<label class="check" style=${{ padding: "0 14px 6px" }} ...${tip("firstWins")}><input type="checkbox" checked=${options.firstWins} onChange=${(event) => change({ firstWins: event.target.checked })} /><span class="small muted">Stop the others as soon as one passes</span></label>`}
       <div class="composer-tools">

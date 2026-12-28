@@ -45,11 +45,13 @@ async function readBody(req) {
 
 /**
  * `uiKey` unlocks the app for the browser; `gatewayKey` is only for the engine.
+ * `code` gets a page the key, one time: it is on the browser's command line,
+ * which every program on this computer can read.
  * Neither is a cookie: cookies ignore ports, so every other server on
  * localhost would receive them, and browsers attach them to forged requests.
  * `api` maps names to async functions. Returns the server and an `emit`.
  */
-export function createWeb({ port, uiKey, gatewayKey, api, gateway }) {
+export function createWeb({ port, uiKey, code, gatewayKey, api, gateway }) {
   const listeners = new Set();
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 
@@ -89,6 +91,13 @@ export function createWeb({ port, uiKey, gatewayKey, api, gateway }) {
       const isPrivate = url.pathname === "/events" || url.pathname.startsWith("/api/");
       if (isPrivate && !same(authorization, `Bearer ${uiKey}`)) {
         return json(401, { error: "This page is locked. Open the app with its start command." });
+      }
+
+      if (url.pathname === "/enter" && req.method === "POST") {
+        const given = (await readBody(req)).code;
+        const once = code && same(given, code);
+        if (once) code = undefined;
+        return once || same(given, uiKey) ? json(200, { key: uiKey }) : json(401);
       }
 
       if (url.pathname === "/events") {

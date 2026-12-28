@@ -13,33 +13,45 @@ export const ACCESS = ["look", "edit", "internet", "full"];
 const PRIVATE_PATHS = [
   "~/.ssh",
   "~/.gnupg",
+  "~/.config", // most command-line tools keep their logins here
+  "~/.config/git/credentials",
   "~/.aws",
   "~/.azure",
+  "~/.oci",
   "~/.kube",
-  "~/.config/gcloud",
-  "~/.config/gh",
   "~/.docker",
+  "~/.fly",
+  "~/.railway",
+  "~/.supabase",
+  "~/.wrangler",
+  "~/.terraform.d",
+  "~/.vault-token",
+  "~/.databrickscfg",
+  "~/.modal.toml",
+  "~/.kaggle",
+  "~/.runpod",
+  "~/.vast_api_key",
+  "~/.huggingface",
+  "~/.cache/huggingface/token",
+  "~/.s3cfg",
+  "~/.boto",
   "~/.netrc",
   "~/.git-credentials",
-  "~/.config/git/credentials",
-  "~/.config/hub",
-  "~/.config/op",
-  "~/.config/rclone",
-  "~/.config/stripe",
-  "~/.config/solana",
   "~/.npmrc", // npm works without it
   "~/.pypirc",
-  "~/.pgpass",
-  "~/.vault-token",
   "~/.cargo/credentials.toml",
   "~/.gem/credentials",
-  "~/.terraform.d",
+  "~/.composer/auth.json",
+  "~/.sentryclirc",
+  "~/.pgpass",
+  "~/.my.cnf",
   "~/.password-store",
   "~/.gemini",
   "~/.cursor",
   "~/.local/share/opencode",
   "~/.codex",
   "~/.claude",
+  "~/.claude.json",
   "~/.zsh_history",
   "~/.zsh_sessions",
   "~/.python_history",
@@ -53,10 +65,11 @@ const PRIVATE_PATHS = [
   "~/.bash_profile",
   "~/.profile",
   "~/.zlogin",
-  "~/.config/fish",
   "~/Library/LaunchAgents", // programs that start by themselves
   "~/Library/Keychains",
   "~/Library/Application Support",
+  "~/Library/Preferences/netlify",
+  "~/Library/Preferences/.wrangler",
   "~/Library/Cookies",
   "~/Library/Messages",
   "~/Library/Mail",
@@ -80,15 +93,15 @@ export const checkpointsOf = (dataDir) => `${dataDir}-checkpoints`;
 /**
  * For our own git and cp. A process that a model left behind can swap a file
  * for a link at any moment, so they must not reach more than the model could:
- * with `tight` that is the project and `programs`, the folders of git and node.
+ * with `tight` that is the project, installed programs and what `read` lists.
  */
-export const helperProfile = ({ cwd, dataDir, tight, programs, places }) => ({
+export const helperProfile = ({ cwd, dataDir, tight, read, write }) => ({
   filesystem: {
     ...(tight ? PROGRAMS : { ":root": "read" }), // the short list starts slower
     // Unless the project is one of them, which must stay writable.
-    ...Object.fromEntries(programs.filter((place) => !`${place}/`.startsWith(`${cwd}/`)).map((place) => [place, "read"])),
+    ...Object.fromEntries(read.filter((place) => !`${place}/`.startsWith(`${cwd}/`)).map((place) => [place, "read"])),
     ...Object.fromEntries([...PRIVATE_PATHS, dataDir].map((place) => [place, "deny"])),
-    ...Object.fromEntries([cwd, checkpointsOf(dataDir), ...places].map((place) => [place, "write"])),
+    ...Object.fromEntries([cwd, ...write].map((place) => [place, "write"])),
   },
   network: { enabled: false },
 });
@@ -176,6 +189,7 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
   const walls = Object.fromEntries(
     [...PRIVATE_PATHS, dataDir, checkpointsOf(dataDir)].map((place) => [place, "deny"]),
   );
+  walls["~/.config/git"] = "read"; // git gives up without it
   const name = (kind) => `${kind}_${suffix}`;
   // Settings and hooks in .git run later, outside the sandbox, when the user
   // uses git. Locked files need exact paths: the engine takes no patterns here.

@@ -16,7 +16,7 @@ const KINDS = {
   lab: "a lab, CTF or deliberately vulnerable target",
 };
 const CHECKS = {
-  auto: "A separate model reviewed each command before it ran; risky ones waited for the tester.",
+  auto: "A model reviewed each command before it ran; risky ones waited for the tester.",
   all: "The tester approved each command.",
   off: "Commands ran without a review. Only the network lock and a short list of forbidden tools applied.",
 };
@@ -462,7 +462,8 @@ The app checks every command and blocks every other host. A block is an answer, 
       this.#record(task, lane, engagement, { command: plainCommand(item.command), exitCode: item.exitCode, output: item.aggregatedOutput, check: this.#checks.get(item.id) });
       this.#checks.delete(item.id);
     }
-    const [, host, why] = item.aggregatedOutput?.match(/Network access to "([^"]+)" was blocked: (.+)$/m) ?? [];
+    // The engine ends the command itself and says so last. The same words in a page mean nothing.
+    const [, host, why] = (item.exitCode === -1 && item.aggregatedOutput?.match(/Network access to "([^"]+)" was blocked: (.+)$/)) || [];
     if (host) this.#app.tasks.note(task, lane, "app/blocked", { host, why, engagementId: engagement?.id });
   }
 
@@ -480,9 +481,13 @@ The app checks every command and blocks every other host. A block is an answer, 
     const broken = this.checkEvidence(id);
     const { areas, untouched } = this.coverage(id);
     const day = (time) => new Date(time).toLocaleDateString("sv"); // YYYY-MM-DD, local time
-    const cell = (text) => text.replaceAll("|", "\\|").replaceAll("\n", " ");
+    const noHtml = (text) => text.replace(/\\*<(?=[a-z/!?])/gi, "\\<");
+    const plain = (text) => noHtml(oneLine(String(text)));
+    const cell = (text) => plain(text).replaceAll("|", "\\|");
+    // Written by a model, so it stays inside a quote: no headings or status lines of its own, and no HTML.
+    const quoted = (text) => noHtml(text).replace(/^/gm, "> ");
     const code = (text) => `\`\`\`text\n${text.replaceAll("```", "'''")}\n\`\`\``;
-    const table = (head, rows) => `| ${head.join(" | ")} |\n|${"---|".repeat(head.length)}\n${rows.map((row) => `| ${row.map((text) => cell(String(text))).join(" | ")} |`).join("\n")}`;
+    const table = (head, rows) => `| ${head.join(" | ")} |\n|${"---|".repeat(head.length)}\n${rows.map((row) => `| ${row.map(cell).join(" | ")} |`).join("\n")}`;
     const models = [...new Set(evidence.map((entry) => entry.model))].filter((model) => model !== "the app");
     const stopped = evidence.filter((entry) => entry.check?.decision === "deny").length;
     const approved = evidence.filter((entry) => entry.check?.by === "you" && entry.check.decision === "allow").length;
@@ -491,27 +496,31 @@ The app checks every command and blocks every other host. A block is an answer, 
 
 ${code(`${command}\n  -> prints: ${shows}\n\nWithout the attack:\n${control.command}\n  -> prints: ${control.shows}`)}
 `;
-    const section = (f, n) => `### ${n + 1}. ${f.title}
+    const section = (f, n) => `### ${n + 1}. ${plain(f.title)}
 
 - **Severity:** ${f.severity} (CVSS 4.0 ${f.score}, \`${f.vector}\`)${f.proof?.result?.verdict === "proven" ? "" : ". Estimated: the impact was not proven by a replay"}
-- **Target:** \`${f.target}\`
+- **Target:** \`${oneLine(f.target).replaceAll("`", "'")}\`
 - **Weakness:** ${f.cwe ? `${f.cwe} ${f.weakness ?? ""}` : "not classified"}${f.owasp ? ` (OWASP ${f.owasp})` : ""}
-- **Status:** ${f.status}. ${oneLine(f.history.at(-1).note)}
+- **Status:** ${f.status}. ${plain(f.history.at(-1).note)}
 
-${f.description}
+${quoted(f.description)}
 
-**Impact.** ${f.impact}
+**Impact**
+
+${quoted(f.impact)}
 
 **Steps to reproduce**
 
-${f.steps}
+${quoted(f.steps)}
 
 **Evidence**
 
 ${code(f.evidence)}
 
 ${f.proof ? proof(f.proof) : ""}
-**Fix.** ${f.remediation}
+**Fix**
+
+${quoted(f.remediation)}
 `;
     const OUTCOMES = { found: "Issue reported", clean: "Nothing found", unfinished: "Not finished", untouched: "Not tested: no command ran", skipped: "Skipped by the tester" };
     const text = `# Security assessment: ${engagement.name}
@@ -527,7 +536,7 @@ Report date: ${day(Date.now())}. Kind of work: ${KINDS[engagement.kind]}.
 
 ${listed.length ? table(["Finding", "Severity", "CVSS 4.0", "Status"], listed.map((f) => [f.title, f.severity, f.score, f.status])) : "No issues were found in what was tested. That does not mean there are none."}
 
-Findings marked confirmed or fixed were reproduced by a second agent, by an automatic replay, or by the tester.
+Findings marked confirmed or fixed were reproduced by a second agent, by an automatic replay, or by the tester. Quoted text was written by a model; everything else comes from the app's own records.
 
 ## What was tested
 
@@ -536,7 +545,7 @@ ${untouched.length ? `\nIn scope, but not named in any command: ${untouched.join
 ## Findings
 
 ${having("confirmed", "fixed").map(section).join("\n") || "None confirmed."}
-${having("unverified").length ? `\n## Not verified\n\nThese were reported but not confirmed. Treat them as leads.\n\n${having("unverified").map(section).join("\n")}` : ""}${having("rejected").length ? `\n## Checked and not confirmed\n\nReported at first, then not reproduced. A failed attempt is not proof that the target is safe.\n\n${having("rejected").map((f) => `- **${f.title}** (\`${f.target}\`): ${oneLine(f.history.at(-1).note)}`).join("\n")}\n` : ""}
+${having("unverified").length ? `\n## Not verified\n\nThese were reported but not confirmed. Treat them as leads.\n\n${having("unverified").map(section).join("\n")}` : ""}${having("rejected").length ? `\n## Checked and not confirmed\n\nReported at first, then not reproduced. A failed attempt is not proof that the target is safe.\n\n${having("rejected").map((f) => `- **${plain(f.title)}** (${plain(f.target)}): ${plain(f.history.at(-1).note)}`).join("\n")}\n` : ""}
 ## Method
 
 - **Models used:** ${models.join(", ") || "none yet"}

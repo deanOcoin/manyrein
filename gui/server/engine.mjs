@@ -6,9 +6,9 @@ import { createInterface } from "node:readline";
 
 // Codex hands its whole environment to commands the model runs, so anything
 // secret-looking is dropped before the engine ever sees it.
-const ANSWER_LIMIT = 60_000;
 const SECRET_NAME =
-  /KEY|TOKEN|SECRET|PASSW|CREDENTIAL|^(ANTHROPIC|CLAUDE|OPENAI|CODEX)_/i;
+  /KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH|DSN|_PAT$|(?:DATABASE|DB|REDIS|MONGO\w*|POSTGRES\w*)_UR[IL]$|^(ANTHROPIC|CLAUDE|OPENAI|CODEX)_/i;
+const ANSWER_LIMIT = 60_000;
 
 export const cleanEnv = (env) =>
   Object.fromEntries(

@@ -412,8 +412,6 @@ export class Hosts {
     const spares = this.models()
       .filter((other) => other.slug !== slug && other.tools !== false && familyName(other.id) === familyName(model.id))
       .filter((other) => other.price && other.price.in + other.price.out <= limit)
-      // It must be able to take over the conversation as it is.
-      .filter((other) => (other.context || 0) >= Math.min(model.context || 0, 300_000) && (other.vision || !model.vision))
       .sort((a, b) => a.price.in + a.price.out - (b.price.in + b.price.out))
       .map(route)
       .filter(ready);

@@ -39,7 +39,7 @@ export function place(element, anchor, gap = 8) {
 
 function show(target) {
   clearTimeout(timer);
-  if (owner === target) return;
+  if (owner === target || !target.isConnected) return;
   hide();
   owner = target;
   const title = document.createElement("strong");
@@ -100,6 +100,7 @@ export function startTips() {
     if (target && tabbed) show(target);
   });
   document.addEventListener("focusout", hide);
+  new MutationObserver(() => owner?.isConnected === false && hide()).observe(document.body, { childList: true, subtree: true });
   // Only when the explained control itself moves, not while output streams in.
   document.addEventListener("scroll", (event) => owner && event.target.contains(owner) && hide(), true);
 

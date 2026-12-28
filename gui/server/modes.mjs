@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseJson } from "./tuning.mjs";
 
+/** Files that decide what a check command really tests. */
+const DECIDES = /(?:^|\/)(?:package\.json|(?:GNU)?makefile|justfile|conftest\.py|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|Cargo\.toml|\.mocharc[^/]*|[^/]*(?:jest|vitest|playwright|karma|cypress)[^/]*\.\w+|(?:tests?|specs?|__tests__)\/.+|test_[^/]+|[^/]+[._-](?:test|spec)\.\w+)$/i;
 const MAX_ROUNDS = 6;
 const MAX_AREAS = 8;
 const KEPT_FOR_CHECKING = 0.35; // of a sweep's budget; an unchecked finding is only a lead
@@ -330,7 +332,11 @@ export class Modes {
         model: (round > 2 && stronger) || undefined,
       });
       check = await run.check();
-      if (check.passed) return run.note(`The check passed after ${round} ${round === 1 ? "attempt" : "attempts"}.`);
+      if (check.passed) {
+        const passed = `The check passed after ${round} ${round === 1 ? "attempt" : "attempts"}.`;
+        const bent = run.before ? (await run.changedFiles("MDT")).filter((file) => DECIDES.test(file)) : [];
+        return bent.length ? run.note(`${passed} The model also changed ${bent.slice(0, 5).join(", ")}, which can decide what the check tests. Look there first.`, "warn") : run.note(passed);
+      }
       text = `The check still fails. Output of \`${run.task.check}\`:\n\n<output>\n${quote(check.output, 8000)}\n</output>\n\nFind the cause before changing anything, then fix it.`;
     }
     run.note(`Stopped after ${MAX_ROUNDS} attempts. The check still fails.`, "warn");
@@ -559,6 +565,13 @@ export class Modes {
     const event = lastRun(tasks, taskId, runId);
     const pick = event?.params.candidates?.find((candidate) => candidate.letter === letter);
     if (!pick) throw new Error("That result is no longer available.");
+    await tasks.alone(task, () => this.#use(task, event, pick));
+    tasks.sendNext(task); // what you wrote meanwhile is about the result you chose
+  }
+
+  async #use(task, event, pick) {
+    const { tasks, snapshots } = this.#app;
+    const { runId } = event.params;
     const before = await snapshots.take(task.cwd);
     await snapshots.transfer(task.cwd, pick.dir, pick.before, pick.after).catch((error) => {
       throw new Error(`Your folder changed since the race started, so the result no longer fits. ${error.stderr ?? ""}`.trim());
@@ -569,7 +582,7 @@ export class Modes {
       await tasks.openLane(task, { key: "main", label: "Main", model: winner.model, cwd: task.cwd, from: winner });
     }
     const after = await snapshots.take(task.cwd);
-    tasks.note(task, undefined, "run/finished", { ...event.params, status: "done", chosen: letter, firstTurnId: pick.turnId, before, after, files: await fileStats(snapshots, task.cwd, before, after) });
+    tasks.note(task, undefined, "run/finished", { ...event.params, status: "done", chosen: pick.letter, firstTurnId: pick.turnId, before, after, files: await fileStats(snapshots, task.cwd, before, after) });
     this.#removeCopies(runId);
     this.remember({ id: runId, status: "done", won: winner?.model });
     task.races = task.races?.filter((race) => race !== runId);
@@ -618,6 +631,16 @@ class Run {
     this.#emit("run/started", { text: this.text, images: this.images, mode: this.mode.id, status: "running" });
     this.before = await this.#snapshot(this.task.cwd);
     this.#emit("run/step", { steps: this.steps, before: this.before, noUndo: this.noUndo }); // known even if the app is closed now
+    this.#changedSince().catch(() => {}); // only a hint, so nothing waits for it
+  }
+
+  /** A program that detached itself outlives Stop, and even the app, and can still change this folder. */
+  async #changedSince() {
+    const ends = this.app.tasks.log(this.task.id).filter((event) => ["run/finished", "app/undone", "app/restored"].includes(event.method));
+    const last = ends.at(-1)?.params.after;
+    if (!last || !this.before) return;
+    const since = await fileStats(this.app.snapshots, this.task.cwd, last, this.before);
+    if (since.length) this.#emit("run/step", { since: since.map((file) => file.path) });
   }
 
   /** Very large folders can be too slow to checkpoint; work goes on without, and says so. */
@@ -656,9 +679,9 @@ class Run {
     return now ? this.app.snapshots.diff(this.task.cwd, this.before, now, ...flags) : `(unknown, because the folder could not be saved first: ${this.noUndo})`;
   }
 
-  /** Files that are new or different and still exist. */
-  async changedFiles() {
-    return (await this.changes("--name-only", "--no-renames", "--diff-filter=d", "-z")).split("\0").filter(Boolean);
+  /** Files that are new or different and still exist; or see git's --diff-filter. */
+  async changedFiles(filter = "d") {
+    return (await this.changes("--name-only", "--no-renames", `--diff-filter=${filter}`, "-z")).split("\0").filter(Boolean);
   }
 
   #show(step, patch) {
@@ -784,7 +807,7 @@ class Run {
     fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
     // On macOS "-c" clones instantly and takes no extra disk space.
     const flags = process.platform === "darwin" ? ["-cRp"] : ["-a", "--reflink=auto"];
-    await this.app.tasks.helper(this.task.cwd, ["cp", ...flags, this.task.cwd, dir], COPY_TIMEOUT);
+    await this.app.tasks.helper(this.task.cwd, ["cp", ...flags, this.task.cwd, dir], { timeoutMs: COPY_TIMEOUT, write: [path.join(this.app.modes.copies, this.id)] });
     return dir;
   }
 

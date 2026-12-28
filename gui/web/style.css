@@ -459,13 +459,17 @@ dialog::backdrop {
   align-items: center;
 }
 .toasts {
-  position: fixed;
-  right: 18px;
-  top: 60px; /* not over the send button */
-  display: grid;
+  inset: 60px 18px auto auto; /* not over the send button */
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
   gap: 8px;
   width: min(380px, calc(100vw - 36px));
   z-index: 40;
+}
+.toasts:popover-open {
+  display: grid;
 }
 .toast {
   display: flex;
@@ -894,8 +898,12 @@ th {
   background: var(--raised);
 }
 .approval .output,
-.approval .diff {
+.approval .wanted {
   max-height: 26vh;
+  overflow: auto;
+}
+.approval .diff {
+  max-height: none;
 }
 .check-output {
   margin: 0 12px 10px;

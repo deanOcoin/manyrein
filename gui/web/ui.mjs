@@ -115,6 +115,13 @@ export function Menu({ label, children, class: extra = "", width = 340, ...rest 
   `;
 }
 
+/** Keeps what is being typed although the page is redrawn meanwhile; `onSave` gets it when you leave the field or press Enter. */
+export function TextField({ value, onSave, ...rest }) {
+  const [text, setText] = useState(value ?? "");
+  useEffect(() => setText(value ?? ""), [value]);
+  return html`<input value=${text} onInput=${(event) => setText(event.target.value)} onChange=${(event) => onSave(event.target.value.trim())} ...${rest} />`;
+}
+
 export function Dialog({ title, onClose, children, wide }) {
   const dialog = useRef();
   useEffect(() => dialog.current.showModal(), []);
@@ -124,7 +131,7 @@ export function Dialog({ title, onClose, children, wide }) {
       class=${wide ? "wide" : ""}
       aria-label=${title}
       onClose=${onClose}
-      onMouseDown=${(event) => event.target === dialog.current && dialog.current.close()}
+      closedby="any"
     >
       <div class="dialog-body">
         <header>

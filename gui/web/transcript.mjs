@@ -102,6 +102,7 @@ function RunStart({ task, run, undone }) {
       ${(run.text || run.images?.length > 0) &&
       html`<div class="from-you">${run.text}${run.images?.map((url) => html`<img src=${url} alt="Attached picture" />`)}</div>`}
       ${run.noUndo && !run.before && html`<${Notice} icon="back">Undo is not available for this request, because the folder could not be saved first: ${run.noUndo}<//>`}
+      ${run.since && html`<p class="muted small" ...${tip("since")}>Changed since the last request: ${run.since.slice(0, 5).join(", ")}${run.since.length > 5 ? ` and ${run.since.length - 5} more` : ""}</p>`}
       ${run.mode !== "solo" && run.steps && html`<${Steps} task=${task} run=${run} mode=${mode} />`}
     </div>
   `;
@@ -149,8 +150,8 @@ function RunEnd({ task, run }) {
   `;
 }
 
-async function bringBack(task, checkpoint) {
-  if (await attempt("restoreFiles", { taskId: task.id, checkpoint })) toast("Those files are back in your folder.");
+async function bringBack(task, checkpoint, files) {
+  if (await attempt("restoreFiles", { taskId: task.id, checkpoint, files })) toast("Those files are back in your folder.");
 }
 
 /** What the tests check, in plain words. Nothing is built until the user agrees. */
@@ -446,9 +447,9 @@ function Note({ note, task }) {
       `;
     }
     case "app/undone":
-      return html`<${Notice} icon="back">Files and conversation went back to before that request.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved)} ...${tip("bringBack")}>Bring the files back</button><//>`;
+      return html`<${Notice} icon="back">Files and conversation went back to before that request.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved, note.files)} ...${tip("bringBack")}>Bring the files back</button><//>`;
     case "app/restored":
-      return html`<${Notice} icon="back">An earlier state of the files is back in the folder.<//>`;
+      return html`<${Notice} icon="back">An earlier state of the files is back in the folder.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved)} ...${tip("bringBack")}>Go back to before that</button><//>`;
     case "user/steered":
       return html`<div class="from-you" ...${tip("steer")}>${note.text}</div>`;
     case "run/failed":
@@ -521,20 +522,25 @@ const RISKS = [
 
 export const risksOf = (command) => RISKS.filter(([pattern]) => pattern.test(command)).map(([, tone, text]) => ({ tone, text }));
 
+/** The second half of a double-click would answer the next question, which nobody has read. */
+const once = (event) => event.detail > 1 && event.stopPropagation();
+
 function Approval({ request, task, more }) {
   const { params, escalated, check, changes, key } = request;
   const tool = params._meta?.tool_name;
   const command = tool ? JSON.stringify(params._meta.tool_params, null, 2) : plainCommand(params.command);
   const risks = tool ? [{ tone: "warn", text: "Extra tools run outside the sandbox." }] : risksOf(command);
+  const folder = task.lanes.find((lane) => lane.threadId === params.threadId)?.cwd ?? task.cwd;
+  if (params.cwd && params.cwd !== folder) risks.push({ tone: "warn", text: `Runs in another folder: ${visible(params.cwd)}` });
   const careful = check || changes || risks.some((risk) => risk.tone === "bad"); // then no answer is suggested
   const answer = (decision) => attempt("answer", { key, decision });
   return html`
-    <section class="approval" role="alertdialog" aria-label="Permission needed">
+    <section class="approval" role="alertdialog" aria-label="Permission needed" onClickCapture=${once}>
       <div class="row"><${Icon} name="shield" /><h3>May I ${tool ? `use ${params.serverName}: ${tool}` : params.command ? "run this" : "make this change"}?</h3>${more > 0 && html`<span class="muted small push">${more} more waiting</span>`}</div>
       ${check && html`<p ...${tip("safetyCheck")}><b>Why you are asked:</b> ${check.reason}</p>`}
       ${params.reason && html`<p>The model says: ${params.reason}</p>`}
       ${command && html`<pre class="output">${command}</pre>`}
-      ${changes?.map((change) => html`<div key=${change.path}><code>${visible(change.path)}</code><${Diff} lines=${diffLines(change)} /></div>`)}
+      ${changes && html`<div class="wanted">${changes.map((change) => html`<div key=${change.path}><code>${visible(change.path)}</code><${Diff} lines=${diffLines(change)} /></div>`)}</div>`}
       <div class="stack" style=${{ gap: "5px" }} ...${tip("risk")}>
         ${changes && task.access !== "full" && html`<span class="row"><span class="chip warn">Wider access</span>This writes outside the project folder, or into a protected part of it.</span>`}
         ${escalated && !changes && task.access !== "full" && html`<span class="row"><span class="chip warn">Wider access</span>Could change files outside this folder. Blocked folders stay blocked.</span>`}

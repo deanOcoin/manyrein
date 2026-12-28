@@ -3,6 +3,7 @@
 // translates if needed, meters the cost, and streams the answer back.
 import http from "node:http";
 import https from "node:https";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   LOOP_NUDGE,
   LOOP_STOP,
@@ -14,14 +15,14 @@ import {
   startsStep,
   xray,
 } from "./guards.mjs";
-import { ChatStream, readEvents, toChat, toUsage } from "./translate.mjs";
-import { compactionSink, isCompaction, pickEffort, spellOutCompaction, tune } from "./tuning.mjs";
+import { ChatStream, SILENCE_MS, readEvents, toChat, toUsage } from "./translate.mjs";
+import { askForSummary, compactionSink, isCompaction, pickEffort, shortenResults, spellOutCompaction, tune } from "./tuning.mjs";
 
 const KEEP_ALIVE_MS = 15_000;
 const USAGE_WAIT_MS = 3000;
 // A cut-off answer ends the turn with an error, so leave plenty of room.
 const DEFAULT_MAX_OUTPUT = 64_000;
-const MIN_USEFUL_OUTPUT = 400;
+const MIN_USEFUL_OUTPUT = 4000; // a shorter answer is mostly thinking, and paid for nothing
 
 /** Ends the turn at once and shows `message` to the user; never retried. */
 export class Stop extends Error {
@@ -42,6 +43,8 @@ export function post(url, headers, body, signal) {
       resolve,
     );
     outgoing.on("error", reject);
+    outgoing.setSocketKeepAlive(true, 60_000); // notices a connection that a sleeping laptop lost
+    outgoing.setTimeout(SILENCE_MS, () => outgoing.destroy(new Error("nothing came for half an hour.")));
     outgoing.end(JSON.stringify(body));
   });
 }
@@ -85,8 +88,7 @@ export function explainFailure(status, text, host, retryAfter) {
   });
   if (
     [400, 413, 422].includes(status) &&
-    /context.{0,20}(length|window|limit|size)|(prompt|input).{0,40}(too long|exceed)|exceeded model token limit/i.test(detail) &&
-    !/max_\w*tokens/.test(detail)
+    /context.{0,20}(length|window|limit|size)|(prompt|input).{0,40}(too long|exceed|length should)|maximum prompt length|`inputs` tokens|model token limit/i.test(text)
   ) {
     return { code: "context_length_exceeded", message: detail, retry: false };
   }
@@ -134,8 +136,6 @@ function buildRequest(route, body, maxOutput, isPrivate) {
     // Codex adds install, session and turn ids; third parties don't need them.
     const { client_metadata, ...rest } = body;
     rest.input = rest.input.filter((item) => !item.encrypted_content?.startsWith("gw1:")); // OpenAI refuses thinking it did not write
-    // Many of these hosts take function tools only; edits then go through exec_command.
-    if (host.custom) rest.tools = rest.tools?.filter((tool) => tool.type === "function");
     return {
       url: `${host.base}/responses`,
       payload: { ...rest, ...extra, ...(effort && { reasoning: { ...rest.reasoning, effort } }), model: model.id, max_output_tokens: maxOutput },
@@ -200,7 +200,17 @@ export async function askOnce(ctx, { model, effort, threadId, instructions, text
     if (event.type === "response.output_item.done" && event.item.type === "function_call") result.call = event.item;
   };
   const routes = (...args) => ctx.routes(...args).slice(0, exact ? 1 : undefined);
-  await answer({ ...ctx, routes, emit() {} }, { body, threadId, send, signal });
+  // The engine repeats its own requests; nobody else repeats these.
+  for (let left = 3; ; left--) {
+    try {
+      await answer({ ...ctx, routes, emit() {} }, { body, threadId, send, signal });
+      break;
+    } catch (error) {
+      if (!left || error.code === "inference_hook_denied") throw error;
+      Object.assign(result, { text: "", call: undefined });
+      await sleep(5000, undefined, { signal });
+    }
+  }
   signal.throwIfAborted();
   return result;
 }
@@ -245,7 +255,8 @@ async function answer(ctx, { body, threadId, send, signal }) {
   if (repeats >= LOOP_NUDGE) input = [...input, loopNudge(repeats)];
 
   const inputTokens = Object.values(size.parts).reduce((a, b) => a + b, 0);
-  const pays = (left, { price }) => affordableOutput({ left, price, inputTokens, limit: Infinity }) >= MIN_USEFUL_OUTPUT;
+  // Audn raises a smaller limit to its own minimum, and bills for it.
+  const pays = (left, { price, minOutput }) => affordableOutput({ left, price, inputTokens, limit: Infinity }) >= Math.max(MIN_USEFUL_OUTPUT, minOutput ?? 0);
   while (!pays(task.rest, routes[0].model)) {
     const freed = await ctx.moneyBack(task.id, signal);
     if (!freed && task.kept) throw new Stop("This step has used up its share of the budget. The rest is kept for checking the findings.");
@@ -254,12 +265,20 @@ async function answer(ctx, { body, threadId, send, signal }) {
     if (!more) break;
     task = ctx.taskFor(threadId);
   }
-  // Many hosts refuse a request whose prompt plus max_tokens passes the window.
-  const room = (model) => Math.max(2000, (model.context || Infinity) - Math.ceil(inputTokens * 1.2));
+  // A spare must be able to take over this conversation as it is.
+  const fits = ({ context, vision }) => inputTokens * 1.2 < (context || 128_000) && (vision || !size.parts.images);
+  let most = Infinity; // how long an answer may get, once a host has complained
+  let longest = 40_000; // and how long one result may be; the engine cuts them here already
+  let tools = body.tools;
   let failure;
+  // The engine asks again only if that can help, so a passing trouble beats a lasting one.
+  const remember = (refused) => {
+    if (!failure || (failure.code === "inference_hook_denied" && refused.code !== "inference_hook_denied")) failure = refused;
+  };
   for (let i = 0; i < routes.length; i++) {
     const route = routes[i];
     const { host, model, key } = route;
+    if (i && !fits(model)) continue;
     if (task.cap != null && !model.price) {
       failure ??= new Stop(`${host.name} lists no price for ${model.name}, so the budget cap cannot be kept. Remove the cap or choose another model.`);
       continue;
@@ -268,15 +287,16 @@ async function answer(ctx, { body, threadId, send, signal }) {
       left: pays(task.left, model) ? task.left : task.rest, // too little to share: first come, first served
       price: model.price,
       inputTokens,
-      limit: Math.min(model.maxOutput || Infinity, host.maxOutput ?? DEFAULT_MAX_OUTPUT, room(model)),
+      limit: Math.min(model.maxOutput || Infinity, host.maxOutput ?? DEFAULT_MAX_OUTPUT, most),
     });
-    if (maxOutput < MIN_USEFUL_OUTPUT) {
+    if (!pays(task.rest, model)) {
       failure ??= new Stop(
         `Budget cap reached: $${task.spent.toFixed(2)} of $${task.cap.toFixed(2)} is spent, and the next step would go over. Raise the cap to continue.`,
       );
       continue;
     }
-    const request = buildRequest(route, { ...body, input }, maxOutput, task.private);
+    const cut = longest < 40_000;
+    const request = buildRequest(route, { ...body, tools, input: cut ? shortenResults(input, longest) : input }, maxOutput, task.private);
     const letGo = ctx.hold(task.id, costOf(model.price, { input: inputTokens, cached: 0, output: maxOutput }) ?? 0);
     let release = () => {};
     try {
@@ -295,10 +315,10 @@ async function answer(ctx, { body, threadId, send, signal }) {
           // The host was already reading, and bills for it.
           return ctx.record({ at: started, taskId: task.id, threadId, host: host.id, model: model.slug, input: inputTokens, cached: 0, output: 0, cost: costOf(model.price, { input: inputTokens, cached: 0, output: 0 }), ms: Date.now() - started, estimated: true });
         }
-        failure ??= {
+        remember({
           code: "server_error",
           message: `Could not reach ${host.name}: ${error.message}`,
-        };
+        });
         continue;
       }
       if (upstream.statusCode !== 200) {
@@ -309,8 +329,25 @@ async function answer(ctx, { body, threadId, send, signal }) {
           i--;
           continue;
         }
+        if (host.wire === "responses" && /\b(?:custom|namespace)\b/.test(said) && tools?.some((tool) => tool.type !== "function")) {
+          // Some hosts take function tools only. Edits then go through exec_command.
+          tools = tools.filter((tool) => tool.type === "function");
+          i--;
+          continue;
+        }
         const refused = explainFailure(upstream.statusCode, said, host, Number(upstream.headers["retry-after"]));
-        failure ??= refused;
+        // Many hosts count max_tokens against the window, or have a limit they do not list.
+        if ([400, 413, 422].includes(upstream.statusCode) && (refused.code === "context_length_exceeded" || /max_\w*tokens/.test(said)) && maxOutput > 2000) {
+          most = Math.floor(maxOutput / 2);
+          i--;
+          continue;
+        }
+        if (refused.code === "context_length_exceeded" && longest > 1000) {
+          longest /= 4;
+          i--;
+          continue;
+        }
+        remember(refused);
         if (refused.retry) continue;
         break;
       }
@@ -331,10 +368,10 @@ async function answer(ctx, { body, threadId, send, signal }) {
         inputTokens,
         threadId,
         task,
-        send: compacting ? compactionSink(send) : send,
+        send: compacting ? compactionSink(send) : cut ? askForSummary(send) : send,
       });
       if (!refused) return;
-      failure ??= refused;
+      remember(refused);
       if (!refused.retry) break;
     } finally {
       release();

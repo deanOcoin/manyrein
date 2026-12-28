@@ -122,7 +122,7 @@ test("race: the only passing result needs no judge, and the others can be stoppe
 });
 
 test("out of money: the step waits, and goes on when the cap is raised", live, async (t) => {
-  const host = await mockHost((_body, n) => (n < 6 ? call("exec_command", { cmd: `echo ${n}` }, `c:${n}`) : say("Finished.")), { price: { in: 1, out: 10 } });
+  const host = await mockHost((_body, n) => (n < 6 ? call("exec_command", { cmd: `echo ${n}` }, `c:${n}`) : say("Finished.")), { price: { in: 1, out: 1 } });
   const { start, api, app, idle, events } = await testApp(t, { one: host });
   const task = await start({ prompt: "Long job", cap: 0.009 });
   assert.equal(task.status, "waiting");
@@ -159,7 +159,7 @@ test("a running answer's share comes back before anyone is asked for more money"
     if (body.model === "mock-1") return say("Combined.");
     if (body.model === "mock-2") await wait(1500);
     return say("Mine.");
-  }, { models: MODELS, usage: { choices: [], usage: { prompt_tokens: 6000, completion_tokens: 10, total_tokens: 6010 } } });
+  }, { models: MODELS, price: { in: 1, out: 1 }, usage: { choices: [], usage: { prompt_tokens: 6000, completion_tokens: 10, total_tokens: 6010 } } });
   const { start, app, events, idle } = await testApp(t, { one: host });
   const task = await start({ prompt: long, mode: "council", cap: 0.025, models: { main: model(1), second: model(2), third: model(3) } });
   await idle(task.id);
@@ -205,9 +205,45 @@ test("undo leaves your own edits alone, and waits for other tasks in the folder"
   const other = await api.newTask({ cwd, prompt: "Slow", mode: "solo", models: { main: model(2) } });
   await assert.rejects(api.undo({ taskId: task.id, runId }), /"Slow" is working in the same folder/);
   await idle(other.id);
-  await api.undo({ taskId: task.id, runId });
+  const twice = await Promise.allSettled([1, 2].map(() => api.undo({ taskId: task.id, runId })));
+  assert.deepEqual(twice.map((answer) => answer.status), ["fulfilled", "rejected"], "a double-click undoes once");
   assert.ok(!fs.existsSync(path.join(cwd, "made.txt")));
   assert.equal(fs.readFileSync(path.join(cwd, "mine.txt"), "utf8"), "written by hand\n");
+  const { saved, files } = events(task.id, "app/undone")[0];
+  fs.writeFileSync(path.join(cwd, "mine.txt"), "and changed\n");
+  await api.restoreFiles({ taskId: task.id, checkpoint: saved, files });
+  assert.ok(fs.existsSync(path.join(cwd, "made.txt")));
+  assert.equal(fs.readFileSync(path.join(cwd, "mine.txt"), "utf8"), "and changed\n");
+});
+
+test("what you write during a race waits for your choice, and what you write after Stop is a new request", live, async (t) => {
+  const host = await mockHost(async (body) => {
+    if (body.model === "mock-3") return say('{"best": "A", "why": "Fine.", "notes": {}}');
+    if (asked(body) === "Slow") await wait(1500);
+    return isNew(body) && asked(body) === "Build" ? add(`${body.model}.txt`, "x") : say("Done.");
+  }, { models: MODELS });
+  const { api, app, events, cwd, idle } = await testApp(t, { one: host });
+  const task = await api.newTask({ cwd, prompt: "Build", mode: "race", models: { main: model(1), second: model(2), judge: model(3) } });
+  await api.queue({ taskId: task.id, text: "Describe it" });
+  await idle(task.id);
+  await wait(300);
+  const [{ runId, status }, more] = events(task.id, "run/finished");
+  assert.deepEqual([status, more, app.tasks.get(task.id).queue.length], ["choosing", undefined, 1]);
+  await api.updateTask({ taskId: task.id, patch: { mode: "solo" } });
+  await api.choose({ taskId: task.id, runId, letter: "A" });
+  for (let i = 0; i < 400 && events(task.id, "run/finished").length < 3; i++) await wait(25);
+  assert.deepEqual(events(task.id, "run/started").map(({ text }) => text), ["Build", "Describe it"]);
+
+  await idle(task.id);
+  fs.writeFileSync(path.join(cwd, "by-hand.txt"), "x");
+  await api.send({ taskId: task.id, text: "Slow" });
+  await wait(400);
+  api.stop({ taskId: task.id });
+  await api.send({ taskId: task.id, text: "This instead" });
+  await wait(200);
+  await idle(task.id);
+  assert.deepEqual(events(task.id, "run/finished").slice(-2).map((run) => run.status), ["stopped", "done"]);
+  assert.ok(events(task.id, "run/step").some(({ since }) => since?.includes("by-hand.txt")), "edits from outside are shown");
 });
 
 test("closing the app in the middle unlocks tests and keeps an undo", live, async (t) => {

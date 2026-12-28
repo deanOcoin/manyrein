@@ -13,19 +13,15 @@ const SKIP = ["node_modules", ".venv", "venv", ".next", "__pycache__", ".git", "
 // Usually output, but some projects keep source there, and their .gitignore knows.
 const OUTPUT = ["target", "dist", "build"];
 
+/** Where the checkpoints of one folder are kept. */
+export const storeOf = (dir, cwd) => path.join(dir, `${createHash("sha256").update(cwd).digest("hex").slice(0, 16)}.git`);
+
 export class Snapshots {
   #dir;
   #ready = new Map(); // folder -> promise of its store
 
   constructor(dir) {
     this.#dir = dir;
-  }
-
-  /** Packs stores that collected many small objects. Quick when there is nothing to do. */
-  async tidy() {
-    for (const name of fs.readdirSync(this.#dir)) {
-      if (name.endsWith(".git")) await run("git", [`--git-dir=${path.join(this.#dir, name)}`, "-c", "gc.autoDetach=false", "gc", "--auto", "--quiet"], { cwd: this.#dir, env: this.#env });
-    }
   }
 
   get #env() {
@@ -86,8 +82,7 @@ export class Snapshots {
 
   #store(cwd) {
     if (!this.#ready.has(cwd)) {
-      const name = createHash("sha256").update(cwd).digest("hex").slice(0, 16);
-      const store = path.join(this.#dir, `${name}.git`);
+      const store = storeOf(this.#dir, cwd);
       const create = async () => {
         await run("git", ["init", "--quiet", "--bare", store], { env: this.#env });
         // Keep the exact bytes, whatever line endings the project asks git for.
@@ -148,13 +143,22 @@ export class Snapshots {
  */
 export function walledSnapshots(dir, exec) {
   const busy = new Map(); // folder -> promise of the last job on it
-  const job = (method) => (cwd, ...args) => {
-    const start = () => exec(cwd, [process.execPath, import.meta.filename, dir, method, JSON.stringify([cwd, ...args])]);
+  const job = (method, options = () => undefined) => (cwd, ...args) => {
+    const start = () => exec(cwd, [process.execPath, import.meta.filename, dir, method, JSON.stringify([cwd, ...args])], options(...args));
     const next = (busy.get(cwd) ?? Promise.resolve()).then(start, start);
     busy.set(cwd, next.catch(() => {}));
     return next;
   };
-  return { take: job("take"), diff: job("diff"), transfer: job("transfer"), restore: job("restore"), tidy: () => job("tidy")(dir) };
+  /** Packs stores that collected many small objects, each within its own walls. */
+  const tidy = async () => {
+    const gc = ["env", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "git", "--git-dir=.", "-c", "gc.autoDetach=false", "gc", "--auto", "--quiet"];
+    for (const name of fs.readdirSync(dir)) {
+      const some = path.join(dir, name, "objects/17"); // git, too, guesses from this one of 256 folders
+      if (fs.existsSync(some) && fs.readdirSync(some).length > 26) await exec(path.join(dir, name), gc);
+    }
+  };
+  const transfer = job("transfer", (from) => ({ read: [from, storeOf(dir, from)] }));
+  return { take: job("take"), diff: job("diff"), transfer, restore: job("restore"), tidy };
 }
 
 if (process.argv[1] === import.meta.filename) {
