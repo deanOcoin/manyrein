@@ -137,6 +137,7 @@ where keys, budgets, secret masking, loop detection and receipts live.
 | `server/hosts.mjs` | Hosts, live catalogs, prices, fallbacks |
 | `server/policy.mjs` | What a task may read, write and reach |
 | `server/tasks.mjs`, `modes.mjs`, `snapshots.mjs` | Tasks, their conversations, the ways of working, checkpoints |
+| `server/claims.mjs` | Proof check: compares what a model says with what really ran |
 | `server/security.mjs`, `checks.mjs`, `cvss.mjs`, `cwe.mjs` | Engagements, findings, evidence, reports; the check of each command |
 | `web/words.mjs` | Every hover explanation, in one place |
 

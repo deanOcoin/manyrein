@@ -50,11 +50,12 @@ function mapJson(json, edit) {
 
 // ---------------------------------------------------------------- secrets
 
-// Each pattern captures the secret itself in group 1.
+// Each pattern captures the secret itself in group 1. Every repeat has an upper
+// limit: without one, a page made for it could keep the whole app busy.
 const SECRET_PATTERNS = [
   [
     "private-key",
-    /(-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)/g,
+    /(-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]{0,20000}?-----END [A-Z ]{0,40}PRIVATE KEY-----)/g,
   ],
   ["aws-key", /\b((?:AKIA|ASIA)[0-9A-Z]{16})\b/g],
   [
@@ -64,13 +65,13 @@ const SECRET_PATTERNS = [
   ["api-key", /\b(sk[-_][A-Za-z0-9_-]{20,})\b/g],
   ["slack-token", /\b(xox[abprs]-[A-Za-z0-9-]{10,})\b/g],
   ["google-key", /\b(AIza[0-9A-Za-z_-]{35})\b/g],
-  ["password", /\b[a-z][a-z\d+.-]*:\/\/[^\s:@\/"']*:(?!\[\[)([^\s@\/"']{8,})@/gi], // in an address: postgres://user:password@host
+  ["password", /\b[a-z][a-z\d+.-]{0,20}:\/\/[^\s:@\/"']{0,200}:(?!\[\[)([^\s@\/"']{8,500})@/gi], // in an address: postgres://user:password@host
   ["jwt", /\b(eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,})\b/g],
-  ["password", /(?:passw(?:or)?d|secret|api[_-]?key|token)[\w-]*\\?["']?\s*[:=]\s*\\?["'](?!\[\[)(?=[^\s"']*\d)(?=[^\s"']*[A-Za-z])([^\s"'\\]{12,})/gi], // in quotes, whatever is in it
-  ["password", /^(?:export )?[A-Z_\d]*(?:PASSW(?:OR)?D|SECRET|API_?KEY|TOKEN)[A-Z_\d]*=(?!\[\[)(?=\S*\d)(?=\S*[A-Za-z])([^\s"']{12,})$/gm], // .env files
+  ["password", /(?:passw(?:or)?d|secret|api[_-]?key|token)[\w-]{0,40}\\?["']?\s{0,20}[:=]\s{0,20}\\?["'](?!\[\[)(?=[^\s"']{0,200}\d)(?=[^\s"']{0,200}[A-Za-z])([^\s"'\\]{12,})/gi], // in quotes, whatever is in it
+  ["password", /^(?:export )?[A-Z_\d]{0,60}(?:PASSW(?:OR)?D|SECRET|API_?KEY|TOKEN)[A-Z_\d]{0,60}=(?!\[\[)(?=\S{0,200}\d)(?=\S{0,200}[A-Za-z])([^\s"']{12,})$/gm], // .env files
   [
     "password",
-    /(?:passw(?:or)?d|secret|api[_-]?key|token)[\w-]*["']?\s*[:=]\s*["']?((?=[^\s"']*\d)(?=[^\s"']*[A-Za-z])[\w+/!@#$%^&*~=-]{12,})(?![\w(.])/gi,
+    /(?:passw(?:or)?d|secret|api[_-]?key|token)[\w-]{0,40}["']?\s{0,20}[:=]\s{0,20}["']?((?=[^\s"']{0,200}\d)(?=[^\s"']{0,200}[A-Za-z])[\w+/!@#$%^&*~=-]{12,2000})(?![\w(.])/gi,
   ],
 ];
 
