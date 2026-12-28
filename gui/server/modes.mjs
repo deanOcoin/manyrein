@@ -339,7 +339,7 @@ export class Modes {
   async _tests(run) {
     const { task } = run;
     if (task.access === "full") throw new Error("Tests can only be locked inside the sandbox. Choose another access level for this mode.");
-    if (!run.before) throw new Error("This folder is too large for checkpoints, which this mode needs.");
+    if (!run.before) throw new Error(`This way of working needs a checkpoint of the folder, and that failed: ${run.noUndo}`);
     // The user may have asked for more tests before approving the first ones.
     const earlier = task.build ?? { files: [] };
     const text = [earlier.text, run.text].filter(Boolean).join("\n\n");
@@ -617,12 +617,12 @@ class Run {
     // Shown at once; the checkpoint of a large folder can take a while.
     this.#emit("run/started", { text: this.text, images: this.images, mode: this.mode.id, status: "running" });
     this.before = await this.#snapshot(this.task.cwd);
-    this.#emit("run/step", { steps: this.steps, before: this.before }); // known even if the app is closed now
+    this.#emit("run/step", { steps: this.steps, before: this.before, noUndo: this.noUndo }); // known even if the app is closed now
   }
 
-  /** Very large folders can be too slow to checkpoint; work goes on without. */
+  /** Very large folders can be too slow to checkpoint; work goes on without, and says so. */
   #snapshot(cwd) {
-    return this.app.snapshots.take(cwd).catch(() => undefined);
+    return this.app.snapshots.take(cwd).catch((error) => void (this.noUndo ??= error.message));
   }
 
   #emit(method, params) {
@@ -653,7 +653,7 @@ class Run {
 
   async changes(...flags) {
     const now = this.before && (await this.#snapshot(this.task.cwd));
-    return now ? this.app.snapshots.diff(this.task.cwd, this.before, now, ...flags) : "(the folder is too large to compare)";
+    return now ? this.app.snapshots.diff(this.task.cwd, this.before, now, ...flags) : `(unknown, because the folder could not be saved first: ${this.noUndo})`;
   }
 
   /** Files that are new or different and still exist. */
@@ -792,7 +792,7 @@ class Run {
     const letter = "ABC"[n];
     const dir = await this.copy(letter);
     const before = await this.#snapshot(dir);
-    if (!before) throw new Error("This folder is too large to race in.");
+    if (!before) throw new Error(`The copy to work in could not be saved: ${this.noUndo}`);
     const { lane, turnId } = await this.step(`Racer ${letter}`, role, { from: this.history, cwd: dir, text: this.text, images: this.images, optional: true, until: won.signal });
     if (won.signal.aborted) return {};
     const after = await this.app.snapshots.take(dir);

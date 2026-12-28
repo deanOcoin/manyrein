@@ -244,10 +244,11 @@ test("the engagement's scope is enforced and its evidence log shows tampering", 
     call("check_ports", { host: "192.0.2.1", ports: "80" }),
     call("check_ports", { host: "example.org\u0000.example.com", ports: "80" }),
     call("check_ports", { host: "localtest.me", ports: `${open.address().port}` }),
+    run("git init -q repo && git -C repo status --short --branch"),
     say("Finished."),
   ];
   const host = await mockHost((_body, n) => script[n - 1]);
-  const { start, send, api, app, events, dataDir } = await testApp(t, { one: host });
+  const { start, send, api, app, events, cwd, dataDir } = await testApp(t, { one: host });
   const lab = { ...ENGAGEMENT, scope: [...ENGAGEMENT.scope, "localtest.me"], check: "off" };
   const engagement = await api.saveEngagement(lab);
   assert.deepEqual(await api.testScope(lab), { locked: true, hosts: 3 });
@@ -260,6 +261,8 @@ test("the engagement's scope is enforced and its evidence log shows tampering", 
   assert.match(said[3], /is not in scope/, "a hidden character must not turn one host into another");
   // A public name that points at this computer; offline, it does not resolve at all.
   assert.match(said[4], /private address that the scope does not list|ENOTFOUND|EAI_AGAIN/);
+  assert.match(said[5], /No commits yet/, "git works without your own settings, which stay out of reach");
+  await assert.rejects(app.tasks.helper(cwd, ["head", "-c", "1", import.meta.filename]), /not permitted|denied|No such file/, "the app's own copies see no more than the model");
 
   assert.equal((await api.evidence({ id: engagement.id })).broken, -1);
   const file = path.join(dataDir, `evidence/${engagement.id}.jsonl`);

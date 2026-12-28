@@ -65,16 +65,28 @@ const PRIVATE_PATHS = [
   "~/Library/Containers",
 ];
 
+// System files and installed programs, and nothing of the user's.
+const PROGRAMS = {
+  ":minimal": "read",
+  "/opt/homebrew": "read",
+  "/usr/local": "read",
+  "/Applications": "read", // Apple's git and python3 live inside Xcode
+  "/Library/Developer": "read",
+};
+
 /** Checkpoints live beside the data folder, because its walls would stop our own git too. */
 export const checkpointsOf = (dataDir) => `${dataDir}-checkpoints`;
 
 /**
  * For our own git and cp. A process that a model left behind can swap a file
- * for a link at any moment, so they must not reach more than the model could.
+ * for a link at any moment, so they must not reach more than the model could:
+ * with `tight` that is the project and `programs`, the folders of git and node.
  */
-export const helperProfile = ({ cwd, dataDir, places }) => ({
+export const helperProfile = ({ cwd, dataDir, tight, programs, places }) => ({
   filesystem: {
-    ":root": "read",
+    ...(tight ? PROGRAMS : { ":root": "read" }), // the short list starts slower
+    // Unless the project is one of them, which must stay writable.
+    ...Object.fromEntries(programs.filter((place) => !`${place}/`.startsWith(`${cwd}/`)).map((place) => [place, "read"])),
     ...Object.fromEntries([...PRIVATE_PATHS, dataDir].map((place) => [place, "deny"])),
     ...Object.fromEntries([cwd, checkpointsOf(dataDir), ...places].map((place) => [place, "write"])),
   },
@@ -191,11 +203,9 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
     },
   };
   if (engagement) {
-    // Engagements get the tight version: only system files and the workspace.
+    // Engagements get the tight version: only programs and the workspace.
     const filesystem = {
-      ":minimal": "read",
-      "/opt/homebrew": "read",
-      "/usr/local": "read",
+      ...PROGRAMS,
       ":workspace_roots": workspace,
       ":tmpdir": "write",
       ...walls,
@@ -217,8 +227,10 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
       projects: { [cwd]: { trust_level: trusted && !engagement ? "trusted" : "untrusted" } },
       // Typing into a live shell would get past the approval of each command.
       features: { network_proxy: true, unified_exec_tty: false },
-      // Tool servers run outside the sandbox, so they would escape the scope.
       ...(engagement && {
+        // git gives up when it may not read the user's own settings.
+        shell_environment_policy: { set: { GIT_CONFIG_GLOBAL: "/dev/null" } },
+        // Tool servers run outside the sandbox, so they would escape the scope.
         mcp_servers: Object.fromEntries(Object.entries(servers).map(([server, setup]) => [server, { ...setup, enabled: false }])),
       }),
     },

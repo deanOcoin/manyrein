@@ -109,12 +109,17 @@ test("host errors reach the user in plain words, without retries", live, async (
 
 test("an empty answer is retried, and missing usage is estimated", live, async (t) => {
   const host = await mockHost((_body, n) => (n === 1 ? [{ choices: [{ delta: {}, finish_reason: "stop" }] }] : say("Second try.")), { usage: null });
-  const { start, events } = await testApp(t, { one: host });
+  const { start, send, app, events } = await testApp(t, { one: host });
   const task = await start({ prompt: "Hi" });
   assert.equal(events(task.id, "turn/completed")[0].turn.status, "completed");
   const [receipt] = events(task.id, "turn/receipt");
   assert.ok(receipt.input > 500, "input was estimated");
   assert.ok(receipt.cost > 0);
+
+  app.snapshots.take = async () => assert.fail("git is not installed");
+  await send(task.id, "Again");
+  assert.equal(events(task.id, "run/finished")[1].status, "done", "no checkpoint, no undo, but the work goes on");
+  assert.ok(events(task.id, "run/step").some(({ noUndo }) => noUndo === "git is not installed"));
 });
 
 test("a summary keeps the tools in place and replaces the old conversation", live, async (t) => {

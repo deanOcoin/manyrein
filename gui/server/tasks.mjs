@@ -2,9 +2,12 @@
 // Codex thread with its own role and model. Every event worth keeping is
 // logged in the same shape it streams in, so the browser rebuilds an old task
 // with the code that renders a live one.
+import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { plainCommand } from "../web/command.mjs";
 import { fingerprint, reviewCommand, staysInside } from "./checks.mjs";
 import { checkClaims, isRefusal } from "./claims.mjs";
@@ -43,6 +46,7 @@ export class Tasks {
   #edits = new Map(); // item id -> the changes a patch wants to make
   #allowed = new Map(); // task id -> commands the user allowed for the whole task
   #helpers = new Map(); // folder -> the profile our own git and cp use there
+  #git; // the folder of the git program
 
   constructor(app) {
     this.#app = app;
@@ -828,14 +832,24 @@ export class Tasks {
   /** Runs our own git and cp inside walls; see helperProfile. -> its output */
   async helper(cwd, command, timeoutMs = 90_000) {
     const { engine, store, modes } = this.#app;
-    if (!this.#helpers.has(cwd)) {
-      const name = `helper_${newId()}`;
-      const value = helperProfile({ cwd, dataDir: store.dir, places: [modes.copies] });
-      await engine.call("config/batchWrite", { edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }], reloadUserConfig: true });
-      this.#helpers.set(cwd, name);
+    if (!this.#git) {
+      // The real git: Apple's stand-in for it takes seconds to find it from inside walls.
+      const { stdout } = await promisify(execFile)("git", ["--exec-path"], { cwd: store.dir }).catch((error) => {
+        throw error.code === "ENOENT" ? new Error("git is not installed") : error;
+      });
+      this.#git = path.resolve(stdout.trim(), "../../bin");
     }
-    const { exitCode, stdout, stderr } = await engine.call("command/exec", { command, cwd, permissionProfile: this.#helpers.get(cwd), timeoutMs, disableOutputCap: true });
-    if (exitCode) throw Object.assign(new Error(stderr.trim() || `exit code ${exitCode}`), { stderr });
+    const tight = cwd.startsWith(modes.copies) || [...this.#tasks.values()].some((task) => task.engagementId && task.cwd === cwd);
+    const key = `${tight} ${cwd}`;
+    if (!this.#helpers.has(key)) {
+      const name = `helper_${newId()}`;
+      const programs = [path.dirname(this.#git), path.resolve(fs.realpathSync(process.execPath), "../.."), import.meta.dirname];
+      const value = helperProfile({ cwd, dataDir: store.dir, tight, programs, places: [modes.copies] });
+      await engine.call("config/batchWrite", { edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }], reloadUserConfig: true });
+      this.#helpers.set(key, name);
+    }
+    const { exitCode, stdout, stderr } = await engine.call("command/exec", { command, cwd, permissionProfile: this.#helpers.get(key), env: { PATH: `${this.#git}:${process.env.PATH}` }, timeoutMs, disableOutputCap: true });
+    if (exitCode) throw Object.assign(new Error(stderr.trim() || (exitCode === 124 ? "it took too long" : `exit code ${exitCode}`)), { stderr });
     return stdout;
   }
 

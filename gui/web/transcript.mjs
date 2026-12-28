@@ -101,6 +101,7 @@ function RunStart({ task, run, undone }) {
     <div class="turn">
       ${(run.text || run.images?.length > 0) &&
       html`<div class="from-you">${run.text}${run.images?.map((url) => html`<img src=${url} alt="Attached picture" />`)}</div>`}
+      ${run.noUndo && !run.before && html`<${Notice} icon="back">Undo is not available for this request, because the folder could not be saved first: ${run.noUndo}<//>`}
       ${run.mode !== "solo" && run.steps && html`<${Steps} task=${task} run=${run} mode=${mode} />`}
     </div>
   `;

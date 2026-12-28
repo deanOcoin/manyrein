@@ -24,7 +24,7 @@ export class Snapshots {
   /** Packs stores that collected many small objects. Quick when there is nothing to do. */
   async tidy() {
     for (const name of fs.readdirSync(this.#dir)) {
-      if (name.endsWith(".git")) await run("git", [`--git-dir=${path.join(this.#dir, name)}`, "gc", "--auto", "--quiet"], { cwd: this.#dir, env: this.#env });
+      if (name.endsWith(".git")) await run("git", [`--git-dir=${path.join(this.#dir, name)}`, "-c", "gc.autoDetach=false", "gc", "--auto", "--quiet"], { cwd: this.#dir, env: this.#env });
     }
   }
 
@@ -154,7 +154,7 @@ export function walledSnapshots(dir, exec) {
     busy.set(cwd, next.catch(() => {}));
     return next;
   };
-  return { take: job("take"), diff: job("diff"), transfer: job("transfer"), restore: job("restore"), tidy: () => new Snapshots(dir).tidy() };
+  return { take: job("take"), diff: job("diff"), transfer: job("transfer"), restore: job("restore"), tidy: () => job("tidy")(dir) };
 }
 
 if (process.argv[1] === import.meta.filename) {
