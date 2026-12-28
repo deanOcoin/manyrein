@@ -150,8 +150,8 @@ function RunEnd({ task, run }) {
   `;
 }
 
-async function bringBack(task, checkpoint, files) {
-  if (await attempt("restoreFiles", { taskId: task.id, checkpoint, files })) toast("Those files are back in your folder.");
+async function bringBack(task, checkpoint, only) {
+  if (await attempt("restoreFiles", { taskId: task.id, checkpoint, only })) toast("Those files are back in your folder.");
 }
 
 /** What the tests check, in plain words. Nothing is built until the user agrees. */
@@ -447,7 +447,7 @@ function Note({ note, task }) {
       `;
     }
     case "app/undone":
-      return html`<${Notice} icon="back">Files and conversation went back to before that request.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved, note.files)} ...${tip("bringBack")}>Bring the files back</button><//>`;
+      return html`<${Notice} icon="back">Files and conversation went back to before that request.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved, note.only)} ...${tip("bringBack")}>Bring the files back</button><//>`;
     case "app/restored":
       return html`<${Notice} icon="back">An earlier state of the files is back in the folder.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved)} ...${tip("bringBack")}>Go back to before that</button><//>`;
     case "user/steered":

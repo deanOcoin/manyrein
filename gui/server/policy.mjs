@@ -193,8 +193,9 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
   walls["~/.config/git"] = "read"; // git gives up without it
   const name = (kind) => `${kind}_${suffix}`;
   // Settings and hooks in .git run later, outside the sandbox, when the user
-  // uses git. Locked files need exact paths: the engine takes no patterns here.
-  const workspace = { ".": "write", ".git": "read", ...Object.fromEntries(locked.map((file) => [file, "read"])) };
+  // uses git. Locked files need exact paths: the engine takes no patterns here, and
+  // it reads a name like app/[slug] as one. Those are compared after the work instead.
+  const workspace = { ".": "write", ".git": "read", ...Object.fromEntries(locked.filter((file) => !/[*?[\]{}]/.test(file)).map((file) => [file, "read"])) };
   const offline = { enabled: false };
   const online = (domains, mode = "full") => ({
     enabled: true,

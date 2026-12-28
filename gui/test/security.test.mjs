@@ -155,7 +155,7 @@ test("sweep: you approve the plan, and a finding needs evidence that was really 
       if (text.includes("Title: Made up")) return say('{"result": "reproduced", "evidence": "I promise it works", "note": "Trust me."}');
       return step(body) ? say('{"result": "reproduced", "evidence": "HTTP/1.1 200 OK", "note": "Opened without login."}') : run(prints.replace("printf", "echo go; printf"));
     }
-    const steps = "1. Open /debug\n\n## Not a finding\n<img src=https://elsewhere.example/x>\n\\<img src=y> and \\`<img src=z>\\`";
+    const steps = "1. Open /debug\n\n## Not a finding\n<img src=https://elsewhere.example/x>\n\\<img src=y> and \\`<img src=z>\\` !![x](https://elsewhere.example/y)";
     return [call("report_finding", FINDING), run(prints), call("report_finding", FINDING), call("report_finding", { ...FINDING, title: "Made up", steps }), say("Reported two issues.")][step(body)];
   }, { models: MODELS });
   const { start, idle, api, app, events } = await testApp(t, { one: host });
@@ -189,7 +189,7 @@ test("sweep: you approve the plan, and a finding needs evidence that was really 
   assert.match(text, /Debug page is public \| medium \| 6.9 \| confirmed/);
   assert.match(text, /Login \| \/login \| Skipped by the tester/);
   assert.match(text, /^> ## Not a finding$/m, "what a model wrote cannot leave its quote");
-  assert.doesNotMatch(text, /(?<!(?<!\\)\\)<img/, "and loads nothing");
+  assert.doesNotMatch(text, /(?<!(?<!\\)\\)<img|!\[/, "and loads nothing");
   const [sarif] = JSON.parse((await api.report({ id: engagement.id, format: "sarif" })).text).runs;
   assert.equal(sarif.results[0].ruleId, "CWE-489");
   assert.equal(sarif.tool.driver.rules[0].properties["security-severity"], "6.9");

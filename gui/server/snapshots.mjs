@@ -42,19 +42,26 @@ export class Snapshots {
    * Stages the folder as it is now. Not with `git add`: where the folder holds
    * another repository, git would run inside it and obey its .git/config, which
    * a sandboxed command can write. That runs code outside the sandbox.
+   *
+   * What the project ignored at checkpoint `since` is left out, also if a new
+   * .gitignore uncovers it: it was there all along. -> what is left out now
    */
-  async #stage(cwd) {
+  async #stage(cwd, since) {
     const store = await this.#store(cwd);
     // Cargo marks its output, which can be gigabytes. Any other folder may hold source, unless .gitignore lists it.
     const output = fs.existsSync(path.join(cwd, "target/CACHEDIR.TAG")) ? ["/target"] : [];
     fs.writeFileSync(path.join(store, "info/exclude"), [...SKIP, ...output].join("\n"));
     const empty = { GIT_INDEX_FILE: path.join(store, "no-index") }; // so every file counts as new
-    const list = async (dir) => {
-      const found = await this.#run(store, dir, ["ls-files", "-oz", "--exclude-standard"], { env: empty });
+    const hidden = new Set(since && JSON.parse(await this.#git(cwd, "log", "-1", "--format=%b", since)));
+    const isHidden = (name) => hidden.has(name) || name.split("/").some((_, n, parts) => n > 0 && hidden.has(`${parts.slice(0, n).join("/")}/`));
+    const ignored = [];
+    const list = async (dir, at = "") => {
+      const names = async (...flags) => (await this.#run(store, dir, ["ls-files", "-oz", "--exclude-standard", ...flags], { env: empty })).split("\0").filter(Boolean);
+      for (const name of await names("-i", "--directory")) ignored.push(at + name);
       const files = [];
-      for (const name of found.split("\0").filter(Boolean)) {
-        if (!name.endsWith("/")) files.push(name);
-        else for (const inner of await list(path.join(dir, name))) files.push(name + inner);
+      for (const name of await names()) {
+        if (name.endsWith("/")) files.push(...(await list(path.join(dir, name), at + name)));
+        else if (!isHidden(at + name)) files.push(at + name);
       }
       return files;
     };
@@ -65,12 +72,14 @@ export class Snapshots {
       if (!folders.has(dir)) folders.set(dir, isFolder(path.dirname(dir)) && fs.lstatSync(path.join(cwd, dir), { throwIfNoEntry: false })?.isDirectory());
       return folders.get(dir);
     };
-    const [kept, gone] = [known.filter((name) => isFolder(path.dirname(name))), known.filter((name) => !isFolder(path.dirname(name)))];
+    const stays = (name) => isFolder(path.dirname(name)) && !isHidden(name);
+    const [kept, gone] = [known.filter(stays), known.filter((name) => !stays(name))];
     if (gone.length) await this.#run(store, cwd, ["update-index", "-z", "--force-remove", "--stdin"], { input: gone.join("\0") });
     const files = new Set([...kept, ...(await list(cwd))]);
     for (;;) {
       try {
-        return await this.#run(store, cwd, ["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], { input: [...files].join("\0") });
+        await this.#run(store, cwd, ["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], { input: [...files].join("\0") });
+        return [...new Set([...ignored, ...hidden])];
       } catch (error) {
         // One file nobody may read is no reason to go without a checkpoint.
         const locked = error.stderr?.match(/^error: open\("(.+)"\): (?:Permission denied|Operation not permitted)/m)?.[1];
@@ -93,12 +102,13 @@ export class Snapshots {
     return this.#ready.get(cwd);
   }
 
-  /** Records the folder as it is now and returns an id for that moment. */
-  async take(cwd) {
-    await this.#stage(cwd);
+  /** Records the folder as it is now and returns an id for that moment. To be compared with `since`, if given. */
+  async take(cwd, since) {
+    const left = await this.#stage(cwd, since);
     const tree = (await this.#git(cwd, "write-tree")).trim();
-    // A commit keeps the tree from being garbage collected.
-    const commit = (await this.#git(cwd, "commit-tree", tree, "-m", "checkpoint")).trim();
+    // A commit keeps the tree from being garbage collected, and remembers what is not in it.
+    const input = `checkpoint\n\n${JSON.stringify(left)}`;
+    const commit = (await this.#run(await this.#store(cwd), cwd, ["commit-tree", tree, "-F", "-"], { input })).trim();
     await this.#git(cwd, "update-ref", `refs/checkpoints/${commit}`, commit);
     return commit;
   }
@@ -122,13 +132,15 @@ export class Snapshots {
 
   /**
    * Puts files back as they were; files created since then are removed. With
-   * `only`, other files stay as they are.
+   * `only`, other files stay as they are. It lists file names, or pairs of
+   * checkpoints that stand for everything that changed between them.
    */
   async restore(cwd, id, only) {
-    await this.#stage(cwd);
+    await this.#stage(cwd, id);
     if (!only) return void (await this.#git(cwd, "read-tree", "-u", "--reset", id));
     const known = await this.#git(cwd, "diff", "--name-only", "--no-renames", "--cached", "-z", id);
-    const wanted = new Set(only);
+    const wanted = new Set(only.filter((entry) => typeof entry === "string"));
+    for (const pair of only.filter(Array.isArray)) for (const name of (await this.diff(cwd, ...pair, "--name-only", "--no-renames", "-z")).split("\0")) wanted.add(name);
     const input = known.split("\0").filter((name) => wanted.has(name)).join("\0");
     if (!input) return;
     await this.#run(await this.#store(cwd), cwd, ["restore", `--source=${id}`, "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"], { input, env: { GIT_LITERAL_PATHSPECS: "1" } });

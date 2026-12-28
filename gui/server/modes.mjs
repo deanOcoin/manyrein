@@ -3,6 +3,8 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { checkpointsOf } from "./policy.mjs";
+import { storeOf } from "./snapshots.mjs";
 import { parseJson } from "./tuning.mjs";
 
 /** Files that decide what a check command really tests. */
@@ -228,7 +230,9 @@ export class Modes {
   }
 
   #removeCopies(run) {
-    fs.rmSync(path.join(this.copies, run), { recursive: true, force: true });
+    const root = path.join(this.copies, run);
+    const copies = fs.existsSync(root) ? fs.readdirSync(root).flatMap((name) => fs.readdirSync(path.join(root, name)).map((project) => path.join(root, name, project))) : [];
+    for (const dir of [...copies.map((copy) => storeOf(checkpointsOf(this.#app.store.dir), copy)), root]) fs.rmSync(dir, { recursive: true, force: true });
   }
 
   list() {
@@ -367,6 +371,7 @@ export class Modes {
     const { tasks } = this.#app;
     const event = lastRun(tasks, taskId, runId);
     if (event?.params.status !== "planning" || !event.params.tests) throw new Error("Those tests are no longer waiting for you.");
+    tasks.get(taskId).build ??= { ...event.params.tests, begun: { id: runId, cost: 0 } }; // you asked something else in between
     await tasks.send(taskId, { text: "", mode: "build" });
     tasks.note(tasks.get(taskId), undefined, "run/finished", { ...event.params, status: "done" });
   }
@@ -381,7 +386,7 @@ export class Modes {
     try {
       run.text = `${task.build.text}\n\nTests for this already exist and currently fail: ${files.join(", ")}. They are read-only for you. If a test contradicts the request, stop and say so instead of working around it.`;
       await this._loop(run);
-      const touched = run.before && (await snapshots.diff(cwd, run.before, await snapshots.take(cwd), "--name-only", "--", ...files));
+      const touched = run.before && (await snapshots.diff(cwd, run.before, await snapshots.take(cwd, run.before), "--name-only", "--", ...files));
       if (touched) throw new Error(`The locked tests changed anyway, so this result proves nothing: ${touched.trim()}`);
     } finally {
       await tasks.lock(task, []);
@@ -583,7 +588,7 @@ export class Modes {
     if (winner) {
       await tasks.openLane(task, { key: "main", label: "Main", model: winner.model, cwd: task.cwd, from: winner });
     }
-    const after = await snapshots.take(task.cwd);
+    const after = await snapshots.take(task.cwd, before);
     tasks.note(task, undefined, "run/finished", { ...event.params, status: "done", chosen: pick.letter, firstTurnId: pick.turnId, before, after, files: await fileStats(snapshots, task.cwd, before, after) });
     this.#removeCopies(runId);
     this.remember({ id: runId, status: "done", won: winner?.model });
@@ -646,8 +651,8 @@ class Run {
   }
 
   /** Very large folders can be too slow to checkpoint; work goes on without, and says so. */
-  #snapshot(cwd) {
-    return this.app.snapshots.take(cwd).catch((error) => void (this.noUndo ??= error.message));
+  #snapshot(cwd, since) {
+    return this.app.snapshots.take(cwd, since).catch((error) => void (this.noUndo ??= error.message));
   }
 
   #emit(method, params) {
@@ -655,7 +660,7 @@ class Run {
   }
 
   async finish(status) {
-    const after = this.before && (await this.#snapshot(this.task.cwd));
+    const after = this.before && (await this.#snapshot(this.task.cwd, this.before));
     this.#emit("run/finished", {
       status,
       after,
@@ -677,7 +682,7 @@ class Run {
   }
 
   async changes(...flags) {
-    const now = this.before && (await this.#snapshot(this.task.cwd));
+    const now = this.before && (await this.#snapshot(this.task.cwd, this.before));
     return now ? this.app.snapshots.diff(this.task.cwd, this.before, now, ...flags) : `(unknown, because the folder could not be saved first: ${this.noUndo})`;
   }
 
@@ -729,12 +734,16 @@ class Run {
     const { cwd } = this.task;
     const step = this.#begin("Start over");
     // Too large to checkpoint: keep the edits, but still drop the conversation.
-    const setAside = this.before && (await snapshots.take(cwd));
-    if (setAside) await snapshots.restore(cwd, this.before);
+    const setAside = this.before && (await snapshots.take(cwd, this.before));
+    if (setAside) {
+      // You, or another task, may have worked in this folder too, so only files that the attempts named go back.
+      const done = tasks.log(this.task.id).flatMap(({ method, params: { item } }) => (method !== "item/completed" ? [] : item.type === "fileChange" ? item.changes.map((change) => change.path) : [item.command ?? ""])).join("\n");
+      await snapshots.restore(cwd, this.before, (await this.changedFiles("")).filter((file) => done.includes(path.basename(file))));
+    }
     const main = this.task.lanes.find((lane) => lane.key === "main");
     await tasks.openLane(this.task, { ...main, model, from: main, beforeTurnId: this.firstTurnId });
     this.firstTurnId = undefined;
-    this.#show(step, { status: "done", setAside, note: setAside ? "The failed attempts were set aside, together with any edits of your own since the start. The stronger model starts from a clean copy." : "The stronger model starts a fresh conversation." });
+    this.#show(step, { status: "done", setAside, note: setAside ? "The files of the failed attempts were set aside. The stronger model starts without them." : "The stronger model starts a fresh conversation." });
   }
 
   /** The lead may send several briefs at once; the helper takes them one by one. */
@@ -820,7 +829,7 @@ class Run {
     if (!before) throw new Error(`The copy to work in could not be saved: ${this.noUndo}`);
     const { lane, turnId } = await this.step(`Racer ${letter}`, role, { from: this.history, cwd: dir, text: this.text, images: this.images, optional: true, until: won.signal });
     if (won.signal.aborted) return {};
-    const after = await this.app.snapshots.take(dir);
+    const after = await this.app.snapshots.take(dir, before);
     const diff = await this.app.snapshots.diff(dir, before, after);
     const check = diff && this.task.check ? (await this.check(dir, letter)).passed : undefined;
     if (check && this.task.firstWins) won.abort();

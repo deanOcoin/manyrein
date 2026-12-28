@@ -492,7 +492,7 @@ The app checks every command and blocks every other host. A block is an answer, 
     const stopped = evidence.filter((entry) => entry.check?.decision === "deny").length;
     const approved = evidence.filter((entry) => entry.check?.by === "you" && entry.check.decision === "allow").length;
 
-    const proof = ({ command, shows, control, result }) => `**Proof** (${result?.verdict ?? "not replayed"}${result ? `, ${day(result.at)}. ${result.why}` : ""})
+    const proof = ({ command, shows, control, result }) => `**Proof** (${result?.verdict ?? "not replayed"}${result ? `, ${day(result.at)}. ${plain(result.why)}` : ""})
 
 ${code(`${command}\n  -> prints: ${shows}\n\nWithout the attack:\n${control.command}\n  -> prints: ${control.shows}`)}
 `;
@@ -553,7 +553,7 @@ ${having("unverified").length ? `\n## Not verified\n\nThese were reported but no
 - **Evidence log:** ${evidence.length} commands. ${broken < 0 ? `The hash chain is intact; the last hash is \`${evidence.at(-1)?.hash ?? "none"}\`. It shows edits to the log; it cannot prove who wrote it.` : `**The log was changed at entry ${broken + 1}.**`}
 `;
     // Text from a target must not load pictures in whoever opens this file.
-    return this.#app.shield.mask(text).replaceAll("![", "[");
+    return this.#app.shield.mask(text).replace(/!+\[/g, "[");
   }
 
   /** SARIF is what GitHub code scanning and most trackers import. */

@@ -21,6 +21,7 @@ import {
   describeLimits,
   helperProfile,
 } from "./policy.mjs";
+import { fileStats } from "./modes.mjs";
 import { storeOf } from "./snapshots.mjs";
 
 const NATIVE = "chatgpt/"; // models billed to a ChatGPT plan, not to a key
@@ -51,6 +52,7 @@ export class Tasks {
   #allowed = new Map(); // task id -> commands the user allowed for the whole task
   #helpers = new Map(); // folder -> the profile our own git and cp use there
   #git; // the folder of the git program
+  #cutOff = []; // tasks that were working when the app was closed
 
   constructor(app) {
     this.#app = app;
@@ -60,23 +62,33 @@ export class Tasks {
     for (const task of this.#tasks.values()) {
       task.background = []; // they ended with the engine
       for (const lane of task.lanes) this.#index(task, lane);
-      if (task.status !== "idle") this.#closeLeftover(task);
+      if (task.status === "idle") continue;
+      task.status = "idle";
+      // Tests that were locked for a builder must not stay locked for good.
+      task.locked = [];
+      task.suffix = newId();
+      this.#cutOff.push(task);
     }
   }
 
-  /** The app was closed in the middle of this task. */
-  #closeLeftover(task) {
-    task.status = "idle";
-    // Tests that were locked for a builder must not stay locked for good.
-    task.locked = [];
-    task.suffix = newId();
+  /** The app was closed in the middle of these. Once the engine runs, their changes can be recorded. */
+  closeCutOff() {
+    return Promise.all(this.#cutOff.map((task) => this.#close(task)));
+  }
+
+  async #close(task) {
     const log = this.log(task.id);
-    const at = log.findLastIndex((event) => event.method === "run/started");
-    const { runId } = log[at]?.params ?? {};
-    const later = log.slice(at);
+    const later = log.slice(log.findLastIndex((event) => event.method === "run/started"));
+    const { runId } = later[0]?.params ?? {};
+    const own = later.filter((event) => event.params.runId === runId);
+    if (!runId || own.some((event) => event.method === "run/finished")) return; // only a summary was cut off
+    const before = own.find((event) => event.params.before)?.params.before;
+    const after = before && (await this.#app.snapshots.take(task.cwd, before).catch(() => undefined));
     this.note(task, undefined, "run/finished", {
       runId,
-      before: later.find((event) => event.params.runId === runId && event.params.before)?.params.before,
+      before,
+      after,
+      files: after && (await fileStats(this.#app.snapshots, task.cwd, before, after)),
       firstTurnId: later.find((event) => event.method === "turn/started" && event.lane === "main")?.params.turn.id,
       status: "stopped",
       error: "The app was closed while this was running. Send a message to continue.",
@@ -395,7 +407,7 @@ export class Tasks {
     if (!main || task.status !== "idle") throw new Error("Wait until the task has finished its current work.");
     await this.#load(task, main);
     const finished = new Promise((resolve) => {
-      this.#turns.set(main.threadId, { resolve, requests: [], items: [], open: new Map(), startedAt: Date.now() });
+      this.#turns.set(main.threadId, { resolve, requests: [], items: [], open: new Map(), startedAt: Date.now(), summary: true });
     });
     this.#setStatus(task);
     try {
@@ -432,14 +444,14 @@ export class Tasks {
     if (busy?.signal.aborted && !next) throw new Error("The task was stopped, so this message was not sent.");
     const main = mainLane();
     const running = mainTurn();
+    if (running?.summary) return this.queue(id, { text, images });
     if (running?.id) {
-      this.note(task, main, "user/steered", { text });
       await this.#app.engine.call("turn/steer", {
         threadId: main.threadId,
         expectedTurnId: running.id,
         input: [textInput(text), ...images.map((url) => ({ type: "image", url }))],
       });
-      return;
+      return this.note(task, main, "user/steered", { text });
     }
     if (this.#runs.has(id)) {
       if (mode) throw new Error("This task is still working. Wait for it to finish, or stop it first.");
@@ -753,6 +765,7 @@ export class Tasks {
   onEngineExit(reason) {
     this.#loaded.clear();
     this.#helpers.clear(); // a new engine starts with a fresh config
+    for (const key of this.#requests.keys()) this.#app.emit("answered", { key });
     this.#requests.clear();
     for (const [threadId, running] of this.#turns) {
       this.#turns.delete(threadId);
@@ -813,8 +826,8 @@ export class Tasks {
     if (!run?.before) throw new Error("There is no checkpoint for that request.");
     // Only what this request and later ones of this task changed; your own edits elsewhere stay.
     const undone = [...finished.values()].slice([...finished.keys()].indexOf(runId));
-    const files = undone.every((entry) => entry.files) ? undone.flatMap((entry) => entry.files.map((file) => file.path)) : undefined;
-    await this.alone(task, () => this.#rewind(task, run, files));
+    const only = undone.every((entry) => entry.after) ? undone.map(({ before, after }) => [before, after]) : undefined;
+    await this.alone(task, () => this.#rewind(task, run, only));
   }
 
   /** Keeps a task busy meanwhile: a second press would save the new state over the one to come back to. */
@@ -829,10 +842,10 @@ export class Tasks {
     }
   }
 
-  async #rewind(task, run, files) {
+  async #rewind(task, run, only) {
     const { runId } = run;
     const saved = await this.#app.snapshots.take(task.cwd);
-    await this.#app.snapshots.restore(task.cwd, run.before, files);
+    await this.#app.snapshots.restore(task.cwd, run.before, only);
     const main = task.lanes.find((lane) => lane.key === "main");
     if (main && run.firstTurnId) {
       await this.openLane(task, { ...main, from: main, beforeTurnId: run.firstTurnId }).catch(() => {
@@ -844,16 +857,16 @@ export class Tasks {
     task.yourTurn = false; // a plan that waited for an answer is gone too
     delete task.build;
     this.save(task);
-    this.note(task, undefined, "app/undone", { runId, saved, files });
+    this.note(task, undefined, "app/undone", { runId, saved, only });
   }
 
   /** Brings back a state of the folder that was set aside. */
-  async restoreFiles(id, checkpoint, files) {
+  async restoreFiles(id, checkpoint, only) {
     const task = this.get(id);
     this.assertFolderFree(task);
     await this.alone(task, async () => {
       const saved = await this.#app.snapshots.take(task.cwd);
-      await this.#app.snapshots.restore(task.cwd, checkpoint, files);
+      await this.#app.snapshots.restore(task.cwd, checkpoint, only);
       this.note(task, undefined, "app/restored", { saved });
     });
   }

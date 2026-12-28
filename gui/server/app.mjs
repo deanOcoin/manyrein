@@ -236,7 +236,7 @@ export async function startApp({ dataDir, bin, port }) {
       return { diff: await app.snapshots.diff(cwd, before, after) };
     },
     undo: async ({ taskId, runId }) => tasks.undo(taskId, runId),
-    restoreFiles: async ({ taskId, checkpoint, files }) => tasks.restoreFiles(taskId, checkpoint, files),
+    restoreFiles: async ({ taskId, checkpoint, only }) => tasks.restoreFiles(taskId, checkpoint, only),
     pickFolder: async () => {
       if (process.platform !== "darwin") throw new Error("Type or paste the folder's path instead.");
       const script = 'POSIX path of (choose folder with prompt "Choose the project folder")';
@@ -364,7 +364,7 @@ export async function startApp({ dataDir, bin, port }) {
   await refreshAccount();
   const listed = fs.statSync(store.path("models.json"), { throwIfNoEntry: false });
   const fresh = listed && Date.now() - listed.mtimeMs < CATALOG_AGE;
-  const ready = fresh ? app.hosts.probeLocal().then(listModels) : catalogsChanged();
+  const ready = Promise.all([fresh ? app.hosts.probeLocal().then(listModels) : catalogsChanged(), tasks.closeCutOff()]);
   app.modes.cleanCopies();
   app.snapshots.tidy().catch(() => {}); // only saves space
   ready.catch((error) => app.emit("toast", { tone: "bad", text: error.message }));

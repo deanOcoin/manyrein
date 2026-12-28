@@ -74,6 +74,22 @@ test("tests first: you approve the tests, and the builder cannot touch them", li
   assert.ok(Math.abs(runs[0].cost - app.tasks.get(task.id).spent) < 1e-9);
 });
 
+test("tests in a folder like [slug] cannot be locked, so they are compared afterwards", live, async (t) => {
+  const file = "app/[slug]/check.sh";
+  const host = await mockHost((body) => {
+    if (body.model === "mock-2") return isNew(body) ? add(file, "test -f app.txt") : say("One test.");
+    return isNew(body) ? call("exec_command", { cmd: `echo true > '${file}'` }) : say("Done.");
+  }, { models: MODELS });
+  const lab = await testApp(t, { one: host });
+  const task = await lab.start({ prompt: "Make app.txt", mode: "tests", check: `sh '${file}'`, models: { main: model(1), tester: model(2) } });
+  const [plan] = lab.events(task.id, "run/finished");
+  assert.deepEqual(plan.tests.files, [file]);
+  await lab.api.startBuild({ taskId: task.id, runId: plan.runId });
+  await wait(100);
+  await lab.idle(task.id);
+  assert.match(lab.events(task.id, "run/finished").find((run) => run.runId !== plan.runId).error, /locked tests changed anyway/);
+});
+
 test("lead and helper: briefs go one by one to a helper that remembers them", live, async (t) => {
   const host = await mockHost((body) => {
     if (body.model === "mock-2") return say(`Report on ${asked(body).slice(0, 7)}`);
@@ -232,9 +248,9 @@ test("undo leaves your own edits alone, and waits for other tasks in the folder"
   assert.deepEqual(twice.map((answer) => answer.status), ["fulfilled", "rejected"], "a double-click undoes once");
   assert.ok(!fs.existsSync(path.join(cwd, "made.txt")));
   assert.equal(fs.readFileSync(path.join(cwd, "mine.txt"), "utf8"), "written by hand\n");
-  const { saved, files } = events(task.id, "app/undone")[0];
+  const { saved, only } = events(task.id, "app/undone")[0];
   fs.writeFileSync(path.join(cwd, "mine.txt"), "and changed\n");
-  await api.restoreFiles({ taskId: task.id, checkpoint: saved, files });
+  await api.restoreFiles({ taskId: task.id, checkpoint: saved, only });
   assert.ok(fs.existsSync(path.join(cwd, "made.txt")));
   assert.equal(fs.readFileSync(path.join(cwd, "mine.txt"), "utf8"), "and changed\n");
 });
@@ -283,9 +299,11 @@ test("closing the app in the middle unlocks tests and keeps an undo", live, asyn
   const saved = again.app.tasks.get(task.id);
   assert.deepEqual([saved.status, saved.locked], ["idle", []]);
   const stopped = events(task.id, "run/finished").at(-1);
-  assert.equal(stopped.status, "stopped");
+  assert.deepEqual([stopped.status, stopped.files.map((file) => file.path)], ["stopped", ["half.txt"]]);
+  fs.writeFileSync(path.join(cwd, "readme.md"), "my own work since\n");
   await again.api.undo({ taskId: task.id, runId: stopped.runId });
   assert.deepEqual(fs.readdirSync(cwd).sort(), ["check.sh", "readme.md"]);
+  assert.equal(fs.readFileSync(path.join(cwd, "readme.md"), "utf8"), "my own work since\n");
 });
 
 test("a racer that cannot start does not sink the race", live, async (t) => {

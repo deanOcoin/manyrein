@@ -103,6 +103,27 @@ test("a folder that became a link does not break the checkpoint, and bytes stay 
   assert.equal(fs.readFileSync(path.join(cwd, "windows.txt"), "utf8"), "one\r\ntwo\r\n");
 });
 
+test("what the project ignored stays untouched and unseen, also when a new .gitignore uncovers it", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "snap-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cwd = path.join(root, "project");
+  const write = (name, text) => (fs.mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true }), fs.writeFileSync(path.join(cwd, name), text));
+  for (const [name, text] of Object.entries({ ".gitignore": "*.env\n/data/\n", "a.js": "one\n", "prod.env": "KEY=1\n", "data/deep/local.db": "rows\n" })) write(name, text);
+  fs.mkdirSync(path.join(root, "store"));
+  const snapshots = new Snapshots(path.join(root, "store"));
+  const before = await snapshots.take(cwd);
+  for (const [name, text] of Object.entries({ ".gitignore": "", "a.js": "two\n", "new.js": "x\n" })) write(name, text);
+  await snapshots.take(cwd); // another task in the same folder, for which these files are ordinary ones
+  const after = await snapshots.take(cwd, before);
+  assert.equal(await snapshots.diff(cwd, before, after, "--name-only"), ".gitignore\na.js\nnew.js\n", "nobody is shown the uncovered files");
+  await snapshots.restore(cwd, before, [[before, after]]);
+  assert.deepEqual([fs.readFileSync(path.join(cwd, "a.js"), "utf8"), fs.existsSync(path.join(cwd, "new.js"))], ["one\n", false]);
+  write(".gitignore", "");
+  await snapshots.take(cwd);
+  await snapshots.restore(cwd, before);
+  for (const name of ["prod.env", "data/deep/local.db"]) assert.ok(fs.existsSync(path.join(cwd, name)), name);
+});
+
 test("source in folders named build is kept, compiler output is not, and one unreadable file is skipped", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "snap-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
