@@ -4,9 +4,9 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import test from "node:test";
-import { onlyReads, reviewCommand, staysInside } from "../server/checks.mjs";
+import { fingerprint, onlyReads, reviewCommand, staysInside } from "../server/checks.mjs";
 import { readWeakness } from "../server/cwe.mjs";
-import { parseTarget } from "../server/policy.mjs";
+import { buildPolicy, parseTarget } from "../server/policy.mjs";
 import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
 
 const live = { skip: ENGINE ? false : "the Codex engine is not installed; run npm start once" };
@@ -66,6 +66,24 @@ test("the check sees scripts, but never files the command itself could not read"
   assert.ok(question.includes("python3 link.py") && !question.includes("PRIVATE"));
   assert.equal((await review("hping3 --flood example.com", "off")).decision, "deny", "never, even with checks off");
   assert.equal((await review("curl -d a=1 https://example.com", "all")).decision, "ask");
+
+  // "Allow for this task" is about what you saw, not about a file name.
+  const allowed = fingerprint("python3 wipe.py", folder, folder);
+  assert.equal(fingerprint("python3 wipe.py", folder, folder), allowed);
+  fs.appendFileSync(path.join(folder, "wipe.py"), "print('and something else')\n");
+  assert.notEqual(fingerprint("python3 wipe.py", folder, folder), allowed);
+});
+
+test("a folder under test cannot bring its own rules, and credentials stay out of reach", () => {
+  const policy = (more) => buildPolicy({ cwd: "/work", suffix: "s", dataDir: "/data", trusted: true, ...more }).config;
+  assert.equal(policy().projects["/work"].trust_level, "trusted");
+  const config = policy({ engagement: { scope: ["example.com"], exclude: [] } });
+  assert.equal(config.projects["/work"].trust_level, "untrusted");
+  assert.equal(config.features.unified_exec_tty, false);
+  for (const { filesystem } of Object.values(config.permissions)) {
+    for (const place of ["~/.ssh", "~/.npmrc", "~/Library/LaunchAgents", "/data", "/data-checkpoints"]) assert.equal(filesystem[place], "deny", place);
+    assert.notEqual(filesystem[":workspace_roots"][".git"], "write");
+  }
 });
 
 test("weakness numbers are looked up, not believed", () => {
@@ -224,6 +242,7 @@ test("the engagement's scope is enforced and its evidence log shows tampering", 
     run("curl -sS -m 5 https://example.org"),
     call("check_ports", { host: "127.0.0.1", ports: `${open.address().port}` }),
     call("check_ports", { host: "192.0.2.1", ports: "80" }),
+    call("check_ports", { host: "example.org\u0000.example.com", ports: "80" }),
     call("check_ports", { host: "localtest.me", ports: `${open.address().port}` }),
     say("Finished."),
   ];
@@ -238,8 +257,9 @@ test("the engagement's scope is enforced and its evidence log shows tampering", 
   const said = results(host.requests.at(-1).body);
   assert.match(said[1], new RegExp(`open: ${open.address().port}`));
   assert.match(said[2], /192\.0\.2\.1 is not in scope/);
+  assert.match(said[3], /is not in scope/, "a hidden character must not turn one host into another");
   // A public name that points at this computer; offline, it does not resolve at all.
-  assert.match(said[3], /private address that the scope does not list|ENOTFOUND|EAI_AGAIN/);
+  assert.match(said[4], /private address that the scope does not list|ENOTFOUND|EAI_AGAIN/);
 
   assert.equal((await api.evidence({ id: engagement.id })).broken, -1);
   const file = path.join(dataDir, `evidence/${engagement.id}.jsonl`);

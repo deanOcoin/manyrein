@@ -102,8 +102,8 @@ Load tests, hiding traffic and similar tools are refused in every setting.
   every access level except "Everything", which has no sandbox and asks you before
   every command.
 - **The app itself.** The local server accepts only its own page: fixed address, no
-  cookies, a new key at every start. It never lets git open a repository that a model
-  could have prepared.
+  cookies, a new key at every start. Its own git and copy commands run in the sandbox
+  too, and never open a repository that a model could have prepared.
 - **Privacy.** No telemetry. Keys are in one file that only you can read, and go only
   to their own host. "Private routing" uses only hosts that promise to keep nothing.
 
@@ -139,8 +139,9 @@ There are no npm dependencies. `web/vendor` holds Preact and htm (17 KB),
 `server/vendor/cvss4` FIRST's CVSS 4.0 calculator with one rounding fix, and
 `server/vendor/cwe` the names from MITRE's CWE list.
 
-Your data is in `~/.manyrein` (set `MANYREIN_HOME` to move it). An existing Codex
-install and its `~/.codex` folder are never touched.
+Your data is in `~/.manyrein`, with checkpoints and race copies in folders of the same
+name beside it (set `MANYREIN_HOME` to move them). An existing Codex install and its `~/.codex` folder are
+never touched.
 
 ## Test
 

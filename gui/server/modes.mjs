@@ -1,12 +1,10 @@
 // Ways of working on a request. Each mode is a short script over lanes; the
 // engine still does all the actual work inside them.
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { parseJson } from "./tuning.mjs";
 
-const CACHE = path.join(os.homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache", "manyrein");
 const MAX_ROUNDS = 6;
 const MAX_AREAS = 8;
 const KEPT_FOR_CHECKING = 0.35; // of a sweep's budget; an unchecked finding is only a lead
@@ -197,8 +195,8 @@ export class Modes {
 
   constructor(app) {
     this.#app = app;
-    // Not in a temporary folder, where racers could reach each other's copies.
-    this.copies = path.join(CACHE, createHash("sha256").update(app.store.dir).digest("hex").slice(0, 8));
+    // Beside the data folder, not in a temporary one, where racers could reach each other's copies.
+    this.copies = `${app.store.dir}-copies`;
   }
 
   /** How earlier requests ended and what they cost. */
