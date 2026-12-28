@@ -6,7 +6,7 @@ you can pay for: GPT, Kimi, GLM, DeepSeek, Qwen, the security models from Audn.a
 OrcaCyber, or one on your own computer.
 
 ```bash
-npm start --prefix gui
+node gui/start.mjs
 ```
 
 - **1,500+ models** from NanoGPT, OpenRouter, Audn.ai, OrcaRouter and 17 other hosts,

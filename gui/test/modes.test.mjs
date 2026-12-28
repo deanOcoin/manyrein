@@ -5,7 +5,7 @@ import test from "node:test";
 import { parseJson } from "../server/tuning.mjs";
 import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
 
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; run npm start once" };
+const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const MODELS = ["mock-1", "mock-2", "mock-3", "mock-4"];
 const model = (n) => `one/mock-${n}`;
 const add = (file, text) => call("apply_patch", { input: `*** Begin Patch\n*** Add File: ${file}\n+${text}\n*** End Patch` });

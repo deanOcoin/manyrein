@@ -9,17 +9,20 @@ It is an independent fork. It is not made or endorsed by OpenAI.
 ## Start
 
 ```bash
-npm start --prefix gui
+node gui/start.mjs
 ```
 
-You need Node 22 or newer. There is nothing to install. The first start downloads
-the Codex engine (140 MB) from OpenAI's GitHub release and checks it against the
-checksum in `engine.json`.
+You need git and Node 22.15 or newer. There is nothing to install. The first start
+downloads the Codex engine (140 MB) from OpenAI's GitHub release and checks it against
+the checksum in `engine.json`.
 
 The app opens in its own window. If you close it, run the command again: it opens
 the window of the copy that is already running. Keys that are already in your shell,
 such as `OPENROUTER_API_KEY` or `AUDN_API_KEY`, are picked up by themselves. Add
 others under **Models and hosts**.
+
+`npm start --prefix gui` works too. But npm keeps running beside the app with your
+shell's keys, where commands could read them; see [Limits](#limits).
 
 Not sure what something does? Hover over it, or press the **?** at the top left
 and click anything.
@@ -56,7 +59,7 @@ the app shows you what your own requests cost.
 - **Budget that pauses.** A cap in dollars limits how long each answer may be. When it
   is used up, the task waits and asks you, and then goes on where it stopped.
 - **Undo for files and conversation.** Every request gets a checkpoint. Undo can itself
-  be undone. Your git history is never touched.
+  be undone. Your own edits to other files and your git history are never touched.
 - **Locked tests**, enforced by the sandbox rather than by asking nicely.
 - **Any host, any time.** Switch model in the middle of a conversation, also to another
   host. If a host is down, the same model continues elsewhere.
@@ -98,12 +101,13 @@ Load tests, hiding traffic and similar tools are refused in every setting.
 
 - **Files.** Commands run in the operating system's sandbox. By default they can
   change only the project folder and have no internet. The folder's `.git` is
-  read-only, so a commit asks first. Folders with keys and passwords are blocked at
-  every access level except "Everything", which has no sandbox and asks you before
-  every command.
+  read-only, so a commit asks first. Folders with keys and passwords, such as `~/.ssh`
+  and `~/.config`, are blocked at every access level except "Everything", which has no
+  sandbox and asks you before every command.
 - **The app itself.** The local server accepts only its own page: fixed address, no
   cookies, a new key at every start. Its own git and copy commands run in the sandbox
-  too, and never open a repository that a model could have prepared.
+  too, each limited to its own project, and never open a repository that a model could
+  have prepared.
 - **Privacy.** No telemetry. Keys are in one file that only you can read, and go only
   to their own host. "Private routing" uses only hosts that promise to keep nothing.
 
@@ -157,11 +161,11 @@ Nothing outside `gui/` and `.github/README.md` differs from upstream, so merges 
 clean. To move to a new version, merge its tag, then update the version, addresses
 and checksums in `engine.json`. GitHub shows the checksum beside each release file.
 
-To run your own changes to the Rust code instead, build the engine and the app uses
-it from then on:
+To run your own changes to the Rust code instead, build the engine and say where it is:
 
 ```bash
-cd codex-rs && cargo build --release -p codex-app-server
+(cd codex-rs && cargo build --release -p codex-app-server)
+CODEX_ENGINE=$PWD/codex-rs/target/release/codex-app-server node gui/start.mjs
 ```
 
 ## Limits
@@ -174,6 +178,15 @@ cd codex-rs && cargo build --release -p codex-app-server
   network does not enforce.
 - The command check is done by a model, so it can be wrong. The scope lock does not
   depend on it.
+- On a Mac, even a sandboxed command can read the arguments and the start environment
+  of your other programs. The app keeps its own keys out of both. But a key that your
+  shell profile exports is in every program you start from a terminal, so it is safer
+  to save it in the app and remove it there. Never write a token into the command of an
+  extra tool.
+- A program that detaches itself can outlive Stop, still inside the sandbox. The next
+  request shows what changed in between.
+- Hiding secrets prevents accidents. A dishonest model could still encode a value that
+  it uses in a command.
 - `nmap` gives false results inside the sandbox. Models get a scoped port check
   instead.
 - Prices marked "from" are a host's cheapest route. Receipts show the real charge

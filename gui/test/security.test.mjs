@@ -9,7 +9,7 @@ import { readWeakness } from "../server/cwe.mjs";
 import { buildPolicy, parseTarget } from "../server/policy.mjs";
 import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
 
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; run npm start once" };
+const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const MODELS = ["mock-1", "mock-2", "mock-3"];
 const model = (n) => `one/mock-${n}`;
 const run = (cmd, more) => call("exec_command", { cmd, ...more });

@@ -7,7 +7,7 @@ import { ChatStream, toUsage } from "../server/translate.mjs";
 import { repairArguments } from "../server/tuning.mjs";
 import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
 
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; run npm start once" };
+const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const EXEC = { type: "function", name: "exec_command", parameters: { type: "object", properties: { cmd: { type: "string" } }, required: ["cmd"] } };
 
 /** What the engine would receive for these chunks. */

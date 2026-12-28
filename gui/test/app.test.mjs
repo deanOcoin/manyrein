@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { ENGINE, call, mockHost, say, testApp, think } from "./helpers.mjs";
 
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; run npm start once" };
+const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const answers = (...list) => (_body, n) => list[Math.min(n, list.length) - 1];
 
 test("a full turn on a chat-only host: thinking, a command, a patch, a receipt", live, async (t) => {
