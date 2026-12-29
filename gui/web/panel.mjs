@@ -3,7 +3,7 @@ import { openFlow } from "./flow-editor.mjs";
 import { FlowView } from "./flow-view.mjs";
 import { desktop } from "./native.mjs";
 import { api, attempt, set, state } from "./store.mjs";
-import { FindingCard } from "./security.mjs";
+import { FindingCard, findingsOf } from "./security.mjs";
 import { Changed, StepRows, modelName, modelOf } from "./transcript.mjs";
 import { Icon, IconButton, count, customTip, html, money, tip, useEffect, useLayoutEffect, useRef, useState } from "./ui.mjs";
 
@@ -37,7 +37,7 @@ export function Panel({ task, close }) {
   return html`
     <aside class="panel" aria-label="Task details">
       <div class="tabs" role="tablist">
-        ${tabs.map(([id, name]) => html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${() => setTab(id)} ...${tip({ findings: "taskFindings", flow: "taskFlow", browser: "taskBrowser" }[id] ?? id)}>${name}</button>`)}
+        ${tabs.map(([id, name]) => html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${(event) => (setTab(id), event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" }))} ...${tip({ findings: "taskFindings", flow: "taskFlow", browser: "taskBrowser" }[id] ?? id)}>${name}</button>`)}
         <span class="push" style=${{ alignSelf: "center" }}><${IconButton} icon="close" tipKey="panelToggle" onClick=${close} /></span>
       </div>
       <div class="panel-body">
@@ -183,7 +183,7 @@ function Cost({ view, task }) {
 }
 
 function Findings({ task }) {
-  const findings = state.findings.filter((finding) => finding.engagementId === task.engagementId);
+  const findings = findingsOf(task.engagementId);
   if (!findings.length) return html`<div class="empty">No findings yet. Models record them here as they work.</div>`;
   return findings.map((finding) => html`<${FindingCard} key=${finding.id} finding=${finding} />`);
 }

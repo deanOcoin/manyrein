@@ -33,8 +33,10 @@ export function place(element, anchor, gap = 8) {
   element.style.maxHeight = `min(560px, ${Math.max(240, box.top - gap - 8, innerHeight - box.bottom - gap - 8)}px)`;
   const { offsetWidth: width, offsetHeight: height } = element;
   const below = box.bottom + gap + height <= innerHeight || box.top < height + gap;
-  const top = below ? box.bottom + gap : box.top - gap - height;
-  const left = Math.min(Math.max(8, box.left), innerWidth - width - 8);
+  // Entries of a list have neighbours above and below, which stay in reach.
+  const beside = anchor.matches(".nav-item") && box.right + gap + width <= innerWidth - 8;
+  const top = beside ? box.top : below ? box.bottom + gap : box.top - gap - height;
+  const left = beside ? box.right + gap : Math.min(Math.max(8, box.left), innerWidth - width - 8);
   element.style.top = `${Math.max(8, Math.min(top, innerHeight - height - 8))}px`;
   element.style.left = `${left}px`;
 }

@@ -3,7 +3,7 @@ import { load, suggestions, worth } from "./choices.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
 import { ToolChip, checkTools } from "./tools.mjs";
 import { hostName } from "./transcript.mjs";
-import { Dialog, Icon, IconButton, ago, count, customTip, html, money, tip, useMemo, useState } from "./ui.mjs";
+import { Dialog, Icon, IconButton, ago, count, customTip, html, money, tip, useEffect, useMemo, useState } from "./ui.mjs";
 
 const SHOWN = 120;
 const perMillion = (value) => (value == null ? "" : value === 0 ? "free" : `$${value < 0.1 ? value.toFixed(3) : value.toFixed(2)}`);
@@ -180,6 +180,7 @@ export function ModelsPage() {
   const ready = state.hosts.filter((host) => host.usable);
   const rest = state.hosts.filter((host) => !host.usable && (!host.local || host.custom)).sort((a, b) => Boolean(b.custom) - Boolean(a.custom)); // NanoGPT comes first in the server's list
   const refresh = async () => (setBusy(true), await attempt("refreshModels"), setBusy(false));
+  useEffect(() => void api("balances").catch(() => {}), []);
   return html`
     <div class="page"><div class="page-body">
       <header>
@@ -200,16 +201,18 @@ export function ModelsPage() {
 }
 
 const HostCard = ({ host }) => html`
-  <article class="card">
+  <article class="card host-card">
     <header class="row"><h3>${host.name}</h3>${host.id === "nanogpt" && !host.usable && html`<span class="chip accent" ...${tip("nanogpt")}>Recommended</span>`}
       ${host.usable && html`<span class="chip ok push" ...${tip(host.keyFrom === "environment" ? "hostEnvironment" : "hostKey")}><${Icon} name="check" size=${12} />${host.local ? "Running" : host.keyFrom === "environment" ? "Key from your shell" : "Ready"}</span>`}
     </header>
     ${host.note && html`<p class="muted small">${host.note}</p>`}
     ${host.error && (host.usable || host.custom) && html`<p class="small" style=${{ color: "var(--bad)" }}>${host.error}</p>`}
     <div class="row">
-      ${host.count > 0 && html`<span class="muted small">${host.count} models</span>`}
-      ${host.balance != null && html`<span class="muted small" ...${tip("hostBalance")}>${money(host.balance)} left</span>`}
-      ${host.keyEnd && html`<span class="muted small" ...${customTip("Key in use", `This host gets ${keyInUse(host)}.`)}>Key …${host.keyEnd}</span>`}
+      <div class="host-facts muted small">
+      ${host.count > 0 && html`<span>${host.count} models</span>`}
+      ${host.balance != null && html`<span ...${tip("hostBalance")}>${money(host.balance)} left</span>`}
+      ${host.keyEnd && html`<span ...${customTip("Key in use", `This host gets ${keyInUse(host)}.`)}>Key …${host.keyEnd}</span>`}
+      </div>
       ${(!host.local || host.custom) && html`<button type="button" class=${`button push ${host.usable ? "" : "primary"}`} onClick=${() => set({ keyFor: host.id })} ...${tip("hostKey")}>${host.keyFrom ? "Change key" : "Add key"}</button>`}
       ${host.custom && html`<${IconButton} icon="trash" tipKey="customHost" aria-label=${`Remove ${host.name}`} onClick=${() => confirm(`Remove ${host.name} and its key?`) && attempt("removeHost", { id: host.id })} />`}
     </div>

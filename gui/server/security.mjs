@@ -454,7 +454,7 @@ Report date: ${day(Date.now())}. Kind of work: ${KINDS[engagement.kind]}.
 - **Authorization:** ${engagement.authorization}
 - **In scope:** ${engagement.scope.join(", ")}
 - **Out of scope:** ${engagement.exclude.join(", ") || "everything else"}
-- **Dates:** ${engagement.starts ?? "not set"} to ${engagement.ends ?? "not set"}
+- **Dates:** ${engagement.starts || engagement.ends ? `${engagement.starts ?? "any day"} to ${engagement.ends ?? "no end"}` : "not set"}
 
 ## Summary
 
@@ -464,7 +464,7 @@ Findings marked confirmed or fixed were reproduced by a second agent, by an auto
 
 ## What was tested
 
-${areas.length ? table(["Area", "Where", "Result", "Commands"], areas.map((row) => [row.name, row.where ?? "", OUTCOMES[row.outcome], row.commands])) : "No sweep was run, so there is no list of areas."}
+${areas.length ? table(["Area", "Where", "Result", "Commands"], areas.map((row) => [row.name, row.where ?? "", OUTCOMES[row.outcome], row.commands])) : "Nothing was tested area by area, so there is no list."}
 ${untouched.length ? `\nIn scope, but not named in any command: ${untouched.join(", ")}.\n` : ""}
 ## Findings
 

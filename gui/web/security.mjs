@@ -21,6 +21,12 @@ const STATUS = {
   fixed: ["Fixed", "ok", "statusFixed"],
 };
 
+/** The worst come first. What is fixed or turned out to be nothing comes last. */
+export const findingsOf = (engagementId) => {
+  const isSettled = ({ status }) => ["rejected", "fixed"].includes(status);
+  return state.findings.filter((finding) => finding.engagementId === engagementId).sort((a, b) => isSettled(a) - isSettled(b) || b.score - a.score);
+};
+
 const CHECKS = {
   auto: ["Check for me", "A model that sees only the command reads it first. Harmless ones run, risky ones wait for you."],
   all: ["Ask me", "You approve every command that does more than read files."],
@@ -70,7 +76,7 @@ export function SecurityPage() {
 
 function EngagementView({ engagement, edit }) {
   const [tab, setTab] = useState("findings");
-  const findings = state.findings.filter((finding) => finding.engagementId === engagement.id);
+  const findings = findingsOf(engagement.id);
   const start = (mode, extra) => set({ page: "task", taskId: null, draft: { engagementId: engagement.id, mode, ...extra } });
   return html`
     <section class="card">
@@ -118,10 +124,10 @@ export function FindingCard({ finding, start }) {
     if (result) toast(result.why, result.verdict === "proven" ? "ok" : "warn");
   };
   return html`
-    <article class="card">
-      <button type="button" class="row" style=${{ textAlign: "left" }} aria-expanded=${open} onClick=${() => setOpen(!open)} ...${tip("finding")}>
+    <article class="card finding">
+      <button type="button" class="row finding-head" aria-expanded=${open} onClick=${() => setOpen(!open)} ...${tip("finding")}>
         <span class=${`severity ${finding.severity}`} ...${tip("severity")}>${finding.severity} ${finding.score}</span>
-        <b style=${{ flex: 1, minWidth: 0 }}>${finding.title}</b>
+        <b>${finding.title}</b>
         ${verdict && html`<span class=${`chip ${verdict[1]}`} ...${tip("proof", proof.result.why)}>${verdict[0]}</span>`}
         <span class=${`chip ${tone}`} ...${tip(words)}>${label}</span>
       </button>
@@ -168,7 +174,7 @@ function Coverage({ id }) {
             <div class="step-body prose">${area.summary ? markdown(area.summary) : html`<p class="muted">No report from this step.</p>`}</div>
           </details>`;
         })}</div>`
-      : html`<div class="empty">A sweep fills this in: what was tested, what was found clean, and what nobody looked at.</div>`}
+      : html`<div class="empty">A sweep or a "Web app test" fills this in: what was tested, what was found clean, and what nobody looked at.</div>`}
     ${untouched.length > 0 && html`<p ...${tip("untouched")}><span class="chip warn">Not looked at</span> No command has named ${untouched.map((host, n) => html`${n > 0 && ", "}<code key=${host}>${host}</code>`)} yet.</p>`}
     ${areas.length > 0 && html`<p class="muted small">"Nothing found" is about what was tested. It does not mean there is nothing there.</p>`}
   `;
@@ -256,7 +262,7 @@ function EngagementForm({ engagement, close }) {
           ${test?.locked === false && html`<span class="chip bad">The lock did not hold. Do not start.</span>`}
         </div>
         <label class="check" ...${tip("confirmAuthorized")}><input type="checkbox" required checked=${form.confirmed} onChange=${(event) => setForm({ ...form, confirmed: event.target.checked })} /><span>I am authorized to test everything listed as in scope.</span></label>
-        <div class="row"><button class="button primary" ...${tip("saveEngagement")}>Save engagement</button>${engagement.id && html`<button type="button" class="button danger push" onClick=${remove} ...${tip("removeEngagement")}>Remove</button>`}</div>
+        <div class="row dialog-actions"><button class="button primary" ...${tip("saveEngagement")}>Save engagement</button>${engagement.id && html`<button type="button" class="button danger push" onClick=${remove} ...${tip("removeEngagement")}>Remove</button>`}</div>
       </form>
     <//>
   `;

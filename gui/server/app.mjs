@@ -390,6 +390,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
       await api.saveKey({ host: id });
     },
     refreshModels: async () => catalogsChanged(),
+    balances: async () => app.hosts.readBalances(),
 
     // Extra tools
     saveServer: async ({ name, target }) => {

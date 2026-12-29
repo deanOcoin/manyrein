@@ -3,6 +3,7 @@
 // never from what a model says it did.
 import { plainCommand } from "../web/command.mjs";
 import { Chain } from "./chain.mjs";
+import { blank } from "./guards.mjs";
 
 const SHOWN = 300; // entries in one answer
 const LONGEST = 1500;
@@ -35,7 +36,7 @@ export class Activity {
    */
   add(task, lane, { kind, what, ok, by = lane?.model, ...more }) {
     if (task?.exact) return; // a check of a model in a practice folder
-    const short = (text) => this.#app.shield.mask(String(text)).slice(0, LONGEST);
+    const short = (text) => blank(this.#app.shield.mask(String(text)).slice(0, LONGEST));
     const entry = { at: Date.now(), task: task?.id, title: task?.title, kind, what: short(what), ...(ok !== undefined && { ok }), by, ...Object.fromEntries(Object.entries(more).filter(([, value]) => value != null && value !== "").map(([key, value]) => [key, typeof value === "string" ? short(value) : value])) };
     const saved = this.#chain(monthOf(entry.at)).add(entry);
     this.#app.emit("activity", { entry: saved });

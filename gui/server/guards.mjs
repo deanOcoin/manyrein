@@ -75,6 +75,19 @@ const SECRET_PATTERNS = [
   ],
 ];
 
+// For records that only people read. Nothing runs from them, so here every value in such a place goes, however short.
+const PLACES = [
+  /((?:passw(?:or)?d|passphrase|\bpwd(?!=\/)|secret|api[_-]?key|access[_-]?key|token)["'\\]*\s{0,3}[:=]\s{0,3}["'\\]*)([^\s"'\\&;,)}\]]{1,500})/gi,
+  /(passw(?:or)?ds["'\\]*\s{0,3}[:=]\s{0,3}\[)([^\]]{1,3000})/gi, // a list of them
+  /(\bauthorization["'\\]*\s{0,3}[:=]\s{0,3}["'\\]*(?:[a-z]{1,20}\s{1,3})?)([^\s"'\\]{1,3000})/gi,
+  /(\bcookie["'\\]*\s{0,3}[:=]\s{0,3}["'\\]*)([^"'\\\r\n]{1,3000})/gi,
+  /((?:^|\s)(?:-u|--user|--proxy-user)[\s=]{1,3}["']?[^\s:"']{1,200}:)([^\s"']{1,500})/g, // curl -u name:password
+  /((?:^|\s)--(?:password|passwd|pass|token|api-key|secret)[\s=]{1,3}["']?)([^\s"'-][^\s"']{0,500})/gi,
+  /(\bsshpass\s{1,3}-p\s{0,3}["']?)([^\s"']{1,500})/g,
+  /(:\/\/[^\s:@\/"']{0,200}:)([^\s@\/"']{1,500})(?=@)/g, // https://name:password@host
+];
+export const blank = (text) => PLACES.reduce((rest, pattern) => rest.replace(pattern, "$1•••"), text);
+
 const MOST_KNOWN = 300; // secrets that are also looked for where they stand alone
 
 /**

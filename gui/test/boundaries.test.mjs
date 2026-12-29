@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { Chain } from "../server/chain.mjs";
 import { Engine } from "../server/engine.mjs";
 import { openGate, refusal } from "../server/gate.mjs";
-import { SecretShield } from "../server/guards.mjs";
+import { SecretShield, blank } from "../server/guards.mjs";
 import { Linux } from "../server/linux.mjs";
 import { accessSettings } from "../server/policy.mjs";
 import { Folder, No, Target, isPrivate, openWeb } from "../server/reach.mjs";
@@ -339,4 +339,17 @@ test("Undo keeps what you wrote while the task was thinking", live, async (t) =>
   assert.deepEqual(left, ["notes.md"]);
   await api.restoreFiles({ taskId: task.id, checkpoint: before, only: left });
   assert.equal(fs.existsSync(mine), false, "and they can go back as well");
+});
+
+test("the list of what happened keeps no password, however short, and stays readable", () => {
+  const said = {
+    [`curl -d '{"name":"alice","password":"a1"}' http://x/login`]: `curl -d '{"name":"alice","password":"•••"}' http://x/login`,
+    "curl -d 'name=bob&password=b1&next=/home'": "curl -d 'name=bob&password=•••&next=/home'",
+    "curl -u admin:pw http://x/": "curl -u admin:••• http://x/",
+    "curl -H 'Authorization: Bearer abc' -H 'Cookie: s=1; t=2' http://x": "curl -H 'Authorization: Bearer •••' -H 'Cookie: •••' http://x",
+    "mysql --password hunter2 -h db": "mysql --password ••• -h db",
+    "git clone https://me:tok@example.com/a": "git clone https://me:•••@example.com/a",
+    [`grep -n "password" src/login.js; echo max_tokens: 500; tool --token -v`]: `grep -n "password" src/login.js; echo max_tokens: 500; tool --token -v`,
+  };
+  for (const [text, shown] of Object.entries(said)) assert.equal(blank(text), shown);
 });

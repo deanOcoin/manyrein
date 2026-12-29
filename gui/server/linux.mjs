@@ -597,9 +597,13 @@ export class Linux {
     const names = [...this.#machines.keys()];
     for (const box of this.#machines.values()) this.#leave(box);
     this.#machines.clear();
-    if (!this.#found) return;
-    const { program } = this.#found;
     const end = (file, args) => spawn(file, args, { detached: true, stdio: "ignore", env: cleanEnv(process.env) }).on("error", () => {}).unref();
+    if (!this.#found) {
+      // Nobody needed Linux this time, but a crash before it can have left our engine running.
+      if (this.#hasApple && fs.existsSync(this.#program)) end("/bin/sh", ["-c", '"$0" system status | grep -qF "$1" && "$0" system stop', this.#program, path.join(this.dir, "data")]);
+      return;
+    }
+    const { program } = this.#found;
     // Both in one go: this process is gone before it could send a second command.
     if (this.#ours) end("/bin/sh", ["-c", '[ $# -gt 0 ] && "$0" rm -f "$@"; "$0" system stop', program, ...names]);
     else if (names.length) end(program, ["rm", "-f", ...names]);

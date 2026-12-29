@@ -660,10 +660,29 @@ dialog::backdrop {
 .dialog-body .grid-2 {
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
 }
+/* The title and the buttons of a long dialog stay in view, and a field that gets the focus is not hidden behind them. */
+dialog {
+  scroll-padding: 60px 0 80px;
+}
 .dialog-body > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   justify-content: space-between;
   align-items: center;
+  margin: -16px -18px -6px;
+  padding: 14px 18px 8px;
+  background: var(--raised);
+}
+.dialog-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: 0 -18px -18px;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--raised);
 }
 .toasts {
   inset: 60px 18px auto auto; /* not over the send button */
@@ -914,6 +933,21 @@ dialog::backdrop {
     opacity: 0;
   }
 }
+.panel > .tabs {
+  padding-right: 0;
+  scrollbar-width: none;
+}
+.panel > .tabs button[role="tab"] {
+  padding-inline: 8px;
+}
+/* Always in reach, however many tabs there are. */
+.panel > .tabs > .push {
+  position: sticky;
+  right: 0;
+  padding: 0 8px 0 2px;
+  background: var(--bg);
+  box-shadow: -10px 0 8px var(--bg);
+}
 .panel-body {
   overflow: auto;
   padding: 14px;
@@ -1030,6 +1064,9 @@ dialog::backdrop {
 }
 .table-scroll {
   overflow-x: auto;
+}
+.prose :is(th, td) {
+  overflow-wrap: break-word; /* a column is never narrower than its longest word */
 }
 table {
   border-collapse: collapse;
@@ -1417,6 +1454,41 @@ button.run-step:hover {
 .card > .chip {
   justify-self: start;
 }
+.finding {
+  container-type: inline-size;
+}
+.finding-head {
+  flex-wrap: wrap;
+  text-align: left;
+}
+.finding-head b {
+  flex: 1;
+  min-width: 0;
+}
+/* In the side panel, the title gets a line of its own. */
+@container (max-width: 520px) {
+  .finding-head b {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .finding-head .severity {
+    margin-right: auto;
+  }
+}
+.host-card {
+  display: flex;
+  flex-direction: column;
+}
+.host-card > :last-child {
+  margin-top: auto;
+}
+.host-facts {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  white-space: nowrap;
+}
 .card.chosen {
   border-color: var(--accent);
 }
@@ -1774,6 +1846,7 @@ button.run-step:hover {
 }
 .site-map li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   min-height: 26px;

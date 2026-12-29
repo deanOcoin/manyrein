@@ -286,6 +286,8 @@ export class Hosts {
   }
 
   view() {
+    const counts = new Map(); // from the saved catalog, until a host answers
+    for (const { host } of this.#models.values()) counts.set(host, (counts.get(host) ?? 0) + 1);
     return this.all().map((host) => ({
       id: host.id,
       name: host.name,
@@ -299,6 +301,7 @@ export class Hosts {
       keyEnd: this.key(host)?.length > 12 ? this.key(host).slice(-4) : undefined, // enough to recognize it
       env: host.env,
       usable: this.usable(host),
+      count: counts.get(host.id),
       ...this.#status.get(host.id),
     }));
   }
@@ -364,6 +367,13 @@ export class Hosts {
   async #balance(host, key) {
     const [url, read, method] = host.balance ?? [];
     return url && key ? getJson(url, key, method).then((json) => number(read(json))).catch(() => undefined) : undefined;
+  }
+
+  /** Asked for when somebody looks: it falls with every request. */
+  async readBalances() {
+    const read = await Promise.all(this.all().map(async (host) => [host.id, await this.#balance(host, this.key(host))]));
+    for (const [id, balance] of read) if (balance !== undefined) this.#status.set(id, { ...this.#status.get(id), balance });
+    this.#app.emit("patch", { patch: { hosts: this.view() } });
   }
 
   /**

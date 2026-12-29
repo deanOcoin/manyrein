@@ -84,23 +84,29 @@ raises the access by itself.
 
 ## Tools
 
-Models get small, exact tools instead of having to script everything. That makes steps
+Models get 116 small, exact tools instead of having to script everything. That makes steps
 cheaper and helps smaller models. You can use every one of them yourself on the **Tools**
-page, and *Check all* shows which ones really work on your computer.
+page. *Check all* uses them on a practice project and the practice website, and shows which
+ones really work on your computer.
 
-| Pack | For example |
-|---|---|
-| Software engineering | read and search with line numbers, exact edits, tests and linters with short results, definitions, references and renames through language servers |
-| Code understanding | outline of a project, what calls what, where data comes from and goes to |
-| Code security | weakness scan, secrets, known holes in dependencies, unsafe settings |
-| Web and pictures | web search, reading pages and repositories, describing and making pictures |
-| Browser | a real browser inside the app, read as an outline with numbers instead of screenshots. You can watch it and take over |
-| Your computer | windows, menus, mouse and keyboard of your Mac, asked per program |
-| Linux machines | Kali, Ubuntu, Debian, Alpine, Fedora, Parrot, REMnux inside the app |
-| Known scanners | Semgrep, Trivy, nmap, nuclei, sqlmap, ffuf, nikto and more, with sensible options and a short result |
-| Web app testing | requests with a history, crawling, probing, access checks between accounts, races, WebSockets |
-| Recon, vulnerabilities, crypto, files, know-how | DNS and certificates, CVE and exploit lists, ciphers and tokens, PDF, Office, program and capture files, guides and checklists |
-| Help and memory | ask you, ask a stronger model, notes for later tasks, find more tools |
+| Pack | Tools | For example |
+|---|---|---|
+| Software engineering | 11 | read and search with line numbers, exact edits, tests and linters with short results, definitions, references and renames through language servers |
+| Understand code | 5 | what a project is made of, outlines, who calls whom, the addresses it answers |
+| Check code for weaknesses | 6 | weakness scan, secrets, known holes in packages, unsafe settings, the way of user input |
+| Web and pictures | 5 | web search, reading pages and repositories, describing and making pictures |
+| Browser | 11 | a real browser inside the app, read as an outline with numbers instead of screenshots. You can watch it and take over |
+| Your computer | 15 | windows, menus, mouse and keyboard of your Mac, asked per program |
+| Linux machines | 4 | Kali, Ubuntu, Debian, Alpine, Fedora, Parrot, REMnux inside the app |
+| Known scanners | 2 | Semgrep, Trivy, nmap, nuclei, sqlmap, ffuf, nikto and more, with sensible options and a short result |
+| Test web apps and APIs | 13 | requests with a history, crawling, probing, access checks between accounts, races, WebSockets |
+| Map a target | 8 | ports, DNS, mail protection, subdomains, encryption, old pages |
+| Known vulnerabilities | 5 | CVE and package lookups, what attackers use now |
+| Encoding and crypto | 7 | encodings, hashes, tokens, certificates, simple ciphers, weak RSA keys |
+| Look inside files | 10 | programs, archives, PDF and Office, network captures, databases, logs |
+| Security know-how | 4 | guides, checklists, a plan against threats |
+| Findings | 3 | record with proof, CVSS 4.0 |
+| Help and memory | 7 | ask you, ask a stronger model, notes for later tasks, find more tools |
 
 Only a few tools are in front of a model at first. It looks others up when it needs them, or
 you name one in your request. Extra tool servers over the open MCP standard work, too.
@@ -135,7 +141,8 @@ remembered, and everything still lands in the activity log.
 - **Budget that pauses.** A cap in dollars limits how long each answer may be. When too little
   is left, the task waits and asks you, and then goes on where it stopped.
 - **Undo for files and conversation.** Every request gets a checkpoint, kept for 30 days.
-  Undo can itself be undone. Your own edits to other files and your git history are never touched.
+  Undo can itself be undone. Files you worked on yourself in the meantime are left alone and
+  offered to you, and your git history is never touched.
 - **Locked tests**, enforced by the sandbox rather than by asking nicely.
 - **Any host, any time.** Switch model in the middle of a conversation. If a host is down, the
   same model continues elsewhere.
@@ -149,7 +156,8 @@ remembered, and everything still lands in the activity log.
 - **Calls that are checked.** Every argument is compared with the tool's own description. Near
   misses are put right; for the rest, the model hears exactly what to change.
 - **Activity log.** Every command, file change, tool, click and permission, taken from what ran
-  and not from what a model says. Each entry is locked to the one before it, so changes show.
+  and not from what a model says, with every password blanked out. Each entry is locked to the
+  one before it, so changes show.
 - **Hidden secrets.** Passwords and keys become placeholders before text leaves the computer.
 - **Tools that are proven, not promised**, per model: *Check now* lets a model use each basic
   tool once and looks at what really happened.
@@ -198,7 +206,8 @@ source, and they do not make a test legal: that is what the authorization is for
   new key at every start. Its own git and copy commands run in the sandbox too, each limited to
   its own project, and never open a repository that a model could have prepared.
 - **The web.** Tools that open pages never reach this computer or your network, wherever a name
-  or a redirect leads. Pages are data: text in them that reads like orders is marked as such.
+  or a redirect leads. The models' browser has one way out, a gate that looks up, checks and
+  connects by itself. Pages are data: text in them that reads like orders is marked as such.
 - **Privacy.** No telemetry. Keys are in one file that only you can read, and go only to their
   own host. "Private routing" uses only hosts that promise to keep nothing.
 
@@ -230,7 +239,8 @@ secret masking, loop detection and receipts live.
 | `server/tasks.mjs`, `modes.mjs`, `snapshots.mjs` | Tasks, their conversations, the ways of working, checkpoints |
 | `server/flows.mjs`, `flow-library.mjs`, `web/flow-*.mjs` | Flows: running, the ready ones, rules, layout, editor |
 | `server/tools/` | Every tool, one file per pack; `index.mjs` explains how to write one |
-| `server/browser.mjs`, `computer.mjs`, `linux.mjs`, `lsp.mjs` | The models' browser, your screen, Linux machines, language servers |
+| `server/browser.mjs`, `gate.mjs`, `computer.mjs`, `linux.mjs`, `lsp.mjs` | The models' browser and its way out, your screen, Linux machines, language servers |
+| `server/samples/` | A practice project in which every tool has something to find |
 | `server/security.mjs`, `checks.mjs`, `cvss.mjs`, `cwe.mjs`, `practice.mjs` | Engagements, findings, evidence, reports; the check of each command; the practice target |
 | `server/activity.mjs`, `chain.mjs`, `training.mjs`, `claims.mjs` | Activity log, tamper-evident logs, training examples, proof check |
 | `web/words.mjs` | Every hover explanation, in one place |

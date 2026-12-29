@@ -264,6 +264,7 @@ export class Flow {
     this.#share(node.id, together);
     const reports = [];
     const room = Math.min(PASSED_ON / 4, PASSED_ON_BY_ALL / items.length - 100); // every item gets its part, instead of the middle ones none
+    const looked = items.map(({ title, text }) => ({ area: { name: title, where: text === title ? "" : text.slice(0, 300) } }));
     let next = 0;
     const work = async () => {
       while (next < items.length) {
@@ -272,10 +273,16 @@ export class Flow {
         const cwd = files === "copy" ? await this.#copy() : undefined;
         const text = await this.#compose(node, sources, { item });
         const said = await run.step(`${node.name}: ${item.title}`, undefined, { text, cwd, model: node.model, node: node.id, effort: node.effort, readOnly: files === "read", optional: true }).catch((error) => (run.signal.throwIfAborted(), { text: `Failed: ${error.message}` }));
+        Object.assign(looked[n], said);
         reports[n] = `## ${item.title}\n${short(said.text || "It did not finish.", room)}`;
       }
     };
-    await Promise.all(Array.from({ length: together }, work));
+    try {
+      await Promise.all(Array.from({ length: together }, work));
+    } finally {
+      // In an engagement, each item is a part of the target. Coverage shows what became of it, also after a stop.
+      if (run.task.engagementId && !["open", "confirmed"].includes(node.over)) this.#app.security.addCoverage(run.task, looked);
+    }
     this.#results.set(node.id, [...reports, ...(left.length ? [`## Not done\n${left.length} more items: ${left.map(({ title }) => title).join(", ").slice(0, 2000)}`] : [])].join("\n\n"));
     return "done";
   }

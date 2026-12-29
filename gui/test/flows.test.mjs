@@ -248,6 +248,16 @@ test("a long list is cut openly, and every item gets its part of the report", li
   assert.match(last, /## Not done\n2 more items: item number 25, item number 26/);
 });
 
+test("in an engagement, Coverage says what became of every item, by what ran and not by what was said", live, async (t) => {
+  const host = await mockHost((body) => (isNew(body) && asked(body).includes("FIRST") ? call("exec_command", { cmd: "echo looked" }) : say("All of it is clean.")), { models: MODELS });
+  const { api, start } = await testApp(t, { one: host });
+  const { id } = await api.saveEngagement({ name: "Lab", kind: "lab", authorization: "Mine", scope: ["example.com"], confirmed: true, check: "off" });
+  const flow = await api.saveFlow(make({ Test: { kind: "each", over: "lines", lines: "FIRST area\nSECOND area", prompt: "Test {{item}}" } }, [["start", "Test"]]));
+  await start({ prompt: "Go", mode: `flow:${flow.id}`, engagementId: id, models: { main: model(1) } });
+  const { areas } = await api.coverage({ id });
+  assert.deepEqual(areas.map(({ name, outcome, commands }) => [name, outcome, commands]), [["FIRST area", "clean", 1], ["SECOND area", "untouched", 0]]);
+});
+
 test("an empty list is nothing to do, and a failed step without a way of its own goes on", live, async (t) => {
   const flow = make({ List: { talk: "new", files: "read" }, Each: { kind: "each", prompt: "Do {{item}}" }, Broken: { talk: "new", files: "read", optional: true, model: model(2) }, Sum: { files: "read" } }, [["start", "List"], ["List", "Each"], ["Each", "Broken"], ["Broken", "Sum"]]);
   const { finished, prompts } = await play(t, flow, (body) => (body.model === "mock-2" ? { status: 400, body: { error: { message: "BROKEN" } } } : say(asked(body).includes("End with JSON") ? '{"items": []}' : "Fine.")));

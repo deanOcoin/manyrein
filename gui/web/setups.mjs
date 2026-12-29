@@ -146,6 +146,7 @@ export function SetupDialog() {
   const commands = commandsIn(ready);
   const mode = modeOf(options.mode);
   const wants = options.access && !["look", "edit"].includes(options.access) ? ACCESS[options.access] : undefined;
+  const hostOf = (slug) => state.hosts.find((host) => host.id === slug.split("/")[0])?.name ?? "another host";
   const nameOf = (slug) => state.models.find((model) => model.slug === slug)?.name ?? slug.split("/").at(-1);
   const use = async (alsoStart) => {
     setBusy(true);
@@ -174,7 +175,7 @@ export function SetupDialog() {
         ${options.private && html`<dt>Private routing</dt><dd>On</dd>`}
         ${Object.entries(options.packs).map(([id, value]) => html`<dt key=${id}>${state.packs.find((pack) => pack.id === id).name}</dt><dd>${SETTINGS[value][0]}</dd>`)}
       </dl>
-      ${changed.length > 0 && html`<div class="notice"><${Icon} name="swap" /><div>${changed.map(([wanted, instead]) => html`<span key=${wanted}><b>${last(wanted)}</b> ${instead ? html`comes from ${nameOf(instead)} at another host here.` : "is not available here, so your main model takes its place."}</span>`)}</div></div>`}
+      ${changed.length > 0 && html`<div class="notice"><${Icon} name="swap" /><div>${changed.map(([wanted, instead]) => html`<span key=${wanted}><b>${last(wanted)}</b> ${instead ? `runs at ${hostOf(instead)} here, where you have a key.` : "is not available here, so your main model takes its place."}</span>`)}</div></div>`}
       ${commands.length > 0 &&
       html`<div class="notice warn"><${Icon} name="terminal" /><div><b>It runs these on your computer when you use it. Read them first.</b>${commands.map(([where, command]) => html`<div key=${where + command}><span class="muted small">${where}</span><pre class="output">${visible(command)}</pre></div>`)}</div></div>`}
       ${wants && html`<div class="notice" ...${customTip(wants.name, wants.text)}><${Icon} name="alert" /><div>It was saved with the access "${wants.name}". A file never changes the access you have chosen; do that yourself if you want it.</div></div>`}
@@ -185,7 +186,7 @@ export function SetupDialog() {
           ${factsOf(node).map(([label, text]) => html`<p key=${label} class="muted small">${label}: ${visible(String(text))}</p>`)}
         </div>`)}</div></details>
       ${flow.nodes.some((node) => KINDS[node.kind].security) && html`<p class="muted small">Some steps need a security engagement.</p>`}`}
-      <div class="row wrap">
+      <div class="row wrap dialog-actions">
         <button type="button" class="button primary" disabled=${busy} onClick=${() => use(true)} ...${tip("setupUse")}>Import and use</button>
         ${flow && html`<button type="button" class="button" disabled=${busy} onClick=${() => use(false)} ...${tip("setupKeep")}>Only keep the flow</button>`}
         <button type="button" class="button push" onClick=${close}>Cancel</button>
