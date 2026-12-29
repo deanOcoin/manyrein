@@ -6,7 +6,7 @@ import { scoreVector, severityOf } from "../cvss.mjs";
 import { No, breather } from "../reach.mjs";
 import { Source, count, cutRows, familyOf, headsAround, hide, isProgram, isWhole, languageName, languageOf, leftOut, linesAround, markAt, marksOf, oneLine, partnersOf, placeOf, sourcesIn } from "./code.mjs";
 import { CONFIG_RULES, KINDS, RULES } from "./codesec-rules.mjs";
-import { NAMED, NOT_SECRET_NAME, PLACEHOLDER, SECRETS } from "./codesec-secrets.mjs";
+import { NAMED, NOT_SECRET_NAME, PLACEHOLDER, SECRETS, WEAK_WORD } from "./codesec-secrets.mjs";
 import { compareVersions, purlOf, readPackages } from "./lockfiles.mjs";
 
 const LEVELS = ["info", "low", "medium", "high", "critical"];
@@ -60,14 +60,14 @@ const CLEANING = {
   path: /(?<![\w$])(?:path\.basename|basename|os\.path\.basename|secure_filename|filepath\.Base|path\.Base|File\.basename|Path\.GetFileName|FilenameUtils\.getName|safe_join|sanitizeFilename|sanitize_file_name)\(/g,
   sql: /(?<![\w$])(?:mysqli_real_escape_string|\$\w{1,20}->(?:real_escape_string|quote|escape)|pg_escape_\w{4,10}|addslashes|esc_sql|(?:connection|mysql|pool|db)\.escape(?:Id)?|pgp\.as\.\w{3,8}|quote_ident|quote_literal|sanitize_sql\w{0,12}|(?:ActiveRecord::Base\.)?connection\.quote)\(/g,
   ssrf: /(?<![\w$])(?:encodeURIComponent|quote|quote_plus|urllib\.parse\.quote(?:_plus)?|urlencode|url\.QueryEscape|url\.PathEscape|URLEncoder\.encode|CGI\.escape)\(/g,
-  redirect: /(?<![\w$])(?:encodeURIComponent|url_for|reverse|urllib\.parse\.quote(?:_plus)?|urlencode|url\.QueryEscape|route|safeRedirect|getSafeRedirect)\(/g,
+  redirect: /(?<![\w$])(?:encodeURIComponent|url_for|\w{1,60}_(?:path|url)|reverse|urllib\.parse\.quote(?:_plus)?|urlencode|url\.QueryEscape|route|safeRedirect|getSafeRedirect)\(/g,
   redos: /(?<![\w$])(?:re\.escape|escapeRegExp|escapeRegex|_\.escapeRegExp|Regexp\.escape|preg_quote|Pattern\.quote|regexp\.QuoteMeta)\(/g,
   ldap: /(?<![\w$])(?:escape_filter_chars|ldap_escape|escapeLDAPSearchFilter|ldap\.EscapeFilter|LdapEncoder\.filterEncode)\(/g,
 };
 const TO_NUMBER = /^\s{0,9}\(\s{0,3}(?:int|integer|float|double|bool|boolean|long)\s{0,3}\)|\.(?:to_i|to_f|toInt\(\)|toLong\(\)|toIntOrNull\(\)|toDouble\(\))\s{0,3}$/;
-/** Calls after which the answer is no longer what somebody sent. */
-const OTHER_VALUE = /(?:\b|\.)(?:query|execute|exec\w{0,8}|find\w{0,20}|fetch\w{0,12}|select\w{0,8}|first|one|count\w{0,8}|exists\w{0,8}|save|create\w{0,12}|update\w{0,12}|delete\w{0,12}|insert\w{0,12}|authenticate\w{0,10}|login|verify\w{0,12}|compare\w{0,10}|check\w{0,12}|validate\w{0,12}|includes|has|test|startsWith|endsWith|indexOf|in_array|isset|empty|is_\w{2,12}|send|write|log|info|warn|error|debug|print\w{0,3}|echo|status|setHeader)\(/g;
-const CHECKS_VALUE = /\b(?:includes|has|test|match(?:es)?|startsWith|endsWith|indexOf|in_array|preg_match|isValid\w{0,20}|validate\w{0,20}|is_valid\w{0,20}|allowed\w{0,20}|ALLOW\w{0,20}|whitelist\w{0,10}|fullmatch|contains(?:Key)?|HasPrefix|IsLocal|array_key_exists|ctype_\w{4,8}|filter_var|not in|in [A-Z_]{3,}|starts_with|url_has_allowed_host_and_scheme|include\?|key\?)/;
+/** Calls after which the answer is no longer what somebody sent. Query builders hand their values over separately. */
+const OTHER_VALUE = /(?:\b|\.)(?:where|filter_by|filter|having|values|order_by|returning|scalars?|query|execute|exec\w{0,8}|find\w{0,20}|fetch\w{0,12}|select\w{0,8}|first|one|count\w{0,8}|exists\w{0,8}|save|create\w{0,12}|update\w{0,12}|delete\w{0,12}|insert\w{0,12}|authenticate\w{0,10}|login|verify\w{0,12}|compare\w{0,10}|check\w{0,12}|validate\w{0,12}|includes|has|test|startsWith|endsWith|indexOf|in_array|isset|empty|is_\w{2,12}|send|write|log|info|warn|error|debug|print\w{0,3}|echo|status|setHeader)\(/g;
+const CHECKS_VALUE = /\b(?:includes|has|test|match(?:es)?|starts[Ww]ith|ends[Ww]ith|is_relative_to|relative_to|commonpath|commonprefix|indexOf|in_array|preg_match|isValid\w{0,20}|validate\w{0,20}|is_valid\w{0,20}|allowed\w{0,20}|ALLOW\w{0,20}|whitelist\w{0,10}|fullmatch|contains(?:Key)?|HasPrefix|IsLocal|array_key_exists|ctype_\w{4,8}|filter_var|not in|in [A-Z_]{3,}|starts_with|url_has_allowed_host_and_scheme|include\?|key\?)/;
 
 const all = (shapes) => Object.fromEntries(Object.entries(shapes).map(([family, shape]) => [family, new RegExp(shape, "g")]));
 const INPUTS = [[all(INPUT), false], [all(TYPED), true]];
@@ -408,9 +408,42 @@ class Trail {
     }
   }
 
+  /**
+   * Parts of a range that decide which value is taken, but are not the value: the
+   * condition of a ? b : c, and the key in COLUMNS[key].
+   */
+  #choices(from, to) {
+    const live = this.#live.slice(from, to);
+    const found = [];
+    const inside = (open) => this.#partner[open] > open && found.push([open, this.#partner[open]]);
+    for (const { index } of live.matchAll(/[\w$)\]]\[/g)) inside(from + index + 1);
+    for (const { index, 0: call } of live.matchAll(/(?<![\w$.:])(?!(?:HTTPS?|HTTPX|REST|API|URLS?|URI|CURL|NET|AXIOS|CLIENT|SESSION)\.)[A-Z][A-Z0-9_]{2,60}\.(?:get|fetch|at)\(/g)) inside(from + index + call.length - 1);
+    if (this.#family === "py") {
+      for (const { index, 0: part } of live.matchAll(/\bif\b[^\n]{1,300}?\belse\b/g)) found.push([from + index, from + index + part.length]);
+      return found;
+    }
+    for (const { index } of live.matchAll(/(?<!\?)\?(?![.?:])/g)) {
+      // Back to where this expression begins: an open bracket, a comma, or the "=" of an assignment.
+      let at = index - 1;
+      for (let depth = 0; at >= 0 && index - at < 400; at--) {
+        const sign = live[at];
+        if (")]}".includes(sign)) depth++;
+        else if ("([{".includes(sign) && depth-- === 0) break;
+        else if (depth === 0 && (",;".includes(sign) || (sign === "=" && !"=!<>".includes(live[at - 1]) && !"=>".includes(live[at + 1])) || (sign === ">" && live[at - 1] === "="))) break;
+      }
+      found.push([from + at, from + index]);
+    }
+    return found;
+  }
+
+  /** Only how many there are, not what is in them: list.length, list.map((_, i) => …), for _ in list. */
+  #isCounted(live, index, name) {
+    return /^[\w$.?[\]]{1,200}?(?:\.length\b|\.map\(\s{0,3}(?:\(\s{0,3}\)|\(?\s{0,3}_\w{0,10}\s{0,3}[,)=]))/.test(live.slice(index, index + name.length + 60)) || /\bfor\s{1,3}_\w{0,10}\s{1,3}in\s{1,3}$/.test(live.slice(Math.max(0, index - 30), index));
+  }
+
   /** Parts of a range whose value is harmless: the inside of calls such as parseInt(…). */
   #without(from, to, shapes) {
-    const skipped = [];
+    const skipped = this.#choices(from, to);
     for (const shape of shapes) {
       if (this.#live.slice(from, to).search(shape) < 0) continue;
       for (const { index, 0: call } of this.#live.slice(from, to).matchAll(shape)) {
@@ -435,14 +468,14 @@ class Trail {
     let byHand; // typed by who runs the program: counts only if nothing else is there
     for (const [{ [this.#family]: shape }, typed] of INPUTS) {
       if (!shape || live.search(shape) < 0) continue;
-      const hit = [...live.matchAll(shape)].find(({ index }) => isFree(from + index));
+      const hit = [...live.matchAll(shape)].find(({ index, 0: name }) => isFree(from + index) && !this.#isCounted(live, index, name));
       const found = hit && { ...this.#first(from + hit.index, typed), direct: true, clean: this.#cleaned(from, to) };
       if (found && !typed) return found;
       byHand ??= found;
     }
     if (!this.#changes.size) return byHand;
     for (const { 0: name, index } of live.matchAll(NAME)) {
-      if (!isFree(from + index) || this.#isKey(live, index, name)) continue;
+      if (!isFree(from + index) || this.#isKey(live, index, name) || this.#isCounted(live, index, name)) continue;
       const parts = name.replace(/\??\.|->/g, ".").split(".");
       for (let n = parts.length; n > 0; n--) {
         const own = parts.slice(0, n).join(".");
@@ -1051,20 +1084,24 @@ const isMadeUp = (given) => {
   return /example|xxxx|your[_-]?|placeholder|\.{3}|\*{3}|fake|dummy|sample|changeme|redacted|notreal|not_real/i.test(value) || RISING.test(value) || randomness(body) < Math.min(3.1, Math.log2(body.length) * 0.72);
 };
 
+const kindsIn = (value) => [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((kind) => kind.test(value)).length;
+/** Something that stands where a secret will go. "MyPassword2024!" is a bad password, and still a real one. */
+const isPlaceholder = (value) => PLACEHOLDER.test(value) || (WEAK_WORD.test(value) && (kindsIn(value) < 3 || value.length > 40));
+
 /** Whether a value after a name such as "password" is a real one. */
 function isRealValue(name, value) {
-  if (NOT_SECRET_NAME.test(name) || PLACEHOLDER.test(value) || RISING.test(value) || /hash|digest|checksum|etag|\bsha/i.test(name)) return false;
+  if (NOT_SECRET_NAME.test(name) || isPlaceholder(value) || RISING.test(value) || /hash|digest|checksum|etag|\bsha/i.test(name)) return false;
   if (/^(?:https?:|file:|data:|\/|\.{1,2}\/|~\/|\w:\\|@|#|--?[a-z])|\.(?:json|pem|key|txt|ya?ml|js|ts|py|env|html|png)$/i.test(value)) return false;
   if (/^[a-z]{1,30}(?:[-_./: ][a-z]{1,30}){0,8}$/i.test(value) || /^[a-z]{1,30}(?:[A-Z][a-z]{1,30}){0,6}$/.test(value) || /^[\w$]{1,60}(?:\.[\w$]{1,60}){1,6}(?:\(.{0,100}\))?$/.test(value)) return false; // words, not a secret
-  const kinds = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((kind) => kind.test(value)).length;
+  const kinds = kindsIn(value);
   if (/passw|pwd|passphrase/i.test(name)) return kinds >= 2 && randomness(value) > 2.5;
   return value.length >= 12 && kinds >= 2 && /\d/.test(value) && randomness(value) > (value.length < 20 ? 3 : 3.4);
 }
 
-/** Secrets in a text: [{ kind, severity, value, at, note }], and how many were made up. */
+/** Secrets in a text: [{ kind, severity, value, at, note }], and where the made-up ones are. */
 export function secretsIn(text, { language = "", name = "" } = {}) {
   const found = [];
-  let madeUp = 0;
+  const madeUp = [];
   const judged = []; // [start, end] of what a pattern has dealt with
   const isNew = (at, length) => !judged.some(([start, end]) => at < end && start < at + length) && judged.push([at, at + length]);
   const present = [...new Set(text.match(SECRET_MARKS))];
@@ -1076,12 +1113,12 @@ export function secretsIn(text, { language = "", name = "" } = {}) {
       if (!value || !isNew(at, value.length)) continue;
       const isKey = value.startsWith("-----BEGIN");
       const isLogin = /^(?:Login|Password|Netrc|Ansible|Package)/.test(kind);
-      if (!isKey && (isLogin ? PLACEHOLDER.test(value) || /^(?:[a-z]{1,40}|[A-Z]{1,40}|[A-Z]?[a-z]{1,40}(?:[A-Z][a-z]{2,40}){0,6})$/.test(value) || /@(?:example|host|localhost|127\.|db\b|postgres|mysql|redis|mongo)/.test(hit[0]) && value.length < 12 : isMadeUp(value))) {
-        madeUp++;
+      if (!isKey && (isLogin ? isPlaceholder(value) || /^(?:[a-z]{1,40}|[A-Z]{1,40}|[A-Z]?[a-z]{1,40}(?:[A-Z][a-z]{2,40}){0,6})$/.test(value) || /@(?:example|host|localhost|127\.)/.test(hit[0]) && value.length < 12 : isMadeUp(value))) {
+        madeUp.push(at);
         continue;
       }
       if (kind === "JSON Web Token" && /John Doe|"sub":"1234567890"/.test(Buffer.from(value.split(".")[1], "base64url").toString("latin1"))) {
-        madeUp++; // the token of every tutorial
+        madeUp.push(at); // the token of every tutorial
         continue;
       }
       if (kind === "AWS secret key" && (/^[a-f0-9]{40}$/.test(value) || !/[A-Z]/.test(value) || !/\d/.test(value))) continue;
@@ -1097,7 +1134,7 @@ export function secretsIn(text, { language = "", name = "" } = {}) {
     const label = before + whole.match(/^[\w-]{1,40}/)[0];
     if (label.includes("/") || (bare !== undefined && !SETTINGS.has(language)) || !isNew(at, value.length)) continue;
     if (!isRealValue(label, value)) {
-      if (PLACEHOLDER.test(value)) madeUp++;
+      if (isPlaceholder(value)) madeUp.push(at);
       continue;
     }
     found.push({ kind: `Value of ${oneLine(label, 40)}`, severity: /passw|pwd|secret|private/i.test(label) ? "high" : "medium", value, at, note: "" });
@@ -1131,6 +1168,9 @@ async function gitStates(ctx, names) {
 }
 
 const HISTORY = 400; // commits
+/** Short marks say little alone, so there has to be a token behind them. */
+const token = (mark) => `${mark}[A-Za-z0-9_-]${"[A-Za-z0-9_.-]".repeat(11)}`;
+const SHORT_MARKS = MARKS.filter((mark) => mark.length <= 3 && /^[\w:.-]+$/.test(mark) && !["eyJ", "00D"].includes(mark)).map((mark) => token(mark.replace(".", "[.]")));
 const HISTORY_MARKS = MARKS.filter((mark) => mark.length > 3 && !/["'\\]|^(?:Basic|Bearer|bearer|secret|Secret|SECRET)/.test(mark)).map((mark) => mark.replace(/[.$*+?()[\]{}|]/g, "[$&]").replaceAll("/", "\\/"));
 /**
  * The newest changes of all branches, reduced by awk to lines that may hold a
@@ -1138,7 +1178,7 @@ const HISTORY_MARKS = MARKS.filter((mark) => mark.length > 3 && !/["'\\]|^(?:Bas
  * With these options a repository cannot make git start other programs, and a
  * partial clone cannot make it download what is missing.
  */
-const HISTORY_COMMAND = `env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none git --no-pager -c core.fsmonitor=false log -p --all --no-color --no-ext-diff --no-textconv --no-show-signature --diff-filter=AM --unified=0 -n ${HISTORY} --format='commit %h %as' | env LC_ALL=C awk '/^commit /{c=$2 " " $3;next} /^[+][+][+] /{f=substr($0,7);next} /^[+]/ && /${HISTORY_MARKS.join("|")}|:\\/\\/[^ ]*:[^ ]*@|([Pp]assw|PASSW|[Ss]ecret|SECRET|[Tt]oken|TOKEN|[Aa]pi_?[Kk]ey|API_?KEY)[A-Za-z_]*["]? *[:=] *["]?[^" ][^" ][^" ][^" ][^" ][^" ][^" ][^" ]/{print c "\t" f "\t" substr($0,2,700)}' | head -c 900000`;
+const HISTORY_COMMAND = `env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none git --no-pager -c core.fsmonitor=false log -p --all --no-color --no-ext-diff --no-textconv --no-show-signature --diff-filter=AM --unified=0 -n ${HISTORY} --format='commit %h %as' | env LC_ALL=C awk '/^commit /{c=$2 " " $3;next} /^[+][+][+] /{f=substr($0,7);next} /^[+]/ && /${[...HISTORY_MARKS, ...SHORT_MARKS].join("|")}|:\\/\\/[^ ]*:[^ ]*@|([Pp]assw|PASSW|[Ss]ecret|SECRET|[Tt]oken|TOKEN|[Aa]pi_?[Kk]ey|API_?KEY)[A-Za-z_]*["]? *[:=] *["]?[^" ][^" ][^" ][^" ][^" ][^" ][^" ][^" ]/{print c "\t" f "\t" substr($0,2,700)}' | head -c 900000`;
 
 /** Secrets that were written into earlier commits. */
 async function historySecrets(ctx, current) {
@@ -1176,11 +1216,11 @@ async function scanSecrets(ctx, { path = ".", history = false }) {
   const breathe = pauser(ctx.signal);
   const seen = {};
   const secrets = [];
-  let madeUp = 0;
+  const madeUp = []; // "file:line"
   for await (const source of sourcesIn(ctx, path, { seen, wants: () => true, max: 8_000_000, cut: false })) {
     for (const [from, to, piece] of piecesOf(source.text)) {
       const { found, madeUp: more } = secretsIn(piece, source);
-      madeUp += more;
+      for (const at of more) if (from + at < to) madeUp.push(`${source.name}:${source.lineAt(from + at)}`);
       for (const secret of found) if (from + secret.at < to) secrets.push({ ...secret, file: source.name, line: source.lineAt(from + secret.at), place: source.placeAt(from + secret.at) });
       await breathe();
     }
@@ -1209,7 +1249,9 @@ async function scanSecrets(ctx, { path = ".", history = false }) {
     show(found.map((secret) => ({ ...secret, level: LEVELS.indexOf(secret.severity) - (secret.place ? 2 : 0) })), 25);
     if (isCut) rows.push("Not all of it could be read: it is very large, or this is a partial clone without its older files. Older commits may hold more.");
   }
-  if (madeUp) rows.push("", `${count(madeUp, "value")} left out that look${madeUp === 1 ? "s" : ""} like a placeholder or test value.`);
+  // Where they are, because the guess can be wrong.
+  const places = [...new Set(madeUp)];
+  if (places.length) rows.push("", `${count(places.length, "value")} left out that look${places.length === 1 ? "s" : ""} like a placeholder or test value: ${places.slice(0, 12).join(", ")}${places.length > 12 ? ` and ${places.length - 12} more` : ""}.`);
   if (all.some(({ state }) => state === "in git") || history) rows.push("What was committed stays in the history: revoke the key first, then remove it.");
   return [...rows, ...leftOut(seen)].join("\n");
 }

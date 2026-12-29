@@ -109,7 +109,7 @@ export async function findStrings(source, { min = 4, search, encoding = "both" }
   const groups = KINDS.map(([title]) => ({ title, seen: new Map(), more: 0 }));
   const first = [];
   const hits = [];
-  let [ascii, wide, matching] = [0, 0, 0];
+  let [ascii, wide, matching, size] = [0, 0, 0, 0];
   const add = (text, offset, isWide) => {
     if (isWide) wide++;
     else ascii++;
@@ -118,7 +118,10 @@ export async function findStrings(source, { min = 4, search, encoding = "both" }
       const index = wanted.map((word) => low.indexOf(word)).find((n) => n >= 0);
       if (index === undefined) return;
       matching++;
-      if (hits.length < 200) hits.push(`${at(offset)}${isWide ? " (UTF-16)" : ""} ${line(hideSecrets(around(text, index)), 400)}`);
+      if (hits.length < 200 && size < 8000) {
+        hits.push(`${at(offset)}${isWide ? " (UTF-16)" : ""} ${line(hideSecrets(around(text, index)), 400)}`);
+        size += hits.at(-1).length;
+      }
       return;
     }
     if (first.length < 60) first.push(`${at(offset)}${isWide ? " (UTF-16)" : ""} ${line(hideSecrets(text), 200)}`);

@@ -2,6 +2,7 @@
 // same blocks as the built-in ways of working in modes.mjs.
 import { PLACE, after, answersOf, filesOf, from, mentions, nodeOf, talkOf } from "../web/flow-rules.mjs";
 import { MIX } from "./engine-home.mjs";
+import { VERIFY_AT_ONCE } from "./security.mjs";
 import { parseJson } from "./tuning.mjs";
 
 const MOST_STEPS = 200; // a flow that needs more is going in circles
@@ -352,12 +353,13 @@ export class Flow {
     const { task, signal } = this.#run;
     const wanted = node.retest ? "confirmed" : "unverified";
     const open = security.findings().filter((finding) => finding.engagementId === task.engagementId && finding.status === wanted);
-    for (const { id } of open) {
-      await modes.verify(this.#run, security.finding(id), { retest: Boolean(node.retest), model: node.model, node: node.id }).catch((error) => {
+    const check = ({ id }) =>
+      modes.verify(this.#run, security.finding(id), { retest: Boolean(node.retest), model: node.model, node: node.id }).catch((error) => {
         signal.throwIfAborted();
         security.setFinding(id, { status: wanted, by: "the app", note: `Could not be checked: ${error.message}` });
       });
-    }
+    await this.#run.together(open, check, VERIFY_AT_ONCE);
+    signal.throwIfAborted();
     this.#results.set(node.id, open.map(({ id }) => security.finding(id)).map((finding) => `- [${finding.status}] ${finding.severity}: ${finding.title} (${finding.target}). ${finding.history.at(-1).note}`).join("\n") || "There were no findings to check.");
     return "done";
   }

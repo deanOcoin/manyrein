@@ -1,5 +1,6 @@
 // Know-how for security work: short guides, checklists that remember what was
 // done, and questions for a threat model. Nothing here touches a target.
+import { createHash } from "node:crypto";
 import { readWeakness } from "../cwe.mjs";
 import { No } from "../reach.mjs";
 import apps from "./guides-apps.mjs";
@@ -61,11 +62,12 @@ const listed = ({ id, about }) => `- ${id}: ${about}`;
 
 const AREAS = Object.keys(CHECKLISTS);
 const RESULTS = ["clean", "found", "not applicable", "open"];
-const placeOf = (engagementId) => `checklists/${engagementId ?? "none"}.json`;
+/** One set of marks per engagement, or per project folder. */
+const placeOf = ({ engagementId, cwd = "" }) => `checklists/${engagementId ?? createHash("sha256").update(cwd).digest("hex").slice(0, 16)}.json`;
 const itemsOf = (area) => CHECKLISTS[area].groups.flatMap(([, items]) => items);
 
 /** What was looked at so far, for the app's screens: { area: { item: { result, note, at, by } } } */
-export const checklistOf = (store, engagementId) => store.read(placeOf(engagementId), {});
+export const checklistOf = (store, task) => store.read(placeOf(task), {});
 
 function readArea(value) {
   const wanted = plain(value);
@@ -130,7 +132,7 @@ export default {
       sample: { area: "api" },
       expect: /API1:2023 Broken Object Level Authorization[\s\S]*api1-1/,
       run({ area }, { app, task }) {
-        const marks = checklistOf(app.store, task.engagementId);
+        const marks = checklistOf(app.store, task);
         if (area) return showChecklist(readArea(area), marks[readArea(area)]);
         return `${AREAS.map((name) => `- ${name}: ${counted(name, marks[name])}`).join("\n")}\n\nCall it with one of these as area.`;
       },
@@ -156,11 +158,11 @@ export default {
         if (!point) throw new No(`The checklist "${area}" has no point "${String(item).slice(0, 60)}". Its points: ${itemsOf(area).map(([id]) => id).join(", ")}.`);
         const outcome = RESULTS.find((one) => one === plain(result));
         if (!outcome) throw new No(`"result" is one of: ${RESULTS.join(", ")}.`);
-        const all = checklistOf(app.store, task.engagementId);
+        const all = checklistOf(app.store, task);
         const [id, what] = point;
         const mark = { result: outcome, note: app.shield.mask(String(note ?? "")).replace(/\s+/g, " ").trim().slice(0, 500), at: Date.now(), by: lane?.model ?? "you" };
         const marks = { ...all[area], [id]: mark };
-        app.store.write(placeOf(task.engagementId), { ...all, [area]: marks });
+        app.store.write(placeOf(task), { ...all, [area]: marks });
         return `${id} ${what}: ${outcome}. ${CHECKLISTS[area].name}: ${counted(area, marks)}.`;
       },
     },

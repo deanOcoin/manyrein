@@ -1,6 +1,7 @@
 // What pictures and sound files say about themselves besides what they show:
 // camera, software, place, comments, and data behind the end of the picture.
 import { crc32 } from "node:zlib";
+import { decodeBytes } from "./charset.mjs";
 import { count, decodeText, line, many, numbersIn, some, textAt, undoDifferences, unpack, unpacking, untilZeros, wideTextAt } from "./files-bytes.mjs";
 
 const MOST = 64 << 20; // bytes of one picture that are read
@@ -388,7 +389,7 @@ const FRAMES = { TIT2: "Title", TT2: "Title", TPE1: "Artist", TP1: "Artist", TAL
 
 function id3Text(bytes) {
   const [code, rest] = [bytes[0], bytes.subarray(1)];
-  const text = code === 1 || code === 2 ? (code === 2 || (rest[0] === 0xfe && rest[1] === 0xff) ? new TextDecoder("utf-16be").decode(rest) : rest.toString("utf16le")) : code === 3 ? rest.toString("utf8") : new TextDecoder("windows-1252").decode(rest);
+  const text = code === 1 || code === 2 ? (code === 2 || (rest[0] === 0xfe && rest[1] === 0xff) ? new TextDecoder("utf-16be").decode(rest) : rest.toString("utf16le")) : code === 3 ? rest.toString("utf8") : decodeBytes(rest, "windows-1252");
   return line(untilZeros(text.replace(/\ufeff/g, "")).replaceAll("\0", " / "), 1000);
 }
 

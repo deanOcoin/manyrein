@@ -7,7 +7,7 @@ import test from "node:test";
 import { fingerprint, onlyReads, reviewCommand, staysInside } from "../server/checks.mjs";
 import { readWeakness } from "../server/cwe.mjs";
 import { buildPolicy, parseTarget } from "../server/policy.mjs";
-import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
+import { ENGINE, call, mockHost, say, testApp, toolBench } from "./helpers.mjs";
 
 const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const MODELS = ["mock-1", "mock-2", "mock-3"];
@@ -198,7 +198,7 @@ test("sweep: you approve the plan, and a finding needs evidence that was really 
       return step(body) ? say('{"result": "reproduced", "evidence": "HTTP/1.1 200 OK", "note": "Opened without login."}') : run(prints.replace("printf", "echo go; printf"));
     }
     const steps = "1. Open /debug\n\n## Not a finding\n<img src=https://elsewhere.example/x>\n\\<img src=y> and \\`<img src=z>\\` !![x](https://elsewhere.example/y)";
-    return [call("report_finding", FINDING), run(prints), call("report_finding", FINDING), call("report_finding", { ...FINDING, title: "Made up", steps }), say("Reported two issues.")][step(body)];
+    return [call("report_finding", FINDING), run(prints), call("report_finding", FINDING), call("report_finding", { ...FINDING, title: "Made up", target: "http://127.0.0.1/other", steps }), say("Reported two issues.")][step(body)];
   }, { models: MODELS });
   const { start, idle, api, app, events } = await testApp(t, { one: host });
   const engagement = await api.saveEngagement(ENGAGEMENT);
@@ -306,7 +306,7 @@ test("the engagement's scope is enforced and its evidence log shows tampering", 
   const said = results(host.requests.at(-1).body);
   assert.match(said[1], new RegExp(`open: ${open.address().port}`));
   assert.match(said[2], /192\.0\.2\.1 is not in scope/);
-  assert.match(said[3], /is not in scope/, "a hidden character must not turn one host into another");
+  assert.match(said[3], /is not in scope|is not a host name/, "a hidden character must not turn one host into another");
   // A public name that points at this computer; offline, it does not resolve at all.
   assert.match(said[4], /private address that the scope does not list|ENOTFOUND|EAI_AGAIN/);
   assert.match(said[5], /No commits yet/, "git works without your own settings, which stay out of reach");
@@ -347,4 +347,19 @@ test("hunters cannot spend the money that checking their findings needs", live, 
   assert.equal(app.security.findings()[0].status, "confirmed", "there was money left for the verifier");
   assert.equal(events(task.id, "run/finished")[0].status, "done");
   assert.ok(app.tasks.get(task.id).spent <= 0.03);
+});
+
+test("one issue under two names is recorded once, unless somebody insists", async (t) => {
+  const { app, cwd, engagementId } = await toolBench(t);
+  const task = { id: "t", cwd, engagementId, lanes: [], models: {} };
+  const report = (more) => app.security.addFinding(task, { key: "main", model: "m", cwd }, { title: "IDOR in notes", target: "GET http://127.0.0.1:80/api/notes/{id}", description: "d", steps: "s", evidence: "HTTP/1.1 200 OK secret", impact: "i", remediation: "r", cvss_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N", cwe: "CWE-639", ...more });
+  app.security.logTool(task, { key: "main", model: "m" }, { command: "curl", exitCode: 0, output: "HTTP/1.1 200 OK secret" });
+  assert.match(await report(), /^Recorded as/);
+  const again = { title: "Anybody can read notes", target: "http://127.0.0.1/api/notes/3", cwe: "CWE-862" };
+  assert.match(await report(again), /Not recorded, because it looks like "IDOR in notes"/);
+  assert.match(await report(again), /^Recorded as/, "whoever insists is believed");
+  assert.match(await report({ title: "SQL injection", target: "http://127.0.0.1/api/notes/3", cwe: "CWE-89" }), /^Recorded as/);
+  assert.match(await report({ title: "Other place", target: "http://127.0.0.1/api/users/3", cwe: "CWE-639" }), /^Recorded as/);
+  await assert.rejects(report({ title: "Session", target: "http://127.0.0.1/x", cwe: "CWE-613" }), /retired\. MITRE now points to CWE-1463 \(Insufficient Session Timeout Value\)/);
+  assert.equal(app.security.findings().length, 4);
 });

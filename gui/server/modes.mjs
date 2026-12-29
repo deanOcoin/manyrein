@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Flow } from "./flows.mjs";
 import { checkpointsOf } from "./policy.mjs";
+import { VERIFY_AT_ONCE } from "./security.mjs";
 import { storeOf } from "./snapshots.mjs";
 import { parseJson } from "./tuning.mjs";
 
@@ -513,12 +514,13 @@ export class Modes {
     run.signal.throwIfAborted();
     // Also what the scout or an earlier task recorded and nobody has checked yet.
     const mine = () => known().filter((finding) => !settled.has(finding.id));
-    for (const finding of mine()) {
-      await this.verify(run, finding).catch((error) => {
+    const check = (finding) =>
+      this.verify(run, finding).catch((error) => {
         run.signal.throwIfAborted();
         security.setFinding(finding.id, { status: finding.status, by: "the app", note: `Could not be checked: ${error.message}` });
       });
-    }
+    await run.together(mine(), check, VERIFY_AT_ONCE);
+    run.signal.throwIfAborted();
     await run.main(`The hunt is over. These are the recorded findings and their status after an independent agent tried to reproduce them:\n\n${mine().map((finding) => `- [${finding.status}] ${finding.severity}: ${finding.title} (${finding.target}). ${finding.history.at(-1).note}`).join("\n") || "- none"}\n\nWhat each hunter reported:\n\n${hunted.map(({ area, text }) => `## ${area.name}\n${area.skipped ? "Skipped by the user." : quote(text || "Did not finish.", 4000)}`).join("\n\n")}\n\nWrite a short summary for the user: what was tested, what is confirmed and how bad it is, what was rejected and why, and what was not covered.`, { name: "Summary" });
   }
 
@@ -641,10 +643,16 @@ class Run {
     this.history = task.lanes.find((lane) => lane.key === "main");
   }
 
-  /** Steps side by side. Each may only spend its share of the budget, from the first moment. */
-  together(list, work) {
-    this.width = list.length;
-    return Promise.all(list.map((item, n) => work(item, n).finally(() => this.width--)));
+  /** Steps side by side, at most `most` at a time. Each may only spend its share of the budget, from the first moment. */
+  async together(list, work, most = list.length) {
+    this.width = Math.min(most, list.length);
+    const results = [];
+    let next = 0;
+    const goOn = async () => {
+      for (let n = next++; n < list.length; n = next++) results[n] = await work(list[n], n);
+    };
+    await Promise.all(Array.from({ length: this.width }, () => goOn().finally(() => this.width--)));
+    return results;
   }
 
   get cost() {

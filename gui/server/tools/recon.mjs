@@ -1370,14 +1370,21 @@ export default {
       sample: { host: "127.0.0.1", ports: "22,80,443,8000-8100" },
       expect: /Checked 104 TCP ports/,
       shown: ({ host, ports, banners }) => `${host} ${ports}${banners ? " with banners" : ""}`,
-      async run({ host, ports: wanted, banners }, { target, signal }) {
+      async run({ host: given, ports: wanted, banners }, { target, signal }) {
         if (target.engagement.passive) throw new No("This engagement is look-only. Port checks are not allowed.");
-        const [{ address }, ...others] = await target.addresses(host);
+        const { host } = readPlace(given);
+        const found = await target.addresses(host);
+        // Programs on this computer often listen on only one of the two addresses that "localhost" stands for.
+        const [checked, others] = host === "localhost" ? [found, []] : [found.slice(0, 1), found.slice(1)];
+        const address = checked.map((one) => one.address).join(" and ");
         const ports = parsePorts(wanted);
         const states = new Map();
         for (let i = 0; i < ports.length; i += AT_ONCE) {
           signal?.throwIfAborted();
-          await Promise.all(ports.slice(i, i + AT_ONCE).map(async (port) => states.set(port, await knock(address, port))));
+          await Promise.all(ports.slice(i, i + AT_ONCE).map(async (port) => {
+            const all = await Promise.all(checked.map((one) => knock(one.address, port)));
+            states.set(port, ["open", "closed"].find((state) => all.includes(state)) ?? all[0]);
+          }));
         }
         const [open, silent] = ["open", "silent"].map((state) => ports.filter((port) => states.get(port) === state));
         const asked = banners ? await inTurn(open.slice(0, INTRODUCED), 6, signal, (port) => introduce(target, host, port).catch((error) => ({ says: `it did not answer (${tidy(error.message, 80)})` }))) : [];

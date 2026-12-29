@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import zlib from "node:zlib";
 import { visible } from "../../web/command.mjs";
 import { breather } from "../reach.mjs";
+import { decodeBytes } from "./charset.mjs";
 
 export const PAGE = 1 << 20;
 const PAGES_KEPT = 16;
@@ -115,6 +116,7 @@ const UNPACKERS = {
 export async function* unpacking(kind, pieces, state = {}) {
   const input = Readable.from(pieces);
   const stream = input.pipe(UNPACKERS[kind]());
+  input.on("error", (error) => stream.destroy(error)); // the file is gone: without this, nobody would ever hear of it
   try {
     for await (const piece of stream) yield piece;
   } catch (error) {
@@ -243,7 +245,7 @@ export function decodeText(bytes) {
   if (wide) return bytes.toString("utf16le");
   const text = new TextDecoder("utf-8").decode(bytes);
   const broken = text.slice(0, 4000).replace(/\ufffd$/, "").split("\ufffd").length - 1; // the last one may only be a letter that was cut in two
-  return broken > Math.min(4000, text.length) / 200 ? new TextDecoder("windows-1252").decode(bytes) : text;
+  return broken > Math.min(4000, text.length) / 200 ? decodeBytes(bytes, "windows-1252") : text;
 }
 
 const ODD = /[\0-\x08\x0e-\x1a\x1c-\x1f\x7f\ufffd]/g;

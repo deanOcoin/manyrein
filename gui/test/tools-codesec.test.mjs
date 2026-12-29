@@ -2025,11 +2025,65 @@ test("files made to be slow, broken or endless do no harm", async (t) => {
   assert.ok(seconds < 12, `it took ${seconds} seconds of work`);
 });
 
-test("the samples of the tools fit an empty folder", async (t) => {
+test("every tool finds in the practice project what it is there for", async (t) => {
   const { app, cwd } = await bench(t);
+  for (const { id, sample, reach } of codesec.tools) if (reach === "lookup") assert.match((await app.tools.tryOut(id, sample, { cwd })).text, /no lockfiles or package lists here/);
+  fs.cpSync(new URL("../server/samples", import.meta.url), cwd, { recursive: true });
   for (const { id, expect, sample, reach } of codesec.tools) {
     assert.ok(sample, id);
-    if (expect) assert.deepEqual(await app.tools.check(id, { cwd }), { ok: true, why: undefined }, id);
-    if (reach === "lookup") assert.match((await app.tools.tryOut(id, sample, { cwd })).text, /no lockfiles or package lists here/);
+    if (expect && reach !== "lookup") assert.deepEqual(await app.tools.check(id, { cwd }), { ok: true, why: undefined }, id);
   }
+});
+
+test("the usual safe forms rank below real mistakes", async (t) => {
+  const { use } = await bench(t, {
+    "safe.js": `const { Pool } = require("pg"); const db = new Pool();
+app.get("/a", (req, res) => {
+  const order = req.query.dir === "desc" ? "DESC" : "ASC";
+  const column = COLUMNS[req.query.sort] || "name";
+  const marks = req.body.ids.map((_, i) => "$" + (i + 1)).join(",");
+  db.query("SELECT * FROM t WHERE id IN (" + marks + ") ORDER BY " + column + " " + order, req.body.ids);
+});`,
+    "safe.py": `from sqlalchemy import select
+def one(request, cursor):
+    column = SORTS.get(request.args.get("sort"), "name")
+    way = "DESC" if request.args.get("dir") == "desc" else "ASC"
+    cursor.execute(f"SELECT * FROM t ORDER BY {column} {way}")
+def two(request, db):
+    slug = request.args["slug"]
+    db.execute(select(Item).where(Item.slug == slug))
+    stmt = select(Item).where(Item.slug == slug)
+    db.execute(stmt)
+def three(request):
+    target = (BASE / request.args["name"]).resolve()
+    if not target.is_relative_to(BASE):
+        raise ValueError
+    return open(target).read()
+`,
+    "safe.rb": "class A < ApplicationController\n  def b\n    redirect_to order_path(params[:id])\n  end\nend\n",
+    "bad.js": `const { Pool } = require("pg"); const db = new Pool();
+app.get("/a", (req, res) => {
+  const order = req.query.dir ? req.query.dir : "ASC";
+  db.query("SELECT * FROM t ORDER BY name " + order);
+});`,
+  });
+  const text = await use("scan_code");
+  const [critical] = text.split(/\n\[(?!critical)/);
+  assert.match(critical, /bad\.js:4 .*user input in order/);
+  assert.doesNotMatch(critical, /safe\.\w+:\d+ .*user input/);
+  assert.doesNotMatch(text, /safe\.rb/);
+  assert.doesNotMatch(text, /safe\.py:(?:8|10)\b/);
+});
+
+test("bad passwords are real ones, and what was left out is named", async (t) => {
+  const { use } = await bench(t, { "app.yml": 'db: postgres://tracker:Vj8!kPq2zR@db.internal/app\npassword: MyPassword2024!\nadmin_password: "changeme"\nhook: https://api.telegram.org/bot583920174:' + 'AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawX/sendMessage\n' });
+  const text = await use("scan_secrets");
+  for (const line of [1, 2, 4]) assert.match(text, new RegExp(`app\\.yml:${line} `));
+  assert.match(text, /1 value left out that looks like a placeholder or test value: app\.yml:3/);
+});
+
+test("Python lists in a folder of their own count, also through -r", async (t) => {
+  const { use } = await bench(t, { "requirements.txt": "-r requirements/base.txt\n-r extra/more.txt\n", "requirements/base.txt": "Django==3.2.0\n", "extra/more.txt": "requests==2.19.0\n", "requirements-latest.txt": "flask==1.0\n" });
+  const text = await use("make_sbom", { format: "list" });
+  for (const name of ["django 3.2.0", "requests 2.19.0", "flask 1.0"]) assert.match(text, new RegExp(`PyPI ${name} direct`));
 });

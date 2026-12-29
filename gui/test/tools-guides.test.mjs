@@ -92,11 +92,11 @@ test("marks are kept for each engagement, and show what is open", async (t) => {
   assert.match(list, /- api2-2 Tokens: [^\n]*\(needs a second token\)/);
   assert.ok(!list.includes("- api1-1 Ids in every place: Repeat"));
 
-  const kept = checklistOf(app.store, engagementId);
+  const kept = checklistOf(app.store, { engagementId });
   assert.deepEqual(Object.keys(kept.api), ["api1-1", "api2-1", "api2-2"]);
   assert.equal(kept.api["api1-1"].by, "you");
   assert.ok(Math.abs(kept.api["api1-1"].at - Date.now()) < 5000);
-  assert.deepEqual(checklistOf(app.store, undefined), {}); // other work does not see them
+  assert.deepEqual(checklistOf(app.store, { cwd }), {}); // other work does not see them
   assert.match(await use("testing_checklist", { area: "api" }), /0 of 23 done/);
   assert.match(await inside("testing_checklist", {}), /- web: 0 of \d+ done\n- api: 2 of 23 done, 1 with a finding/);
 
@@ -127,5 +127,5 @@ test("threat questions fit the system that was described", async (t) => {
 test("each tool passes the check that the app runs by itself", async (t) => {
   const { app, cwd } = await bench(t);
   for (const { id } of guides.tools) assert.deepEqual([id, await app.tools.check(id, { cwd })], [id, { ok: true, why: undefined }]);
-  assert.equal(checklistOf(app.store, undefined).web["info-1"].result, "open"); // the check marks nothing as done
+  assert.equal(checklistOf(app.store, { cwd }).web["info-1"].result, "open"); // the check marks nothing as done
 });

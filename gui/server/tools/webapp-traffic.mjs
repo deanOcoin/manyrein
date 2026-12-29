@@ -2,6 +2,7 @@
 // the one way this pack sends a request. The log stays on this computer.
 import net from "node:net";
 import { No } from "../reach.mjs";
+import { decodeBytes } from "./charset.mjs";
 
 const LONGEST_BODY = 200_000; // characters of an answer that the log keeps
 const LOG_LIMIT = 150_000_000; // characters; from then on answers are kept short, so the log can still be read
@@ -286,7 +287,7 @@ export function textOf(bytes, type) {
   const isOdd = !/^utf-?16/i.test(label) && odd > (TEXT.test(type) ? 100 : 0);
   if (bytes.length && (isOdd || BINARY.test(type))) return `(binary, ${bytes.length} bytes)`;
   try {
-    return new TextDecoder(label).decode(bytes);
+    return decodeBytes(bytes, label);
   } catch {
     return bytes.toString("utf8"); // a charset nobody knows
   }

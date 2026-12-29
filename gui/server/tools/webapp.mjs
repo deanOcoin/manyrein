@@ -159,6 +159,14 @@ function likeness(a, b) {
   return both / Math.max(1, sum(one), sum(two));
 }
 
+/** Words of `a` that `b` does not have, in their order. Tokens, numbers and the names of the accounts differ for everybody. */
+function onlyIn(a, b, names) {
+  const known = wordsIn(b);
+  const isOwn = (word) => names.some((name) => word.toLowerCase().includes(name.toLowerCase()));
+  return [...wordsIn(a).keys()].filter((word) => !known.has(word) && !isOwn(word) && !/^\d+$/.test(word) && !(word.length > 14 && /\d/.test(word)));
+}
+const quoted = (words) => (words.length ? `"${words.slice(0, 12).join(" ")}${words.length > 12 ? " …" : ""}"` : "nothing of its own");
+
 const AS_SENT = "the original login"; // an account without a name, only with a login in its headers
 const isGood = ({ status }) => status >= 200 && status < 300;
 
@@ -172,7 +180,11 @@ async function compareOne(ctx, { from, url }, names) {
   for (const account of accounts) answers.push(await trySend(ctx, "compare_access", requestOf(ctx, { from, url, ...(account !== AS_SENT && { session: account }) }), { learn: false }));
   const [first] = answers;
   const rows = answers.map((answer, i) => ({ account: accounts[i], answer, share: i ? likeness(first.text, answer.text) : 1 }));
-  const same = isGood(first) ? rows.slice(1).filter(({ answer, share }) => isGood(answer) && share >= 0.95) : [];
+  // A menu and a footer are the same for everybody, so what counts is whether the owner's own words are there.
+  const own = accounts.filter((account) => account !== AS_SENT && account !== SIGNED_OUT);
+  const close = isGood(first) ? rows.slice(1).filter(({ answer }) => isGood(answer)).map((row) => ({ ...row, missing: onlyIn(first.text, row.answer.text, own), extra: onlyIn(row.answer.text, first.text, own) })) : [];
+  const same = close.filter(({ missing, share }) => !missing.length && share >= 0.8);
+  const near = close.filter(({ missing, share }) => missing.length && share >= 0.8).map(({ account, missing, extra }) => `${account} gets mostly the same page. Only ${owner}: ${quoted(missing)}. Only ${account}: ${quoted(extra)}. It is a finding only if ${owner}'s own data reached ${account} anyway.`);
   const isOpen = owner === SIGNED_OUT || same.some(({ account }) => account === SIGNED_OUT);
   const leads = isOpen
     ? owner !== SIGNED_OUT ? [`Without signing in, the answer is the same as for ${owner}. Fine if this is public, a missing login check if it is not.`] : []
@@ -183,7 +195,7 @@ async function compareOne(ctx, { from, url }, names) {
     const likeOwner = status !== first.status ? "another status" : share === 1 ? "the same body" : `${Math.floor(share * 100)}% of the words are the same`;
     return `  ${account}: ${[status, count(length, "byte"), i && likeOwner].filter(Boolean).join(", ")} (#${n})`;
   };
-  return [`${request.method} ${request.url}${before ? ` (#${before.n})` : ""}`, ...rows.map(describe), ...[...leads, ...small].map((one) => `  ${one}`)].join("\n");
+  return [`${request.method} ${request.url}${before ? ` (#${before.n})` : ""}`, ...rows.map(describe), ...[...leads, ...near, ...small].map((one) => `  ${one}`)].join("\n");
 }
 
 async function compare({ requests = [], urls = [], sessions }, ctx) {

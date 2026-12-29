@@ -44,7 +44,8 @@ const cveOf = ({ id, aliases }) => [id, ...list(aliases)].map((name) => CVE.exec
 const EARLY = /^(?:a|alpha|b|beta|c|canary|cr|dev|ea|m|milestone|next|nightly|pre|preview|rc|snapshot)$/;
 
 function partsOf(version) {
-  const parts = [...String(version).slice(0, 200).toLowerCase().replace(/^v(?=\d)|\+.*$/gs, "").matchAll(/(\d{1,15})|([a-z]{1,20})/g)].slice(0, 20);
+  // What follows a "+" is a note for most packages, but for Debian and Ubuntu it is the number of the repair.
+  const parts = [...String(version).slice(0, 200).toLowerCase().replace(/^v(?=\d)|\+(?!(?:deb|ubuntu|esm|nmu|dfsg|ds|b|really|rpi)[\d.]).*$/gs, "").matchAll(/(\d{1,15})|([a-z]{1,20})/g)].slice(0, 20);
   return parts.map(([word, number], n) => (number ? { weight: Number(number), word: "" } : { weight: EARLY.test(word) && (word.length > 1 || parts[n + 1]?.[1]) ? -1 : 0.5, word }));
 }
 

@@ -18,11 +18,17 @@ const OWASP = {
   A10: "Mishandling of Exceptional Conditions",
 };
 
+/** Numbers that many still use although they are gone, or were never more than the name of a group. */
+const SUCCESSORS = { 613: [1463, 1464], 264: [284], 255: [522], 310: [327], 16: [1188] };
+
 /** "CWE-89 (SQL injection)" -> { cwe, weakness, owasp } */
 export function readWeakness(text) {
   const number = text.match(/\d+/)?.[0];
   if (!number) return { cwe: "" };
-  if (!names[number]) throw new No(`CWE-${number} does not exist or is retired. Use a current number, or leave it out.`);
+  if (!names[number]) {
+    const next = SUCCESSORS[number];
+    throw new No(next ? `CWE-${number} is retired. MITRE now points to ${next.map((other) => `CWE-${other} (${names[other]})`).join(" or ")}.` : `CWE-${number} does not exist or is retired. Use a current number, or leave it out.`);
+  }
   const [category] = owasp2025[number] ?? [];
   return { cwe: `CWE-${number}`, weakness: names[number], ...(category && { owasp: `${category}:2025 ${OWASP[category]}` }) };
 }

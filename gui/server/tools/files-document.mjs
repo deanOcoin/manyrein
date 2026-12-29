@@ -2,6 +2,7 @@
 // them: macros, links that load something, hidden parts.
 import { createHash } from "node:crypto";
 import { No } from "../reach.mjs";
+import { decodeBytes } from "./charset.mjs";
 import { count, decodeText, inMemory, isText, line, lines, many, sizeText, some, textAt, trimLines, untilZeros } from "./files-bytes.mjs";
 import { extensionOf, kindOf } from "./files-kinds.mjs";
 import { describeOle, macroText, packedObject, readMacros, readOle } from "./files-ole.mjs";
@@ -579,7 +580,7 @@ async function readRtf(source, pause) {
   const text = bytes.toString("latin1");
   const out = collector();
   const [fields, objects] = [[], []];
-  let [decoder, pages] = [new TextDecoder("windows-1252"), 0];
+  let [label, pages] = ["windows-1252", 0];
   let state = { skip: false, into: "", unicode: 1 };
   const stack = [];
   const pattern = /([{}])|\\'([0-9a-fA-F]{2})|\\([a-zA-Z]{1,32})(-?\d{1,10})? ?|\\([^a-zA-Z])|([^\\{}\r\n]{1,4096})|[\r\n]+/y;
@@ -616,7 +617,7 @@ async function readRtf(source, pause) {
       }
     } else if (code) {
       if (replace > 0) replace--;
-      else say(decoder.decode(Uint8Array.of(parseInt(code, 16))));
+      else say(decodeBytes(Uint8Array.of(parseInt(code, 16)), label));
     } else if (word) {
       if (word === "u" && number) {
         say(String.fromCharCode(Number(number) & 0xffff));
@@ -625,7 +626,7 @@ async function readRtf(source, pause) {
       else if (word === "bin") at += Math.max(0, Number(number) || 0);
       else if (word === "ansicpg" && ++pages < 20) {
         try {
-          decoder = new TextDecoder(`windows-${number}`);
+          label = new TextDecoder(`windows-${number}`).encoding;
         } catch {
           // An unknown code page: most letters are the same anyway.
         }
@@ -663,7 +664,7 @@ async function readRtf(source, pause) {
 
 const decodeWith = (label, bytes) => {
   try {
-    return new TextDecoder(label || "utf-8").decode(bytes);
+    return decodeBytes(bytes, label || "utf-8");
   } catch {
     return decodeText(bytes);
   }

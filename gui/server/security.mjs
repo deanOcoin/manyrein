@@ -24,14 +24,36 @@ const MAX_EVIDENCE_OUTPUT = 100_000;
 const MIN_QUOTE = 12; // shorter quotes only count when they are a whole line of output
 const REPLAYS = 3;
 const REPLAY_TIMEOUT = 30_000;
+export const VERIFY_AT_ONCE = 3; // findings; each needs a model and requests to the target
 
 const newId = () => randomBytes(6).toString("hex");
 const words = (value) => String(value ?? "").trim();
 const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 
+/** Where something is, without what differs from one request to the next: "host /api/notes/*". */
+function spotOf(target) {
+  const url = URL.parse(target.match(/https?:\/\/[^\s)"']+/)?.[0] ?? "");
+  if (!url) return target.trim().toLowerCase();
+  const parts = url.pathname.split("/").map((part) => (/^(?:\d+|(?:\{|%7B).*|:\w+|\*|[0-9a-f-]{16,})$/i.test(part) ? "*" : part.toLowerCase()));
+  return `${url.host} ${parts.join("/").replace(/\/$/, "")}`;
+}
+/** Numbers that people give to one and the same mistake. */
+const SAME_MISTAKE = [
+  [284, 285, 425, 566, 639, 862, 863, 1220],
+  [287, 290, 321, 326, 327, 345, 347, 1391],
+  [384, 1462, 1463, 1464, 1465, 1466, 1467],
+  [614, 1004, 1275],
+];
+const mistakeOf = (cwe) => {
+  const number = Number(cwe.match(/\d+/)?.[0]);
+  return SAME_MISTAKE.find((group) => group.includes(number))?.[0] ?? number;
+};
+const isAlike = (a, b) => Boolean(a.cwe && b.cwe) && a.status !== "rejected" && mistakeOf(a.cwe) === mistakeOf(b.cwe) && spotOf(a.target) === spotOf(b.target);
+
 export class Security {
   #app;
   #logs = new Map(); // engagement id -> its evidence, as a Chain
+  #doubted = new Set(); // reports that looked like one that is there, until they come again
   #checks = new Map(); // item id -> why that command was allowed or refused
 
   constructor(app) {
@@ -170,6 +192,13 @@ The app checks every command and blocks every other host. A block is an answer, 
       (proven && (proof?.command === parts[0] || (parts[1].length >= MIN_QUOTE && proof?.shows === parts[1])));
     const same = this.findings().find((entry) => entry.engagementId === engagement.id && isSame(entry));
     if (same && (same.status !== "unverified" || same.proof?.result?.verdict === "proven")) return `Already recorded as "${same.title}". It is settled; go on with something else or finish.`;
+    // The same weakness at the same place is probably one that somebody else just reported. Whoever insists is believed.
+    const alike = !same && this.findings().find((entry) => entry.engagementId === engagement.id && isAlike(entry, { ...kind, target: given.target }));
+    const insisted = `${engagement.id} ${given.title} ${given.target}`;
+    if (alike && !this.#doubted.delete(insisted)) {
+      this.#doubted.add(insisted);
+      return `Not recorded, because it looks like "${alike.title}" (${alike.target}), which is there already: the same kind of weakness at the same place. If it is the same, go on with something else. If it really is another one, send this report once more as it is.`;
+    }
     const { title, target, description, steps, evidence, impact, remediation } = given;
     const finding = {
       id: same?.id ?? newId(),

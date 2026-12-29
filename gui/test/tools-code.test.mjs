@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import code, { definitionsOf, hide, languageOf, marksOf, placeOf } from "../server/tools/code.mjs";
 import { toolBench } from "./helpers.mjs";
@@ -475,7 +476,7 @@ test("one look tells what a project is made of", async (t) => {
     LICENSE: "MIT License\n",
   });
   const facts = await use("project_facts");
-  for (const line of [/^14 files, .*52 lines of code/, /The readme says: "A small shop that sells tea/, /Languages: TypeScript 51 \(98%\), Python 1/, /Built with: Next\.js 15\.1\.0, FastAPI 0\.110/, /Database: PostgreSQL 8\.11\.0, SQLAlchemy 2\.0\.1/, /Tests with: Vitest 1\.0\.0/, /Package managers: pnpm/, /Runtime versions: Node >=20/, /pnpm run: dev \(next dev\), build \(next build\), test \(vitest\)/, /make: deploy/, /Entry points: .*src\/index\.ts/, /CI: GitHub Actions \(ci\.yml\)/, /Dockerfile \(Dockerfile\); Compose \(compose\.yaml\)/, /Compose services: web, db/, /Settings it reads: DATABASE_URL, SECRET_KEY/, /Instructions for agents: AGENTS\.md/, /License: MIT/]) assert.match(facts, line);
+  for (const line of [/^14 files, .*52 lines of code/, /The readme says: "A small shop that sells tea/, /Languages: TypeScript 51 \(98%\), Python 1/, /Built with: Next\.js 15\.1\.0, FastAPI 0\.110/, /Database: PostgreSQL \(pg 8\.11\.0\), SQLAlchemy 2\.0\.1/, /Tests with: Vitest 1\.0\.0/, /Package managers: pnpm/, /Runtime versions: Node >=20/, /pnpm run: dev \(next dev\), build \(next build\), test \(vitest\)/, /make: deploy/, /Entry points: .*src\/index\.ts/, /CI: GitHub Actions \(ci\.yml\)/, /Dockerfile \(Dockerfile\); Compose \(compose\.yaml\)/, /Compose services: web, db/, /Settings it reads: DATABASE_URL, SECRET_KEY/, /Instructions for agents: AGENTS\.md/, /License: MIT/]) assert.match(facts, line);
   assert.match(await use("project_facts", { path: "api" }), /^2 files[\s\S]*Built with: FastAPI/);
 });
 
@@ -509,10 +510,48 @@ test("files made to be slow or broken do no harm", async (t) => {
   assert.ok(seconds < 8, `it took ${seconds} seconds of work`);
 });
 
-test("the samples of the tools fit an empty folder", async (t) => {
+test("every tool finds in the practice project what it is there for", async (t) => {
   const { app, cwd } = await bench(t);
+  fs.cpSync(new URL("../server/samples", import.meta.url), cwd, { recursive: true });
   for (const { id, expect, sample } of code.tools) {
     assert.ok(sample, id);
     if (expect) assert.deepEqual(await app.tools.check(id, { cwd }), { ok: true, why: undefined }, id);
   }
+});
+
+test("a router gets its address and its check from where it is mounted", async (t) => {
+  const { use } = await bench(t, {
+    "src/app.js": `const express = require("express");
+const orders = require("./routes/orders");
+const { items } = require("./routes/items.js");
+const authRouter = require("./routes/auth");
+const api = express.Router();
+const app = express();
+app.use("/api/orders", requireAuth, orders);
+api.use("/items", items);
+app.use("/api", api);
+app.use("/account", authRouter);
+app.use("/raw", require("./routes/raw"));
+`,
+    "src/routes/orders.js": 'const router = require("express").Router();\nrouter.delete("/:id", (req, res) => res.json(1));\nmodule.exports = router;',
+    "src/routes/items.js": 'const express = require("express");\nconst items = express.Router();\nitems.post("/", (req, res) => res.json(1));\nmodule.exports = { items };',
+    "src/routes/auth.js": 'const router = require("express").Router();\nrouter.post("/email", (req, res) => res.json(1));\nmodule.exports = router;',
+    "src/routes/raw/index.js": 'const router = require("express").Router();\nrouter.put("/x", (req, res) => res.json(1));\nmodule.exports = router;',
+    "py/app/main.py": `from fastapi import FastAPI, Depends
+from .routers import items, users as people
+from app.routers.admin import router as admin_router
+app = FastAPI()
+app.include_router(items.router, prefix="/api/things", dependencies=[Depends(get_current_user)])
+app.include_router(people.router, prefix="/api/users")
+app.include_router(admin_router, prefix="/inside")
+`,
+    "py/app/routers/items.py": 'from fastapi import APIRouter\nrouter = APIRouter()\n@router.delete("/{item_id}")\ndef remove(item_id: int):\n    return 1\n',
+    "py/app/routers/users.py": 'from fastapi import APIRouter\nrouter = APIRouter(prefix="/v2")\n@router.post("/new")\ndef new():\n    return 1\n',
+    "py/app/routers/admin.py": 'from fastapi import APIRouter\nrouter = APIRouter()\n@router.post("/wipe")\ndef wipe():\n    return 1\n',
+  });
+  const answer = await use("map_routes");
+  const [open, checked] = answer.split("With a check:");
+  for (const path of ["POST   /api/items ", "POST   /account/email ", "PUT    /raw/x ", "POST   /api/users/v2/new ", "POST   /inside/wipe "]) assert.ok(open.includes(path), `${path}\n${answer}`);
+  assert.match(checked, /DELETE \/api\/orders\/:id .*\[requireAuth\]/);
+  assert.match(checked, /DELETE \/api\/things\/\{item_id\} .*\[get_current_user\]/);
 });

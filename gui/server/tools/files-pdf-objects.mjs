@@ -3,6 +3,7 @@
 // of a file is often damaged or lies.
 import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import { No } from "../reach.mjs";
+import { decodeBytes } from "./charset.mjs";
 import { undoDifferences, unpack } from "./files-bytes.mjs";
 
 const MOST = 128 << 20; // bytes of a file that are read
@@ -194,7 +195,7 @@ export function plainText(text, most = Infinity) {
   if (value[0] === 0xfe && value[1] === 0xff) return new TextDecoder("utf-16be").decode(value.subarray(2));
   if (value[0] === 0xff && value[1] === 0xfe) return new TextDecoder("utf-16le").decode(value.subarray(2));
   if (value[0] === 0xef && value[1] === 0xbb && value[2] === 0xbf) return value.toString("utf8", 3);
-  return new TextDecoder("windows-1252").decode(value);
+  return decodeBytes(value, "windows-1252");
 }
 
 // --------------------------------------------------------------- filters

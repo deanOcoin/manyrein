@@ -1041,3 +1041,24 @@ test("the overview says what is known and what nobody tried", async (t) => {
   assert.equal(foldPath("/a/550e8400-e29b-41d4-a716-446655440000/7/x"), "/a/{id}/{id}/x");
   assert.deepEqual(surface(app.store, "nobody"), []);
 });
+
+test("a page that only looks alike is no missing check, the owner's data on it is", async (t) => {
+  const menu = "Home Shop Offers New arrivals Shoes Coats Hats Help Contact Imprint Privacy Returns Shipping Careers Press ".repeat(12);
+  const server = http.createServer((request, response) => {
+    const who = /user=(\w+)/.exec(request.headers.cookie ?? "")?.[1] ?? "nobody";
+    const own = "Order 1001: blue shoes for Alice Miller, Garden Street 5";
+    const text = request.url === "/safe" ? (who === "alice" ? own : "You may not see this order") : own;
+    response.setHeader("content-type", "text/html");
+    response.end(`<p>Hello ${who}</p><nav>${menu}</nav><main>${text}</main>`);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const { app, cwd, engagementId } = await toolBench(t);
+  const use = async (id, args) => (await app.tools.tryOut(id, args, { cwd, engagementId })).text;
+  for (const name of ["alice", "bob"]) await use("set_session", { name, cookies: `user=${name}` });
+  const at = `http://127.0.0.1:${server.address().port}`;
+  const safe = await use("compare_access", { urls: [`${at}/safe`], sessions: ["alice", "bob"] });
+  assert.doesNotMatch(safe, /LEAD/);
+  assert.match(safe, /bob gets mostly the same page\. Only alice: "Order blue shoes for[^"]*"\. Only bob: "You may not see this order"/);
+  assert.match(await use("compare_access", { urls: [`${at}/open`], sessions: ["alice", "bob"] }), /LEAD: bob gets the same 200 as alice/);
+});

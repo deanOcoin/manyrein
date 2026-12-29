@@ -2,6 +2,7 @@
 // common package managers. The small readers for TOML, YAML, JSON and XML know
 // what such files contain, not the whole languages. A broken file costs its own
 // entries, never more.
+import path from "node:path";
 
 const plain = () => Object.create(null); // so that a key called __proto__ is only a key
 const endOfLine = (text, i) => {
@@ -432,9 +433,11 @@ const nameIn = (requirement) => pythonName(word(requirement).match(/^\s{0,20}([A
 
 function requirements(text, near, breathe, name) {
   const found = graph();
-  const isDev = /dev|test|lint|ci|docs/i.test(name.slice(name.lastIndexOf("/") + 1));
+  const isDev = /(?:^|[-_.])(?:dev|develop|development|tests?|testing|lint|ci|docs?)(?:[-_.]|$)/i.test(base(name)); // "latest" is none of these
+  // A list can take in others. Those with a usual name are read by themselves.
+  const whole = (list, depth) => list.replace(/^\s{0,20}(?:-r|--requirement)[ =]{1,9}([^\s#]{1,200}).{0,200}$/gm, (_, other) => (depth > 3 || lockFormat(path.posix.join(folderOf(name), other)) ? "" : whole(near(other), depth + 1)));
   let last;
-  for (const raw of text.replace(/\\\r?\n/g, " ").split("\n")) {
+  for (const raw of whole(text, 0).replace(/\\\r?\n/g, " ").split("\n")) {
     const via = raw.match(/^\s{4,8}#\s{1,9}(?:via\s{1,9})?([\w.-]{1,100})\s{0,9}$/)?.[1];
     if (via && last && via !== "via") {
       const parent = pythonName(via);
@@ -734,7 +737,7 @@ const FORMATS = [
 ];
 const base = (name) => name.slice(name.lastIndexOf("/") + 1);
 const folderOf = (name) => (name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "");
-const lockFormat = (name) => FORMATS.find(([shape]) => shape.test(base(name)));
+const lockFormat = (name) => FORMATS.find(([shape]) => shape.test(base(name))) ?? (/(?:^|\/)requirements\/[\w.-]{1,60}\.txt$/.test(name) ? FORMATS.find(([, , read]) => read === requirements) : undefined);
 /** Manifests whose versions are only known with a lockfile: what to say if there is none. */
 const NEEDS_LOCK = [["package.json", ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]], ["Cargo.toml", ["Cargo.lock"]], ["composer.json", ["composer.lock"]], ["Gemfile", ["Gemfile.lock"]], ["mix.exs", ["mix.lock"]], ["pubspec.yaml", ["pubspec.lock"]], ["pyproject.toml", ["poetry.lock", "uv.lock", "pdm.lock", "requirements.txt"]]];
 

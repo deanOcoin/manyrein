@@ -100,7 +100,7 @@ export const SECRETS = [
   ["Discord webhook", "high", ["/api/webhooks/"], /discord(?:app)?\.com\/api\/webhooks\/\d{17,20}\/([A-Za-z0-9_-]{60,80})/g],
   ["Teams webhook", "high", [".webhook.office.com/"], /\.webhook\.office\.com\/webhookb2\/([^\s"'<>]{60,300})/g],
   ["Google Chat webhook", "high", ["chat.googleapis.com/"], /chat\.googleapis\.com\/v1\/spaces\/[\w-]{5,40}\/messages\?[^\s"'<>]{0,200}token=([^\s"'<>&]{20,200})/g],
-  ["Telegram bot token", "critical", [":AA"], /(?<![\w:-])(\d{8,10}:AA[A-Za-z0-9_-]{33})(?![\w-])/g],
+  ["Telegram bot token", "critical", [":AA"], /(?:(?<![\w:-])|(?<=\/bot))(\d{8,10}:AA[A-Za-z0-9_-]{33})(?![\w-])/g],
   ["Twilio token", "critical", ["wilio", "WILIO"], named("twilio", "[0-9a-f]{32}")],
   ["SendGrid key", "critical", ["SG."], token("SG\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}")],
   ["Mailgun key", "critical", ["key-"], token("key-[0-9a-f]{32}")],
@@ -177,6 +177,8 @@ export const SECRETS = [
 export const NAMED = /(?:passw(?:or)?d|passwd|passphrase|(?<![a-z])pwd|secret|token|api[_-]?key|access[_-]?key|auth[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|credential)s?(?:[_-]?(?:key|value|base64|hash|string|prod|production|live|default))?["'\]]{0,2}\s{0,3}(?::=|=>|=(?!=)|:(?!:)|,(?=\s{0,2}["']))\s{0,3}(?:["'`]([^"'`\s]{8,200})["'`]|([^\s"'`,;(){}[\]<>$]{12,200})(?=[\s,;]|$))/gi;
 
 // Values that people write where a real one will go later.
-export const PLACEHOLDER = /\{\w{1,40}\}|example|sample|placeholder|changeme|change[_-]me|change[_-]?this|replace|your[_-]?|my[_-]?(?:secret|token|password|key|api)|<[^>]{0,60}>|\$\{|\{\{|%\(|%s|xxx|\*\*\*|\.\.\.|…|dummy|fake|mock|foobar|foo_?bar|lorem|todo|insert|redacted|masked|hidden|none|null|undefined|test|demo|default|secret[_-]?(?:key|here|value)|password|passwort|12345678|abcdefgh|deadbeef|0123456|qwerty|letmein|hunter2|s3cr3t|not[_-]?(?:a[_-]?)?(?:real|secret|used)|invalid|process\.env|os\.environ|getenv|env\(|config\.|settings\./i;
+export const PLACEHOLDER = /\{\w{1,40}\}|example|sample|placeholder|changeme|change[_-]me|change[_-]?this|replace|your[_-]?|my[_-]?(?:secret|token|key|api)|<[^>]{0,60}>|\$\{|\{\{|%\(|%s|xxx|\*\*\*|\.\.\.|…|dummy|fake|mock|lorem|todo|insert|redacted|masked|hidden|none|null|undefined|secret[_-]?(?:key|here|value)|abcdefgh|deadbeef|0123456|not[_-]?(?:a[_-]?)?(?:real|secret|used)|invalid|process\.env|os\.environ|getenv|env\(|config\.|settings\./i;
+/** Words of test values and of bad passwords. Which of the two it is depends on the rest. */
+export const WEAK_WORD = /foobar|foo_?bar|test|demo|default|password|passwort|12345678|qwerty|letmein|hunter2|s3cr3t/i;
 /** Names that end like a secret but hold something else: tokenizer, max_tokens, password_field. */
 export const NOT_SECRET_NAME = /(?:max|min|num|count|total|input|output|prompt|completion|cached|per|used|limit|budget)[_-]?tokens?|tokens?[_-]?(?:count|limit|budget|usage|type|name|url|uri|endpoint|id|field|file|path|env|header|expir\w*|ttl|address|symbol|list|izer|ize|s?_per)|(?:secret|password|key|credential)s?[_-]?(?:name|field|file|path|url|uri|env|id|ref|arn|label|hint|length|policy|reset|form|input|placeholder|prompt|type|error|manager|store|provider|version|rotation|regex|pattern)|public[_-]?key|key[_-]?(?:id|name|code|press|down|up|board)|csrf|next[_-]?token|page[_-]?token|cancel|tokenize|primary[_-]?key|foreign[_-]?key|cache[_-]?key|sort[_-]?key|partition[_-]?key|integrity|checksum|mock|fake|dummy|sample|example/i;

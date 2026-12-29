@@ -1,5 +1,6 @@
 // The text of PDF files, what they say about themselves and what is risky in
 // them. Pages are not drawn: letters are put in lines by where they stand.
+import { decodeBytes } from "./charset.mjs";
 import { count, inMemory, line, lines, many, some, trimLines } from "./files-bytes.mjs";
 import { kindOf } from "./files-kinds.mjs";
 import { PdfFile, Reader, Ref, Word, isDictionary, plainText } from "./files-pdf-objects.mjs";
@@ -31,7 +32,7 @@ function letterOf(name) {
   return name.includes(".") && name[0] !== "." ? letterOf(name.split(".")[0]) : name.includes("_") ? name.split("_").map((one) => letterOf(one) ?? "").join("") || undefined : undefined;
 }
 
-const table = (label) => Array.from(new TextDecoder(label).decode(Uint8Array.from({ length: 256 }, (_, i) => i)));
+const table = (label) => Array.from(decodeBytes(Uint8Array.from({ length: 256 }, (_, i) => i), label));
 const WINDOWS = table("windows-1252");
 const MAC = table("macintosh");
 const STANDARD = [...WINDOWS];

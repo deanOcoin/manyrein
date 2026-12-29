@@ -1,10 +1,13 @@
 // Encodings, hashes, tokens, certificates and simple ciphers. Everything here
 // is worked out on this computer; nothing is sent anywhere.
+import { isUtf8 } from "node:buffer";
 import { X509Certificate, createHash, createHmac, createPublicKey, getHashes, timingSafeEqual } from "node:crypto";
 import zlib from "node:zlib";
-import { No } from "../reach.mjs";
+import { No, breather } from "../reach.mjs";
 
 const MOST = 4_000_000; // bytes that unpacking may produce
+const PIECE = 8 * 1024 * 1024; // bytes of a file that are read at once
+const LONGEST = 2_000_000; // bytes that go into a step: some make nine times as much of it
 
 const printable = (bytes) => {
   const text = bytes.toString("utf8");
@@ -96,8 +99,16 @@ const STEPS = {
   "url-encode-all": (bytes) => [...bytes].map((byte) => `%${byte.toString(16).padStart(2, "0").toUpperCase()}`).join(""),
   "html-decode": (bytes) => String(bytes).replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (all, hex, number, name) => (name ? (HTML[name] ?? all) : String.fromCodePoint(Math.min(0x10ffff, hex ? parseInt(hex, 16) : +number)))),
   "html-encode": (bytes) => String(bytes).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`),
-  "unescape": (bytes) => String(bytes).replace(/\\u\{?([0-9a-f]{4,6})\}?|\\x([0-9a-f]{2})|\\([0-7]{3})/gi, (_, unicode, hex, octal) => String.fromCodePoint(Math.min(0x10ffff, octal ? parseInt(octal, 8) : parseInt(unicode ?? hex, 16)))),
-  "escape-unicode": (bytes) => [...String(bytes)].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""),
+  "unescape": (bytes) =>
+    String(bytes)
+      // Bytes written one by one are often the UTF-8 form of a letter: \xc3\xa9 is é.
+      .replace(/(?:\\x[0-9a-fA-F]{2})+/g, (run) => {
+        const list = Buffer.from(run.replaceAll("\\x", ""), "hex");
+        return isUtf8(list) ? list.toString() : list.toString("latin1");
+      })
+      // Exactly four digits, or six in braces, or eight after a capital U. Two halves of an emoji find each other by themselves.
+      .replace(/\\U([0-9a-fA-F]{8})|\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\([0-7]{3})/g, (_, long, braces, unit, octal) => (unit ? String.fromCharCode(parseInt(unit, 16)) : String.fromCodePoint(Math.min(0x10ffff, octal ? parseInt(octal, 8) : parseInt(long ?? braces, 16))))),
+  "escape-unicode": (bytes) => String(bytes).split("").map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""),
   gunzip: unpack(zlib.gunzipSync),
   gzip: (bytes) => zlib.gzipSync(bytes),
   inflate: (bytes) => {
@@ -133,6 +144,7 @@ function apply(bytes, step) {
   const [name, ...rest] = String(step).split(":");
   const work = Object.hasOwn(STEPS, name.trim()) && STEPS[name.trim()];
   if (!work) throw new No(`There is no step "${name}". The steps are: ${Object.keys(STEPS).join(", ")}.`);
+  if (bytes.length > LONGEST) throw new No(`Before "${name}", the text has ${bytes.length.toLocaleString("en")} bytes. A step takes at most ${LONGEST.toLocaleString("en")}.`);
   try {
     return Buffer.from(work(bytes, rest.length ? rest.join(":") : undefined));
   } catch (error) {
@@ -282,6 +294,18 @@ function describeKey(key) {
   return `${key.asymmetricKeyType.toUpperCase()}${modulusLength ? ` ${modulusLength} bits` : ""}${namedCurve ? ` ${namedCurve}` : ""}${publicExponent ? `, exponent ${publicExponent}` : ""}${weak ? " (WEAK)" : ""}`;
 }
 
+/** The first blocks of a PEM text. Step by step, because one pattern for all of it is slow on a file made for that. */
+function pemBlocks(text, most) {
+  const blocks = [];
+  for (const { 0: head, 1: label, index } of text.matchAll(/-----BEGIN ([A-Z0-9 ]{1,40})-----/g)) {
+    const foot = `-----END ${label}-----`;
+    const end = text.slice(index, index + 40_000).indexOf(foot, head.length);
+    if (end >= 0) blocks.push(text.slice(index, index + end + foot.length));
+    if (blocks.length === most) break;
+  }
+  return blocks;
+}
+
 export function describeCertificate(certificate) {
   const left = Math.floor((new Date(certificate.validTo) - Date.now()) / 86_400_000);
   const signedWith = certificate.signatureAlgorithm;
@@ -309,50 +333,48 @@ export function describeCertificate(certificate) {
 
 const LETTERS = { a: 8.2, b: 1.5, c: 2.8, d: 4.3, e: 12.7, f: 2.2, g: 2, h: 6.1, i: 7, j: 0.15, k: 0.8, l: 4, m: 2.4, n: 6.7, o: 7.5, p: 1.9, q: 0.1, r: 6, s: 6.3, t: 9.1, u: 2.8, v: 1, w: 2.4, x: 0.15, y: 2, z: 0.07 };
 
+/** What each byte adds: letters by how common they are, blanks a lot, and signs that no text has take away. */
+const POINTS = Float64Array.from({ length: 256 }, (_, byte) => {
+  const letter = String.fromCharCode(byte | 32);
+  if (byte < 128 && letter >= "a" && letter <= "z") return LETTERS[letter] - (byte < 97 ? 1 : 0);
+  if (byte === 32) return 11;
+  if ([10, 13, 39, 44, 46].includes(byte) || (byte >= 48 && byte <= 57)) return 1;
+  return byte < 32 || byte > 126 ? -40 : -3;
+});
 /** How much a text looks like written language: higher is better, about 6.5 for English. */
-function likeText(bytes) {
-  let sum = 0;
-  for (const byte of bytes) {
-    const letter = String.fromCharCode(byte | 32);
-    if (letter >= "a" && letter <= "z" && byte < 128) sum += LETTERS[letter] - (byte < 97 ? 1 : 0);
-    else if (byte === 32) sum += 11;
-    else if (byte === 10 || byte === 13 || (byte >= 48 && byte <= 57) || byte === 46 || byte === 44 || byte === 39) sum += 1;
-    else sum -= byte < 32 || byte > 126 ? 40 : 3;
+const likeText = (bytes) => bytes.reduce((sum, byte) => sum + POINTS[byte], 0) / bytes.length;
+
+/** How often each byte is in every `size`th place. Trying keys on the counts takes the same time for a line and for a book. */
+function countsOf(bytes, size, kinds) {
+  const counts = Array.from({ length: size }, () => new Uint32Array(kinds));
+  bytes.forEach((byte, i) => counts[i % size][byte]++);
+  return counts;
+}
+/** The key from 0 to `keys` whose result has the most points. */
+function bestKey(keys, pointsOf) {
+  let best = [-Infinity, 0];
+  for (let key = 0; key < keys; key++) {
+    const points = pointsOf(key);
+    if (points > best[0]) best = [points, key];
   }
-  return sum / bytes.length;
+  return best[1];
 }
 
 function breakXor(bytes, longest = 32) {
-  const column = (size, n) => bytes.filter((_, i) => i % size === n);
-  const bestByte = (part) => {
-    let best = [-Infinity, 0];
-    for (let key = 0; key < 256; key++) {
-      const points = likeText(part.map((byte) => byte ^ key));
-      if (points > best[0]) best = [points, key];
-    }
-    return best[1];
-  };
   const sizes = Array.from({ length: Math.min(longest, Math.floor(bytes.length / 4)) }, (_, i) => i + 1);
   return sizes.map((size) => {
-    const key = Buffer.from(Array.from({ length: size }, (_, n) => bestByte(column(size, n))));
+    const key = Buffer.from(countsOf(bytes, size, 256).map((counts) => bestKey(256, (tried) => counts.reduce((sum, times, byte) => sum + times * POINTS[byte ^ tried], 0))));
     const out = xor(bytes, key);
     return { how: `XOR with ${printable(key) ? JSON.stringify(key.toString()) : `0x${key.toString("hex")}`}`, points: likeText(out) - size * 0.05, out };
   });
 }
 
 function breakVigenere(text) {
-  const only = text.toLowerCase().replace(/[^a-z]/g, "");
+  const only = Uint8Array.from(text.toLowerCase().replace(/[^a-z]/g, ""), (letter) => letter.charCodeAt(0) - 97);
   if (only.length < 40) return [];
-  const shiftOf = (part) => {
-    let best = [-Infinity, 0];
-    for (let by = 0; by < 26; by++) {
-      const points = [...part].reduce((sum, letter) => sum + LETTERS[rotate(letter, 26 - by)], 0);
-      if (points > best[0]) best = [points, by];
-    }
-    return best[1];
-  };
+  const common = Object.values(LETTERS);
   return Array.from({ length: Math.min(16, Math.floor(only.length / 12)) }, (_, i) => i + 2).map((size) => {
-    const shifts = Array.from({ length: size }, (_, n) => shiftOf([...only].filter((_, i) => i % size === n).join("")));
+    const shifts = countsOf(only, size, 26).map((counts) => bestKey(26, (by) => counts.reduce((sum, times, letter) => sum + times * common[(letter - by + 26) % 26], 0)));
     let i = 0;
     const out = Buffer.from(text.replace(/[a-z]/gi, (letter) => rotate(letter, 26 - shifts[i++ % size])));
     return { how: `Vigenère with the key "${shifts.map((by) => String.fromCharCode(97 + by)).join("")}"`, points: likeText(out) - size * 0.05, out };
@@ -397,18 +419,24 @@ function root(value, k) {
   return low;
 }
 
-/** The two primes of a weak modulus. Gives up after about three seconds. */
-function factor(n) {
+/** The two primes of a weak modulus. Gives up after about three seconds, and lets the rest of the app work meanwhile. */
+async function factor(n) {
+  const breathe = breather();
   const until = Date.now() + 3000;
-  for (let p = 2n; p < 200_000n; p += p === 2n ? 1n : 2n) if (n % p === 0n) return [p, n / p, "a very small prime"];
+  for (let p = 2n; p < 200_000n; p += p === 2n ? 1n : 2n) {
+    if (n % p === 0n) return [p, n / p, "a very small prime"];
+    if (p % 512n === 1n) await breathe();
+  }
   let a = root(n, 2n);
   if (a * a < n) a++;
   for (let i = 0; i < 100_000 && Date.now() < until - 1500; i++, a++) {
+    if (i % 16 === 0) await breathe();
     const b = root(a * a - n, 2n);
     if (b * b === a * a - n) return [a - b, a + b, "primes that are close together (Fermat)"];
   }
   let [x, y, c, d] = [2n, 2n, 1n, 1n];
   while (Date.now() < until) {
+    await breathe();
     for (let i = 0; i < 200 && d === 1n; i++) {
       x = (x * x + c) % n;
       y = (y * y + c) % n;
@@ -435,6 +463,7 @@ function wiener(e, n) {
 }
 
 const big = (value, name) => {
+  if (String(value).length > 20_000) throw new No(`"${name}" is too long for a number of an RSA key.`);
   try {
     return BigInt(String(value).replace(/[\s_]/g, "").replace(/^(?!0x)(?=[0-9a-f]*[a-f])/i, "0x"));
   } catch {
@@ -442,7 +471,7 @@ const big = (value, name) => {
   }
 };
 
-function solveRsa({ n, e, c, d, p, q, n2 }) {
+async function solveRsa({ n, e, c, d, p, q, n2 }) {
   const lines = [];
   if (n2 !== undefined && n !== undefined) {
     const shared = gcd(n, n2);
@@ -463,7 +492,7 @@ function solveRsa({ n, e, c, d, p, q, n2 }) {
     if (small) lines.push("The private exponent is far too small (Wiener)."), (d = small);
   }
   if (!d && !(p && q)) {
-    const found = factor(n);
+    const found = await factor(n);
     if (!found) return [...lines, "No quick weakness found: no small or close primes, no small private exponent."].join("\n");
     [p, q] = found;
     lines.push(`n falls apart because of ${found[2]}.`);
@@ -540,13 +569,27 @@ export default {
       reach: "folder",
       sample: { text: "hello", algorithm: "sha256" },
       expect: /2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824/,
-      run({ text, file, algorithm = "sha256", key }, { folder }) {
+      async run({ text, file, algorithm = "sha256", key }, { folder, signal }) {
         if (!getHashes().includes(algorithm)) throw new No(`"${algorithm}" is not known here. Try md5, sha1, sha256, sha512, sha3-256 or blake2b512.`);
         if (text == null && !file) throw new No("Give a text or a file.");
-        const bytes = file ? folder.read(file, { max: 500_000_000 }).bytes : Buffer.from(String(text));
         const job = key == null ? createHash(algorithm) : createHmac(algorithm, key);
-        const digest = job.update(bytes).digest();
-        return `${key == null ? "" : "HMAC-"}${algorithm} of ${bytes.length} bytes\nhex: ${digest.toString("hex")}\nbase64: ${digest.toString("base64")}`;
+        let length = 0;
+        if (file) {
+          const breathe = breather();
+          for (let isMore = true; isMore; ) {
+            const { bytes, size } = folder.read(file, { start: length, max: PIECE });
+            job.update(bytes);
+            length += bytes.length;
+            isMore = bytes.length > 0 && length < size;
+            signal?.throwIfAborted();
+            await breathe();
+          }
+        } else {
+          job.update(String(text));
+          length = Buffer.byteLength(String(text));
+        }
+        const digest = job.digest();
+        return `${key == null ? "" : "HMAC-"}${algorithm} of ${length} bytes\nhex: ${digest.toString("hex")}\nbase64: ${digest.toString("base64")}`;
       },
     },
     {
@@ -580,9 +623,9 @@ export default {
       expect: /RSA 512 bits.*WEAK/,
       run({ pem, file }, { folder }) {
         const text = file ? folder.text(file) : String(pem ?? "");
-        const blocks = text.match(/-----BEGIN ([A-Z0-9 ]{1,40})-----[\s\S]{1,20000}?-----END \1-----/g);
-        if (!blocks) throw new No("There is no PEM block in it (-----BEGIN …-----).");
-        return blocks.slice(0, 10).map((block) => {
+        const blocks = pemBlocks(text, 10);
+        if (!blocks.length) throw new No("There is no PEM block in it (-----BEGIN …-----).");
+        return blocks.map((block) => {
           try {
             if (block.includes("BEGIN CERTIFICATE-----")) return describeCertificate(new X509Certificate(block));
             if (/ENCRYPTED/.test(block)) return "Private key, protected with a password.";

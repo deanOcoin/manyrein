@@ -440,7 +440,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
       if (!found) throw new Error("That request is not in the log any more.");
       return found;
     },
-    checklists: async ({ id }) => ({ lists: CHECKLISTS, marks: checklistOf(store, app.security.engagement(id).id) }),
+    checklists: async ({ id }) => ({ lists: CHECKLISTS, marks: checklistOf(store, { engagementId: app.security.engagement(id).id }) }),
     guides: async () => ({ guides: GUIDES.map(([title, guides]) => ({ title, guides: guides.map(({ id, name, about, also }) => ({ id, name, about, also })) })) }),
     surface: async ({ id }) => ({ hosts: surface(store, app.security.engagement(id).id) }),
     replay: async ({ id }) => app.security.replay(app.security.finding(id), { byHand: true }),

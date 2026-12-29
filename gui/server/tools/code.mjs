@@ -2,6 +2,7 @@
 // calls whom, and which addresses it answers. Everything here recognizes
 // patterns in text. That works at once for many languages and never runs the
 // code, but it is not a compiler, and the answers say so.
+import path from "node:path";
 import { No, breather } from "../reach.mjs";
 import { asksFor, readJsonc, readToml, readYaml } from "./lockfiles.mjs";
 
@@ -704,12 +705,13 @@ const KNOWN = {
   "Tests with": "jest=Jest vitest=Vitest mocha=Mocha ava=AVA @playwright/test=Playwright playwright=Playwright cypress=Cypress pytest=pytest tox insta=insta proptest wiremock rspec-rails=RSpec rspec=RSpec minitest=Minitest phpunit/phpunit=PHPUnit pestphp/pest=Pest org.junit.jupiter:junit-jupiter=JUnit junit:junit=JUnit xunit=xUnit NUnit=NUnit github.com/stretchr/testify=testify",
   "Builds and checks with": "vite=Vite webpack=webpack rollup=Rollup esbuild=esbuild turbo=Turborepo nx=Nx tsup typescript=TypeScript eslint=ESLint prettier=Prettier @biomejs/biome=Biome oxlint=Oxlint ruff=Ruff black=Black mypy=mypy pyright=Pyright rubocop=RuboCop phpstan/phpstan=PHPStan",
 };
+const IS_SERVER = /^(?:PostgreSQL|MySQL|MariaDB|MongoDB|SQLite|Redis|SQL Server|MSSQL|Oracle|Cassandra|Elasticsearch|ClickHouse|DynamoDB|Neo4j)$/;
 const LABELS = new Map(Object.entries(KNOWN).flatMap(([group, names]) => names.split(" ").map((entry) => [entry.split("=")[0], [group, (entry.split("=")[1] ?? entry).replaceAll("_", " ")]])));
 
 const LOCKS = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["bun.lock", "bun"], ["bun.lockb", "bun"], ["package-lock.json", "npm"], ["npm-shrinkwrap.json", "npm"], ["deno.lock", "deno"], ["uv.lock", "uv"], ["poetry.lock", "Poetry"], ["pdm.lock", "PDM"], ["Pipfile.lock", "Pipenv"], ["requirements.txt", "pip"], ["Cargo.lock", "Cargo"], ["go.mod", "Go modules"], ["Gemfile.lock", "Bundler"], ["composer.lock", "Composer"], ["pom.xml", "Maven"], ["build.gradle", "Gradle"], ["build.gradle.kts", "Gradle"], ["mix.lock", "Mix"], ["pubspec.lock", "Pub"], ["Package.swift", "SwiftPM"], ["Podfile.lock", "CocoaPods"], ["flake.nix", "Nix"], ["MODULE.bazel", "Bazel"], ["WORKSPACE", "Bazel"], ["CMakeLists.txt", "CMake"]];
 /** Commands that follow from a file being there. */
 const USUAL = [["Cargo.toml", "cargo build, cargo test"], ["go.mod", "go build ./..., go test ./..."], ["mvnw", "./mvnw verify"], ["pom.xml", "mvn verify"], ["gradlew", "./gradlew build, ./gradlew test"], ["manage.py", "python manage.py runserver, python manage.py test"], ["bin/rails", "bin/rails server, bin/rails test"], ["artisan", "php artisan serve, php artisan test"], ["mix.exs", "mix deps.get, mix test"], ["pubspec.yaml", "flutter run, flutter test"], ["Package.swift", "swift build, swift test"], ["tox.ini", "tox"], ["noxfile.py", "nox"], ["pytest.ini", "pytest"], ["conftest.py", "pytest"], ["phpunit.xml", "vendor/bin/phpunit"], ["phpunit.xml.dist", "vendor/bin/phpunit"], ["CMakeLists.txt", "cmake -B build && cmake --build build"], ["deno.json", "deno task"]];
-const MANIFESTS = /(?:^|\/)(?:package\.json|composer\.json|pubspec\.yaml|Cargo\.toml|pyproject\.toml|Gemfile|mix\.exs|Package\.swift|setup\.py|Pipfile|go\.mod|pom\.xml|build\.gradle(?:\.kts)?|[\w.-]{0,60}requirements[\w.-]{0,60}\.txt|[\w.-]{1,60}\.versions\.toml|[\w.-]{1,100}\.(?:cs|fs)proj)$/;
+const MANIFESTS = /(?:^|\/)(?:package\.json|composer\.json|pubspec\.yaml|Cargo\.toml|pyproject\.toml|Gemfile|mix\.exs|Package\.swift|setup\.py|Pipfile|go\.mod|pom\.xml|build\.gradle(?:\.kts)?|[\w.-]{0,60}requirements[\w.-]{0,60}\.txt|requirements\/[\w.-]{1,60}\.txt|[\w.-]{1,60}\.versions\.toml|[\w.-]{1,100}\.(?:cs|fs)proj)$/;
 const ENTRIES = /^(?:(?:[\w.-]+\/){0,3}(?:src\/)?(?:main|index|server|app|cli|manage|__main__|Program|Main|Application|main_test)\.(?:rs|go|py|ts|tsx|js|mjs|cjs|java|kt|cs|c|cpp|cc|rb|php|swift|dart|ex)|(?:[\w.-]+\/){0,3}cmd\/[\w.-]+\/main\.go|(?:[\w.-]+\/){0,3}src\/bin\/[\w.-]+(?:\/main)?\.rs|public\/index\.php|bin\/[\w.-]+)$/;
 const CI = [[/^\.github\/workflows\/[^/]+\.ya?ml$/, "GitHub Actions"], [/^\.gitlab-ci\.yml$/, "GitLab CI"], [/^\.circleci\/config\.yml$/, "CircleCI"], [/^Jenkinsfile$/, "Jenkins"], [/^azure-pipelines\.ya?ml$/, "Azure Pipelines"], [/^\.travis\.yml$/, "Travis"], [/^bitbucket-pipelines\.yml$/, "Bitbucket"], [/^\.buildkite\//, "Buildkite"], [/^\.drone\.yml$/, "Drone"], [/^\.woodpecker/, "Woodpecker"]];
 const RUNS_ON = [[/(?:^|\/)(?:Dockerfile|Containerfile)[^/]{0,40}$|\.dockerfile$/, "Dockerfile"], [/(?:^|\/)(?:docker-)?compose[\w.-]{0,40}\.ya?ml$/, "Compose"], [/(?:^|\/)Chart\.yaml$/, "Helm"], [/(?:^|\/)kustomization\.ya?ml$|(?:^|\/)(?:k8s|kubernetes|manifests)\/.{1,200}\.ya?ml$/, "Kubernetes"], [/\.tf$/, "Terraform"], [/(?:^|\/)serverless\.(?:yml|ts)$/, "Serverless"], [/(?:^|\/)(?:fly\.toml|vercel\.json|netlify\.toml|wrangler\.(?:toml|jsonc?)|render\.yaml|railway\.json|app\.yaml|Procfile)$/, "hosting settings"], [/(?:^|\/)\.devcontainer\//, "dev container"]];
@@ -825,7 +827,9 @@ async function projectFacts(ctx, place) {
       const [group, label] = LABELS.get(own) ?? [];
       if (!group) continue;
       if (!groups.has(group)) groups.set(group, new Map());
-      if (!groups.get(group).get(label)) groups.get(group).set(label, bareVersion(version));
+      // For a database, the number is that of the package that talks to it.
+      const [name, number] = IS_SERVER.test(label) ? [`${label} (${own} ${bareVersion(version)})`.replace(" )", ")"), ""] : [label, bareVersion(version)];
+      if (!groups.get(group).get(name)) groups.get(group).set(name, number);
     }
     await breathe();
   }
@@ -1247,6 +1251,9 @@ const NOT_ROUTERS = /^(?:axios|https?|\$http|request|fetch|client|agent|superage
 const JS_FRAMEWORKS = /\b(?:from|require\()\s{0,3}["'](express|fastify|koa|@koa\/router|koa-router|hono|polka|restify|elysia|itty-router|@hapi\/hapi|find-my-way|@oak\/oak)["'/]/;
 const JS_ROUTE = new RegExp(`(?:\\b([\\w$.]{1,60})|\\))\\s{0,60}\\.(${VERBS}|del|all|use)\\s{0,3}(?:<[^<>()\\n]{0,80}>)?\\(\\s{0,60}(["'\`])([^"'\`\\n]{0,200})\\3`, "g");
 
+/** The module that a name was imported from. */
+const importOf = (code, name) => name && code.match(new RegExp(`(?:import|const|let|var)\\s{1,9}[^;="'\`]{0,300}?(?<![\\w$])${escape(name)}(?![\\w$])[^;="'\`]{0,300}?(?:from\\s{0,9}|=\\s{0,9}(?:await\\s{1,3}import|require)\\(\\s{0,9})["'\`]([^"'\`\\n]{1,200})["'\`]`))?.[1];
+
 function jsRouters(source) {
   const { code } = source;
   const framework = code.match(JS_FRAMEWORKS)?.[1];
@@ -1266,10 +1273,13 @@ function jsRouters(source) {
     const isMount = verb === "use";
     const rest = args.replace(/^\s*,?\s*/, "");
     if (!rest || (!framework && !/=>|\bfunction\b/.test(rest) && !/(?:app|router|server|routes?|api)$/i.test(name)) || (!/=>|\bfunction\b/.test(rest) && /^[{["'`\d]/.test(rest) && verb !== "get")) continue;
-    const parts = rest.split(/=>|\bfunction\b/)[0];
+    const handler = /=>|\bfunction\b/.test(rest) ? "" : lastWord(rest);
+    const whole = rest.split(/=>|\bfunction\b/)[0];
+    const parts = isMount && handler ? whole.slice(0, whole.lastIndexOf(handler)) : whole; // "authRouter" is what is mounted, not a check
+    const mounts = isMount && { name: handler, from: rest.match(/\brequire\(\s{0,9}["'`]([^"'`\n]{1,200})["'`]\s{0,9}\)(?:\.\w{1,40})?\s{0,9}$/)?.[1] ?? importOf(code, handler) };
     const { guard, open } = guardIn(parts.replace(/(["'`])(?:(?!\1).){0,200}\1/g, (one) => (/auth|jwt|role/i.test(one) ? one : "")));
     const outer = used.findLast((use) => use.index < hit.index && (!use.path || path.startsWith(use.path.replace(/\*$/, ""))) && (!name || use.object === name));
-    routes.push({ at: hit.index + text.indexOf(`.${verb}`) + 1, method: isMount ? "MOUNT" : verb === "del" ? "DELETE" : verb === "all" ? "ANY" : verb.toUpperCase(), path: path || "/", handler: /=>|\bfunction\b/.test(rest) ? "" : lastWord(rest), guard: guard ?? (open ? undefined : outer?.guard), open, body: checkIn(rest), kind: framework ?? "router" });
+    routes.push({ at: hit.index + text.indexOf(`.${verb}`) + 1, method: isMount ? "MOUNT" : verb === "del" ? "DELETE" : verb === "all" ? "ANY" : verb.toUpperCase(), path: path || "/", handler, object: name, mounts, guard: guard ?? (open ? undefined : outer?.guard), open, body: checkIn(rest), kind: framework ?? "router" });
   }
   for (const hit of code.matchAll(/\.route\(\s{0,60}(?:(["'`])([^"'`\n]{1,200})\1\s{0,60}\)|\{)/g)) {
     const paren = hit.index + 6;
@@ -1390,9 +1400,25 @@ function plainServer(source) {
   return routes;
 }
 
+/** What include_router(items.router) means: { module: "app.routers.items", name: "router" }; without a module, it is in the same file. */
+function pythonTarget(code, target) {
+  const [first, ...rest] = target.split(".");
+  const [, module, own] = code.match(new RegExp(`^from\\s{1,9}([\\w.]{1,200})\\s{1,9}import\\s{1,9}(?:\\([^)]{0,600}?|[^\\n(]{0,400}?)(?:\\b(\\w{1,80})\\s{1,9}as\\s{1,9})?(?<!\\w)${first}(?!\\w)`, "m")) ?? [];
+  if (module) return rest.length ? { module: `${module}${module.endsWith(".") ? "" : "."}${own ?? first}`, name: rest.at(-1) } : { module, name: own ?? first };
+  const [, plain] = code.match(new RegExp(`^import\\s{1,9}([\\w.]{1,200})(?:\\s{1,9}as\\s{1,9}${first}\\b)`, "m")) ?? [];
+  if (plain) return { module: plain, name: rest.at(-1) };
+  return rest.length ? { module: target.slice(0, target.lastIndexOf(".")), name: rest.at(-1) } : { name: first };
+}
+
 function pythonRoutes(source) {
   const { code, name } = source;
   const routes = [];
+  for (const { 1: object, 2: how, index, 0: text } of code.matchAll(/\b(\w{1,60})\.(include_router|register_blueprint|mount)\(/g)) {
+    const args = inside(source, index + text.length - 1);
+    const target = args.match(how === "mount" ? /^\s{0,60}["'][^"'\n]{0,200}["']\s{0,9},\s{0,60}([A-Za-z_][\w.]{0,120})/ : /^\s{0,60}(?:\w{1,20}\s{0,3}=\s{0,3})?([A-Za-z_][\w.]{0,120})/)?.[1];
+    const prefix = args.match(how === "mount" ? /^\s{0,60}["']([^"'\n]{0,200})/ : /\b(?:url_)?prefix\s{0,3}=\s{0,3}["']([^"'\n]{0,200})/)?.[1];
+    if (target) routes.push({ at: index, method: "MOUNT", path: prefix || "/", handler: target, object, mounts: pythonTarget(code, target), guard: guardIn(args.match(/dependencies\s{0,3}=[\s\S]{0,300}/)?.[0]).guard, kind: how === "register_blueprint" ? "Flask" : "FastAPI" });
+  }
   const prefixes = new Map(); // variable -> { prefix, guard }
   for (const { 1: variable, 2: kind, index, 0: text } of code.matchAll(/^(\w{1,60})\s{0,3}(?::[^=\n]{1,60})?=\s{0,3}(?:\w{1,40}\.)?(APIRouter|Blueprint|FastAPI|Flask|Sanic|Quart|Bottle|Router|Starlette)\(/gm)) {
     const args = inside(source, index + text.length - 1);
@@ -1414,7 +1440,7 @@ function pythonRoutes(source) {
     const head = item ? headOf(source, item) : "";
     const given = head.match(/(?:Depends|Security)\(\s{0,9}([\w.]{1,80})/g)?.find((one) => GUARD.test(one)) ?? head.match(/\b\w{0,40}(?:CurrentUser|current_user|AuthUser)\w{0,40}/)?.[0];
     const methods = args.match(/\bmethods\s{0,3}=\s{0,3}[[({]([^\])}]{0,200})/)?.[1];
-    routes.push({ at: hit.index, method: methods ? stringsIn(methods).join(",").toUpperCase() : /^(?:route|api_route)$/.test(hit[2]) ? "GET" : hit[2].toUpperCase(), path: joinPath(router?.prefix, path), handler: item?.name, guard: given ?? guardIn(above.replace(/@[\w.]{1,80}\.(?:route|get|post|put|patch|delete|websocket|api_route)\(\s{0,60}r?["'][^"'\n]{0,200}["']/g, "")).guard ?? router?.guard, open: above.match(OPEN_TO_ALL)?.[0], body: checkIn(bodyOfItem(source, item)), kind: router && router.kind !== "Router" ? router.kind.replace("APIRouter", "FastAPI").replace("Blueprint", "Flask") : /fastapi/i.test(code) ? "FastAPI" : "Flask" });
+    routes.push({ at: hit.index, method: methods ? stringsIn(methods).join(",").toUpperCase() : /^(?:route|api_route)$/.test(hit[2]) ? "GET" : hit[2].toUpperCase(), path: joinPath(router?.prefix, path), object: hit[1].split(".").pop(), handler: item?.name, guard: given ?? guardIn(above.replace(/@[\w.]{1,80}\.(?:route|get|post|put|patch|delete|websocket|api_route)\(\s{0,60}r?["'][^"'\n]{0,200}["']/g, "")).guard ?? router?.guard, open: above.match(OPEN_TO_ALL)?.[0], body: checkIn(bodyOfItem(source, item)), kind: router && router.kind !== "Router" ? router.kind.replace("APIRouter", "FastAPI").replace("Blueprint", "Flask") : /fastapi/i.test(code) ? "FastAPI" : "Flask" });
   }
   if (/\burlpatterns\b/.test(code) || /(?:^|\/)urls\.py$/.test(name)) {
     for (const hit of code.matchAll(/\b(path|re_path|url)\(\s{0,60}r?(["'])([^"'\n]{0,200})\2\s{0,60},\s{0,60}([\w.]{1,120})/g)) {
@@ -1603,7 +1629,7 @@ const ROUTE_READERS = [
   [["js"], /\b(?:export|EventHandler)\b/i, fileRoutes],
   [["js"], /["']use server["']|[pP]rocedure\b|\b(?:Query|Mutation|Subscription)\b/, jsRemote],
   [["js"], /createServer\(|\.serve\(|fetch/, plainServer],
-  [["py"], /@[\w.]{1,80}\.(?:route|get|post|put|patch|delete|websocket|api_route)\(|urlpatterns|\bpath\(|\b(?:Route|register|add_get|add_post)\(|\bweb\.|Handler\b/, pythonRoutes],
+  [["py"], /@[\w.]{1,80}\.(?:route|get|post|put|patch|delete|websocket|api_route)\(|urlpatterns|\bpath\(|\b(?:Route|register|add_get|add_post|include_router|register_blueprint)\(|\bweb\.|Handler\b/, pythonRoutes],
   [["java", "kt", "groovy"], /@(?:\w{3,7}Mapping|Path|Controller)\b/, (source) => decorated(source, /@Path\b/.test(source.code) && /\b(?:javax|jakarta)\.ws\.rs\b/.test(source.code) ? { classPath: JAVA_PATH, method: /@(?<verb>GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/g, kind: () => "JAX-RS" } : { classPath: JAVA_PATH, method: /micronaut/.test(source.code) ? /@(?<verb>Get|Post|Put|Patch|Delete)\b\(?/g : /@(?<verb>Get|Post|Put|Patch|Delete|Request)Mapping\b\(?/g, kind: ({ code }) => (/micronaut/.test(code) ? "Micronaut" : "Spring") })],
   [["kt"], /io\.ktor/, kotlinRoutes],
   [["cs"], /\[Http\w{3,7}|\.Map(?:Get|Post|Put|Patch|Delete|Methods)\(/, csharpRoutes],
@@ -1660,6 +1686,57 @@ async function lookAtHandlers(ctx, routes, seen) {
 
 const GLOBAL = [[/\bauthorizeHttpRequests\b|\bauthorizeRequests\b/, "Spring Security rules"], [/^(?:src\/)?(?:middleware|proxy)\.[jt]s$/, "Next.js middleware"], [/REST_FRAMEWORK[\s\S]{0,2000}DEFAULT_PERMISSION_CLASSES/, "default permissions of Django REST"], [/\bFallbackPolicy\b|\bRequireAuthenticatedUser\b/, "ASP.NET fallback policy"], [/\bAPP_GUARD\b/, "a NestJS guard for the whole app"], [/LoginRequiredMiddleware/, "Django's LoginRequiredMiddleware"]];
 
+const parentOf = (name) => (name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "");
+/** The file that an import means, out of those that have routes. */
+function fileOf(files, { file, mounts: { from, module } }) {
+  if (from) {
+    if (!/^\.{1,2}(?:\/|$)|^[@~]\//.test(from)) return undefined; // a package
+    const bare = from.replace(/\.[mc]?[jt]sx?$/, "");
+    const isAlias = /^[@~]\//.test(bare);
+    const wanted = isAlias ? bare.slice(2) : path.posix.normalize(path.posix.join(parentOf(file) || ".", bare));
+    return files.find((name) => {
+      const own = name.replace(/\.[mc]?[jt]sx?$/, "");
+      return [wanted, `${wanted}/index`].some((one) => own === one || (isAlias && own.endsWith(`/${one}`)));
+    });
+  }
+  const [, dots, names] = module.match(/^(\.{0,10})(.{0,300})$/);
+  const wanted = names.replaceAll(".", "/");
+  let folder = parentOf(file);
+  for (let up = 1; up < dots.length; up++) folder = parentOf(folder);
+  const start = dots && folder ? `${folder}/` : "";
+  return files.find((name) => [`${start}${wanted}.py`, `${start}${wanted}/__init__.py`].some((one) => name === one || (!dots && name.endsWith(`/${one}`))));
+}
+
+/** A router often gets its address, and its check, where it is mounted: app.use("/api/orders", requireAuth, orders). */
+function applyMounts(routes) {
+  const files = [...new Set(routes.map(({ file }) => file))];
+  const mounted = new Map(); // "file\0router" -> where it is mounted. "*" is whatever a module exports
+  for (const mount of routes) {
+    if (!mount.mounts) continue;
+    const { from, module, name } = mount.mounts;
+    const file = from || module ? fileOf(files, mount) : mount.file;
+    if (!file || (file === mount.file && name === mount.object)) continue;
+    const key = `${file}\0${from ? "*" : name}`;
+    if (!mounted.has(key)) mounted.set(key, mount);
+  }
+  const whereIs = ({ file, object }) => mounted.get(`${file}\0${object}`) ?? (/^(?:app|server)$/.test(object) ? undefined : mounted.get(`${file}\0*`));
+  const changes = [];
+  for (const route of routes) {
+    if (!route.object) continue;
+    const prefixes = [];
+    let guard;
+    for (let mount = whereIs(route), depth = 0; mount && depth < 6; mount = whereIs(mount), depth++) {
+      prefixes.unshift(mount.path);
+      guard ??= mount.guard;
+    }
+    if (prefixes.length) changes.push([route, prefixes, guard]);
+  }
+  for (const [route, prefixes, guard] of changes) {
+    route.path = joinPath(...prefixes, route.path);
+    if (!route.open) route.guard ??= guard;
+  }
+}
+
 /** Every route below a place: { method, path, file, line, handler, guard, body, open, kind, place }. */
 async function routesOf(ctx, place, { seen = {}, general = [] } = {}) {
   const routes = [];
@@ -1672,6 +1749,7 @@ async function routesOf(ctx, place, { seen = {}, general = [] } = {}) {
       for (const route of read(source)) if (!markAt(source.marks, route.at)?.[2] || route.kind === "Symfony") routes.push({ ...route, family, file: source.name, line: source.lineAt(route.at), place: source.placeAt(route.at) });
     }
   }
+  applyMounts(routes);
   await lookAtHandlers(ctx, routes, {});
   return routes;
 }
