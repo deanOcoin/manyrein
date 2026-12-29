@@ -26,7 +26,7 @@ export default {
       id: "linux_run",
       name: "Run in Linux",
       about: "Runs a command in Kali, Ubuntu or another Linux. The first time, you are asked whether it may be set up.",
-      description: "Run a shell command in an isolated Linux machine; the project folder is at /work. Kali has nmap, sqlmap, ffuf, nuclei, nikto, gobuster, sslscan, testssl, gitleaks, trivy, seclists and more; Ubuntu has compilers and languages. In an engagement only in-scope hosts that the command names are reachable, name lookups are off (use nmap -n -sT -Pn), and 127.0.0.1 is the machine itself. With background: true it returns a job for linux_job.",
+      description: "Run a shell command in an isolated Linux machine; the project folder is at /work. Kali has nmap, sqlmap, ffuf, nuclei, nikto, gobuster, sslscan, testssl, gitleaks and more, with word lists in /usr/share/dirb/wordlists; Ubuntu has compilers and languages. In an engagement only in-scope hosts that the command names are reachable, name lookups are off (use nmap -n -sT -Pn), and 127.0.0.1 is the machine itself. With background: true it returns a job for linux_job.",
       input: { command: { type: "string" }, machine, seconds: { type: "integer", description: "Time limit, 120 by default, at most 1800" }, background: { type: "boolean", description: "For scans and servers that take long" } },
       required: ["command"],
       reach,

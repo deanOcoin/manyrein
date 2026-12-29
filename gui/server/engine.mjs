@@ -63,12 +63,12 @@ export class Engine extends EventEmitter {
     return Boolean(this.#child);
   }
 
-  /** Every call is answered quickly; long work reports through notifications. */
-  call(method, params = {}) {
+  /** Every call is answered quickly; long work reports through notifications. `lasting`: this one ends when it ends. */
+  call(method, params = {}, { lasting } = {}) {
     return new Promise((resolve, reject) => {
       if (!this.#child) return reject(new Error("The engine is not running."));
       const id = this.#nextId++;
-      const timer = setTimeout(() => {
+      const timer = !lasting && setTimeout(() => {
         this.#pending.delete(id);
         reject(new Error("The engine did not answer for a minute. Try again; if that does not help, close the app with Ctrl+C and start it again."));
       }, ANSWER_LIMIT + (params.timeoutMs ?? 0)); // commands bring their own limit

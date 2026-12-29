@@ -14,6 +14,7 @@ import { Computer } from "./computer.mjs";
 import { Flows } from "./flow-library.mjs";
 import { Hosts, cleanKey } from "./hosts.mjs";
 import { Linux } from "./linux.mjs";
+import { LanguageServers } from "./lsp.mjs";
 import { Modes } from "./modes.mjs";
 import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
 import { Security } from "./security.mjs";
@@ -65,6 +66,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
   app.browsers = new Browsers(app);
   app.computer = new Computer(app);
   app.linux = new Linux(app);
+  app.languages = new LanguageServers(app);
   app.flows = new Flows(app);
   app.modes = new Modes(app);
   app.engine = new Engine();
@@ -435,6 +437,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
       app.browsers.stop();
       app.computer.close();
       app.linux.close();
+      app.languages.close();
       web.server.closeAllConnections();
       web.server.close();
     },

@@ -28,7 +28,8 @@ const USER = "worker"; // commands of models run as this one, who cannot change 
 
 /**
  * `sets` are groups of programs that can be added; the first ones are there from
- * the start. `check` names a program that shows a set is there.
+ * the start. `room` is the free disk space in GB that preparing needs: for a
+ * moment there are several copies.
  */
 export const MACHINES = [
   {
@@ -38,14 +39,18 @@ export const MACHINES = [
     image: "docker.io/kalilinux/kali-rolling:latest",
     manager: "apt",
     size: "about 1.5 GB",
+    room: 7,
     sets: [
-      { id: "network", name: "Networks", start: true, packages: "nmap ncat netcat-openbsd dnsutils whois tcpdump masscan sslscan testssl.sh snmp smbclient ldap-utils" },
-      { id: "web", name: "Web", start: true, packages: "sqlmap ffuf gobuster feroxbuster nikto whatweb wafw00f nuclei httpx-toolkit subfinder dirb wordlists seclists" },
-      { id: "code", name: "Code and secrets", start: true, packages: "git python3 python3-pip python3-venv pipx jq ripgrep file binutils xxd gitleaks trivy" },
+      { id: "network", name: "Networks", start: true, packages: "nmap ncat dnsutils whois masscan sslscan testssl.sh curl" },
+      { id: "web", name: "Web", start: true, packages: "sqlmap ffuf gobuster nikto whatweb wafw00f nuclei httpx-toolkit subfinder dirb" },
+      { id: "code", name: "Code and secrets", start: true, packages: "git python3 python3-pip jq ripgrep file xxd gitleaks" },
+      { id: "lists", name: "Large word lists (2 GB)", packages: "seclists wordlists" },
+      { id: "containers", name: "Images and packages", packages: "trivy" },
+      { id: "windows", name: "Windows networks", packages: "smbclient ldap-utils snmp enum4linux-ng" },
       { id: "passwords", name: "Password hashes", packages: "john hashcat hashid" },
       { id: "reversing", name: "Reverse engineering", packages: "gdb radare2 binwalk checksec strace ltrace upx-ucl python3-pwntools" },
       { id: "forensics", name: "Forensics", packages: "foremost sleuthkit yara libimage-exiftool-perl steghide tshark pdf-parser oletools" },
-      { id: "directory", name: "Active Directory", packages: "impacket-scripts netexec bloodhound.py certipy-ad enum4linux-ng" },
+      { id: "directory", name: "Active Directory", packages: "impacket-scripts netexec bloodhound.py certipy-ad" },
     ],
   },
   {
@@ -54,7 +59,8 @@ export const MACHINES = [
     about: "Compilers and languages, to build and test on Linux without touching your Mac.",
     image: "docker.io/library/ubuntu:24.04",
     manager: "apt",
-    size: "about 900 MB",
+    size: "about 1.5 GB",
+    room: 7,
     sets: [
       { id: "build", name: "Compilers", start: true, packages: "build-essential cmake ninja-build pkg-config git curl ca-certificates jq ripgrep file unzip zip" },
       { id: "languages", name: "Python, Node.js, Go", start: true, packages: "python3 python3-pip python3-venv nodejs npm golang-go" },
@@ -63,11 +69,11 @@ export const MACHINES = [
       { id: "databases", name: "Databases", packages: "postgresql sqlite3 redis-server mariadb-server" },
     ],
   },
-  { id: "debian", name: "Debian", about: "A plain, stable system.", image: "docker.io/library/debian:stable-slim", manager: "apt", size: "about 200 MB", sets: [{ id: "basics", name: "Basics", start: true, packages: "git curl ca-certificates python3 jq ripgrep file procps" }] },
-  { id: "alpine", name: "Alpine", about: "Tiny and ready within a second.", image: "docker.io/library/alpine:3.22", manager: "apk", size: "about 60 MB", sets: [{ id: "basics", name: "Basics", start: true, packages: "bash git curl python3 jq ripgrep file" }] },
-  { id: "fedora", name: "Fedora", about: "Recent versions of everything.", image: "docker.io/library/fedora:latest", manager: "dnf", size: "about 500 MB", sets: [{ id: "basics", name: "Basics", start: true, packages: "git curl python3 jq ripgrep file gcc make procps-ng" }] },
-  { id: "parrot", name: "Parrot Security", about: "Another system made for security work.", image: "docker.io/parrotsec/core:latest", manager: "apt", size: "about 900 MB", sets: [{ id: "basics", name: "Basics", start: true, packages: "nmap ncat dnsutils whois sqlmap nikto whatweb git python3 jq ripgrep file" }] },
-  { id: "remnux", name: "REMnux", about: "Everything for taking malware apart. Large.", image: "docker.io/remnux/remnux-distro:noble", manager: "apt", size: "about 14 GB", sets: [] },
+  { id: "debian", name: "Debian", about: "A plain, stable system.", image: "docker.io/library/debian:stable-slim", manager: "apt", size: "about 200 MB", room: 2, sets: [{ id: "basics", name: "Basics", start: true, packages: "git curl ca-certificates python3 jq ripgrep file procps" }] },
+  { id: "alpine", name: "Alpine", about: "Tiny and ready within a second.", image: "docker.io/library/alpine:3.22", manager: "apk", size: "about 60 MB", room: 1, sets: [{ id: "basics", name: "Basics", start: true, packages: "bash git curl python3 jq ripgrep file" }] },
+  { id: "fedora", name: "Fedora", about: "Recent versions of everything.", image: "docker.io/library/fedora:latest", manager: "dnf", size: "about 500 MB", room: 3, sets: [{ id: "basics", name: "Basics", start: true, packages: "git curl python3 jq ripgrep file gcc make procps-ng" }] },
+  { id: "parrot", name: "Parrot Security", about: "Another system made for security work.", image: "docker.io/parrotsec/core:latest", manager: "apt", size: "about 900 MB", room: 5, sets: [{ id: "basics", name: "Basics", start: true, packages: "nmap ncat dnsutils whois sqlmap nikto whatweb git python3 jq ripgrep file" }] },
+  { id: "remnux", name: "REMnux", about: "Everything for taking malware apart. Large.", image: "docker.io/remnux/remnux-distro:noble", manager: "apt", size: "about 14 GB", room: 35, sets: [] },
 ];
 
 const INSTALL = {
@@ -246,7 +252,10 @@ export class Linux {
     return this.#preparing.get(id);
   }
 
-  async #prepare({ id, name, image, manager, sets }, wanted) {
+  async #prepare({ id, name, image, manager, sets, room }, wanted) {
+    const { bavail, bsize } = fs.statfsSync(this.#app.store.dir);
+    const free = Math.floor((bavail * bsize) / 1e9);
+    if (free < room) throw new No(`${name} needs about ${room} GB of free space while it is prepared, and there are ${free} GB. Free some space first.`);
     const chosen = sets.filter((set) => (wanted ? wanted.includes(set.id) : set.start));
     const from = (await this.#isReady(id)) ? `manyrein/${id}` : image;
     const box = `manyrein-prepare-${id}`;

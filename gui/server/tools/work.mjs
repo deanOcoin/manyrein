@@ -338,6 +338,43 @@ export default {
       },
     },
     {
+      id: "code_intel",
+      name: "Understand code exactly",
+      about: "Asks the language's own server where something is defined, who uses it, what type it has, and what is wrong. Works where such a server is installed.",
+      description: "Exact answers from the language server of a file's language: definition or references of a symbol, describe (type and documentation), symbols (outline with line ranges), or problems (errors and warnings, good after an edit). Give the file, and the symbol with its line if the name appears more than once.",
+      input: {
+        action: { type: "string", enum: ["definition", "references", "describe", "symbols", "problems"] },
+        file: { type: "string" },
+        symbol: { type: "string", description: "The name as it stands in the file" },
+        line: { type: "integer", description: "The line it stands on" },
+      },
+      required: ["action", "file"],
+      reach: "folder",
+      run(args, context) {
+        const { languages } = context.app;
+        const work = { definition: "definition", references: "references", describe: "describe", symbols: "symbols", problems: "problems" }[args.action];
+        if (!work) throw new No("action is definition, references, describe, symbols or problems.");
+        return languages[work](context, args);
+      },
+    },
+    {
+      id: "rename_symbol",
+      name: "Rename everywhere",
+      about: "Renames a function, class or variable in every file that uses it, exactly and at once.",
+      description: "Rename a symbol in the whole project through the language server: exact, unlike search and replace. Give the file and line where it stands.",
+      input: { file: { type: "string" }, symbol: { type: "string" }, new_name: { type: "string" }, line: { type: "integer" } },
+      required: ["file", "symbol", "new_name"],
+      reach: "folder",
+      writes: true,
+      rare: true,
+      async run(args, context) {
+        const files = await context.app.languages.rename(context, args);
+        const places = [...files].map(([name, text]) => ({ ...placeFor(context, name), text, before: context.folder.text(name) })); // all of them may be written, or none is
+        for (const { file, text } of places) write(file, text);
+        return `Renamed ${args.symbol} to ${args.new_name} in ${places.length} ${places.length === 1 ? "file" : "files"}.\n${places.map(({ inside, before, text }) => `${inside}\n${shortDiff(before, text, 0, 30)}`).join("\n")}`;
+      },
+    },
+    {
       id: "git_overview",
       name: "Git overview",
       about: "Shows branch, uncommitted changes and recent commits in one look.",

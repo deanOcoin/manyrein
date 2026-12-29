@@ -5,6 +5,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -1046,6 +1047,34 @@ export class Tasks {
     const { exitCode, stdout, stderr } = await engine.call("command/exec", { command, cwd, permissionProfile: this.#helpers.get(key), env: { PATH: `${this.#git}:${process.env.PATH}`, ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }) }, timeoutMs, disableOutputCap: true });
     if (exitCode) throw Object.assign(new Error(stderr.trim() || (exitCode === 124 ? "it took too long" : `exit code ${exitCode}`)), { stderr });
     return stdout;
+  }
+
+  /**
+   * A program that stays, such as a language server, inside the same walls.
+   * -> { write(bytes), end(), done, complaint() }; `hear(bytes)` gets what it prints
+   */
+  async stream(task, command, { cwd = task.cwd, hear }) {
+    this.#app.security.assertActive(task);
+    await this.#publish(task);
+    const { permissions } = accessSettings({ access: ["look", "edit"].includes(task.access) ? task.access : "edit", engagement: this.#app.security.engagementOf(task), name: this.#policy(task, cwd).name });
+    const { engine } = this.#app;
+    const processId = newId();
+    let complaints = "";
+    const listen = ({ method, params }) => {
+      if (method !== "command/exec/outputDelta" || params.processId !== processId) return;
+      const bytes = Buffer.from(params.deltaBase64, "base64");
+      if (params.stream === "stdout") hear(bytes);
+      else complaints = (complaints + bytes.toString("utf8")).slice(-600);
+    };
+    engine.on("notification", listen);
+    const done = engine.call("command/exec", { processId, command, cwd, permissionProfile: permissions, streamStdin: true, streamStdoutStderr: true, disableTimeout: true, disableOutputCap: true, env: { XDG_CACHE_HOME: path.join(os.tmpdir(), "manyrein-cache"), GOCACHE: path.join(os.tmpdir(), "manyrein-cache/go") } }, { lasting: true }).finally(() => engine.off("notification", listen));
+    done.catch(() => {});
+    return {
+      done,
+      complaint: () => complaints.trim().split("\n").at(-1),
+      write: (bytes) => engine.call("command/exec/write", { processId, deltaBase64: bytes.toString("base64") }).catch(() => {}),
+      end: () => engine.call("command/exec/terminate", { processId }).catch(() => {}),
+    };
   }
 
   /** Runs one command ourselves, inside the same walls the model works in. */
