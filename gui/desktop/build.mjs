@@ -77,6 +77,20 @@ const ENTITLEMENTS = `<?xml version="1.0" encoding="UTF-8"?>
 `;
 
 /**
+ * Electron keeps some switches inside its binary ("fuses"). Two of them would let
+ * any program of the same user run its own code inside this app, which may see and
+ * use your screen: NODE_OPTIONS, and a debugger that a signal opens.
+ */
+function closeDoors(binary) {
+  const mark = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX"; // then one byte for the version, one for the number of switches, one for each
+  const bytes = fs.readFileSync(binary);
+  const at = bytes.indexOf(mark) + mark.length;
+  if (at < mark.length || bytes[at] !== 1 || bytes[at + 1] < 4) throw new Error("This version of Electron keeps its switches in another way.");
+  for (const nth of [2, 3]) bytes[at + 2 + nth] = "0".charCodeAt(0);
+  fs.writeFileSync(binary, bytes);
+}
+
+/**
  * macOS ties permissions such as Accessibility to the signature. With a
  * certificate of yours they survive a new build; without one, macOS asks again.
  */
@@ -151,6 +165,7 @@ const packed = path.join(built, values.platform === "darwin" ? `${NAME}.app/Cont
 const lost = fs.readdirSync(STAGE, { recursive: true }).filter((name) => path.basename(name) !== ".DS_Store" && !fs.existsSync(path.join(packed, name)));
 if (lost.length) throw new Error(`These files did not get into the app: ${lost.join(", ")}`);
 fs.rmSync(STAGE, { recursive: true, force: true });
+closeDoors(path.join(built, { darwin: `${NAME}.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework`, win32: `${NAME}.exe`, linux: NAME }[values.platform]));
 if (values.platform !== "darwin") {
   say(`Ready: ${built}`);
   process.exit();
