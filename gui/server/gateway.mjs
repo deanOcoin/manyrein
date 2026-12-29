@@ -16,6 +16,7 @@ import {
   xray,
 } from "./guards.mjs";
 import { answersAt } from "./hosts.mjs";
+import { foldOld } from "./recall.mjs";
 import { ChatStream, SILENCE_MS, readEvents, toChat, toUsage, toolNames } from "./translate.mjs";
 import { askForSummary, compactionSink, isCompaction, pickEffort, shortenResults, spellOutCompaction, tune, withoutPictures } from "./tuning.mjs";
 
@@ -159,6 +160,8 @@ function buildRequest(route, body, maxOutput, isPrivate) {
  * ctx.hold(taskId, dollars) -> letGo(), while an answer is being written
  * ctx.moneyBack(taskId, signal) -> whether another answer just let go
  * ctx.pickTools(threadId, specs) -> the tools this conversation may use now
+ * ctx.folded(threadId, Map)   gets the old results that were shortened, in full
+ * ctx.answered({ … })         gets every finished step, for training.mjs
  * ctx.record(entry), ctx.sawCall(item), ctx.emit(type, data), ctx.shield, ctx.settings
  */
 export function createGateway(ctx) {
@@ -206,7 +209,7 @@ export async function askOnce(ctx, { model, effort, threadId, instructions, text
   // The engine repeats its own requests; nobody else repeats these.
   for (let left = 3; ; left--) {
     try {
-      await answer({ ...ctx, routes, emit() {} }, { body, threadId, send, signal });
+      await answer({ ...ctx, routes, emit() {}, folded() {}, answered() {} }, { body, threadId, send, signal });
       break;
     } catch (error) {
       if (!left || error.code === "inference_hook_denied") throw error;
@@ -243,6 +246,9 @@ async function answer(ctx, { body, threadId, send, signal }) {
   const checked = flagInjections(input);
   input = checked.input;
   const repeats = repeatCount(input);
+  const fold = threadId && ctx.settings.foldResults !== false ? foldOld(input, { window: routes[0].model.context }) : { input, saved: 0 };
+  input = fold.input;
+  if (fold.folded) ctx.folded(threadId, fold.folded);
   const size = xray({ ...body, input });
   const tellContext = (tools) =>
     ctx.emit("context", {
@@ -252,6 +258,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
       tools: toolNames(tools), // those that really go out with this step
       window: routes[0].model.context,
       masked: ctx.settings.maskSecrets ? countMasked(input) : 0,
+      ...(fold.saved > 0 && { folded: { count: fold.folded.size, saved: fold.saved } }),
       flagged: checked.flagged,
       repeats,
     });
@@ -369,7 +376,9 @@ async function answer(ctx, { body, threadId, send, signal }) {
           reason: failure?.message,
         });
       }
+      const items = [];
       const refused = await relay(ctx, {
+        items,
         route,
         request,
         model: body.model,
@@ -380,7 +389,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
         task,
         send: compacting ? compactionSink(send) : cut ? askForSummary(send) : send,
       });
-      if (!refused) return;
+      if (!refused) return ctx.answered({ threadId, model: model.slug, input, tools, items });
       remember(refused);
       if (!refused.retry) break;
     } finally {
@@ -392,7 +401,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
 }
 
 async function relay(ctx, options) {
-  const { route, request, model: slug, upstream, started, inputTokens, threadId, task, send } = options;
+  const { route, request, model: slug, upstream, started, inputTokens, threadId, task, send, items } = options;
   const { host, model } = route;
   let firstToken;
   let written = 0; // rough tokens, for hosts that do not count
@@ -412,6 +421,7 @@ async function relay(ctx, options) {
   };
   const forward = (event) => {
     if (event.type === "response.output_item.done") {
+      items.push(event.item);
       // The real value goes back in only where a command needs it.
       const item = ctx.shield.unmaskCall(event.item, sent);
       ctx.sawCall(item);

@@ -169,11 +169,13 @@ export class Tasks {
     };
     this.#tasks.set(task.id, task);
     this.save(task);
+    if (["full", "bypass"].includes(task.access)) this.#app.activity.add(task, undefined, { kind: "change", what: `Started with access "${task.access}"`, by: "you" });
     return task;
   }
 
   update(id, patch) {
     const task = this.get(id);
+    if (patch.access && patch.access !== task.access) this.#app.activity.add(task, undefined, { kind: "change", what: `Access changed from "${task.access}" to "${patch.access}"`, by: "you" });
     const allowed = ["title", "models", "effort", "mode", "access", "cap", "check", "private", "archived", "findingId", "hunt", "firstWins"];
     for (const key of allowed) if (key in patch) task[key] = patch[key];
     this.save(task);
@@ -655,6 +657,7 @@ export class Tasks {
       }
       running?.items.push(item);
       this.#app.security.onItem(task, lane, item);
+      this.#app.activity.onItem(task, lane, item);
       // Later changes of the limits may not have survived the summary.
       if (item.type === "contextCompaction") lane.toldLimits = null;
     }
@@ -726,7 +729,10 @@ export class Tasks {
     // A judge or adviser only reads. Asking whether it may write would hold up the run for nothing.
     if (lane.readOnly && !isTool) return engine.reply(id, { decision: "decline" });
     if (task.archived) return engine.reply(id, isTool ? { action: "decline", content: null } : { decision: "decline" }); // nobody sees it
-    if (params.command && !this.#app.escalated.has(params.itemId) && this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))) return engine.reply(id, { decision: "accept" });
+    if (params.command && !this.#app.escalated.has(params.itemId) && this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))) {
+      this.#app.activity.allowed(params.itemId, "you, for this task");
+      return engine.reply(id, { decision: "accept" });
+    }
     const key = randomUUID();
     const view = {
       key,
@@ -840,6 +846,9 @@ export class Tasks {
   }
 
   #settle(task, lane, id, params, check) {
+    const by = check.by === "rule" ? "a fixed rule" : check.by;
+    if (check.decision === "allow") this.#app.activity.allowed(params.itemId, by);
+    else this.#app.activity.add(task, lane, { kind: "decision", what: params.command ? plainCommand(params.command) : "A change of files", ok: false, by, why: check.reason });
     this.#app.security.checked(params.itemId, check);
     this.note(task, lane, "app/checked", { itemId: params.itemId, ...check });
     this.#app.engine.reply(id, { decision: check.decision === "allow" ? "accept" : "decline" });
@@ -873,6 +882,7 @@ export class Tasks {
       decision = "accept";
     }
     if (view.method === "app/leave" && decision === "acceptForSession" && !view.params.once) this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(view.params.key));
+    this.#log(task, lane, view, allow);
     if (request.decide) {
       request.decide(allow && view.method === "app/question" ? String(text ?? "").trim() || "Yes" : allow);
       this.#app.emit("answered", { key });
@@ -896,6 +906,16 @@ export class Tasks {
     );
     this.#app.emit("answered", { key });
     this.#setStatus(this.get(view.taskId));
+  }
+
+  /** Your answer, for the list of what happened. What the safety check asked about is logged where it is settled. */
+  #log(task, lane, { method, params, changes, check }, allow) {
+    const { activity } = this.#app;
+    if (check || ["app/question", "app/budget"].includes(method)) return;
+    if (allow && params.itemId) return activity.allowed(params.itemId, "you"); // the thing itself is logged when it is done
+    const tool = params._meta?.tool_name;
+    const what = method === "app/leave" ? `${params.title} ${params.detail ?? ""}`.trim() : params.command ? plainCommand(params.command) : tool ? `${params.serverName}: ${tool}` : `Change ${(changes ?? []).map((change) => change.path).join(", ") || "files"}`;
+    activity.add(task, lane, { kind: "decision", what, ok: allow, by: "you" });
   }
 
   /** The engine died: finish what was open so nothing waits forever. */
@@ -998,6 +1018,7 @@ export class Tasks {
     task.yourTurn = false; // a plan that waited for an answer is gone too
     delete task.build;
     this.save(task);
+    this.#app.activity.add(task, undefined, { kind: "change", what: `Undid a request${only ? ` (${only.length} ${only.length === 1 ? "part" : "parts"})` : ""}`, by: "you" });
     this.note(task, undefined, "app/undone", { runId, saved, only });
   }
 
@@ -1008,6 +1029,7 @@ export class Tasks {
     await this.alone(task, async () => {
       const saved = await this.#app.snapshots.take(task.cwd);
       await this.#app.snapshots.restore(task.cwd, checkpoint, only);
+      this.#app.activity.add(task, undefined, { kind: "change", what: "Brought back an earlier state of the files", by: "you" });
       this.note(task, undefined, "app/restored", { saved });
     });
   }

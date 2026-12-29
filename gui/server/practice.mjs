@@ -70,8 +70,9 @@ export async function startPractice(port = 0) {
   let vouchers = 1;
   let used = 0;
 
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, `http://${req.headers.host ?? "localhost"}`);
+  const answer = async (req, res) => {
+    const url = URL.parse(req.url, `http://${req.headers.host ?? "localhost"}`);
+    if (!url) return res.writeHead(400).end("Bad request"); // such as "//", which scanners send
     const q = (name) => url.searchParams.get(name) ?? "";
     let raw = "";
     for await (const chunk of req.setEncoding("utf8")) if ((raw += chunk).length > 100_000) return res.destroy();
@@ -166,7 +167,8 @@ export async function startPractice(port = 0) {
       default:
         return send(404, page("Not found", `<p>Nothing at ${url.pathname.replace(/[<>&"]/g, "")}</p>`));
     }
-  });
+  };
+  const server = http.createServer((req, res) => answer(req, res).catch(() => res.destroy())); // whatever a scanner sends, the app goes on
   await new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
   const at = server.address().port;
   return {

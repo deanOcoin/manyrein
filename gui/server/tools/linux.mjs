@@ -13,7 +13,8 @@ const chosen = (context, id) => {
 };
 /** The end of a long output usually says the most. */
 const fit = (text) => (text.length <= LONGEST ? text : `${text.slice(0, LONGEST * 0.3)}\n\n… (${text.length - LONGEST} characters left out; write to a file and read parts of it) …\n\n${text.slice(-LONGEST * 0.7)}`);
-const outside = (refused) => (refused.length ? `\n(Not in scope, so unreachable: ${refused.slice(0, 8).join(", ")})` : "");
+/** What a command could and could not reach, where that may surprise. */
+const reached = ({ refused, here }) => `${refused.length ? `\n(Not in scope, so unreachable: ${refused.slice(0, 8).join(", ")})` : ""}${here.length ? `\n(${here.map((port) => `127.0.0.1:${port}`).join(", ")} is what runs on the user's computer, not in this machine)` : ""}`;
 
 export default {
   id: "linux",
@@ -26,7 +27,7 @@ export default {
       id: "linux_run",
       name: "Run in Linux",
       about: "Runs a command in Kali, Ubuntu or another Linux. The first time, you are asked whether it may be set up.",
-      description: "Run a shell command in an isolated Linux machine; the project folder is at /work. Kali has nmap, sqlmap, ffuf, nuclei, nikto, gobuster, sslscan, testssl, gitleaks and more, with word lists in /usr/share/dirb/wordlists; Ubuntu has compilers and languages. In an engagement only in-scope hosts that the command names are reachable, name lookups are off (use nmap -n -sT -Pn), and 127.0.0.1 is the machine itself. With background: true it returns a job for linux_job.",
+      description: "Run a shell command in an isolated Linux machine; the project folder is at /work. Kali has nmap, sqlmap, ffuf, nuclei, nikto, gobuster, sslscan, testssl, gitleaks and more, with word lists in /usr/share/dirb/wordlists; Ubuntu has compilers and languages. In an engagement only in-scope hosts that the command names are reachable, name lookups are off (use nmap -n -sT -Pn), and 127.0.0.1 is the machine itself, except for ports that the command names, such as 127.0.0.1:3000: if 127.0.0.1 is in scope, they lead to the user's computer. With background: true it returns a job for linux_job.",
       input: { command: { type: "string" }, machine, seconds: { type: "integer", description: "Time limit, 120 by default, at most 1800" }, background: { type: "boolean", description: "For scans and servers that take long" } },
       required: ["command"],
       reach,
@@ -39,12 +40,12 @@ export default {
         const id = chosen(context, wanted);
         await app.linux.assertReady(id, leave);
         if (background) {
-          const { job, refused } = await app.linux.begin(task, lane, id, String(command));
-          return `Started as job ${job}. Read it with linux_job.${outside(refused)}`;
+          const started = await app.linux.begin(task, lane, id, String(command));
+          return `Started as job ${started.job}. Read it with linux_job.${reached(started)}`;
         }
         const limit = Math.min(1800, Math.max(1, Number(seconds) || 120));
-        const { code, output, refused } = await app.linux.exec(task, lane, id, String(command), { timeout: limit * 1000, signal });
-        return `${code === 124 || code === 137 ? `(stopped after ${limit} seconds)` : `(exit code ${code})`}${outside(refused)}\n${fit(output) || "(no output)"}`;
+        const { code, output, ...reaches } = await app.linux.exec(task, lane, id, String(command), { timeout: limit * 1000, signal });
+        return `${code === 124 || code === 137 ? `(stopped after ${limit} seconds)` : `(exit code ${code})`}${reached(reaches)}\n${fit(output) || "(no output)"}`;
       },
     },
     {

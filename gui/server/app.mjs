@@ -5,6 +5,7 @@ import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { Activity } from "./activity.mjs";
 import { Engine, cleanEnv } from "./engine.mjs";
 import { toolServer, writeConfig, writeModelList } from "./engine-home.mjs";
 import { askOnce, createGateway } from "./gateway.mjs";
@@ -17,11 +18,13 @@ import { Linux } from "./linux.mjs";
 import { LanguageServers } from "./lsp.mjs";
 import { Modes } from "./modes.mjs";
 import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
+import { Recall } from "./recall.mjs";
 import { Security } from "./security.mjs";
 import { walledSnapshots } from "./snapshots.mjs";
 import { Store } from "./store.mjs";
 import { Tasks } from "./tasks.mjs";
 import { Toolbox } from "./toolcheck.mjs";
+import { Training } from "./training.mjs";
 import { Tools } from "./tools/index.mjs";
 import { parse, parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
@@ -62,6 +65,9 @@ export async function startApp({ dataDir, bin, port, shell }) {
   app.hosts = new Hosts(app);
   app.toolbox = new Toolbox(app);
   app.security = new Security(app);
+  app.recall = new Recall();
+  app.activity = new Activity(app);
+  app.training = new Training(app);
   app.tools = new Tools(app);
   app.browsers = new Browsers(app);
   app.computer = new Computer(app);
@@ -123,6 +129,8 @@ export async function startApp({ dataDir, bin, port, shell }) {
       store.append("ledger.jsonl", entry);
       app.tasks.addCost(entry.threadId, entry);
     },
+    folded: (threadId, originals) => app.recall.keep(threadId, originals),
+    answered: (example) => app.training.keep(example).catch(() => {}), // it must never hold up the work
     sawCall: (item) => app.sawCall(item),
     emit: (type, data) => app.tasks.fromGateway(type, data),
   };
@@ -384,6 +392,13 @@ export async function startApp({ dataDir, bin, port, shell }) {
     startBuild: async ({ taskId, runId }) => app.modes.startBuild(taskId, runId),
     startHunt: async ({ taskId, runId, areas }) => app.modes.startHunt(taskId, runId, areas),
     report: async ({ id, format }) => (format === "sarif" ? { text: JSON.stringify(app.security.sarif(id), null, 2) } : { text: app.security.report(id) }),
+
+    // What happened, and examples from it
+    activity: async (which) => app.activity.list(which),
+    activityText: async ({ month }) => ({ text: app.activity.text(month) }),
+    training: async () => app.training.view(),
+    trainingText: async (how) => ({ text: app.training.text(how) }),
+    clearTraining: async () => app.training.clear(),
 
     // Spending and results
     insights: async () => ({ ledger: store.lines("ledger.jsonl"), swaps: store.lines("swaps.jsonl"), ratings: store.lines("ratings.jsonl") }),

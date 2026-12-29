@@ -156,8 +156,8 @@ export default {
       id: "read_files",
       name: "Read files",
       about: "Reads one or several files, or parts of them, with line numbers.",
-      description: "Read one or more text files of the project with line numbers, whole or by range: [\"src/app.js:40-120\", \"README.md\"]. Read everything you need in one call.",
-      input: { files: { type: "array", items: { type: "string" }, description: "Paths, each with an optional :from-to" } },
+      description: "Read text files with line numbers, whole or a range: [\"src/app.js:40-120\", \"README.md\"]. Read all you need in one call.",
+      input: { files: { type: "array", items: { type: "string" }, description: "Paths, each with :from-to if wanted" } },
       required: ["files"],
       reach: "folder",
       sample: { files: ["does-not-exist.txt"] },
@@ -188,15 +188,15 @@ export default {
       id: "search_files",
       name: "Search in files",
       about: "Finds text or a pattern in the whole project, grouped by file.",
-      description: "Search the project's files (ripgrep, skips what git ignores). Results are grouped by file with line numbers. Better than grep in a shell: the answer is short and complete.",
+      description: "Search the project's files with ripgrep. The answer is short, grouped by file, with line numbers.",
       input: {
-        pattern: { type: "string", description: "Text or regular expression" },
-        exact: { type: "boolean", description: "true: plain text, no regular expression" },
-        path: { type: "string", description: "Only below this folder or in this file" },
-        glob: { type: "string", description: "Only these files, for example *.{ts,tsx} or !*.test.js" },
-        word: { type: "boolean", description: "Whole words only" },
+        pattern: { type: "string", description: "Regular expression" },
+        exact: { type: "boolean", description: "Plain text instead" },
+        path: { type: "string", description: "Only in this folder or file" },
+        glob: { type: "string", description: "Such as *.{ts,tsx} or !*.test.js" },
+        word: { type: "boolean", description: "Whole words" },
         any_case: { type: "boolean" },
-        around: { type: "integer", description: "Lines of context, at most 10" },
+        around: { type: "integer", description: "Lines of context" },
       },
       required: ["pattern"],
       reach: "folder",
@@ -227,7 +227,7 @@ export default {
       id: "find_files",
       name: "Find files",
       about: "Lists files by name, newest first.",
-      description: "Find files of the project by a glob (src/**/*.test.ts) or a part of their name. Newest first, with sizes. Without a name: an overview of the folders.",
+      description: "Find files by a glob (src/**/*.test.ts) or part of a name, newest first. Without a name: an overview of the folders.",
       input: { name: { type: "string" }, path: { type: "string", description: "Only below this folder" } },
       reach: "folder",
       sample: {},
@@ -256,7 +256,7 @@ export default {
       id: "edit_file",
       name: "Edit a file",
       about: "Replaces exact lines in a file. Several changes are made together or not at all.",
-      description: "Change a file by replacing exact text. Each edit has old (copied exactly from the file, with enough lines to be unique) and new. All edits of a call are made or none. If old does not match, you get the closest place.",
+      description: "Change a file by replacing exact text. Copy old exactly from the file, with enough lines to be unique. All edits of a call are made or none.",
       input: {
         file: { type: "string" },
         edits: { type: "array", items: { type: "object", properties: { old: { type: "string" }, new: { type: "string" }, all: { type: "boolean", description: "Replace every place" } }, required: ["old", "new"] } },
@@ -280,7 +280,7 @@ export default {
       id: "write_file",
       name: "Write a file",
       about: "Creates a new file, or replaces a whole one if the model says so.",
-      description: "Create a file with this content. To replace an existing file completely, set replace: true; for smaller changes use edit_file.",
+      description: "Create a file. replace: true overwrites one that exists; for smaller changes use edit_file.",
       input: { file: { type: "string" }, content: { type: "string" }, replace: { type: "boolean" } },
       required: ["file", "content"],
       reach: "folder",
@@ -300,8 +300,8 @@ export default {
       id: "run_tests",
       name: "Run tests",
       about: "Runs the project's tests in the sandbox and shows only the failures.",
-      description: "Run the project's tests and get a short result: how many passed, and each failure with its message. Finds the test command by itself; give command for a part of the tests, for example \"npm test -- login\".",
-      input: { command: { type: "string", description: "Only if the usual one is wrong or too much" }, seconds: { type: "integer", description: "Time limit, 300 by default" } },
+      description: "Run the project's tests and get a short result with every failure. Finds the command by itself; give one to run a part, such as npm test -- login.",
+      input: { command: { type: "string", description: "Only if needed" }, seconds: { type: "integer", description: "At most, 300 by default" } },
       reach: "folder",
       async run({ command, seconds = 300 }, { folder, run, task }) {
         const chosen = command?.trim() || task.check || detectTests(folder);
@@ -315,7 +315,7 @@ export default {
       id: "check_code",
       name: "Check code",
       about: "Runs the type checkers and linters a project uses, and lists the problems with file and line.",
-      description: "Check code for mistakes with the tools this project has: type checker, linter, compiler or syntax check. Give files to look only at those, for example the ones you just changed. Do this after editing, before you say it works.",
+      description: "Check code with the project's own type checker, linter or compiler: everything, or the files you name. Do this after editing, before you say it works.",
       input: { files: { type: "array", items: { type: "string" } } },
       reach: "folder",
       async run({ files }, { folder, run }) {
@@ -341,12 +341,12 @@ export default {
       id: "code_intel",
       name: "Understand code exactly",
       about: "Asks the language's own server where something is defined, who uses it, what type it has, and what is wrong. Works where such a server is installed.",
-      description: "Exact answers from the language server of a file's language: definition or references of a symbol, describe (type and documentation), symbols (outline with line ranges), or problems (errors and warnings, good after an edit). Give the file, and the symbol with its line if the name appears more than once.",
+      description: "Ask the language server: definition or references of a symbol, describe (its type), symbols (outline of a file) or problems (errors in a file). Exact, unlike a text search. Give the line if the name appears more than once.",
       input: {
         action: { type: "string", enum: ["definition", "references", "describe", "symbols", "problems"] },
         file: { type: "string" },
-        symbol: { type: "string", description: "The name as it stands in the file" },
-        line: { type: "integer", description: "The line it stands on" },
+        symbol: { type: "string", description: "Its name" },
+        line: { type: "integer", description: "Where it stands" },
       },
       required: ["action", "file"],
       reach: "folder",
@@ -381,6 +381,7 @@ export default {
       description: "One look at the repository: branch, how far ahead or behind, changed files with line counts, the latest commits. With file or commit: the changes themselves as a diff.",
       input: { file: { type: "string", description: "Show this file's uncommitted changes" }, commit: { type: "string", description: "Show this commit" } },
       reach: "folder",
+      rare: true,
       async run({ file, commit }, { run, folder }) {
         const git = async (args, lines = 80) => {
           const { stdout } = await run(`git --no-pager -c color.ui=false -c core.fsmonitor=false ${args}`, { timeoutMs: 30_000 });
@@ -404,6 +405,7 @@ export default {
       description: "See everything that was changed in the folder since the user's request, by edits or by commands, as a diff. Use it to review your own work before you finish.",
       input: { file: { type: "string", description: "Only this file" } },
       reach: "folder",
+      rare: true,
       async run({ file }, { app, task }) {
         const diff = await app.modes.changesOf(task, file);
         if (diff === undefined) throw new No("There is no checkpoint to compare with. Use git_overview.");

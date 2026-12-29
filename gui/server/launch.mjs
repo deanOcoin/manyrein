@@ -37,5 +37,29 @@ export async function launch({ shell, tell } = {}) {
   const bin = await findEngine(dataDir, tell);
   const running = await startApp({ dataDir, bin, port, shell });
   fs.writeFileSync(lock, JSON.stringify({ url: running.url, pid: process.pid }), { mode: 0o600 });
+  surviveStrays(running.app);
   return running;
+}
+
+/**
+ * One stray error, for example in a connection that a tool had already given up,
+ * must not end every task that is working. Many at once mean that something is
+ * really broken, and a fresh start is better.
+ */
+function surviveStrays({ store, emit }) {
+  let recent = [];
+  for (const kind of ["uncaughtException", "unhandledRejection"]) {
+    process.on(kind, (error) => {
+      const { message = String(error), stack = "" } = error ?? {};
+      console.error(stack || message);
+      recent = [...recent.filter((at) => Date.now() - at < 10_000), Date.now()];
+      if (recent.length > 20) process.exit(1);
+      try {
+        store.append("errors.jsonl", { at: Date.now(), kind, message, stack });
+        emit("toast", { tone: "warn", text: `Something in the app went wrong, and it goes on: ${message.slice(0, 200)}` });
+      } catch {
+        // Such as a full disk. There is nobody left to tell.
+      }
+    });
+  }
 }

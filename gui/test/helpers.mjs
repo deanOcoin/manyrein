@@ -6,8 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
 import { exec } from "node:child_process";
+import { Activity } from "../server/activity.mjs";
 import { startApp } from "../server/app.mjs";
 import { SecretShield } from "../server/guards.mjs";
+import { Recall } from "../server/recall.mjs";
 import { Security } from "../server/security.mjs";
 import { Store } from "../server/store.mjs";
 import { Tools } from "../server/tools/index.mjs";
@@ -15,6 +17,15 @@ import { COLORS } from "../server/toolcheck.mjs";
 
 const installed = path.join(os.homedir(), ".manyrein/engine-0.180.0/bin/codex-app-server");
 export const ENGINE = process.env.CODEX_ENGINE ?? (existsSync(installed) ? installed : undefined);
+
+/** Waits for something that is about to happen, however busy the computer is. */
+export async function until(isSo, ms = 20_000) {
+  for (const end = Date.now() + ms; Date.now() < end; ) {
+    if (await isSo()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`It did not happen within ${ms / 1000} seconds: ${isSo}`);
+}
 
 export const say = (content) => [{ choices: [{ delta: { content } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] }];
 export const think = (reasoning_content) => ({ choices: [{ delta: { reasoning_content } }] });
@@ -167,9 +178,12 @@ export async function toolBench(t, files = {}, { packs, scope = ["127.0.0.1", "l
   app.modes = { hasHelper: () => false, changesOf: async () => undefined };
   app.computer = {};
   app.engineBin = ENGINE;
+  app.recall = new Recall();
+  app.activity = new Activity(app);
   app.security = new Security(app);
   app.tools = new Tools(app, packs);
   const { id: engagementId } = await app.security.saveEngagement({ name: "Lab", kind: "lab", authorization: "My own machine", confirmed: true, rate: 500, scope, ...engagement });
-  const use = async (id, args = {}) => (await app.tools.tryOut(id, args, { cwd, engagementId: ["target"].includes(app.tools.get(id).reach) || app.tools.get(id).only ? engagementId : undefined })).text;
+  const needsEngagement = ({ reach, only, pack }) => reach === "target" || (only && pack.id !== "help");
+  const use = async (id, args = {}) => (await app.tools.tryOut(id, args, { cwd, engagementId: needsEngagement(app.tools.get(id)) ? engagementId : undefined })).text;
   return { app, cwd, root, engagementId, use };
 }

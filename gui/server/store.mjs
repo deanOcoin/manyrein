@@ -36,11 +36,30 @@ export class Store {
 
   append(name, entry) {
     const file = this.path(name);
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     // A crash can cut the last line short; the next one must not be glued to it.
-    const isCut = !this.#whole.has(file) && fs.existsSync(file) && !fs.readFileSync(file, "utf8").endsWith("\n") && fs.statSync(file).size > 0;
-    this.#whole.add(file);
-    fs.appendFileSync(file, `${isCut ? "\n" : ""}${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    let start = "";
+    if (!this.#whole.has(file)) {
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      if (this.#isCut(file)) start = "\n";
+      this.#whole.add(file);
+    }
+    fs.appendFileSync(file, `${start}${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  }
+
+  /** Reads only the last byte: a log can be large. */
+  #isCut(file) {
+    const { size } = fs.statSync(file, { throwIfNoEntry: false }) ?? { size: 0 };
+    if (!size) return false;
+    const handle = fs.openSync(file, "r");
+    const last = Buffer.alloc(1);
+    fs.readSync(handle, last, 0, 1, size - 1);
+    fs.closeSync(handle);
+    return last[0] !== 10;
+  }
+
+  /** The files in one of its folders. */
+  names(dir) {
+    return fs.existsSync(this.path(dir)) ? fs.readdirSync(this.path(dir)) : [];
   }
 
   lines(name) {
@@ -61,6 +80,7 @@ export class Store {
   }
 
   remove(name) {
+    this.#whole.clear(); // its folder may be gone with it
     fs.rmSync(this.path(name), { recursive: true, force: true });
   }
 }

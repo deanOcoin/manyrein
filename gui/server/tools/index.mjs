@@ -25,6 +25,7 @@
 //   needs         the host whose key it needs: "nanogpt"
 //   writes        true if it changes files
 //   rare          true: the model has to look it up with find_tools first
+//   after         the tool (or one of those) that has to be used first; this one comes with it
 //   passive       true: also allowed in a look-only engagement
 //   shown(args)   one short line for the evidence log
 //   risky(args)   the same thing written as a command, if it should be checked first
@@ -36,20 +37,23 @@
 import { randomBytes } from "node:crypto";
 import { checkpointsOf } from "../policy.mjs";
 import { Folder, No, Target, lookUp, openWeb } from "../reach.mjs";
+import { fitArguments } from "./arguments.mjs";
 import browser from "./browser.mjs";
 import computer from "./computer.mjs";
 import decode from "./decode.mjs";
 import help from "./help.mjs";
 import linux from "./linux.mjs";
+import programs from "./programs.mjs";
 import recon from "./recon.mjs";
 import report from "./report.mjs";
 import web from "./web.mjs";
 import work from "./work.mjs";
 
-const PACKS = [help, work, web, browser, computer, linux, decode, recon, report];
+const PACKS = [help, work, web, browser, computer, linux, programs, decode, recon, report];
 
 const LONGEST = 30_000; // characters of one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;
+const NAMED = 5; // tools of a pack that the model hears of by name
 const NATIVE = "chatgpt/"; // these models' traffic skips the gateway
 
 const words = (text) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
@@ -130,9 +134,10 @@ export class Tools {
   visible(task, lane) {
     const packs = this.packsOf(task);
     const found = this.#found.get(lane.threadId);
-    const having = (mode) => [...this.#tools.values()].filter((tool) => this.modeOf(tool, task, lane, packs) === mode).map((tool) => tool.id);
-    const needed = having("needed");
-    const ids = new Set([...having("always"), ...needed.filter((id) => found?.has(id))]);
+    const isFixed = lane.model.startsWith(NATIVE); // its list cannot grow later
+    const having = (mode) => [...this.#tools.values()].filter((tool) => this.modeOf(tool, task, lane, packs) === mode);
+    const needed = having("needed").map((tool) => tool.id);
+    const ids = new Set([...having("always").filter((tool) => !tool.after || isFixed || found?.has(tool.id)).map((tool) => tool.id), ...needed.filter((id) => found?.has(id))]);
     if (needed.every((id) => ids.has(id))) ids.delete("find_tools"); // nothing left to find
     return ids;
   }
@@ -154,12 +159,12 @@ export class Tools {
     return specs.filter(({ name }) => !this.#tools.has(name) || ids.has(name)).map((spec) => (spec.name === "find_tools" ? { ...spec, description: `${spec.description}\n${this.#index(task, lane, ids)}` } : spec));
   }
 
-  /** The names of what can be found. They say enough to know when to look. */
+  /** What can be found, in a line per pack: enough to know when to look. */
   #index(task, lane, ids) {
     const packs = this.packsOf(task);
     return this.#packs.flatMap((pack) => {
-      const names = pack.tools.map((tool) => this.#tools.get(tool.id)).filter((tool) => !ids.has(tool.id) && this.modeOf(tool, task, lane, packs) === "needed").map((tool) => tool.id);
-      return names.length ? [`${pack.name}: ${names.join(", ")}`] : [];
+      const names = pack.tools.map((tool) => this.#tools.get(tool.id)).filter((tool) => !ids.has(tool.id) && !tool.after && this.modeOf(tool, task, lane, packs) === "needed").map((tool) => tool.id);
+      return names.length ? [`${pack.name}: ${names.length > NAMED ? `${names.slice(0, NAMED - 1).join(", ")} and ${names.length - NAMED + 1} more` : names.join(", ")}`] : [];
     }).join("\n");
   }
 
@@ -179,8 +184,13 @@ export class Tools {
       .sort((a, b) => b[0] - a[0])
       .slice(0, FOUND_AT_ONCE)
       .map(([, tool]) => tool);
-    this.#found.set(lane.threadId, new Set([...(this.#found.get(lane.threadId) ?? []), ...best.map((tool) => tool.id)]));
+    this.#open(lane, best.map((tool) => tool.id));
     return best;
+  }
+
+  /** Puts tools in front of the model from its next step on. */
+  #open(lane, ids) {
+    if (ids.length) this.#found.set(lane.threadId, new Set([...(this.#found.get(lane.threadId) ?? []), ...ids]));
   }
 
   // ------------------------------------------------------------- running
@@ -255,7 +265,7 @@ export class Tools {
       /** A command in the sandbox, with what the model itself may do and no more. In an engagement it is checked first. */
       run: async (command, options) => {
         if (task.access === "full" && !(await context.leave({ key: `run ${command}`, title: "May I run this?", detail: command }))) throw new No("The user did not allow that command.");
-        return app.security.run(task, command, { ask: by === "work", byHand: by !== "work", cwd: lane.cwd, signal, access: lane.readOnly ? "look" : task.access, ...options });
+        return app.security.run(task, command, { quiet: true, ask: by === "work", byHand: by !== "work", cwd: lane.cwd, signal, access: lane.readOnly ? "look" : task.access, ...options });
       },
       find: (need) => this.find(task, lane, need),
       describe: (found) => found.map((entry) => this.#spec(entry)),
@@ -275,8 +285,8 @@ export class Tools {
     const why = this.#blocked(tool, task, lane);
     if (why) throw new No(why);
     if (by === "work" && this.modeOf(tool, task, lane) === "off") throw new No("The user switched this tool off.");
-    const missing = (tool.required ?? []).find((name) => args?.[name] == null || args[name] === "");
-    if (missing) throw new No(`"${missing}" is missing.`);
+    let ignored;
+    ({ args, ignored } = fitArguments(tool, args));
 
     const isTarget = tool.reach === "target" || (["browser", "linux"].includes(tool.reach) && Boolean(task.engagementId));
     let check;
@@ -292,11 +302,20 @@ export class Tools {
     // Without the sandbox, every change is yours to allow, as it is for commands.
     if (tool.writes && task.access === "full" && !(await context.leave({ key: "change files", title: "May I change files in this folder?", detail: `${tool.name}: ${args.file ?? ""}` }))) throw new No("The user did not allow that change.");
     const started = Date.now();
-    const log = (output, exitCode) => isTarget && security.logTool(task, lane, { command: `${id} ${tool.shown?.(args) ?? JSON.stringify(args).slice(0, 300)}`, exitCode, output, check });
+    const said = tool.shown?.(args) ?? JSON.stringify(args).slice(0, 300);
+    const log = (output, exitCode) => {
+      if (isTarget) security.logTool(task, lane, { command: `${id} ${said}`, exitCode, output, check });
+      // What only works on its arguments leaves no trace on this computer, so it is not worth a line.
+      if (by === "check" || (tool.reach === "none" && !tool.writes)) return;
+      const kind = tool.writes ? "edit" : ["browser", "computer"].includes(tool.reach) ? "outside" : "tool";
+      this.#app.activity.add(task, lane, { kind, what: `${tool.name}: ${said}`, ok: !exitCode, ms: Date.now() - started, by: by === "you" ? "you" : lane.model, where: tool.reach, ...(exitCode && { why: output }), ...(check && { allowedBy: check.by === "rule" ? "a fixed rule" : check.by }) });
+    };
     try {
-      const answer = await tool.run(args ?? {}, context);
-      const { text, images = [] } = typeof answer === "string" ? { text: answer } : answer;
+      const answer = await tool.run(args, context);
+      let { text, images = [] } = typeof answer === "string" ? { text: answer } : answer;
+      if (ignored.length) text += `\n(${ignored.map((name) => `"${name}"`).join(", ")} ${ignored.length === 1 ? "is not an argument" : "are not arguments"} of this tool and did nothing. It takes: ${Object.keys(tool.input ?? {}).join(", ") || "nothing"}.)`;
       this.#saw(id, { ok: true, ms: Date.now() - started, by });
+      this.#open(lane, [...this.#tools.values()].filter((other) => [other.after].flat().includes(id)).map((other) => other.id));
       log(text, 0);
       return { text: shorten(text), images };
     } catch (error) {
@@ -358,5 +377,6 @@ export class Tools {
   /** Forgets what a conversation that is gone had looked up. */
   forgetLane(threadId) {
     this.#found.delete(threadId);
+    this.#app.recall.forget(threadId);
   }
 }

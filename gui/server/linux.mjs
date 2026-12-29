@@ -28,8 +28,8 @@ const USER = "worker"; // commands of models run as this one, who cannot change 
 
 /**
  * `sets` are groups of programs that can be added; the first ones are there from
- * the start. `room` is the free disk space in GB that preparing needs: for a
- * moment there are several copies.
+ * the start, and `then` is run once they are in. `room` is the free disk space in
+ * GB that preparing needs: for a moment there are several copies.
  */
 export const MACHINES = [
   {
@@ -42,7 +42,7 @@ export const MACHINES = [
     room: 7,
     sets: [
       { id: "network", name: "Networks", start: true, packages: "nmap ncat dnsutils whois masscan sslscan testssl.sh curl" },
-      { id: "web", name: "Web", start: true, packages: "sqlmap ffuf gobuster nikto whatweb wafw00f nuclei httpx-toolkit subfinder dirb" },
+      { id: "web", name: "Web", start: true, packages: "sqlmap ffuf gobuster nikto whatweb wafw00f nuclei httpx-toolkit subfinder dirb", then: "nuclei -update-templates -silent" },
       { id: "code", name: "Code and secrets", start: true, packages: "git python3 python3-pip jq ripgrep file xxd gitleaks" },
       { id: "lists", name: "Large word lists (2 GB)", packages: "seclists wordlists" },
       { id: "containers", name: "Images and packages", packages: "trivy" },
@@ -82,7 +82,7 @@ const INSTALL = {
   dnf: (names) => `dnf install -y -q ${names}`,
 };
 /** What every machine needs for the lock and for running commands. */
-const BASE = { apt: "iptables ca-certificates procps coreutils", apk: "iptables ip6tables ca-certificates procps coreutils shadow", dnf: "iptables-nft ca-certificates procps-ng coreutils shadow-utils" };
+const BASE = { apt: "iptables socat ca-certificates procps coreutils", apk: "iptables ip6tables socat ca-certificates procps coreutils shadow", dnf: "iptables-nft socat ca-certificates procps-ng coreutils shadow-utils" };
 
 const quote = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
 /** Named outright, because engines disagree about what an image starts by itself. */
@@ -90,13 +90,23 @@ const WAITS = (image) => ["--entrypoint", "/bin/sh", image, "-c", "sleep infinit
 const PACKAGE = /^[a-z0-9][a-z0-9+._-]{0,80}$/i;
 
 /** Hosts and addresses that a command mentions. */
+const HERE = ["localhost", "127.0.0.1"];
 const hostsIn = (command) => [...new Set(command.match(/(?:\d{1,3}\.){3}\d{1,3}|(?:[a-z0-9](?:[a-z0-9-]{0,62})\.)+[a-z][a-z0-9-]{1,62}/gi) ?? [])];
+
+/** Ports of this computer that a command mentions: localhost:3000, or http://127.0.0.1/. */
+const portsIn = (command) => [...new Set([...command.matchAll(/(?:(https?):\/\/)?\b(?:localhost|127\.0\.0\.1)(?::(\d{1,5}))?/gi)].map(([, scheme, port]) => Number(port ?? { http: 80, https: 443 }[scheme?.toLowerCase()] ?? 0)))].filter((port) => port > 0 && port < 65536);
+const answers = (port) =>
+  new Promise((resolve) => {
+    const socket = net.connect({ port, host: "127.0.0.1", timeout: 1000 });
+    for (const [event, is] of [["connect", true], ["error", false], ["timeout", false]]) socket.once(event, () => (socket.destroy(), resolve(is)));
+  });
 
 export class Linux {
   #app;
   #found; // the engine in use
   #starting;
   #machines = new Map(); // container name -> what its network is set to
+  #relays = new Map(); // container name -> Map of a port of this computer -> { server, gateway, through }
   #jobs = new Map(); // job id -> { name, task, command, at }
   #work; // { id, text, share } while something is being downloaded or prepared
 
@@ -273,6 +283,7 @@ export class Linux {
         // One name that a new release dropped must not cost all the others.
         const { code } = await this.#call(["exec", box, "sh", "-c", INSTALL[manager](set.packages)], { timeout: 1_800_000 });
         if (code) await this.#call(["exec", box, "sh", "-c", `for p in ${set.packages}; do ${INSTALL[manager]("$p").replace("apt-get update -qq && ", "")} || echo "missing: $p"; done`], { timeout: 1_800_000 });
+        if (set.then) await this.#call(["exec", "-u", USER, "-e", `HOME=/home/${USER}`, box, "sh", "-c", set.then], { timeout: 600_000 });
       }
       if (manager === "apt") await this.#call(["exec", box, "sh", "-c", "apt-get clean; rm -rf /var/lib/apt/lists/*"]);
       say("saving it");
@@ -308,11 +319,46 @@ export class Linux {
     const key = createHash("sha256").update(`${task.id} ${lane.cwd} ${isLook}`).digest("hex").slice(0, 12);
     const name = `manyrein-${key}-${id}`;
     if (this.#machines.has(name)) return name;
+    this.#endRelays(name);
     if ((await this.#boxes()).includes(name)) await this.#call(["rm", "-f", name]); // from before the app was closed
     const share = this.#found.kind === "apple" ? ["--mount", `type=bind,source=${lane.cwd},target=/work${isLook ? ",readonly" : ""}`] : ["-v", `${lane.cwd}:/work${isLook ? ":ro" : ""}`];
     await this.#must(["run", "-d", "--name", name, "--cap-add", "NET_ADMIN", ...share, "-w", "/work", ...WAITS(`manyrein/${id}:latest`)], "The machine did not start", { timeout: 120_000 });
     this.#machines.set(name, undefined);
     return name;
+  }
+
+  /**
+   * What you test often runs on this computer, where a machine cannot reach it.
+   * A port that a command names is passed on, for this one machine and only
+   * while something answers there. -> all that are passed on
+   */
+  async #relay(name, ports) {
+    if (!this.#relays.has(name)) this.#relays.set(name, new Map());
+    const open = this.#relays.get(name);
+    for (const port of ports) {
+      if (open.has(port) || port === this.#app.port || !(await answers(port))) continue;
+      const { stdout } = await this.#call(["exec", name, "cat", "/proc/net/route", "/proc/net/fib_trie"]);
+      const gateway = stdout.match(/^\S+\t0{8}\t([0-9A-F]{8})/m)?.[1].match(/../g).reverse().map((pair) => parseInt(pair, 16)).join(".");
+      const own = stdout.match(/\|-- ((?!127\.|0\.)[\d.]+)\n\s+\/32 host LOCAL/)?.[1];
+      if (!gateway || !own) continue;
+      const server = net.createServer((socket) => {
+        if (socket.remoteAddress !== own) return socket.destroy();
+        const to = net.connect(port, "127.0.0.1");
+        for (const [end, other] of [[socket, to], [to, socket]]) end.on("error", () => other.destroy()).on("close", () => other.destroy());
+        socket.pipe(to).pipe(socket);
+      });
+      const listens = await new Promise((resolve) => server.once("error", () => resolve(false)).listen(0, gateway, () => resolve(true)));
+      if (!listens) continue; // Docker Desktop keeps its network to itself
+      server.unref();
+      open.set(port, { server, gateway, through: server.address().port });
+      await this.#call(["exec", name, "sh", "-c", `setsid socat TCP-LISTEN:${port},bind=127.0.0.1,fork,reuseaddr TCP:${gateway}:${server.address().port} >/dev/null 2>&1 </dev/null &`]);
+    }
+    return open;
+  }
+
+  #endRelays(name) {
+    for (const { server } of this.#relays.get(name)?.values() ?? []) server.close();
+    this.#relays.delete(name);
   }
 
   /**
@@ -322,9 +368,11 @@ export class Linux {
    */
   async #lock(name, task, command) {
     const engagement = this.#app.security.engagementOf(task);
+    const isOnline = !engagement && ["internet", "full", "bypass"].includes(task.access);
     const rules = ["iptables -P OUTPUT DROP", "iptables -F OUTPUT", "iptables -A OUTPUT -o lo -j ACCEPT", "iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"];
     const names = [];
     const refused = [];
+    let here = [];
     if (engagement) {
       const domains = parseScope(engagement.scope, engagement.exclude);
       const named = [...hostsIn(command), ...Object.keys(domains).filter((host) => domains[host] === "allow" && !host.startsWith("*") && !net.isIP(host))];
@@ -344,18 +392,24 @@ export class Linux {
       for (const line of engagement.scope) if (/^\d+\.\d+\.\d+\.\d+(?:\/\d+)?$/.test(line.trim())) allowed.add(line.trim());
       for (const [host, rule] of Object.entries(domains)) if (rule === "deny" && net.isIP(host) === 4) rules.push(`iptables -A OUTPUT -d ${host} -j REJECT`);
       for (const address of allowed) if (!address.startsWith("127.")) rules.push(`iptables -A OUTPUT -d ${address} -j ACCEPT`);
-    } else if (["internet", "full", "bypass"].includes(task.access)) {
+      const isHere = HERE.some((host) => inScope(domains, host)) && HERE.every((host) => domains[host] !== "deny");
+      const relays = isHere ? await this.#relay(name, portsIn(command)) : new Map();
+      for (const { gateway, through } of relays.values()) rules.push(`iptables -A OUTPUT -d ${gateway} -p tcp --dport ${through} -j ACCEPT`);
+      here = portsIn(command).filter((port) => relays.has(port));
+    } else if (isOnline) {
       // The machine's own name server first; then everything but your computer and your network.
       rules.push("for s in $(sed -n 's/^nameserver //p' /etc/resolv.conf); do iptables -A OUTPUT -d $s -p udp --dport 53 -j ACCEPT; iptables -A OUTPUT -d $s -p tcp --dport 53 -j ACCEPT; done");
       for (const range of ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "224.0.0.0/3"]) rules.push(`iptables -A OUTPUT -d ${range} -j REJECT`);
       rules.push("iptables -A OUTPUT -j ACCEPT");
     }
     rules.push("iptables -A OUTPUT -j REJECT", "ip6tables -P OUTPUT DROP 2>/dev/null; true");
-    const script = `set -e\n${rules.join("\n")}\nsed -i '/# scope$/d' /etc/hosts 2>/dev/null || { grep -v '# scope$' /etc/hosts > /tmp/hosts; cat /tmp/hosts > /etc/hosts; }\n${names.map((line) => `echo ${quote(`${line} # scope`)} >> /etc/hosts`).join("\n")}`;
-    if (this.#machines.get(name) === script) return refused;
+    // Without name servers a lookup fails at once; with one that is locked away, nmap goes on asking for minutes.
+    const lookups = `[ -f /etc/resolv.open ] || cat /etc/resolv.conf > /etc/resolv.open\n${isOnline ? "cat /etc/resolv.open" : ":"} > /etc/resolv.conf`;
+    const script = `set -e\n${lookups}\n${rules.join("\n")}\nsed -i '/# scope$/d' /etc/hosts 2>/dev/null || { grep -v '# scope$' /etc/hosts > /tmp/hosts; cat /tmp/hosts > /etc/hosts; }\n${names.map((line) => `echo ${quote(`${line} # scope`)} >> /etc/hosts`).join("\n")}`;
+    if (this.#machines.get(name) === script) return { refused, here };
     await this.#must(["exec", name, "sh", "-c", script], "The network lock could not be set, so nothing was run");
     this.#machines.set(name, script);
-    return refused;
+    return { refused, here };
   }
 
   /** What is there to use, with a first start if you agree. */
@@ -369,11 +423,14 @@ export class Linux {
     await this.prepare(id);
   }
 
-  /** Runs one command. -> { code, output, refused }; `refused` are hosts it named that the scope does not cover */
+  /**
+   * Runs one command. -> { code, output, refused, here }; `refused` are hosts it named
+   * that the scope does not cover, `here` are ports that lead to this computer
+   */
   async exec(task, lane, id, command, { timeout = 120_000, signal, input } = {}) {
     await this.engine();
     const name = await this.#box(task, lane, id);
-    const refused = await this.#lock(name, task, command);
+    const reaches = await this.#lock(name, task, command);
     const mark = randomBytes(5).toString("hex");
     const seconds = Math.ceil(timeout / 1000);
     // Ending the engine's client would leave the command running in the machine, so it can be found by its mark.
@@ -381,7 +438,7 @@ export class Linux {
     signal?.addEventListener("abort", stop, { once: true });
     try {
       const { code, stdout, stderr } = await this.#call(["exec", ...(input == null ? [] : ["-i"]), "-u", USER, "-w", "/work", "-e", `HOME=/home/${USER}`, "-e", "TERM=dumb", name, "timeout", "-k", "3", String(seconds), "sh", "-c", `: ${mark}; ${command}`], { timeout: timeout + 15_000, signal, input });
-      return { code, output: [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join("\n"), refused };
+      return { code, output: [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join("\n"), ...reaches };
     } finally {
       signal?.removeEventListener("abort", stop);
     }
@@ -390,10 +447,10 @@ export class Linux {
   /** Something that takes long goes on by itself; its output waits in a file. -> job id */
   async begin(task, lane, id, command) {
     const job = randomBytes(3).toString("hex");
-    const { code, output, refused } = await this.exec(task, lane, id, `mkdir -p /tmp/jobs; (setsid sh -c ${quote(`${command}; echo "(exit code $?)"`)} > /tmp/jobs/${job}.log 2>&1 & echo $! > /tmp/jobs/${job}.pid)`, { timeout: 20_000 });
+    const { code, output, ...reaches } = await this.exec(task, lane, id, `mkdir -p /tmp/jobs; (setsid sh -c ${quote(`${command}; echo "(exit code $?)"`)} > /tmp/jobs/${job}.log 2>&1 & echo $! > /tmp/jobs/${job}.pid)`, { timeout: 20_000 });
     if (code) throw new Error(`It did not start: ${output}`);
     this.#jobs.set(job, { task: task.id, lane, id, command, at: Date.now() });
-    return { job, refused };
+    return { job, ...reaches };
   }
 
   async job(task, job, { start = 0, stop, signal } = {}) {
@@ -411,7 +468,7 @@ export class Linux {
     await this.engine();
     const name = await this.#box(task, lane, id);
     this.#machines.set(name, undefined); // the lock is set again before the next command
-    await this.#must(["exec", name, "sh", "-c", "iptables -P OUTPUT ACCEPT; iptables -F OUTPUT"], "The machine did not answer");
+    await this.#must(["exec", name, "sh", "-c", "iptables -P OUTPUT ACCEPT; iptables -F OUTPUT; [ ! -f /etc/resolv.open ] || cat /etc/resolv.open > /etc/resolv.conf"], "The machine did not answer");
     try {
       return await this.#must(["exec", name, "sh", "-c", `${INSTALL[this.#definition(id).manager](packages.map(quote).join(" "))} 2>&1 | tail -5`], "They could not be installed", { timeout: 900_000, signal });
     } finally {
@@ -435,6 +492,7 @@ export class Linux {
       const key = createHash("sha256").update(`${task.id} ${cwd} ${isLook}`).digest("hex").slice(0, 12);
       for (const name of [...this.#machines.keys()].filter((box) => box.startsWith(`manyrein-${key}-`))) {
         this.#machines.delete(name);
+        this.#endRelays(name);
         await this.#call(["rm", "-f", name]).catch(() => {});
       }
     }
@@ -442,6 +500,7 @@ export class Linux {
 
   /** The app ends: so do its machines, and the engine if we started it. */
   close() {
+    for (const name of [...this.#relays.keys()]) this.#endRelays(name);
     if (!this.#found) return;
     const end = (args) => spawn(this.#found.program, args, { detached: true, stdio: "ignore", env: cleanEnv(process.env) }).on("error", () => {}).unref();
     if (this.#machines.size) end(["rm", "-f", ...this.#machines.keys()]);

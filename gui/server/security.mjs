@@ -1,8 +1,9 @@
 // Authorized security work: engagements with an enforced scope, findings that
 // must be proven before they count, and an evidence log that shows tampering.
 // The network boundary lives in policy.mjs, the check of each command in checks.mjs.
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { plainCommand } from "../web/command.mjs";
+import { Chain, sha256 } from "./chain.mjs";
 import { scoreVector } from "./cvss.mjs";
 import { readWeakness } from "./cwe.mjs";
 import { parseScope, parseTarget } from "./policy.mjs";
@@ -25,13 +26,12 @@ const REPLAYS = 3;
 const REPLAY_TIMEOUT = 30_000;
 
 const newId = () => randomBytes(6).toString("hex");
-const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const words = (value) => String(value ?? "").trim();
 const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 
 export class Security {
   #app;
-  #tails = new Map(); // engagement id -> hash of its newest evidence entry
+  #logs = new Map(); // engagement id -> its evidence, as a Chain
   #checks = new Map(); // item id -> why that command was allowed or refused
 
   constructor(app) {
@@ -72,7 +72,7 @@ export class Security {
       starts: input.starts || null,
       ends: input.ends || null,
       passive: Boolean(input.passive),
-      rate: Math.min(["own", "lab"].includes(input.kind) ? 500 : 50, Math.max(1, Number(input.rate) || 10)), // requests per second of the app's own tools
+      rate: Number(input.rate) > 0 ? Math.min(["own", "lab"].includes(input.kind) ? 500 : 50, Number(input.rate)) : null, // requests per second of the app's own tools; see rateOf
       private: Boolean(input.private),
       check: CHECKS[input.check] ? input.check : "auto",
       checker: input.checker || null,
@@ -226,14 +226,20 @@ The app checks every command and blocks every other host. A block is an answer, 
     }
   }
 
-  /** A command that the app itself runs for a task: in an engagement checked like a model's, and logged. `ask`: wait for an answer if one is needed. */
-  async run(task, command, { byHand, ask, cwd = task.cwd, ...options }) {
+  /**
+   * A command that the app itself runs for a task: in an engagement checked like a
+   * model's, and logged. `ask`: wait for an answer if one is needed. `quiet`: it is
+   * part of something that the activity log names already.
+   */
+  async run(task, command, { byHand, ask, quiet, cwd = task.cwd, ...options }) {
     const { tasks } = this.#app;
     const engagement = this.engagementOf(task);
     const check = engagement && (await (ask ? tasks.mayRun(task, command, cwd, options.signal) : tasks.reviewCommand(task, { ...task.lanes[0], cwd }, command)));
     if (check?.decision === "deny") throw new Error(`The app does not run this: ${check.reason}`);
     if (check?.decision === "ask" && !byHand) throw new Error(`The app does not run "${command.slice(0, 80)}" without you: ${check.reason}`);
+    const started = Date.now();
     const result = await tasks.exec(task, command, { cwd, ...options });
+    if (!quiet) this.#app.activity.add(task, undefined, { kind: "command", what: command, ok: result.exitCode === 0, code: result.exitCode, ms: Date.now() - started, by: "the app" });
     if (engagement) this.#record(task, { key: "app", model: "the app" }, engagement, { command, exitCode: result.exitCode, output: `${result.stdout}\n${result.stderr}`.trim(), check });
     return result;
   }
@@ -299,12 +305,13 @@ The app checks every command and blocks every other host. A block is an answer, 
 
   // ------------------------------------------------------------ evidence
 
-  #evidenceFile(id) {
-    return `evidence/${id}.jsonl`;
+  #log(id) {
+    if (!this.#logs.has(id)) this.#logs.set(id, new Chain(this.#app.store, `evidence/${id}.jsonl`));
+    return this.#logs.get(id);
   }
 
   evidence(id) {
-    return this.#app.store.lines(this.#evidenceFile(id));
+    return this.#log(id).entries();
   }
 
   /** What one of the app's own tools did to a target. */
@@ -312,11 +319,8 @@ The app checks every command and blocks every other host. A block is an answer, 
     this.#record(task, lane, this.engagementOf(task), entry);
   }
 
-  /** Each entry's hash covers the one before it, so an edit breaks the chain. */
   #record(task, lane, engagement, { command, exitCode, output, check }) {
-    const file = this.#evidenceFile(engagement.id);
-    const previous = this.#tails.get(engagement.id) ?? this.evidence(engagement.id).at(-1)?.hash ?? "";
-    const entry = {
+    this.#log(engagement.id).add({
       at: new Date().toISOString(),
       task: task.id,
       lane: lane.key,
@@ -326,21 +330,12 @@ The app checks every command and blocks every other host. A block is an answer, 
       exitCode,
       output: this.#app.shield.mask(output ?? "").slice(0, MAX_EVIDENCE_OUTPUT),
       outputHash: sha256(output ?? ""),
-      previous,
-    };
-    entry.hash = sha256(JSON.stringify(entry));
-    this.#app.store.append(file, entry);
-    this.#tails.set(engagement.id, entry.hash);
+    });
   }
 
   /** Index of the first entry that was changed or removed, or -1. */
   checkEvidence(id) {
-    let previous = "";
-    return this.evidence(id).findIndex(({ hash, ...entry }) => {
-      const intact = entry.previous === previous && sha256(JSON.stringify(entry)) === hash;
-      previous = hash;
-      return !intact;
-    });
+    return this.#log(id).broken();
   }
 
   /** Remembers why a command was allowed or refused until its result is logged. */

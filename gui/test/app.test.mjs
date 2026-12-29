@@ -3,7 +3,7 @@ import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { ENGINE, call, mockHost, say, testApp, think } from "./helpers.mjs";
+import { ENGINE, call, mockHost, say, testApp, think, until } from "./helpers.mjs";
 
 const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const answers = (...list) => (_body, n) => list[Math.min(n, list.length) - 1];
@@ -35,7 +35,7 @@ test("a full turn on a chat-only host: thinking, a command, a patch, a receipt",
   assert.equal(headers.authorization, "Bearer key-for-one-0123456789");
   const sent = JSON.stringify([body, headers]);
   assert.ok(!/installation_id|thread_id|client_metadata|x-codex/.test(sent), "engine ids leaked");
-  assert.ok(sent.length < 11_000, `the fixed prompt grew to ${sent.length} bytes`);
+  assert.ok(sent.length < 14_500, `the fixed prompt grew to ${sent.length} bytes, which every step pays for`);
 
   const [receipt] = events(task.id, "turn/receipt");
   assert.equal(receipt.requests, 3);
@@ -148,7 +148,7 @@ test("full access has no sandbox, so every command waits for the user", live, as
   assert.equal(task.status, "waiting");
   assert.equal(fs.existsSync(outside), false);
   await api.answer({ key: app.tasks.pending()[0].key, decision: "accept" });
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await until(() => app.tasks.pending()[0]);
   assert.equal(fs.readFileSync(outside, "utf8"), "1\n");
   await api.answer({ key: app.tasks.pending()[0].key, decision: "decline" });
   await idle(task.id);

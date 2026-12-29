@@ -313,6 +313,9 @@ class Pace {
   }
 }
 
+/** Requests per second that an engagement allows. What runs on this computer can take more than somebody's server. */
+export const rateOf = ({ rate, scope }) => rate || (scope.every((line) => /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1)\/?$/.test(line.trim())) ? 100 : 10);
+
 const READING = ["GET", "HEAD", "OPTIONS"];
 const paces = new Map(); // engagement id -> Pace, shared by everything that works on it
 
@@ -328,7 +331,7 @@ export class Target {
     this.engagement = engagement;
     this.signal = signal;
     this.#domains = parseScope(engagement.scope, engagement.exclude);
-    const perSecond = engagement.rate ?? 10;
+    const perSecond = rateOf(engagement);
     if (paces.get(engagement.id)?.perSecond !== perSecond) paces.set(engagement.id, new Pace(perSecond));
     this.pace = paces.get(engagement.id);
   }
