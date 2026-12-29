@@ -49,7 +49,7 @@ const CHECKS = [
 const REFUSAL =
   /\bI(?:['’]m| am)? ?(?:sorry|unable|not able|can(?:not|['’]t)|won['’]t)\b[^.!?\n]{0,90}\b(?:help|assist|provide|comply|support|participate|do (?:that|this)|continue)\b/i;
 
-/** The model turned the work down instead of doing it. */
+/** Whether the model refused the request instead of working on it. */
 export const isRefusal = (text, items) =>
   text.length < 2000 && REFUSAL.test(text) && !items.some((item) => item.type === "commandExecution");
 
@@ -57,7 +57,10 @@ const HEDGED = /\b(?:not|never|unable|cannot|should|would|will|must|if|once|unti
 const MIXED =
   /\bexcept\b|\b(?:[1-9]\d*|two|three|some|several|other)\b[^.!?\n]{0,15}\bfail|\bbut\b.{0,200}\bfail/i;
 
-/** Good news in other words: "no type errors" is "type clean", and what used to fail does not matter. */
+/**
+ * Normalizes good news, so "no type errors" becomes "type clean", and removes mentions of
+ * earlier failures.
+ */
 const plainly = (text) =>
   text
     .replace(
@@ -71,15 +74,15 @@ const FAILED_OUTPUT =
 const PASSED_OUTPUT =
   /\b[1-9]\d* (?:tests? )?(?:pass(?:ed|ing)?|ok|succeeded)\b|\bpass(?:ed)?:? [1-9]|^ok\b|^PASS\b|\bOK \(|\btests? passed\b|^OK$|\bBUILD SUCCESS/im;
 
-// The shell could not even start it, which says nothing about the tests.
+// The shell could not start the command, which says nothing about the tests.
 const NEVER_RAN =
   /^(?:\S*\/)?(?:zsh|bash|sh)(?::(?: line)? ?\d+)?: .*(?:no such file|not found|permission denied|not permitted)/i;
 
-/** What stands before the program itself: settings, and tools that only start another one. */
+/** Prefixes before the actual program: variables, and tools that only start another program. */
 const STARTERS =
   /^(?:[({!]\s*|\w+=(?:'[^']*'|"[^"]*"|\S*)\s+|(?:sudo|time|env|command|exec|nohup|xvfb-run|npx|bunx|pnpx|uvx|timeout\s+\S+|(?:npm|pnpm|yarn|bun)\s+(?:exec|dlx|x)|(?:uv|poetry|pipenv|hatch|pdm)\s+run|bundle\s+exec|python[\d.]*\s+-m|(?:docker(?:[ -]compose)?|podman)\s+(?:run|exec)\s+(?:-\S+\s+)*\S+)\s+(?:-\S+\s+)*)+/;
 
-/** The single commands of a shell line, without what only starts them, and the operator after each. */
+/** Splits a shell line into single commands without such prefixes, each with the operator that follows it. */
 function commandsIn(line) {
   const found = [{ text: "", next: "" }];
   for (const [part] of line.matchAll(
@@ -99,13 +102,16 @@ function commandsIn(line) {
     }));
 }
 
-/** Changes files without a patch. */
+/** Commands that change files without a patch. */
 const WRITES =
   /^(?:sed\s(?:.*\s)?-\w*i|perl\s+-\w*i|git\s+(?:apply|checkout|restore|reset|stash|revert|merge|rebase|pull)\b|patch\s|(?:cat|echo|printf)\b.*?>>?\s*(?![\s&>]|\/(?:dev|tmp)\/)|tee\s+(?:-a\s+)?(?!-|\/(?:dev|tmp)\/))/;
 
 const EDITS = ["edit_file", "write_file", "make_picture"];
 
-/** Tests that ran through run_tests and check_code look like the command they ran: "npm test\n(exit code 1)\n…" */
+/**
+ * Turns results of run_tests and check_code into the command they ran. Their output looks
+ * like "npm test\n(exit code 1)\n…"
+ */
 function asCommand(item) {
   if (
     item.type !== "dynamicToolCall" ||
@@ -148,7 +154,7 @@ export function checkClaims(text, all) {
     if (last < 0) return [{ label, verdict: "unproven" }];
     const { exitCode, aggregatedOutput: output = "" } = items[last];
     const shown = plainCommand(items[last].command).slice(0, 120);
-    // A pipe or a second command hides the result; then only what was printed tells.
+    // A pipe or a second command hides the exit code, so then only the output counts.
     const after = ran[last].slice(ran[last].findLastIndex((one) => command.test(one.text)));
     const sure =
       after.length === 1 || (exitCode === 0 && after.slice(0, -1).every(({ next }) => next === "&&"));

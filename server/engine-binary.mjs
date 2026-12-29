@@ -1,6 +1,6 @@
-// Finds the Codex engine: OpenAI's official release, or the one CODEX_ENGINE
-// names. A build in this repository is not picked up by itself, because a model
-// that works on this folder could have put it there.
+// Finds the Codex engine: OpenAI's official release, or the binary set in CODEX_ENGINE. A
+// build inside this repository is not used automatically, because a model that works on this
+// folder could have put it there.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -13,7 +13,10 @@ const { version, packages } = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, "../engine.json"), "utf8"),
 );
 
-/** `tell(text, share)` hears about a download: a sentence, and how much of it is done (0 to 1). */
+/**
+ * Returns the path of the engine, and downloads it first if needed. `tell(text, share)`
+ * reports the progress: a sentence, and the part that is done (0 to 1).
+ */
 export async function findEngine(dataDir, tell = () => {}) {
   if (process.env.CODEX_ENGINE) return process.env.CODEX_ENGINE;
   const folder = path.join(dataDir, `engine-${version}`);
@@ -49,7 +52,7 @@ async function download(folder, tell) {
   if (sha256 !== release.sha256) {
     throw new Error("The downloaded engine does not match its checksum, so it was not installed.");
   }
-  // Unpacked next to its final place, so a half-finished copy is never used.
+  // Unpack to a temporary folder first, so a half-finished copy is never used.
   const partial = `${folder}.partial`;
   fs.rmSync(partial, { recursive: true, force: true });
   fs.mkdirSync(partial, { recursive: true, mode: 0o700 });

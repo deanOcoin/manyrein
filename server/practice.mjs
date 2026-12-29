@@ -1,11 +1,11 @@
-// A practice target: a small notes app with deliberate mistakes, for trying the
-// security tools and sweeps on something that is yours. It listens only on this
-// computer, keeps everything in memory, and its files are made up.
+// The practice target: a small notes app with deliberate mistakes, for trying the security
+// tools and sweeps on something that belongs to you. It listens only on localhost, keeps
+// everything in memory, and its files are made up.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const KEY = "secret"; // deliberate: a signing key from every tutorial
+const KEY = "secret"; // deliberate: a signing key found in every tutorial
 const FILES = {
   "help.txt": "Write to help@practice.example",
   "etc/passwd": "root:x:0:0:root:/root:/bin/sh\nnotes:x:1000:1000::/home/notes:/bin/sh\n",
@@ -31,7 +31,7 @@ function readToken(token = "") {
   }
 }
 
-/** Loaded only when needed, and without Node's note that this part of it may still change. */
+/** Loads node:sqlite on first use, without Node's warning that it is experimental. */
 function sqlite() {
   const { emitWarning } = process;
   process.emitWarning = () => {};
@@ -146,7 +146,7 @@ const GRAPH = {
   },
 };
 
-/** Starts it on a free port. -> { url, port, close } */
+/** Starts the practice target, by default on a free port. -> { url, port, close } */
 export async function startPractice(port = 0) {
   const db = makeDatabase();
   let vouchers = 1;
@@ -179,7 +179,7 @@ export async function startPractice(port = 0) {
       res.end(req.method === "HEAD" ? undefined : isText ? body : JSON.stringify(body));
     };
     const plain = { "content-type": "text/plain; charset=utf-8" };
-    // Deliberate: any page may read answers that belong to a signed-in user.
+    // Deliberate: any website can read the responses of a signed-in user.
     const open = req.headers.origin
       ? { "access-control-allow-origin": req.headers.origin, "access-control-allow-credentials": "true" }
       : {};
@@ -188,7 +188,7 @@ export async function startPractice(port = 0) {
     const note = url.pathname.match(/^\/api\/notes\/(\d+)$/)?.[1];
     if (note) {
       if (!me) return send(401, { error: "Sign in first" });
-      const found = db.prepare("SELECT * FROM notes WHERE id = ?").get(+note); // deliberate: nobody asks whose note it is
+      const found = db.prepare("SELECT * FROM notes WHERE id = ?").get(+note); // deliberate: does not check who owns the note
       return found ? send(200, found, open) : send(404, { error: "No such note" });
     }
     switch (url.pathname) {
@@ -234,7 +234,7 @@ export async function startPractice(port = 0) {
           );
         const { name = "", password = "" } = fields();
         const user = db.prepare("SELECT * FROM users WHERE name = ?").get(String(name));
-        if (!user) return send(401, { error: "Unknown user" }); // deliberate: tells which names exist
+        if (!user) return send(401, { error: "Unknown user" }); // deliberate: reveals which names exist
         if (user.password !== password) return send(401, { error: "Wrong password" });
         const token = practiceToken({ sub: user.id, name: user.name, role: user.role });
         return send(200, { token }, { "set-cookie": `session=${token}; Path=/` });
@@ -250,11 +250,11 @@ export async function startPractice(port = 0) {
       case "/api/users":
         return me
           ? send(200, db.prepare("SELECT id, name, email, role FROM users").all())
-          : send(401, { error: "Sign in first" }); // deliberate: no look at the role
+          : send(401, { error: "Sign in first" }); // deliberate: does not check the role
       case "/api/redeem": {
         if (req.method !== "POST") return send(405, { error: "Use POST" });
         if (vouchers < 1) return send(409, { error: "Already used", used });
-        await sleep(40); // deliberate: time between looking and using
+        await sleep(40); // deliberate: a race condition between check and use
         vouchers--;
         return send(200, { ok: true, used: ++used });
       }
@@ -262,7 +262,8 @@ export async function startPractice(port = 0) {
         [vouchers, used] = [1, 0];
         return send(200, { ok: true });
       case "/hello":
-        // Deliberate: the name is put into the template itself. Only sums are worked out here.
+        // Deliberate: the name becomes part of the template. Only multiplications are evaluated
+        // here.
         return send(
           200,
           page(
@@ -308,7 +309,7 @@ export async function startPractice(port = 0) {
         return send(404, page("Not found", `<p>Nothing at ${url.pathname.replace(/[<>&"]/g, "")}</p>`));
     }
   };
-  const server = http.createServer((req, res) => answer(req, res).catch(() => res.destroy())); // whatever a scanner sends, the app goes on
+  const server = http.createServer((req, res) => answer(req, res).catch(() => res.destroy())); // the app keeps running, whatever a scanner sends
   await new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
   const at = server.address().port;
   return {

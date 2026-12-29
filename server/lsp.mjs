@@ -1,6 +1,6 @@
-// Language servers: exact definitions, references, types and problems, wherever
-// one is installed. They run in the same sandbox as the commands of a task,
-// because some of them run a project's own build scripts.
+// Language servers: exact definitions, references, types and problems, if one is installed.
+// They run in the same sandbox as the commands of a task, because some of them run a
+// project's own build scripts.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,7 +10,7 @@ const START_LIMIT = 40_000; // a large project takes a while to load
 const ANSWER_LIMIT = 30_000;
 const IDLE = 10 * 60_000;
 
-/** Endings, the programs to try in this order, and how to get one. */
+/** File extensions, the programs to try in order, and how to install one. */
 const SERVERS = [
   {
     id: "typescript",
@@ -143,16 +143,16 @@ const KIND = {
 const serverFor = (file) => SERVERS.find(({ ends }) => ends[path.extname(file).toLowerCase()]);
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** One running server for one folder. */
+/** A running language server for one folder. */
 class Session {
   #next = 1;
   #open = new Map();
-  #chunks = []; // what came and is not a whole message yet
+  #chunks = []; // received data that is not a complete message yet
   #size = 0;
-  #need = 0; // bytes until it can be one
-  #documents = new Map(); // address -> { text, version }
-  #problems = new Map(); // address -> the latest list
-  #heard = new Map(); // address -> those who wait for a list
+  #need = 0; // bytes needed before that message can be complete
+  #documents = new Map(); // URI -> { text, version }
+  #problems = new Map(); // URI -> the latest diagnostics
+  #heard = new Map(); // URI -> callbacks waiting for diagnostics
 
   constructor(folder, setup) {
     Object.assign(this, { folder, setup });
@@ -239,7 +239,7 @@ class Session {
     );
     for (;;) {
       const end = rest.indexOf("\r\n\r\n");
-      if (end < 0) return rest.length > 64_000 ? this.end() : keep(0); // whatever this is, it does not speak the protocol
+      if (end < 0) return rest.length > 64_000 ? this.end() : keep(0); // no header after 64 KB, so it does not speak the protocol
       const length = Number(/Content-Length: (\d{1,9})/i.exec(rest.subarray(0, end).toString("latin1"))?.[1]);
       if (!length || length > 60_000_000) return this.end();
       if (rest.length < end + 4 + length) return keep(end + 4 + length);
@@ -248,7 +248,7 @@ class Session {
       try {
         this.#receive(JSON.parse(text));
       } catch {
-        // One message nobody can read is no reason to stop.
+        // Skip a message that cannot be parsed.
       }
     }
   }
@@ -259,7 +259,7 @@ class Session {
       for (const tell of this.#heard.get(params.uri) ?? []) tell();
       return;
     }
-    // Questions of the server: it gets the plainest answer that lets it go on.
+    // Requests from the server get the simplest answer that lets it continue.
     if (method && id !== undefined)
       return this.#send({
         id,
@@ -276,7 +276,7 @@ class Session {
     error ? waiting?.reject(new No(error.message)) : waiting?.resolve(result);
   }
 
-  /** The server sees files as they are on disk now. -> the file's address */
+  /** Sends the current content of a file to the server. -> the file's URI */
   show(file, text) {
     const uri = pathToFileURL(path.join(this.folder, file)).href;
     const known = this.#documents.get(uri);
@@ -303,7 +303,7 @@ class Session {
 
   ask = (method, params) => this.#ask(method, params);
 
-  /** Problems arrive whenever the server is done looking, so this waits for them, but not forever. */
+  /** The server publishes diagnostics whenever it is done, so wait for them, up to a limit. */
   async problems(uri, limit = 12_000) {
     if (!this.#problems.has(uri)) {
       await new Promise((resolve) => {
@@ -323,14 +323,14 @@ class Session {
 
 export class LanguageServers {
   #app;
-  #sessions = new Map(); // folder and server -> Session, or its promise
+  #sessions = new Map(); // folder and server -> promise of its Session
   #timers = new Map();
 
   constructor(app) {
     this.#app = app;
   }
 
-  /** The program for a file, or an error that says how to get one. */
+  /** The command of an installed server, or an error that says how to get one. */
   async #findCommand(server, folder) {
     const places = (process.env.PATH ?? "").split(path.delimiter);
     for (const line of server.try) {
@@ -366,12 +366,12 @@ export class LanguageServers {
     const key = `${folder.root}\0${server.id}`;
     clearTimeout(this.#timers.get(key));
     this.#timers.set(key, setTimeout(() => this.#end(key), IDLE).unref());
-    // Several calls can come at once: the first one starts the server, and the others wait for it.
+    // With several calls at once, the first one starts the server and the others wait for it.
     const known = this.#sessions.get(key);
     if (known) {
       const session = await known.catch(() => undefined);
       if (session && !session.isGone) return session;
-      if (this.#sessions.has(key) && this.#sessions.get(key) !== known) return this.#session(context, file); // somebody was quicker
+      if (this.#sessions.has(key) && this.#sessions.get(key) !== known) return this.#session(context, file); // another call was faster
     }
     const starting = (async () => {
       const session = new Session(folder.root, {
@@ -402,7 +402,7 @@ export class LanguageServers {
 
   // -------------------------------------------------------------- answers
 
-  /** Where a name stands in a file: on the given line, or the first time it appears. */
+  /** Position of a name in a file: on or next to the given line, or its first occurrence. */
   #positionOf(text, { symbol, line }, file) {
     const lines = text.split("\n");
     const word = new RegExp(`(?<![\\w$])${escape(symbol)}(?![\\w$])`);
@@ -429,7 +429,10 @@ export class LanguageServers {
     };
   }
 
-  /** Lines of code at places the server named, also outside the project, such as in a library. */
+  /**
+   * Lines of code at the locations that the server returned, including files outside the
+   * project, such as libraries.
+   */
   #lines(context, places, around) {
     const byFile = new Map();
     for (const { uri, targetUri, range, targetSelectionRange } of places) {
@@ -522,7 +525,7 @@ export class LanguageServers {
       : `No problems in ${inside}.`;
   }
 
-  /** -> Map of file name -> its new text; nothing is written here */
+  /** -> Map of file name -> its new text; does not write any files */
   async rename(context, args) {
     const name = String(args.new_name ?? "");
     if (!/^[\p{L}_$][\p{L}\p{N}_$]{0,100}$/u.test(name))
@@ -542,7 +545,7 @@ export class LanguageServers {
         const starts = [0];
         for (let i = 0; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
         const place = ({ line, character }) => (starts[line] ?? text.length) + character;
-        // From the end to the start, so earlier places keep their position.
+        // Apply edits from the end to the start, so earlier positions stay valid.
         return [
           inside,
           [...edits]

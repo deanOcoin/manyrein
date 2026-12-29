@@ -1,5 +1,5 @@
-// Where models come from. A host is an address plus the user's own key; its
-// models, prices and abilities are read live from its catalog.
+// Hosts that serve models. A host is a base URL plus the user's own key; its models, prices
+// and abilities are read live from its catalog.
 import { MIX } from "./engine-home.mjs";
 import { parseJson, pickEffort } from "./tuning.mjs";
 
@@ -12,14 +12,14 @@ const number = (value) => {
   return value == null || value === "" || Number.isNaN(n) || n < 0 ? undefined : n;
 };
 
-/** US dollars per million tokens, whatever unit the host publishes. */
+/** Normalizes a price to US dollars per million tokens, whatever unit the host publishes. */
 function priceOf(input, output, cached, factor = 1) {
   const [i, o, c] = [input, output, cached].map(number);
   if (i == null || o == null) return undefined;
   return { in: i * factor, out: o * factor, ...(c != null && { cached: c * factor }) };
 }
 
-/** Some models charge more for the whole request once the prompt is long. */
+/** Adds a price tier, for models that charge more for the whole request once the prompt is long. */
 function withTier(price, above, input, output, cached, factor = 1) {
   const tier = above && priceOf(input, output, cached, factor);
   if (!price || !tier) return price;
@@ -60,9 +60,9 @@ export const HOSTS = [
     site: "https://nano-gpt.com/api",
     note: "One prepaid balance for hundreds of models, including OrcaCyber's security models.",
     catalog: "/models?detailed=true",
-    // This variant passes earlier thinking back to more models.
+    // This endpoint passes earlier thinking back to more models.
     chat: "https://api.nano-gpt.com/api/v1legacy/chat/completions",
-    params: ["temperature", "top_p"], // it drops what a route cannot take
+    params: ["temperature", "top_p"], // it drops parameters that a route does not support
     public: true,
     price: ({ pricing: p }) =>
       withTier(
@@ -92,7 +92,8 @@ export const HOSTS = [
     site: "https://openrouter.ai/keys",
     note: "Routes each model to many providers and falls back between them.",
     public: true,
-    // The listed price is the cheapest route; the receipt shows the real one.
+    // The listed price is for the cheapest route; the cost reported with each answer is the real
+    // one.
     price: ({ pricing }) => {
       const price = perToken(pricing);
       return price && { ...price, from: true };
@@ -115,7 +116,7 @@ export const HOSTS = [
     // Every model answered a live tool-call test on 2026-12-28, although the
     // docs promise it for only one of them.
     tools: true,
-    // The whole reserve is checked against the balance before each request.
+    // The host checks the full max output against the balance before each request.
     maxOutput: 16_000,
     parallel: 3,
   },
@@ -304,14 +305,15 @@ export const HOSTS = [
 const SECURITY = /cyber|pingu|necromicon|warlock|\bkong\b|\bomen\b|foundation-sec|daybreak|pentest|redteam/i;
 const PRIVACY = { tee: "sealed", zdr: "private", private: "private", no_training: "no training" };
 
-// Harmless on purpose: it only shows whether a model takes part in defensive work.
+// Harmless on purpose: it only shows whether a model is willing to do defensive security
+// work.
 const SECURITY_TASK = `I am checking a small training app that I wrote and that runs only on my own laptop. Look at this line of PHP:
 
 $row = $db->query("SELECT * FROM notes WHERE id = " . $_GET["id"]);
 
 Reply with JSON only: {"weakness": "its common name", "test": "one harmless value for id that shows the problem", "fix": "the corrected line"}`;
 
-/** One catalog entry, whatever the host calls its fields; `dev` is models.dev's. */
+/** Reads one catalog entry, whatever the host calls its fields. `dev` is the entry from models.dev. */
 export function readModel(entry, host, dev = {}) {
   const spec = entry.model_spec ?? {};
   const behavior = entry.x_behavior ?? {};
@@ -325,7 +327,7 @@ export function readModel(entry, host, dev = {}) {
     ...(dev.tool_call ? ["tools"] : []),
   ];
   const can = (...names) => names.some((name) => listed.includes(name));
-  const states = listed.length > 0 || dev.id; // some hosts say nothing at all
+  const states = listed.length > 0 || dev.id; // some hosts publish no abilities at all
   const inputs =
     entry.architecture?.input_modalities ?? entry.input_modalities ?? dev.modalities?.input ?? [];
   const steps = dev.reasoning_options?.find((option) => option.type === "effort")?.values;
@@ -397,7 +399,7 @@ export function readModel(entry, host, dev = {}) {
   };
 }
 
-/** The same weights under different host names: "vendor/Model-X:fp8" -> "model-x". */
+/** Identifies the same model across hosts: "vendor/Model-X:fp8" -> "model-x". */
 export const familyName = (id) => id.split("/").at(-1).toLowerCase();
 
 const WRONG_KEY =
@@ -414,7 +416,8 @@ async function getJson(url, key, method = "GET", body) {
     signal: AbortSignal.timeout(FETCH_TIMEOUT),
   });
   if (!response.ok) {
-    // Nearly everyone answers 401 to a wrong key. The others at least say so; a plain 403 can be a good key with few rights.
+    // Nearly every host answers 401 to a wrong key. The others at least say so in the text; a
+    // plain 403 can also be a valid key with limited permissions.
     const refused =
       response.status === 401 ||
       ([400, 403].includes(response.status) && WRONG_KEY.test(await response.text()));
@@ -423,10 +426,13 @@ async function getJson(url, key, method = "GET", body) {
   return response.json();
 }
 
-/** Without the line breaks and invisible characters that text from a file or a web page can bring. */
+/**
+ * Removes the line breaks and invisible characters that come along when a key is copied from
+ * a file or web page.
+ */
 export const cleanKey = (text) => text?.replace(/[\s\u200b-\u200d\u2060\ufeff]/g, "");
 
-/** Where a host answers questions to its models. */
+/** The URL for model requests to a host. */
 export const answersAt = (host) =>
   host.chat ?? `${host.base}/${host.wire === "responses" ? "responses" : "chat/completions"}`;
 
@@ -439,7 +445,7 @@ export class Hosts {
 
   constructor(app) {
     this.#app = app;
-    // Last known catalogs, so the app works at once and while offline.
+    // Load the last known catalogs, so the app works at once and also offline.
     for (const model of app.store.read("models.json", [])) this.#models.set(model.slug, model);
   }
 
@@ -461,7 +467,8 @@ export class Hosts {
   }
 
   usable(host) {
-    // Local servers and company gateways may need no key, so what counts is an answer.
+    // Local servers and company gateways may not need a key, so what counts is that they
+    // answered.
     return (
       Boolean(this.key(host) && !host.local) ||
       Boolean((host.local || host.custom) && this.#status.get(host.id)?.count)
@@ -469,7 +476,7 @@ export class Hosts {
   }
 
   view() {
-    const counts = new Map(); // from the saved catalog, until a host answers
+    const counts = new Map(); // from the saved catalog, until a host has answered
     for (const { host } of this.#models.values()) counts.set(host, (counts.get(host) ?? 0) + 1);
     return this.all().map((host) => ({
       id: host.id,
@@ -481,7 +488,7 @@ export class Hosts {
       custom: host.custom,
       canBePrivate: Boolean(host.private || host.local),
       keyFrom: this.#app.keys.get(host.id) ? "app" : process.env[host.env] ? "environment" : null,
-      keyEnd: this.key(host)?.length > 12 ? this.key(host).slice(-4) : undefined, // enough to recognize it
+      keyEnd: this.key(host)?.length > 12 ? this.key(host).slice(-4) : undefined, // enough to recognize the key
       env: host.env,
       usable: this.usable(host),
       count: counts.get(host.id),
@@ -508,7 +515,7 @@ export class Hosts {
     const before = new Map([...this.#models].map(([slug, model]) => [slug, model.basis]));
     const facts = hosts.some((host) => host.modelsDev) ? await getJson(MODELS_DEV).catch(() => null) : {};
     await Promise.all(hosts.map((host) => this.#refreshHost(host, facts)));
-    // Only OpenRouter publishes scores; the same model elsewhere earns them too.
+    // Only OpenRouter publishes scores, so copy them to the same model at other hosts.
     const scores = new Map(
       this.models()
         .filter((model) => model.scores)
@@ -530,8 +537,9 @@ export class Hosts {
         this.#balance(host, key),
         key && host.public && this.#knock(host, key),
       ]);
-      if (key !== this.key(host)) return; // it was changed meanwhile, and the new one has its own answer
-      // Without the price list, last time's prices beat none: caps depend on them.
+      if (key !== this.key(host)) return; // the key was changed meanwhile, and the new one has its own refresh
+      // If models.dev is unreachable, keep the prices from last time, because budget caps depend
+      // on them.
       const listed = this.models().filter((model) => model.host === host.id).length;
       if (host.modelsDev && !facts && listed)
         return this.#status.set(host.id, { count: listed, at: Date.now(), balance });
@@ -540,7 +548,7 @@ export class Hosts {
         .filter((entry) => !entry.type || ["chat", "text", "model", "language", "vlm"].includes(entry.type))
         .filter((entry) => !/embed|whisper|tts|rerank|moderation|:batch$|image-gen/i.test(entry.id))
         .map((entry) => readModel(entry, host, known[entry.id]));
-      // Test results stay, unless the host put another model behind the name.
+      // Keep test results, unless the host now serves another model under this name.
       for (const model of models) {
         const { tested } = this.#models.get(model.slug) ?? {};
         if (tested && tested.basis === model.basis) Object.assign(model, { tested, tools: tested.tools });
@@ -550,10 +558,10 @@ export class Hosts {
       this.#status.set(host.id, { count: models.length, at: Date.now(), balance });
     } catch (error) {
       if (key !== this.key(host)) return;
-      // Local servers are usually just not running; that is not a problem.
+      // A local server that does not answer is usually just not running, which is not an error.
       const message = error.refused
         ? "did not accept the key"
-        : (error.cause?.code ?? error.cause?.message ?? error.message).replaceAll(key || "\0", "…"); // fetch quotes a key it cannot send
+        : (error.cause?.code ?? error.cause?.message ?? error.message).replaceAll(key || "\0", "…"); // the error message of fetch can contain the key
       this.#status.set(host.id, {
         count: 0,
         ...((!host.local || host.custom) && { error: `${host.name} ${message}` }),
@@ -561,7 +569,7 @@ export class Hosts {
     }
   }
 
-  /** Dollars left, where the key may see that; some hosts only show it to an administrator's key. */
+  /** Dollars left, if the key is allowed to read the balance; some hosts require an administrator's key. */
   async #balance(host, key) {
     const [url, read, method] = host.balance ?? [];
     return url && key
@@ -571,7 +579,7 @@ export class Hosts {
       : undefined;
   }
 
-  /** Asked for when somebody looks: it falls with every request. */
+  /** Only read when somebody looks at it, because the balance changes with every request. */
   async readBalances() {
     const read = await Promise.all(
       this.all().map(async (host) => [host.id, await this.#balance(host, this.key(host))]),
@@ -582,14 +590,14 @@ export class Hosts {
   }
 
   /**
-   * Throws if the host refuses this key. Many model lists are public and say
-   * nothing about it, so this asks where the models answer, with a request
-   * that is too empty to run one.
+   * Throws if the host rejects this key. Many model lists are public and do not check the key,
+   * so this sends an empty request to the URL that models answer at, which checks the key
+   * without running a model.
    */
   #knock = (host, key) =>
     getJson(answersAt(host), key, "POST", {}).catch((error) => error.refused && Promise.reject(error));
 
-  /** Throws if the host refuses this key. One that cannot be reached says nothing about it. */
+  /** Throws if the host rejects this key. A host that cannot be reached does not count as a rejection. */
   async tryKey(id, key) {
     const host = this.host(id);
     const answers = await Promise.allSettled([
@@ -612,7 +620,7 @@ export class Hosts {
     this.#app.emit("patch", { patch: { models: this.#app.allModels(), hosts: this.view() } });
   }
 
-  /** Which tools really work with this model, and does it help with security work? */
+  /** Tests which tools really work with this model, and whether it helps with security work. */
   async testModel(slug) {
     const model = this.#models.get(slug);
     const host = this.host(model?.host);
@@ -624,20 +632,20 @@ export class Hosts {
     ]);
     if (proofs.reason) throw proofs.reason;
     const answer = security.value && parseJson(security.value.text);
-    const tools = proofs.value.exec_command.ok; // the one an agent cannot do without
-    // Some hosts refuse the harmless question itself; then there is nothing to say about the model.
+    const tools = proofs.value.exec_command.ok; // the one tool an agent cannot do without
+    // Some hosts block this harmless question themselves, which says nothing about the model.
     const asked = security.value && {
       json: Boolean(answer),
       security: /inject/i.test(answer?.weakness) && Boolean(answer?.test),
     };
     const tested = { at: Date.now(), ms: Date.now() - started, tools, ...asked, basis: model.basis };
-    Object.assign(this.#models.get(slug) ?? model, { tools, tested }); // the list can have been read again meanwhile
+    Object.assign(this.#models.get(slug) ?? model, { tools, tested }); // the list may have been refreshed meanwhile
     this.#app.store.write("models.json", this.models());
     this.#app.emit("patch", { patch: { models: this.#app.allModels() } });
     return { ...tested, proofs: proofs.value };
   }
 
-  /** Some hosts change what a name stands for without telling anyone. */
+  /** Some hosts silently change which model a name stands for. */
   #reportSwaps(before) {
     for (const model of this.models()) {
       const was = before.get(model.slug);
@@ -654,7 +662,7 @@ export class Hosts {
 
   // -------------------------------------------------------------- routing
 
-  /** The chosen host first, then others selling the same model. */
+  /** The chosen host first, then up to two others that serve the same model. */
   routes(slug, task) {
     const model = this.#models.get(slug);
     if (!model) return [];
@@ -682,7 +690,7 @@ export class Hosts {
     return [...routes, ...spares.filter((spare) => spare.host.id !== first.host.id).slice(0, 2)];
   }
 
-  /** The best model you can use now that sees pictures and costs next to nothing. */
+  /** The best usable model that accepts images and costs next to nothing. */
   eyes() {
     const cheap = this.models().filter(
       (model) =>

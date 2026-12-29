@@ -1,6 +1,6 @@
-// What a task may read, write and connect to. Codex enforces these profiles
-// with the operating system's sandbox and its own network proxy; nothing here
-// relies on the model behaving.
+// What a task may read, write and connect to. Codex enforces these profiles with the
+// operating system's sandbox and its own network proxy; nothing here relies on the model
+// following instructions.
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -13,7 +13,7 @@ export const ACCESS = ["look", "edit", "internet", "full", "bypass"];
 export const PRIVATE_PATHS = [
   "~/.ssh",
   "~/.gnupg",
-  "~/.config", // most command-line tools keep their logins here
+  "~/.config", // most command-line tools store their logins here
   "~/.config/git/credentials",
   "~/.aws",
   "~/.azure",
@@ -65,7 +65,7 @@ export const PRIVATE_PATHS = [
   "~/.bash_profile",
   "~/.profile",
   "~/.zlogin",
-  "~/Library/LaunchAgents", // programs that start by themselves
+  "~/Library/LaunchAgents", // programs that start automatically
   "~/Library/Keychains",
   "~/Library/Application Support",
   "~/Library/Preferences/netlify",
@@ -78,7 +78,7 @@ export const PRIVATE_PATHS = [
   "~/Library/Containers",
 ];
 
-// System files and installed programs, and nothing of the user's.
+// System files and installed programs, but none of the user's own files.
 const PROGRAMS = {
   ":minimal": "read",
   "/opt/homebrew": "read",
@@ -87,23 +87,27 @@ const PROGRAMS = {
   "/Library/Developer": "read",
 };
 
-/** Checkpoints live beside the data folder, because its walls would stop our own git too. */
+/**
+ * Checkpoints are stored next to the data folder, not in it, because access to the data
+ * folder is denied and that would block our own git too.
+ */
 export const checkpointsOf = (dataDir) => `${dataDir}-checkpoints`;
 
 /**
- * For our own git and cp. A process that a model left behind can swap a file
- * for a link at any moment, so they must not reach more than the model could:
- * with `tight` that is the project, installed programs and what `read` lists.
+ * Profile for the app's own git and cp commands. A process that a model left behind can
+ * replace a file with a symlink at any moment, so these commands must not be able to reach
+ * more than the model could: with `tight`, that is the project, installed programs and the
+ * paths in `read`.
  */
 export const helperProfile = ({ cwd, dataDir, tight, read, write }) => ({
   filesystem: {
-    ...(tight ? PROGRAMS : { ":root": "read" }), // the short list starts slower
-    // Unless the project is one of them, which must stay writable.
+    ...(tight ? PROGRAMS : { ":root": "read" }), // the sandbox starts slower with the short list
+    // Skip the project itself and paths inside it, which must stay writable.
     ...Object.fromEntries(
       read.filter((place) => !`${place}/`.startsWith(`${cwd}/`)).map((place) => [place, "read"]),
     ),
     ...Object.fromEntries([...PRIVATE_PATHS, dataDir].map((place) => [place, "deny"])),
-    ":workspace_roots": "write", // the folder itself; written out, a [ or * in its name would be a pattern
+    ":workspace_roots": "write", // the project folder; written as a path, a [ or * in its name would be a pattern
     ...Object.fromEntries(write.map((place) => [place, "write"])),
   },
   network: { enabled: false },
@@ -127,11 +131,11 @@ function expandCidr(text) {
   );
 }
 
-// A wildcard on one of these would cover sites of people who agreed to nothing.
+// A wildcard on one of these would cover the sites of people who never agreed to a test.
 const SHARED =
   /^(?:(?:co|com|net|org|gov|edu|ac|go|gob|or|ne|mil)\.[a-z]{2}|(?:.+\.)?amazonaws\.com|(?:github|gitlab)\.io|(?:vercel|netlify|web|run)\.app|(?:pages|workers|fly)\.dev|(?:herokuapp|firebaseapp|appspot|onrender|myshopify|wordpress|blogspot)\.com|(?:azurewebsites|windows|cloudfront)\.net)$/;
 
-/** One scope line -> the exact host patterns Codex's network proxy accepts. */
+/** Converts one scope line to the exact host patterns that Codex's network proxy accepts. */
 export function parseTarget(line) {
   let text = line.trim().toLowerCase();
   if (/^\d+\.\d+\.\d+\.\d+\/\d+$/.test(text)) return expandCidr(text);
@@ -140,7 +144,7 @@ export function parseTarget(line) {
   if (isIP(place) && !rest.length) return [place];
   const port = place.match(/:\d+$/)?.[0] ?? "";
   text = place.slice(0, place.length - port.length).replace(/\.$|[[\]]/g, "");
-  // Allowing more than what was written would be a hole in the scope.
+  // Reject it, because allowing more than what was written would widen the scope.
   if (port || !["", "/"].includes(rest.join(""))) {
     throw new Error(
       `"${line.trim()}" names one ${port ? "port" : "path"}, but the network lock works for a whole host. Write ${text} to cover all of it, and describe the narrower limit under "Extra rules".`,
@@ -170,7 +174,7 @@ export function parseScope(scope, exclude = []) {
   return domains;
 }
 
-/** Same matching rules as the proxy, for tools that run in our own process. -> the rules that fit a host */
+/** The rules that apply to a host, matched like in the proxy, for tools that run in our own process. */
 function rulesFor(domains, host) {
   const name = host.toLowerCase().replace(/\.$/, "");
   const matches = (pattern) => {
@@ -188,24 +192,27 @@ export function inScope(domains, host) {
   const rules = rulesFor(domains, host);
   return rules.length > 0 && rules.every((rule) => rule === "allow");
 }
-/** A host that the engagement says never to touch, not even to read about it. */
+/**
+ * Whether the engagement excludes a host, which then may not be contacted at all, not even
+ * to read about it.
+ */
 export const isExcluded = (domains, host) => rulesFor(domains, host).includes("deny");
 
 /**
- * Every profile a task might switch to is declared up front, because the
- * engine only knows profiles that exist when the task starts. Names carry a
- * per-task suffix: profiles that share a name across config layers merge, so a
- * guessable one could be widened by a file inside the project.
+ * Builds the sandbox config of a task. Every profile the task might switch to is declared up
+ * front, because the engine only knows profiles that exist when the task starts. Names have
+ * a per-task suffix: profiles with the same name are merged across config layers, so a file
+ * inside the project could widen one with a guessable name.
  */
 export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers = {}, locked = [] }) {
   const walls = Object.fromEntries(
     [...PRIVATE_PATHS, dataDir, checkpointsOf(dataDir)].map((place) => [place, "deny"]),
   );
-  walls["~/.config/git"] = "read"; // git gives up without it
+  walls["~/.config/git"] = "read"; // git fails if it cannot read this
   const name = (kind) => `${kind}_${suffix}`;
-  // Settings and hooks in .git run later, outside the sandbox, when the user
-  // uses git. Locked files need exact paths: the engine takes no patterns here, and
-  // it reads a name like app/[slug] as one. Those are compared after the work instead.
+  // Settings and hooks in .git would run later, outside the sandbox, when the user uses git.
+  // Locked files need exact paths: the engine takes no patterns here, and it reads a name like
+  // app/[slug] as one. Such files are compared after the work instead.
   const workspace = {
     ".": "write",
     ".git": "read",
@@ -234,7 +241,7 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
     },
   };
   if (engagement) {
-    // Engagements get the tight version: only programs and the workspace.
+    // Engagements get a stricter profile: only programs and the workspace.
     const filesystem = {
       ...PROGRAMS,
       ":workspace_roots": workspace,
@@ -257,14 +264,15 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
     config: {
       permissions,
       default_permissions: name("look"),
-      // A folder under test must not bring its own rules for the agent.
+      // A folder under test must not bring its own instructions or settings for the agent.
       projects: { [cwd]: { trust_level: trusted && !engagement ? "trusted" : "untrusted" } },
-      // Typing into a live shell would get past the approval of each command.
+      // Typing into a live shell would bypass the approval of each command.
       features: { network_proxy: true, unified_exec_tty: false },
       ...(engagement && {
-        // git gives up when it may not read the user's own settings.
+        // git fails when it cannot read the user's own settings.
         shell_environment_policy: { set: { GIT_CONFIG_GLOBAL: "/dev/null" } },
-        // Tool servers run outside the sandbox, so they would escape the scope.
+        // Off, because tool servers run outside the sandbox and could reach hosts that are out of
+        // scope.
         mcp_servers: Object.fromEntries(
           Object.entries(servers).map(([server, setup]) => [server, { ...setup, enabled: false }]),
         ),
@@ -278,7 +286,7 @@ export function accessSettings({ access, readOnly, engagement, name, locked }) {
   if (engagement) {
     return {
       permissions: name(readOnly ? "read" : engagement.passive ? "passive" : "scope"),
-      approvalPolicy: "untrusted", // every command is put to checks.mjs first
+      approvalPolicy: "untrusted", // checks.mjs reviews every command first
       approvalsReviewer: "user",
     };
   }
@@ -286,13 +294,13 @@ export function accessSettings({ access, readOnly, engagement, name, locked }) {
   if (level === "full" || level === "bypass") {
     return {
       permissions: ":danger-full-access",
-      approvalPolicy: level === "bypass" ? "never" : "untrusted", // no sandbox, so every command asks first, unless you want no questions at all
+      approvalPolicy: level === "bypass" ? "never" : "untrusted", // no sandbox here, so ask before every command, except with "bypass"
       approvalsReviewer: "user",
     };
   }
   return {
     permissions: name(ACCESS.includes(level) ? level : "look"),
-    // An approved request may write anywhere, locked files included.
+    // An approved command could write anywhere, including locked files.
     approvalPolicy: locked
       ? {
           granular: {
@@ -320,7 +328,7 @@ const LIMITS = {
 const ASK_FOR_MORE =
   'If the task truly needs a write outside these limits, run that one command with sandbox_permissions set to "require_escalated" and a one-sentence justification; the user decides. Folders that hold credentials stay blocked.';
 
-/** What the model is told about where it works. */
+/** Describes the task's folder and limits for the model. */
 export function describeLimits({ cwd, access, readOnly, engagement }) {
   let limits = ["full", "bypass"].includes(access) ? LIMITS[access] : `${LIMITS[access]} ${ASK_FOR_MORE}`;
   if (engagement)
@@ -331,7 +339,7 @@ export function describeLimits({ cwd, access, readOnly, engagement }) {
   return `Folder: ${cwd}\nShell: ${path.basename(process.env.SHELL ?? "sh")}\nToday: ${today}\n${limits}`;
 }
 
-/** Folders that would hand a model far more than one project. */
+/** Rejects folders that would give a model access to far more than one project. */
 export function checkWorkspace(cwd) {
   const home = homedir();
   if (cwd === home || cwd === "/" || home.startsWith(cwd + path.sep)) {

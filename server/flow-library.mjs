@@ -4,8 +4,8 @@ import { KINDS, nodeOf, outsOf, problemsOf, readFlow } from "../web/flow-rules.m
 import { tidy } from "../web/flow-layout.mjs";
 
 /**
- * Short form for the flows below: steps by name, and lines such as
- * "Plan > Build" or "Check:failed > Build x3" (at most three times).
+ * Short form for the flows below: steps by name, and connections such as "Plan > Build" or
+ * "Check:failed > Build x3" (at most three times).
  */
 function flow(id, group, name, about, steps, lines, more) {
   const nodes = [
@@ -414,7 +414,7 @@ export class Flows {
     return this.#app.store.read(FILE, []);
   }
 
-  /** Yours first, then those that come with the app. */
+  /** Your flows first, then the built-in ones. */
   list() {
     return [...this.own().map((entry) => ({ ...entry, own: true, group: "Your flows" })), ...BUILT_IN];
   }
@@ -441,7 +441,7 @@ export class Flows {
     this.#app.emit("patch", { patch: { flows: this.list(), modes: this.#app.modes.list() } });
   }
 
-  /** What the rest of the app knows about a way of working, for a flow. */
+  /** Converts a flow to the format of a built-in mode, for the rest of the app. */
   asMode(entry) {
     const usesMain = entry.nodes.some(
       (node) => ["model", "decide", "each", "verify"].includes(node.kind) && !node.model,
@@ -457,7 +457,7 @@ export class Flows {
       security: entry.nodes.some(
         (node) => KINDS[node.kind].security || ["open", "confirmed"].includes(node.over),
       ),
-      needsCheck: false, // problemsOf says which step needs it
+      needsCheck: false, // problemsOf reports which step needs a check command
       takesCheck: entry.nodes.some(
         (node) => node.kind === "race" || (node.kind === "check" && !node.command?.trim()),
       ),
@@ -472,14 +472,17 @@ export class Flows {
     };
   }
 
-  /** Those to choose from in a task. "The basics" are there already, as built-in ways of working. */
+  /**
+   * Flows that can be chosen in a task. "The basics" are left out, because they are built-in
+   * modes already.
+   */
   asModes() {
     return this.list()
       .filter((entry) => entry.group !== "The basics")
       .map((entry) => this.asMode(entry));
   }
 
-  /** Throws with the first thing that keeps a flow from running in this task. */
+  /** Throws the first problem that keeps a flow from running in this task. */
   assertRuns(entry, task) {
     const { hosts, tools } = this.#app;
     const world = {

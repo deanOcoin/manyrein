@@ -1,5 +1,5 @@
-// Ways of working on a request. Each mode is a short script over lanes; the
-// engine still does all the actual work inside them.
+// The built-in modes for working on a request. Each mode is a short script that runs turns
+// in lanes (conversations); the engine still does the actual work.
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,12 +9,12 @@ import { VERIFY_AT_ONCE } from "./security.mjs";
 import { storeOf } from "./snapshots.mjs";
 import { parseJson } from "./tuning.mjs";
 
-/** Files that decide what a check command really tests. */
+/** Files that determine what a check command really tests. */
 const DECIDES =
   /(?:^|\/)(?:package\.json|(?:GNU)?makefile|justfile|conftest\.py|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|Cargo\.toml|\.mocharc[^/]*|[^/]*(?:jest|vitest|playwright|karma|cypress)[^/]*\.\w+|(?:tests?|specs?|__tests__)\/.+|test_[^/]+|[^/]+[._-](?:test|spec)\.\w+)$/i;
 const MAX_ROUNDS = 6;
 const MAX_AREAS = 8;
-const KEPT_FOR_CHECKING = 0.35; // of a sweep's budget; an unchecked finding is only a lead
+const KEPT_FOR_CHECKING = 0.35; // share of a sweep's budget for checking findings, because an unchecked one is only a lead
 const CHECK_TIMEOUT = 10 * 60_000;
 const COPY_TIMEOUT = 5 * 60_000;
 
@@ -226,11 +226,12 @@ export class Modes {
 
   constructor(app) {
     this.#app = app;
-    // Beside the data folder, not in a temporary one, where racers could reach each other's copies.
+    // Next to the data folder and not in the temp folder, where racers could access each other's
+    // copies.
     this.copies = `${app.store.dir}-copies`;
   }
 
-  /** How earlier requests ended and what they cost. */
+  /** Results and costs of earlier requests. */
   history(all) {
     const runs = new Map();
     for (const line of this.#app.store.lines("runs.jsonl"))
@@ -249,13 +250,13 @@ export class Modes {
       }));
   }
 
-  /** Later lines about the same request complete the earlier ones. */
+  /** Later lines about the same request are merged into the earlier ones. */
   remember(line) {
     this.#app.store.append("runs.jsonl", line);
     this.#app.emit("patch", { patch: { runs: this.history() } });
   }
 
-  /** Copies of races that nobody can choose from any more. */
+  /** Deletes the copies of races whose results can no longer be chosen. */
   cleanCopies() {
     const waiting = new Set(this.#app.tasks.list().flatMap((task) => task.races ?? []));
     for (const run of fs.existsSync(this.copies) ? fs.readdirSync(this.copies) : []) {
@@ -280,24 +281,24 @@ export class Modes {
     return [...MODES, ...this.#app.flows.asModes()];
   }
 
-  /** Whether this conversation can hand work to a cheaper model right now. */
+  /** Whether this conversation can currently hand work to a cheaper model. */
   hasHelper(_task, lane) {
     return Boolean(lane?.helper);
   }
 
-  /** Everything the current request has changed so far, or undefined without a checkpoint. */
+  /** The diff of the current request so far, or undefined without a checkpoint. */
   async changesOf(task, file) {
     const run = this.#running.get(task.id);
     if (!run?.before) return undefined;
     return run.changes(...(file ? ["--", file] : []));
   }
 
-  /** How many steps of a task work side by side, including ones that are only starting. */
+  /** Number of parallel steps in a task, including those that are just starting. */
   width(task) {
     return this.#running.get(task.id)?.width ?? 0;
   }
 
-  /** Money that the current step may not touch, because a later one needs it. */
+  /** Budget reserved for a later step, which the current one must not spend. */
   kept(task) {
     return (task.cap ?? 0) * (this.#running.get(task.id)?.keep ?? 0);
   }
@@ -308,7 +309,7 @@ export class Modes {
     return run.help(lane, String(brief));
   }
 
-  /** A built-in way of working, or one of the flows: "flow:" and its id. */
+  /** Returns a built-in mode, or a flow for "flow:" plus its id. */
   mode(id) {
     const flow = id.startsWith("flow:") && this.#app.flows.get(id.slice(5));
     if (id.startsWith("flow:") && !flow)
@@ -316,7 +317,10 @@ export class Modes {
     return flow ? this.#app.flows.asMode(flow) : MODES.find((entry) => entry.id === id);
   }
 
-  /** Throws with the reason why a request could not even begin. Asked before anything is taken in, so nothing you wrote is lost. */
+  /**
+   * Throws if a request cannot start in this mode. Called before the request is accepted, so
+   * your text is not lost.
+   */
   assertCanRun(task, id = task.mode ?? "solo") {
     const mode = this.mode(id);
     if (mode.security && !task.engagementId) {
@@ -331,7 +335,7 @@ export class Modes {
     const mode = this.assertCanRun(task, id);
     const run = new Run(this.#app, task, mode, { text, images, signal });
     this.#running.set(task.id, run);
-    if (!["tests", "build"].includes(mode.id)) delete task.build; // those tests were not wanted after all
+    if (!["tests", "build"].includes(mode.id)) delete task.build; // the tests waiting for approval are no longer wanted
     await run.start();
     let status = "done";
     try {
@@ -344,7 +348,8 @@ export class Modes {
     } finally {
       this.#running.delete(task.id);
       await run.finish(status);
-      // The second half of a request that waited for approval completes the first.
+      // The second half of a request that waited for approval is recorded under the id of the
+      // first.
       const begun = run.begun ?? { id: run.id, cost: 0 };
       this.remember({
         id: begun.id,
@@ -379,7 +384,7 @@ export class Modes {
       { name: "Build", images: run.images },
     );
     for (let round = 0; ; round++) {
-      // In its own copy it can run tests and write a small proof of a bug.
+      // A checker with its own copy can run tests and write a small proof of a bug.
       const cwd = await run.copy(`check-${round}`).catch(() => undefined);
       const verdict = await run
         .judge(
@@ -475,7 +480,7 @@ export class Modes {
     const event = lastRun(tasks, taskId, runId);
     if (event?.params.status !== "planning" || !event.params.tests)
       throw new Error("Those tests are no longer waiting for you.");
-    tasks.get(taskId).build ??= { ...event.params.tests, begun: { id: runId, cost: 0 } }; // you asked something else in between
+    tasks.get(taskId).build ??= { ...event.params.tests, begun: { id: runId, cost: 0 } }; // in case you asked something else in between
     await tasks.send(taskId, { text: "", mode: "build" });
     tasks.note(tasks.get(taskId), undefined, "run/finished", { ...event.params, status: "done" });
   }
@@ -551,8 +556,8 @@ export class Modes {
 
   /** Several models try the same, each in its own copy. -> { finished, advice: { best, why, notes } } */
   async race(run, { models, text, judge, firstWins, node }) {
-    const won = new AbortController(); // stops the others, if the user wants that
-    // One that cannot even start is out; the others go on.
+    const won = new AbortController(); // stops the other racers once one has won, if the user wants that
+    // A model that cannot even start drops out; the others go on.
     const results = await run.together(models, (model, n) =>
       run.racer(model, n, won, { text, firstWins, node }).catch((error) => ({ error })),
     );
@@ -568,7 +573,7 @@ export class Modes {
       { why: `The judge could not compare them: ${error.message}`, notes: {} }
     );
     if (rivals.length > 1 && !(firstWins && wasChecked))
-      return { finished, advice: await this.#compare(run, rivals, { text, judge, node }).catch(alone) }; // the results are there either way
+      return { finished, advice: await this.#compare(run, rivals, { text, judge, node }).catch(alone) }; // without advice, the results are still useful
     if (!wasChecked) return { finished };
     return {
       finished,
@@ -585,7 +590,7 @@ export class Modes {
     };
   }
 
-  /** Judges favour what they read first, so the same question is asked in both orders. */
+  /** Judges prefer what they read first, so the question is asked in both orders. */
   async #compare(run, rivals, { text, judge, node }) {
     const ask = (list) => {
       const shown = list
@@ -639,7 +644,7 @@ export class Modes {
       .slice(0, 4);
     if (!areas.length) throw new Error("The scout found nothing to test.");
     if (this.#app.security.engagementOf(run.task).check === "off") return this.#hunt(run, areas);
-    run.areas = areas; // the user decides what is really worth testing
+    run.areas = areas; // the user decides which areas are worth testing
   }
 
   async _hunt(run) {
@@ -647,7 +652,7 @@ export class Modes {
     await this.#hunt(run, run.task.hunt.areas);
   }
 
-  /** The user approved the scout's list, after any changes. */
+  /** The user approved the scout's list, perhaps after editing it. */
   async startHunt(taskId, runId, areas) {
     const { tasks } = this.#app;
     const task = tasks.get(taskId);
@@ -700,7 +705,7 @@ export class Modes {
     run.keep = 0;
     security.addCoverage(run.task, hunted);
     run.signal.throwIfAborted();
-    // Also what the scout or an earlier task recorded and nobody has checked yet.
+    // Includes unchecked findings from the scout or an earlier task.
     const mine = () => known().filter((finding) => !settled.has(finding.id));
     const check = (finding) =>
       this.verify(run, finding).catch((error) => {
@@ -762,8 +767,8 @@ export class Modes {
   }
 
   /**
-   * The app replays the finding's own proof, then a fresh agent repeats it from
-   * the written steps alone. Its word only counts if its evidence was printed.
+   * The app replays the proof of a finding, then a fresh agent repeats it from the written
+   * steps alone. The agent's verdict only counts if a tool really printed its evidence.
    */
   async verify(
     run,
@@ -812,7 +817,7 @@ export class Modes {
     return proven ? decide("confirmed", `${replay.why} ${note}`, "the app") : decide(finding.status, note);
   }
 
-  /** The user chose a racer: bring its changes into the real folder. */
+  /** Applies the changes of the racer that the user chose to the real folder. */
   async choose(taskId, runId, letter) {
     const { tasks, snapshots } = this.#app;
     const task = tasks.get(taskId);
@@ -821,10 +826,10 @@ export class Modes {
     const pick = event?.params.candidates?.find((candidate) => candidate.letter === letter);
     if (!pick || !fs.existsSync(pick.dir)) throw new Error("That result is no longer available.");
     await tasks.alone(task, () => this.#use(task, event, pick));
-    tasks.sendNext(task); // what you wrote meanwhile is about the result you chose
+    tasks.sendNext(task); // messages you queued meanwhile are about the chosen result
   }
 
-  /** Brings one racer's changes into your folder, and goes on with its conversation. -> its model */
+  /** Applies a racer's changes to your folder and continues its conversation. -> its model */
   async adopt(task, pick) {
     const { tasks, snapshots } = this.#app;
     await snapshots.transfer(task.cwd, pick.dir, pick.before, pick.after).catch((error) => {
@@ -832,7 +837,7 @@ export class Modes {
         `Your folder changed since the race started, so the result no longer fits. ${error.stderr ?? ""}`.trim(),
       );
     });
-    // Follow-up questions continue the winner's own conversation.
+    // Follow-up questions go to the winner's own conversation.
     const winner = task.lanes.find((lane) => lane.key === pick.lane);
     if (winner)
       await tasks.openLane(task, {
@@ -889,18 +894,21 @@ export async function fileStats(snapshots, cwd, before, after) {
     });
 }
 
-/** One request being worked on: keeps the step list the user watches. */
+/** One request in progress, with the list of steps that the user sees. */
 class Run {
   id = randomBytes(5).toString("hex");
   steps = [];
 
   constructor(app, task, mode, { text, images, signal }) {
     Object.assign(this, { app, task, mode, text, images, signal });
-    // What was said before this request; helpers that need it start from a copy.
+    // The conversation before this request. Helpers that need it start from a copy.
     this.history = task.lanes.find((lane) => lane.key === "main");
   }
 
-  /** Steps side by side, at most `most` at a time. Each may only spend its share of the budget, from the first moment. */
+  /**
+   * Runs steps in parallel, at most `most` at a time. The width is set before the first one
+   * starts, so none spends more than its share of the budget.
+   */
   async together(list, work, most = list.length) {
     this.width = Math.min(most, list.length);
     const results = [];
@@ -917,7 +925,7 @@ class Run {
   }
 
   async start() {
-    // Shown at once; the checkpoint of a large folder can take a while.
+    // Emitted first, because the checkpoint of a large folder can take a while.
     this.#emit("run/started", {
       text: this.text,
       images: this.images,
@@ -926,11 +934,14 @@ class Run {
       status: "running",
     });
     this.before = await this.#snapshot(this.task.cwd);
-    this.#emit("run/step", { steps: this.steps, before: this.before, noUndo: this.noUndo }); // known even if the app is closed now
+    this.#emit("run/step", { steps: this.steps, before: this.before, noUndo: this.noUndo }); // saved now, in case the app is closed during the run
     this.#changedSince().catch(() => {}); // only a hint, so nothing waits for it
   }
 
-  /** A program that detached itself outlives Stop, and even the app, and can still change this folder. */
+  /**
+   * Reports files that changed since the last run. A detached program keeps running after
+   * Stop, and even after the app closes, and can still change this folder.
+   */
   async #changedSince() {
     const ends = this.app.tasks
       .log(this.task.id)
@@ -941,7 +952,10 @@ class Run {
     if (since.length) this.#emit("run/step", { since: since.map((file) => file.path) });
   }
 
-  /** Very large folders can be too slow to checkpoint; work goes on without, and says so. */
+  /**
+   * Checkpoints of very large folders can take too long. Then the work continues without one,
+   * and the user is told.
+   */
   #snapshot(cwd, since) {
     return this.app.snapshots.take(cwd, since).catch((error) => void (this.noUndo ??= error.message));
   }
@@ -969,7 +983,7 @@ class Run {
     });
   }
 
-  /** Shown under the finished run. A flow can have several. */
+  /** Adds a message that is shown under the finished run. A flow can have several. */
   note(text, tone = "ok") {
     this.message = {
       text: [this.message?.text, text].filter(Boolean).join("\n"),
@@ -984,7 +998,7 @@ class Run {
       : `(unknown, because the folder could not be saved first: ${this.noUndo})`;
   }
 
-  /** Files that are new or different and still exist; or see git's --diff-filter. */
+  /** New or modified files that still exist. `filter` is git's --diff-filter. */
   async changedFiles(filter = "d") {
     return (await this.changes("--name-only", "--no-renames", `--diff-filter=${filter}`, "-z"))
       .split("\0")
@@ -996,7 +1010,10 @@ class Run {
     this.#emit("run/step", { steps: this.steps });
   }
 
-  /** Listed as soon as it is planned, so parallel steps keep their order. `node`: its step in a flow. */
+  /**
+   * Lists a step as soon as it is planned, so parallel steps keep their order. `node` is its
+   * step in a flow.
+   */
   begin(name, model, node) {
     const step = { name, model, node, status: "running", at: Date.now() };
     this.steps.push(step);
@@ -1009,7 +1026,7 @@ class Run {
     const signal = until ? AbortSignal.any([this.signal, until]) : this.signal;
     const result = await this.app.tasks.turn(this.task, lane, { ...options, signal }).catch((error) => {
       if (this.signal.aborted) throw error;
-      return { status: "failed", error: error.message }; // such as a host that needs a sign-in first
+      return { status: "failed", error: error.message }; // for example, a host needs a sign-in first
     });
     if (lane.key !== "main") await this.app.tasks.cleanLane(lane);
     const ok = result.status === "completed";
@@ -1024,7 +1041,7 @@ class Run {
     return result;
   }
 
-  /** A turn in the main conversation, which follow-up questions continue. */
+  /** Runs a turn in the main conversation, which follow-up questions continue. */
   async main(
     text,
     { name = "Work", model = this.task.models.main, readOnly = false, helper, mix, ...options } = {},
@@ -1036,22 +1053,23 @@ class Run {
     return result;
   }
 
-  /** Files and conversation go back to where this request began. */
+  /** Resets the files and the conversation to the start of this request. */
   async startOver(model, node) {
     const { tasks, snapshots } = this.app;
     const { cwd } = this.task;
     const step = this.begin("Start over", undefined, node);
-    // Too large to checkpoint: keep the edits, but still drop the conversation.
+    // Without a checkpoint of the folder, keep the edits but still reset the conversation.
     const setAside = this.before && (await snapshots.take(cwd, this.before));
     if (setAside) {
-      // You, or another task, may have worked in this folder too, so only files that the attempts named go back.
+      // You or another task may have worked in this folder too, so only restore files that the
+      // attempts touched.
       await snapshots.restore(
         cwd,
         this.before,
         tasks.touched(this.task, this.id, await this.changedFiles("")),
       );
     }
-    // Without a turn of this request in it, the main conversation is as it was before.
+    // The main conversation only needs a reset if this request had a turn in it.
     const main = this.task.lanes.find((lane) => lane.key === "main");
     if (main && this.firstTurnId)
       await tasks.openLane(this.task, { ...main, model, from: main, beforeTurnId: this.firstTurnId });
@@ -1065,14 +1083,14 @@ class Run {
     });
   }
 
-  /** The lead may send several briefs at once; the helper takes them one by one. */
+  /** The lead model may send several briefs at once; the helper works on one at a time. */
   help(lead, brief) {
     const next = (this.helping ?? Promise.resolve()).then(() => this.#help(lead, brief));
     this.helping = next.catch(() => {});
     return next;
   }
 
-  /** One helper for the whole task, so it remembers earlier briefs. */
+  /** One helper lane for the whole task, so it remembers earlier briefs. */
   async #help({ key: lead, helper: model, cwd }, brief) {
     const key = lead === "main" ? "helper" : `helper-${lead}`;
     const known = this.task.lanes.find((lane) => lane.key === key && lane.model === model);
@@ -1084,7 +1102,7 @@ class Run {
     return text || `The helper stopped early (${error ?? "no answer"}). Do this part yourself.`;
   }
 
-  /** A turn by a fresh agent that has not seen the main conversation. */
+  /** Runs a turn with a fresh agent that has not seen the main conversation. */
   async step(name, role, { readOnly, cwd, from, model, node, helper, mix, ...options }) {
     const chosen = model ?? this.task.models[role] ?? this.task.models.main;
     const step = this.begin(name, chosen, node);
@@ -1107,7 +1125,7 @@ class Run {
     return { lane, ...(await this.#turn(lane, name, options, step)) };
   }
 
-  /** A turn that must end in JSON; asks once more if it does not. */
+  /** Runs a turn that must end in JSON, and asks once more if it does not. */
   async judge(name, role, text, { onMain, cwd, model, node, readOnly = !cwd } = {}) {
     if (onMain) {
       const said = await this.main(text, { name });
@@ -1127,7 +1145,7 @@ class Run {
     return { ...answer, lane: lane.key };
   }
 
-  /** The app repeats a finding's own proof; no model is involved. */
+  /** Replays the proof of a finding without a model. */
   async replay(finding, node) {
     const step = this.begin(`Replay the proof: ${finding.title}`, undefined, node);
     const result = await this.app.security.replay(finding);
@@ -1139,7 +1157,7 @@ class Run {
     return result;
   }
 
-  /** Runs the user's check ourselves; a model's word for it is not enough. */
+  /** Runs the user's check command directly, because a model's claim is not enough. */
   async check({ command = this.task.check, cwd = this.task.cwd, whose = "", shouldFail = false, node } = {}) {
     const step = this.begin(`Check${whose && ` ${whose}`}: ${command}`, undefined, node);
     const { exitCode, stdout, stderr } = await this.app.security.run(this.task, command, {
@@ -1164,11 +1182,11 @@ class Run {
     return { passed: this.passed, output };
   }
 
-  /** A private copy of the folder that nobody else can change. Deleted with the run. */
+  /** Creates a private copy of the folder that nobody else can change. It is deleted with the run. */
   async copy(name) {
     const dir = path.join(this.app.modes.copies, this.id, name, path.basename(this.task.cwd));
     fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
-    // On macOS "-c" clones instantly and takes no extra disk space.
+    // On macOS, "-c" makes instant clones that take no extra disk space.
     const flags = process.platform === "darwin" ? ["-cRp"] : ["-a", "--reflink=auto"];
     await this.app.tasks.helper(this.task.cwd, ["cp", ...flags, this.task.cwd, dir], {
       timeoutMs: COPY_TIMEOUT,

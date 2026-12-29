@@ -1,4 +1,4 @@
-// Starting the app's server, whether from a terminal or from the desktop app.
+// Starts the app's server, from a terminal or from the desktop app.
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -9,7 +9,10 @@ import { findEngine } from "./engine-binary.mjs";
 export const dataDir = process.env.MANYREIN_HOME ?? path.join(os.homedir(), ".manyrein");
 const lock = path.join(dataDir, "running.json");
 
-/** Two copies would overwrite each other's tasks. -> the address of one that is running already */
+/**
+ * Returns the URL of a copy that is already running, because two copies would overwrite each
+ * other's tasks.
+ */
 export async function runningCopy() {
   try {
     const { url } = JSON.parse(fs.readFileSync(lock, "utf8"));
@@ -23,7 +26,7 @@ export async function runningCopy() {
     });
     return answer.ok ? url : undefined;
   } catch {
-    return undefined; // never started, or gone
+    return undefined; // never started, or no longer running
   }
 }
 
@@ -34,9 +37,12 @@ const isFree = (port) =>
     probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
   });
 
-/** `shell`: what only the desktop app can do; see desktop/main.mjs. `tell(text, share)` reports a slow first start. */
+/**
+ * `shell` has the features of the desktop app; see desktop/main.mjs. `tell(text, share)`
+ * reports the progress of a slow first start.
+ */
 export async function launch({ shell, tell } = {}) {
-  // Windows that are still open reconnect if the address stays the same.
+  // Open windows can reconnect if the port stays the same.
   let port = Number(process.env.PORT ?? 4178);
   while (!(await isFree(port))) port++;
   const bin = await findEngine(dataDir, tell);
@@ -47,9 +53,9 @@ export async function launch({ shell, tell } = {}) {
 }
 
 /**
- * One stray error, for example in a connection that a tool had already given up,
- * must not end every task that is working. Many at once mean that something is
- * really broken, and a fresh start is better.
+ * Keeps the process alive after a stray error, for example in a connection that a tool had
+ * already given up, because a crash would end every running task. Many errors in a short
+ * time mean that something is really broken, and then a restart is better.
  */
 function surviveStrays({ store, emit }) {
   let recent = [];
@@ -66,7 +72,7 @@ function surviveStrays({ store, emit }) {
           text: `Something in the app went wrong, and it goes on: ${message.slice(0, 200)}`,
         });
       } catch {
-        // Such as a full disk. There is nobody left to tell.
+        // Such as a full disk. There is nowhere left to report it.
       }
     });
   }

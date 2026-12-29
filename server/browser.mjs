@@ -1,8 +1,7 @@
-// A real browser for models. They see a page as an outline of what is on it, with
-// a number for everything that can be used, instead of a screenshot: that is
-// smaller, exact, and works for models that cannot see. In the desktop app it is
-// the app's own browser, which you can watch and take over; without it, Chrome
-// runs in the background. Both speak the DevTools protocol.
+// A real browser for models. A page is shown as a text outline with a number for every
+// usable element, not as a screenshot: that is smaller, exact, and works for models without
+// vision. The desktop app uses its own built-in browser, which you can watch and take over;
+// without it, headless Chrome runs in the background. Both speak the DevTools protocol.
 import { execFile, spawn } from "node:child_process";
 import dns from "node:dns/promises";
 import fs from "node:fs";
@@ -14,7 +13,7 @@ import { openGate, refusal } from "./gate.mjs";
 import { parseScope } from "./policy.mjs";
 import { No, Target, isHere, publicAddresses } from "./reach.mjs";
 
-const SETTLED = 400; // a page without a request for so long is done
+const SETTLED = 400; // ms without a request after which a page counts as loaded
 const PATIENCE = 8000;
 const LOAD_LIMIT = 30_000;
 const OUTLINE = 12_000; // characters
@@ -97,15 +96,18 @@ const CHROMES = {
   linux: ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"],
 };
 
-/** A browser that a crash of the app left behind still holds its folder, and a new one would end at once. */
+/**
+ * Kills a browser that is still running after a crash of the app. It locks the profile
+ * folder, so a new browser would exit at once.
+ */
 async function endLeftover(profile) {
   let holder;
   try {
     holder = fs.readlinkSync(path.join(profile, "SingletonLock")).match(/-(\d+)$/)?.[1];
   } catch {
-    return; // nobody holds it
+    return; // not locked
   }
-  // By now, the number can belong to another program.
+  // The process id may belong to another program by now.
   const isIt = () =>
     promisify(execFile)("ps", ["-ww", "-o", "command=", "-p", holder]).then(
       ({ stdout }) => stdout.includes(`--user-data-dir=${profile} `),
@@ -117,16 +119,16 @@ async function endLeftover(profile) {
     fs.rmSync(path.join(profile, name), { force: true });
 }
 
-/** Chrome in the background, for the app without its desktop shell. */
+/** Headless Chrome, for when the app runs without its desktop shell. */
 class Chrome {
   #child;
   #starting;
   #next = 1;
   #open = new Map();
-  #sessions = new Map(); // session id -> what hears its events
+  #sessions = new Map(); // session id -> its event handler
   #gone;
 
-  /** `gone()` hears that the browser ended, whoever ended it. */
+  /** `gone()` is called when the browser exits, for whatever reason. */
   constructor(gone) {
     this.#gone = gone;
   }
@@ -191,7 +193,7 @@ class Chrome {
     });
   }
 
-  /** -> { send, close } for one page of its own */
+  /** Opens a page in its own browser context. -> { send, close } */
   async open(profile, gate, hear) {
     if (!this.#child)
       await (this.#starting ??= this.#start(profile).finally(() => (this.#starting = undefined)));
@@ -226,7 +228,7 @@ const oneLine = (text) =>
 export class Browsers {
   #app;
   #pages = new Map(); // id -> Page; see #idOf
-  #opening = new Map(); // id -> the promise of a page that is on its way
+  #opening = new Map(); // id -> promise of a page that is being opened
   #gates = new Map(); // profile -> { gate, local }
   #chrome = new Chrome(() => {
     this.#pages.clear();
@@ -240,17 +242,17 @@ export class Browsers {
     );
   }
 
-  /** Steps that work side by side have a page each, or one would click on what another one opened. */
+  /** Parallel steps have a page each, or one would click on what another one opened. */
   #idOf = (task, lane) => (!lane || lane.key === "main" ? task.id : `${task.id}/${lane.key}`);
   #ofTask = (task) => [...this.#pages].filter(([, page]) => page.task.id === task.id);
 
   /** The page of one step, or undefined if it has not used one. */
   of = (task, lane) => this.#pages.get(this.#idOf(task, lane));
 
-  /** The page of a task that was used last: the one you see. */
+  /** The most recently used page of a task, which is the one you see. */
   latest = (task) => this.#ofTask(task).sort(([, a], [, b]) => b.usedAt - a.usedAt)[0]?.[1];
 
-  /** The browser that shows up for a step the first time it is needed. */
+  /** The page of a step, opened the first time it is needed. */
   async page(task, lane) {
     const id = this.#idOf(task, lane);
     const known = this.#pages.get(id);
@@ -268,7 +270,7 @@ export class Browsers {
     return known;
   }
 
-  /** What an engagement allows right now. It can change while a page is open. */
+  /** The current scope of the engagement. It can change while a page is open. */
   #scopeOf(task) {
     const engagement = this.#app.security.engagementOf(task);
     return engagement
@@ -276,7 +278,10 @@ export class Browsers {
       : {};
   }
 
-  /** One way out for each set of sign-ins. It asks for the scope anew every time, so a change counts at once. */
+  /**
+   * One proxy per browser profile. It looks up the scope for every connection, so a change
+   * applies at once.
+   */
   #gateFor(profile, task) {
     if (!this.#gates.has(profile)) {
       const local = new Set();
@@ -305,7 +310,7 @@ export class Browsers {
   async #open(id, task) {
     const { security, shell, store } = this.#app;
     const engagement = security.engagementOf(task);
-    // Tests keep to themselves; other tasks share your sign-ins in this browser.
+    // Every engagement has its own profile; other tasks share your sign-ins in this browser.
     const profile = engagement ? `engagement-${engagement.id}` : "persist:browsing";
     const { port, name, password, local } = await this.#gateFor(profile, task);
     const gate = { port, name, password };
@@ -333,7 +338,7 @@ export class Browsers {
     return page;
   }
 
-  /** You allowed a task to use one address on this computer, such as a development server. */
+  /** Lets a task use one local address that you allowed, such as a development server. */
   async allowLocal(page, place) {
     const { local } = await this.#gates.get(page.profile);
     local.add(place);
@@ -346,14 +351,14 @@ export class Browsers {
         });
   }
 
-  /** The work is done, so its pages need not go on drawing. */
+  /** Lets the pages of a finished task stop rendering. */
   rest(task) {
     for (const [, page] of this.#ofTask(task)) page.wake(false).catch(() => {});
   }
 
-  /** What the panel shows: which tasks have a page open, and where it is. */
+  /** What the browser panel shows: which tasks have a page open, and its address. */
   view() {
-    const pages = [...this.#pages].sort(([, a], [, b]) => a.usedAt - b.usedAt); // the latest one of a task wins
+    const pages = [...this.#pages].sort(([, a], [, b]) => a.usedAt - b.usedAt); // the latest page of a task wins
     return Object.fromEntries(
       pages.map(([id, page]) => [page.task.id, { id, url: page.url, title: page.title }]),
     );
@@ -364,7 +369,6 @@ export class Browsers {
     if (this.#pages.delete(id)) this.#tell();
   }
 
-  /** Closes everything that a task has open. */
   close(task) {
     for (const [id, page] of this.#ofTask(task)) {
       this.#pages.delete(id);
@@ -388,7 +392,7 @@ class Page {
   title = "";
   console = [];
   requests = []; // the latest ones: { method, url, status, type }
-  notes = []; // what happened that the model did not ask for: dialogs, downloads, blocked addresses
+  notes = []; // things the model did not ask for: dialogs, downloads, blocked addresses
   #driver;
   #rules;
   #changed;
@@ -396,11 +400,11 @@ class Page {
   #elements = new Map(); // number -> { node, role, name }
   #pending = new Set();
   #lastRequest = 0;
-  #isParsed = true; // false from the moment a new page arrives until all of it is there
-  #shown = []; // the lines of the last outline
+  #isParsed = true; // false from the start of a navigation until the document is parsed
+  #shown = []; // lines of the last outline
   #acceptNext = false;
 
-  local = new Set(); // places on this computer that its task may use
+  local = new Set(); // local addresses that the task may use
   usedAt = Date.now();
 
   constructor(task, rules, changed) {
@@ -410,7 +414,7 @@ class Page {
     this.#changed = changed;
   }
 
-  /** New rules for a page that is open already. */
+  /** Applies new rules to a page that is already open. */
   async follow(rules) {
     if (JSON.stringify({ ...this.#rules, ...rules }) === JSON.stringify(this.#rules)) return;
     Object.assign(this.#rules, rules);
@@ -431,8 +435,8 @@ class Page {
 
   #isAwake = false;
   /**
-   * A page that nobody looks at draws nothing, and then clicks never reach it. So
-   * it is told that it has the focus, for as long as somebody works with it.
+   * A page in the background is not rendered, and clicks never reach it. Focus emulation keeps
+   * it active while a model works with it.
    */
   async wake(isAwake = true) {
     if (this.#isAwake === isAwake) return;
@@ -488,7 +492,8 @@ class Page {
       this.send("Page.handleJavaScriptDialog", { accept }).catch(() => {});
     } else if (method === "refused") this.notes.push(`Blocked: ${params.host}. ${params.why}`);
     else if (method === "unreached") {
-      // Pages with the same sign-ins share a gate, and a browser asks for things of its own as well.
+      // Pages with the same sign-ins share a proxy, and the browser sends requests of its own, so
+      // only report hosts that this page asked for.
       const isMine = this.requests
         .slice(-100)
         .some(({ url }) => URL.parse(url)?.hostname.replace(/^\[|\]$/g, "") === params.host);
@@ -510,7 +515,7 @@ class Page {
     }
   }
 
-  /** The desktop app looks at every request itself; Chrome asks here. */
+  /** Checks a request in Chrome. The desktop app checks every request itself. */
   #judge({ requestId, request }) {
     const why = refusal(request, this.#rules);
     if (why) this.notes.push(`Blocked: ${short(URL.parse(request.url)?.host || request.url, 100)}. ${why}`);
@@ -520,7 +525,7 @@ class Page {
     }).catch(() => {});
   }
 
-  /** Waits until nothing loads any more, but not forever: some pages never stop. */
+  /** Waits until the page has finished loading, up to a limit because some pages never do. */
   async settle(signal) {
     const until = Date.now() + PATIENCE;
     await sleep(120, undefined, { signal });
@@ -558,7 +563,7 @@ class Page {
     return number;
   }
 
-  /** The page as lines of text, with a [number] before everything that can be used. */
+  /** The page as lines of text, with a [number] before every usable element. */
   async #lines() {
     const { nodes } = await this.send("Accessibility.getFullAXTree");
     const byId = new Map(nodes.map((node) => [node.nodeId, node]));
@@ -662,13 +667,16 @@ class Page {
     };
     visit(nodes[0], 0, false);
     flush();
-    // Separators say nothing, and a label right after its field says it twice.
+    // Skip lines without letters or digits, and labels that repeat the field right before them.
     return lines.filter(
       (line, n) => /[\p{L}\p{N}]/u.test(line) && !lines[n - 1]?.includes(`${JSON.stringify(line)}`),
     );
   }
 
-  /** What the page's code calls things that have no name for people: { node: "type=password name=pw" } */
+  /**
+   * Describes elements without an accessible name by their HTML attributes: { node:
+   * "type=password name=pw" }
+   */
   async #hintsFor(nodes) {
     const described = await Promise.all(
       nodes.map(({ backendDOMNodeId }) =>
@@ -691,7 +699,7 @@ class Page {
     );
   }
 
-  /** Addresses on the same site are shown without the site. */
+  /** Leaves out the origin of addresses on the same site. */
   #near(url) {
     const here = URL.parse(this.url);
     const there = URL.parse(url);
@@ -730,7 +738,7 @@ class Page {
     return `${await this.#describe()}${this.#news()}\n\n${shown.join("\n") || (wanted.length ? "(nothing on the page has these words)" : "(the page is empty)")}${rest ? `\n\n(${rest} more lines. Read on with start: ${start + shown.length}, or look for words with find.)` : ""}`;
   }
 
-  /** After an action, only what is different: most of the page stays the same. */
+  /** After an action, returns only what changed, because most of the page stays the same. */
   async changes(did, signal) {
     const [before, from] = [this.#shown, this.url];
     await this.settle(signal);
@@ -756,7 +764,7 @@ class Page {
     return found;
   }
 
-  /** The middle of an element, once it is in view and nothing lies on top of it. */
+  /** The center of an element, after scrolling it into view and checking that nothing covers it. */
   async #pointOf({ node, name }) {
     await this.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: node }).catch(() => {});
     const { quads } = await this.send("DOM.getContentQuads", { backendNodeId: node }).catch(() => ({
@@ -780,7 +788,7 @@ class Page {
     return element;
   }
 
-  /** Whether an element takes a password, which a model should not type without you. */
+  /** Whether an element is a password field, which a model should not fill in without you. */
   async isPassword(number) {
     return (await this.#on(number, "function () { return this.type === 'password' }")) === true;
   }
@@ -821,7 +829,7 @@ class Page {
     return element;
   }
 
-  /** An option of a list, by its text or value. */
+  /** Selects an option of a <select> by its text or value. */
   async choose(number, option) {
     const found = await this.#on(
       number,
@@ -886,7 +894,7 @@ class Page {
     await this.send("Runtime.evaluate", { expression: `scrollBy(${by})` });
   }
 
-  /** -> a picture of what is in view, of one element, or of the whole page */
+  /** -> a screenshot of the visible part, of one element, or of the whole page */
   async picture({ number, whole } = {}) {
     let clip;
     if (number != null) {

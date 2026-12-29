@@ -5,8 +5,8 @@ import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
 
-// Codex hands its whole environment to commands the model runs, so anything
-// secret-looking is dropped before the engine ever sees it.
+// Codex passes its whole environment to the commands a model runs, so remove everything that
+// looks like a secret before the engine starts.
 const SECRET_NAME =
   /KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH|DSN|_PAT$|(?:DATABASE|DB|REDIS|MONGO\w*|POSTGRES\w*)_UR[IL]$|^(ANTHROPIC|CLAUDE|OPENAI|CODEX)_/i;
 const ANSWER_LIMIT = 60_000;
@@ -22,7 +22,7 @@ export class Engine extends EventEmitter {
   #child;
   #nextId = 1;
   #pending = new Map();
-  #asked = new Map(); // our name for a question of the engine -> { child, id }: a new process counts from 0 again
+  #asked = new Map(); // our id for a request from the engine -> { child, id }; ids start at 0 again in a new process
   #questions = 0;
   #stderr = "";
 
@@ -44,7 +44,7 @@ export class Engine extends EventEmitter {
       const error = new Error(`The Codex engine stopped (${reason}).`);
       for (const { reject } of this.#pending.values()) reject(error);
       this.#pending.clear();
-      this.#asked.clear(); // nobody waits for these answers any more
+      this.#asked.clear(); // nobody waits for these replies any more
       this.emit("exit", `${reason}\n${this.#stderr}`.trim());
     };
     child.on("error", (error) => gone(error.message));
@@ -52,7 +52,7 @@ export class Engine extends EventEmitter {
 
     const info = await this.call("initialize", {
       clientInfo: { name: "manyrein", title: "Manyrein", version: "1.0.0" },
-      // The whole diff after every single edit; checkpoints show changes better.
+      // The full diff after every single edit is not needed; checkpoints show changes better.
       capabilities: { experimentalApi: true, optOutNotificationMethods: ["turn/diff/updated"] },
     });
     this.#send({ method: "initialized" });
@@ -63,7 +63,11 @@ export class Engine extends EventEmitter {
     return Boolean(this.#child);
   }
 
-  /** Every call is answered quickly; long work reports through notifications. `lasting`: this one ends when it ends. */
+  /**
+   * Sends a request to the engine. It normally answers quickly, and long work reports through
+   * notifications. `lasting` turns off the timeout for calls that return only when the work is
+   * done.
+   */
   call(method, params = {}, { lasting } = {}) {
     return new Promise((resolve, reject) => {
       if (!this.#child) return reject(new Error("The engine is not running."));
@@ -80,7 +84,7 @@ export class Engine extends EventEmitter {
             );
           },
           ANSWER_LIMIT + (params.timeoutMs ?? 0),
-        ); // commands bring their own limit
+        ); // commands have their own timeout on top
       const settled = (finish) => (value) => (clearTimeout(timer), finish(value));
       this.#pending.set(id, { resolve: settled(resolve), reject: settled(reject) });
       this.#send({ id, method, params });

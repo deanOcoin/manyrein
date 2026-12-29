@@ -1,12 +1,12 @@
-// CVSS 4.0 scores, computed by FIRST's own reference calculator. Models propose
-// a vector; the number always comes from here, never from a model.
+// CVSS 4.0 scores, computed with FIRST's reference calculator. Models propose a vector; the
+// score is always computed here, never taken from a model.
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { No } from "./reach.mjs";
 
-// The reference files use plain globals, hence the sandbox. One rounding error
-// in cvss_score.js is corrected and marked; the rest is unmodified.
+// The reference files define globals, so they run in a vm context. One rounding error in
+// cvss_score.js is corrected and marked; the rest is unmodified.
 // Source: github.com/FIRSTdotorg/cvss-v4-calculator at commit c5b0d40.
 const context = vm.createContext({});
 for (const file of ["cvss_lookup", "max_composed", "max_severity", "metrics", "cvss_score"]) {
@@ -16,7 +16,7 @@ for (const file of ["cvss_lookup", "max_composed", "max_severity", "metrics", "c
 const { expectedMetricOrder: METRICS } = context;
 const REQUIRED = Object.keys(METRICS).slice(0, 11); // the base metrics
 
-/** What many models still know from CVSS 3, and what became of it. */
+/** CVSS 3 metrics that many models still use, and what replaced them. */
 const BEFORE = {
   "UI:R":
     "that was CVSS 3. Take UI:P if the victim only has to open a page or a link, UI:A if they have to do something unusual",
@@ -47,7 +47,7 @@ export function scoreVector(vector) {
     wrong.push(
       `The CVSS vector is missing ${missing.map((metric) => `${metric} (${valuesOf(metric)})`).join(", ")}.`,
     );
-  if (wrong.length) throw new No(wrong.join(" ")); // all at once, so that one more try is enough
+  if (wrong.length) throw new No(wrong.join(" ")); // report all errors at once, so one retry is enough
   const score = context.cvss_score(
     selected,
     context.cvssLookup_global,

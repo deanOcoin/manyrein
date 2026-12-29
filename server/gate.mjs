@@ -1,7 +1,7 @@
-// The way out for the browsers of models. A browser looks names up by itself, so
-// checking a name says nothing about where it really connects. Here one place
-// looks a name up, checks the addresses, and connects to exactly those. It is an
-// ordinary web proxy on this computer, one for each set of sign-ins.
+// Proxy for the browsers that models use. A browser resolves names by itself, so checking a
+// name beforehand says nothing about where it really connects. Here one place resolves the
+// name, checks the addresses, and connects to exactly those. It is an ordinary web proxy on
+// localhost, one per browser profile.
 import { randomBytes } from "node:crypto";
 import http from "node:http";
 import net from "node:net";
@@ -13,9 +13,10 @@ const bare = (host) => host.replace(/^\[|\]$/g, "").toLowerCase();
 const portOf = ({ port, protocol }) => Number(port) || (/^(?:https|wss):$/.test(protocol) ? 443 : 80);
 
 /**
- * What a page may not ask for, as far as the request itself tells; undefined if it is fine.
- * rules: `domains` is the scope of an engagement, `passive` its look-only wish, `local` are
- * places on this computer that this task may use, and `closed` those that only another one may.
+ * Returns why a page may not send this request, as far as the request itself shows, or
+ * undefined if it is fine.
+ * rules: `domains` is the scope of an engagement, `passive` its look-only setting, `local`
+ * the local addresses this task may use, and `closed` those that only another task may use.
  */
 export function refusal({ url, method = "GET" }, { domains, passive, local = [], closed = [] }) {
   const parts = URL.parse(url);
@@ -45,17 +46,19 @@ const HOP = new Set([
   "transfer-encoding",
   "upgrade",
 ]);
-/** Headers as they came, without those that are only meant for the next stop. */
+/** The raw headers without the hop-by-hop ones. */
 const onward = (raw) =>
   raw.flatMap((name, n) => (n % 2 || HOP.has(name.toLowerCase()) ? [] : [name, raw[n + 1]]));
 
 /**
- * `addressesOf(host, port)` gives the addresses to use or throws the reason why not;
- * `refused(host, port, why)` hears it. -> { port, name, password, close }
+ * Starts the proxy. `addressesOf(host, port)` returns the addresses to use, or throws the
+ * reason why not. `refused(host, port, why)` is called for every host that was not reached.
+ * -> { port, name, password, close }
  */
 export async function openGate({ addressesOf, refused }) {
   const [name, password] = ["browser", randomBytes(18).toString("base64url")];
-  // Every program here can find this port, also one that has no right to go online. So it takes a password.
+  // Every program on this computer can reach this port, even one that is not allowed to go
+  // online, so the proxy needs a password.
   const pass = `Basic ${Buffer.from(`${name}:${password}`).toString("base64")}`;
   const agent = new http.Agent({ keepAlive: true, maxSockets: 12, timeout: 60_000 });
 

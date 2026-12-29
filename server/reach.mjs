@@ -1,6 +1,6 @@
-// What the app's own tools may touch. They run in this process, outside the
-// sandbox, so every file they open and every connection they make goes through
-// here. Nothing in here believes what a model, a file or a web page says.
+// File and network access for the app's own tools. They run in this process, outside the
+// sandbox, so every file they open and every connection they make goes through here. Input
+// from models, files and web pages is never trusted.
 import dns from "node:dns/promises";
 import fs from "node:fs";
 import http from "node:http";
@@ -13,11 +13,14 @@ import tls from "node:tls";
 import zlib from "node:zlib";
 import { PRIVATE_PATHS, inScope, isExcluded, parseScope } from "./policy.mjs";
 
-/** The call was wrong, not the tool: it goes back to the model, and the tool does not count as broken. */
+/**
+ * The call was wrong, not the tool. The message goes back to the model, and the tool does
+ * not count as broken.
+ */
 export class No extends Error {}
 
-const LONGEST_SHOWN = 6000; // characters that somebody can still read before saying yes
-/** A text that somebody has to agree to is shown in full, or refused. */
+const LONGEST_SHOWN = 6000; // characters that a person can still read before approving
+/** Text that needs approval is shown in full or rejected, never shortened. */
 export function assertReadable(text, what) {
   if (text.length > LONGEST_SHOWN)
     throw new No(
@@ -26,7 +29,7 @@ export function assertReadable(text, what) {
   return text;
 }
 
-/** Lets everything else in this process go on during a long job: `await breathe()` in its loop. */
+/** Keeps the event loop responsive during a long job: call `await breathe()` in its loop. */
 export function breather(ms = 12) {
   let since = performance.now();
   return async () => {
@@ -59,9 +62,10 @@ const SKIPPED = new Set([
 ]);
 const MAX_READ = 8 * 1024 * 1024;
 
-// A Mac can refuse every link on the way while it opens a file; elsewhere only the last one, and the comparison afterwards has to do.
+// macOS can refuse symlinks anywhere in the path when opening a file. Other systems only
+// check the last part, so there we rely on the comparison after opening.
 const NO_LINKS = process.platform === "darwin" ? 0x20000000 : (fs.constants.O_NOFOLLOW ?? 0);
-/** On a Mac and on Windows, "Tests" and "tests" are the same folder. */
+/** Compares names case-insensitively on macOS and Windows, where "Tests" and "tests" are the same folder. */
 const fold = ["darwin", "win32"].includes(process.platform)
   ? (name) => name.normalize("NFC").toLowerCase()
   : (name) => name;
@@ -70,7 +74,10 @@ export const sameName = (a, b) => fold(a) === fold(b);
 const expand = (place) => place.replace(/^~(?=\/)/, homedir());
 const isIn = (place, dir) => place === dir || place.startsWith(dir + path.sep);
 
-/** One project folder. Links may not lead out of it, and folders that hold credentials stay closed. */
+/**
+ * File access within one project folder. Symlinks may not lead out of it, and folders that
+ * hold credentials stay closed.
+ */
 export class Folder {
   #denied;
 
@@ -79,14 +86,14 @@ export class Folder {
     this.#denied = [...PRIVATE_PATHS, ...denied].map(expand);
   }
 
-  /** The path as the user knows it, with "/" on every system. */
+  /** The path relative to the project, with "/" on every system. */
   relative(file) {
     return path.relative(this.root, file).split(path.sep).join("/");
   }
 
   /**
-   * Where a name leads, spelled as on the disk: { file, inside, exists }. It can be new,
-   * but no link may be on the way, and it may not lead out or to a private place.
+   * Resolves a name to { file, inside, exists }, spelled as on the disk. The file may be new,
+   * but the path may not contain symlinks, leave the project, or lead to a private folder.
    */
   place(name) {
     if (typeof name !== "string" || !name || name.includes("\0")) throw new No("Say which file.");
@@ -107,8 +114,8 @@ export class Folder {
   }
 
   /**
-   * Writes a whole file. What is open is compared with what lies there before
-   * anything is written, so a link that is swapped in meanwhile does not help.
+   * Writes a whole file. The open handle is compared with the path before anything is written,
+   * which catches a symlink that is swapped in meanwhile.
    */
   write(name, content, { isNew } = {}) {
     const { file } = this.place(name);
@@ -148,7 +155,7 @@ export class Folder {
       try {
         put(Buffer.from(content));
       } catch (error) {
-        if (before.length === opened.size) put(before); // a full disk must not cost the file
+        if (before.length === opened.size) put(before); // put the old content back, so a full disk does not destroy the file
         throw error;
       }
     } finally {
@@ -156,13 +163,16 @@ export class Folder {
     }
   }
 
-  /** An open, ordinary file. Comparing what is open with what lies there defeats a link that is swapped meanwhile. */
+  /**
+   * Opens a regular file. Comparing the open handle with the path catches a symlink that is
+   * swapped in meanwhile.
+   */
   #open(name) {
     if (typeof name !== "string" || !name || name.includes("\0")) throw new No("Say which file.");
     const file = path.resolve(this.root, name);
     let handle;
     try {
-      handle = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)); // a pipe would block
+      handle = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)); // opening a pipe would block otherwise
     } catch (error) {
       throw new No(
         error.code === "ENOENT" ? `There is no file "${name}".` : `"${name}" cannot be read (${error.code}).`,
@@ -183,7 +193,7 @@ export class Folder {
     }
   }
 
-  /** -> { bytes, size }: at most `max` bytes from `start` on, and how large the whole file is. */
+  /** Reads up to `max` bytes from `start`. -> { bytes, size }, where `size` is that of the whole file */
   read(name, { start = 0, max = MAX_READ } = {}) {
     const { handle, size } = this.#open(name);
     try {
@@ -199,7 +209,7 @@ export class Folder {
     return this.read(name, options).bytes.toString("utf8");
   }
 
-  /** For files that may or may not be there. */
+  /** The text of a file, or `fallback` if it cannot be read. */
   textOr(name, fallback = "") {
     try {
       return this.text(name);
@@ -227,7 +237,7 @@ export class Folder {
     }
   }
 
-  /** Every ordinary file below `from`, without links and without installed packages: { name, size }. */
+  /** Lists every regular file below `from` as { name, size }, without symlinks and installed packages. */
   async *files({ from = ".", max = 50_000, skip = SKIPPED } = {}) {
     const start = this.place(from).file;
     if (fs.lstatSync(start, { throwIfNoEntry: false })?.isFile())
@@ -243,7 +253,7 @@ export class Folder {
       try {
         entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
       } catch {
-        // Nobody may look into it, so there is nothing to list.
+        // No permission to read this folder, so there is nothing to list.
       }
       for (const entry of entries) {
         const file = path.join(dir, entry.name);
@@ -260,7 +270,7 @@ export class Folder {
 
 // ------------------------------------------------------------- addresses
 
-// A public name can point at the user's own network.
+// Private address ranges, because a public name can point to the user's own network.
 const PRIVATE = new net.BlockList();
 for (const [address, bits] of [
   ["0.0.0.0", 8],
@@ -284,7 +294,8 @@ for (const [address, bits] of [
 ])
   PRIVATE.addSubnet(address, bits, "ipv6");
 
-// With IPv6, the devices at home have public addresses as well. So whatever this computer is connected to directly counts as private.
+// With IPv6, devices at home have public addresses too, so every network this computer is
+// directly connected to counts as private.
 let near;
 let nearAt = 0;
 function nearby() {
@@ -308,12 +319,12 @@ for (const [address, bits] of [
 ])
   HERE.addSubnet(address, bits, "ipv4");
 HERE.addSubnet("::", 127, "ipv6");
-/** Whether an address leads to a program on this computer that listens only here. */
+/** Whether an address is a loopback address of this computer. */
 export const isHere = (address) => HERE.check(address, net.isIPv6(address) ? "ipv6" : "ipv4");
 
 const bare = (host) => host.replace(/^\[|\]$/g, "").toLowerCase();
 
-/** The addresses of a name on the public internet. One private address among them is enough to refuse it. */
+/** Resolves a name on the public internet. It is refused if even one of its addresses is private. */
 export async function publicAddresses(host) {
   const name = bare(host);
   const list = net.isIP(name)
@@ -325,7 +336,10 @@ export async function publicAddresses(host) {
   return list;
 }
 
-/** Connects to exactly these addresses: asked again, a name could give another answer. */
+/**
+ * A `lookup` function that returns exactly these addresses, because a second DNS query could
+ * give a different answer.
+ */
 export const pinned = (addresses) => (_host, options, callback) =>
   options.all ? callback(null, addresses) : callback(null, addresses[0].address, addresses[0].family);
 
@@ -339,7 +353,7 @@ const UNPACK = {
   ...(zlib.createZstdDecompress && { zstd: () => zlib.createZstdDecompress() }),
 };
 
-/** Reads at most `max` bytes, unpacked, so a small answer cannot grow into gigabytes. */
+/** Reads at most `max` bytes after decompression, so a small response cannot grow into gigabytes. */
 function readBody(response, max) {
   return new Promise((resolve) => {
     const unpack = UNPACK[response.headers["content-encoding"]?.trim().toLowerCase()]?.();
@@ -348,7 +362,7 @@ function readBody(response, max) {
     let size = 0;
     const done = (cut) => {
       response.destroy();
-      unpack?.destroy(); // or it goes on unpacking what it already has: a small answer can hold gigabytes
+      unpack?.destroy(); // otherwise it keeps decompressing what it already has, which can be gigabytes
       resolve({ body: Buffer.concat(chunks).subarray(0, max), cut });
     };
     stream.on("data", (chunk) => {
@@ -357,15 +371,15 @@ function readBody(response, max) {
       if (size > max) done(true);
     });
     stream.on("end", () => done(false));
-    stream.on("error", () => done(true)); // what came until then still counts
+    stream.on("error", () => done(true)); // keep what arrived before the error
     response.on("error", () => done(true));
     response.on("aborted", () => done(true));
   });
 }
 
 /**
- * One request to addresses that were checked before. -> { status, reason,
- * headers, raw, body, cut, ms, wait, address, tls }
+ * Sends one request to addresses that were checked before.
+ * -> { status, reason, headers, raw, body, cut, ms, wait, address, tls }
  */
 function exchange(
   url,
@@ -404,7 +418,7 @@ function exchange(
     );
     request.on("timeout", () => request.destroy(new Error(`no answer within ${timeout / 1000} seconds`)));
     request.on("error", (error) => (clearTimeout(limit), reject(error)));
-    // Some answers switch to another protocol. There is no body then, and nothing else would ever be heard of it.
+    // After a protocol upgrade there is no body and no other event, so resolve here.
     request.on("upgrade", (response, socket) => {
       const { remoteAddress: address } = socket;
       clearTimeout(limit);
@@ -460,7 +474,7 @@ function exchange(
   });
 }
 
-/** Connections that stay open for a while, so the next question to the same place is quick. */
+/** Keep-alive agents, so the next request to the same host is faster. */
 const newAgents = () => [
   new http.Agent({ keepAlive: true, maxSockets: 6, timeout: 30_000 }),
   new https.Agent({ keepAlive: true, maxSockets: 6, timeout: 30_000 }),
@@ -468,7 +482,10 @@ const newAgents = () => [
 const WEB = newAgents();
 
 const hasHeader = (headers, name) => Object.keys(headers).some((key) => key.toLowerCase() === name);
-/** These say where a request ends. Set by hand, they could hide a second request in the first one. */
+/**
+ * These headers define where a request ends. Set by hand, they could smuggle a second
+ * request into the first one.
+ */
 const FRAMING = ["content-length", "transfer-encoding"];
 
 const readUrl = (text) => {
@@ -486,7 +503,10 @@ const readUrl = (text) => {
 const AGENT = "Mozilla/5.0 (compatible; Manyrein/1.0)";
 const REDIRECTS = [301, 302, 303, 307, 308];
 
-/** Follows redirects, each checked like the first address. `addressesOf(url)` throws where it may not go. */
+/**
+ * Follows redirects, and checks each one like the first URL. `addressesOf(url)` throws if a
+ * URL is not allowed.
+ */
 async function travel(start, { addressesOf, follow, ...options }) {
   let url = readUrl(start);
   const via = [];
@@ -497,7 +517,7 @@ async function travel(start, { addressesOf, follow, ...options }) {
     via.push({ status: answer.status, from: url.href, to: next });
     const from = url;
     url = readUrl(URL.parse(next, url)?.href ?? next);
-    if (url.origin !== from.origin) options.headers = withoutLogin(options.headers); // a login is for the site it was given to
+    if (url.origin !== from.origin) options.headers = withoutLogin(options.headers); // credentials are only for the site they were given to
     if (
       answer.status === 303 ||
       (answer.status !== 307 && answer.status !== 308 && options.method === "POST")
@@ -513,7 +533,10 @@ const withoutLogin = (headers = {}) =>
     ),
   );
 
-/** The public internet. Never this computer or a private network. `check(host)` can refuse more, at every redirect. */
+/**
+ * Requests a URL on the public internet, never on this computer or a private network.
+ * `check(host)` can reject more hosts, also at every redirect.
+ */
 export const openWeb = (url, { headers, follow = 5, check, ...options } = {}) =>
   travel(url, {
     ...options,
@@ -522,7 +545,7 @@ export const openWeb = (url, { headers, follow = 5, check, ...options } = {}) =>
     addressesOf: (next) => (check?.(next.hostname), publicAddresses(next.hostname)),
   });
 
-/** A fixed public service that answers in JSON. `hosts` are the only ones this tool may ask. */
+/** Queries a fixed public JSON API. `hosts` are the only ones that this tool may contact. */
 export async function lookUp(hosts, url, { json, headers, ...options } = {}) {
   const { hostname } = readUrl(url);
   if (!hosts.includes(hostname)) throw new No(`This tool does not ask ${hostname}.`);
@@ -548,7 +571,7 @@ export async function lookUp(hosts, url, { json, headers, ...options } = {}) {
 
 // --------------------------------------------------------------- targets
 
-/** Spreads requests out, so a test never becomes a load test. */
+/** Rate limiter, so a test never becomes a load test. */
 class Pace {
   #next = 0;
   #running = 0;
@@ -573,16 +596,19 @@ class Pace {
   }
 }
 
-/** Requests per second that an engagement allows. What runs on this computer can take more than somebody's server. */
+/**
+ * Requests per second that an engagement allows. The default is higher if everything in
+ * scope is on this computer.
+ */
 export const rateOf = ({ rate, scope }) =>
   rate ||
   (scope.every((line) => /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1)\/?$/.test(line.trim())) ? 100 : 10);
 
 const READING = ["GET", "HEAD", "OPTIONS"];
-const paces = new Map(); // engagement id -> Pace, shared by everything that works on it
+const paces = new Map(); // engagement id -> Pace, shared by all its tasks
 
 /**
- * The hosts of one engagement and nothing else. The sandbox enforces the same
+ * Access to the hosts of one engagement and nothing else. The sandbox enforces the same
  * scope for commands; this is for tools that run in this process.
  */
 export class Target {
@@ -590,7 +616,7 @@ export class Target {
   #agents = newAgents();
   #ownPort;
 
-  /** `ownPort`: where this app itself listens. It is never part of a test, even if this computer is. */
+  /** `ownPort` is the port of this app, which is never part of a test, even if this computer is. */
   constructor(engagement, { signal, ownPort } = {}) {
     this.#ownPort = ownPort;
     this.engagement = engagement;
@@ -606,10 +632,14 @@ export class Target {
   }
   excludes = (host) => isExcluded(this.#domains, bare(host));
 
-  /** Where a name points, if it is in scope. A name in scope can still point somewhere that is not. */
+  /**
+   * Resolves a name that is in scope. Its addresses are checked too, because the name can
+   * still point somewhere that is out of scope.
+   */
   async addresses(host, port) {
     const name = bare(String(host));
-    // A resolver may stop at a NUL byte or fold look-alike letters, and then ask for another host.
+    // Check the exact name that is resolved: a resolver may stop at a NUL byte or normalize
+    // look-alike letters, and then look up another host.
     if (!this.includes(name)) throw new No(`${name} is not in scope.`);
     const list = net.isIP(name)
       ? [{ address: name, family: net.isIP(name) }]
@@ -626,7 +656,7 @@ export class Target {
     return list;
   }
 
-  /** One HTTP request, in scope at every redirect, at the engagement's pace. */
+  /** Sends one HTTP request at the engagement's rate limit. Every redirect must be in scope. */
   request(url, { method = "GET", headers, follow = 0, signal = this.signal, ...options } = {}) {
     if (this.engagement.passive && !READING.includes(method.toUpperCase()))
       throw new No("This engagement is look-only: only GET, HEAD and OPTIONS are allowed.");
@@ -653,7 +683,7 @@ export class Target {
     return this.pace.run(send, signal);
   }
 
-  /** A plain or encrypted connection to one port. The caller closes it. */
+  /** Opens a TCP or TLS connection to one port. The caller closes it. */
   async connect(host, port, { secure = false, servername, timeout = 4000, ...options } = {}) {
     if (this.engagement.passive)
       throw new No("This engagement is look-only. Connections other than web requests are not allowed.");
@@ -680,7 +710,7 @@ export class Target {
         socket.once("error", fail);
         this.signal?.addEventListener("abort", () => fail(this.signal.reason), { once: true });
       });
-    // A name often leads to two addresses, and what you test may listen on only one of them.
+    // A name often resolves to two addresses, and the target may listen on only one of them.
     for (const [n, { address }] of addresses.slice(0, 4).entries()) {
       try {
         return await this.pace.run(() => open(address), this.signal);

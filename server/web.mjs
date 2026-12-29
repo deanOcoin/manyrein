@@ -1,13 +1,13 @@
-// The local web server: static files, a JSON API, a live event stream and the
-// model gateway. This process can run commands and holds API keys, so every
-// route assumes a hostile web page is trying to reach it.
+// The local web server: static files, a JSON API, a live event stream and the model gateway.
+// This process can run commands and holds API keys, so every route assumes that a hostile
+// web page is trying to reach it.
 import { timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 
 const WEB = path.join(import.meta.dirname, "../web");
-const MAX_BODY = 40 * 1024 * 1024; // pasted screenshots
+const MAX_BODY = 40 * 1024 * 1024; // large enough for pasted screenshots
 const TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -44,12 +44,14 @@ async function readBody(req) {
 }
 
 /**
- * `uiKey` unlocks the app for the browser; `gatewayKey` is only for the engine.
- * `code` gets a page the key, one time: it is on the browser's command line,
- * which every program on this computer can read.
- * Neither is a cookie: cookies ignore ports, so every other server on
- * localhost would receive them, and browsers attach them to forged requests.
- * `api` maps names to async functions. Returns the server and an `emit`.
+ * `uiKey` unlocks the app for the browser; `gatewayKey` is only for the engine. `code` can
+ * be exchanged for the `uiKey` only once, because it is on the browser's command line, which
+ * every program on this computer can read.
+ *
+ * Neither key is a cookie: cookies ignore ports, so every other server on localhost would
+ * receive them, and browsers attach them to forged requests.
+ *
+ * `api` maps names to async functions. Returns the server and an `emit` function.
  */
 export function createWeb({ port, uiKey, code, gatewayKey, api, gateway }) {
   const listeners = new Set();
@@ -58,7 +60,7 @@ export function createWeb({ port, uiKey, code, gatewayKey, api, gateway }) {
   const emit = (type, data) => {
     const line = `data: ${JSON.stringify({ type, ...data })}\n\n`;
     for (const res of listeners) {
-      // A tab that stopped reading reconnects and reloads its state later.
+      // Disconnect a tab that has stopped reading. It reconnects and reloads its state later.
       if (res.writableLength > 8 * 1024 * 1024) res.destroy();
       else res.write(line);
     }
@@ -74,7 +76,8 @@ export function createWeb({ port, uiKey, code, gatewayKey, api, gateway }) {
         "content-type": "application/json",
       });
     try {
-      // A page that points its own domain at 127.0.0.1 still sends that domain.
+      // DNS rebinding: a page that points its own domain at 127.0.0.1 still sends that domain as
+      // the Host.
       if (!hosts.has(req.headers.host)) return send(421, "Wrong address.");
       const url = new URL(req.url, `http://${req.headers.host}`);
       const { origin, authorization } = req.headers;
@@ -136,7 +139,7 @@ export function createWeb({ port, uiKey, code, gatewayKey, api, gateway }) {
       );
     }
   });
-  // Reasoning models can hold one request open for many minutes.
+  // Reasoning models can keep a request open for many minutes.
   server.requestTimeout = 0;
   return { server, emit };
 }

@@ -1,9 +1,9 @@
-// Examples for training a model of your own: whole conversations with every tool
-// call and its result, exactly as the model saw them, in the common chat format
-// (one JSON object with "messages" and "tools" per line).
+// Examples for training your own model: whole conversations with every tool call and its
+// result, exactly as the model saw them, in the common chat format (one JSON object with
+// "messages" and "tools" per line).
 //
-// Off until you switch it on. Only answers of models whose terms allow it are
-// kept, and nothing from security engagements or private tasks.
+// Off by default. Only answers of models whose terms allow it are kept, and nothing from
+// security engagements or private tasks.
 import { createHash } from "node:crypto";
 import { toChat } from "./translate.mjs";
 import { withoutPictures } from "./tuning.mjs";
@@ -14,13 +14,13 @@ const TERMS = `${DIR}/terms.json`;
 
 export class Training {
   #app;
-  #asking = new Map(); // slug -> the question that is on its way
+  #asking = new Map(); // slug -> promise of a lookup in progress
 
   constructor(app) {
     this.#app = app;
   }
 
-  /** May answers of this model train another one? -> { allowed, why, source } */
+  /** Whether the answers of this model may be used to train another one. -> { allowed, why, source } */
   terms(slug) {
     const known = this.#app.store.read(TERMS, {})[slug];
     if (known && Date.now() - known.at < WEEK) return known;
@@ -58,7 +58,7 @@ export class Training {
     );
     if (!response.ok) throw new Error(`answered ${response.status}`);
     const { providers = [] } = await response.json();
-    // Any of them may get the next request, so all of them have to agree.
+    // The next request can go to any of these providers, so all of them have to allow it.
     const policies = providers.map((provider) => provider.distillationPolicy ?? {});
     const against = policies.find(({ status }) => status !== "allowed");
     if (!policies.length) return { allowed: false, why: "NanoGPT has no terms on record for this model." };
@@ -66,14 +66,17 @@ export class Training {
     return { allowed: !against, why: `${label}. ${note}`.trim(), source: sourceUrl };
   }
 
-  /** After every answer; the newest state of a conversation replaces the one before. `items` is the answer. */
+  /**
+   * Called after every answer, which is in `items`. The newest state of a conversation
+   * replaces the previous one.
+   */
   async keep({ threadId, model, input, tools, items }) {
     const { settings, tasks, shield, store } = this.#app;
     const task = settings.training && tasks.taskFor(threadId);
     if (!task || task.exact || task.engagementId || task.private) return;
     if (!(await this.terms(model)).allowed) return;
     const seen = shield.maskInput([...input, ...items]);
-    // After a summary the conversation starts anew, so that is an example of its own.
+    // The conversation starts over after a summary, so store that part as a separate example.
     const summary = input.find((item) => item.type === "compaction")?.encrypted_content;
     const part = summary ? createHash("sha256").update(summary).digest("hex").slice(0, 8) : "start";
     const { request } = toChat({ ...withoutPictures({ input: seen, tools }), model });
@@ -93,7 +96,7 @@ export class Training {
       .map((name) => this.#app.store.read(`${DIR}/${name}`));
   }
 
-  /** Only work that ended well and that you did not call bad. */
+  /** Filters out tasks that failed or were stopped or undone, and answers that the user rated as bad. */
   #isGood() {
     const bad = new Set(
       this.#app.store
@@ -118,7 +121,10 @@ export class Training {
     };
   }
 
-  /** -> one example per line. `thinking`: with the model's thinking, which some trainers want and others refuse. */
+  /**
+   * -> one example per line. `thinking` includes the model's thinking, which some training
+   * tools want and others reject.
+   */
   text({ thinking = false, all = false } = {}) {
     const isGood = this.#isGood();
     const plain = ({ reasoning_content: thought, reasoning_details: _signed, ...message }) => ({

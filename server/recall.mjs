@@ -1,19 +1,19 @@
-// A long conversation carries every old result along and pays for it at every
-// step. Old ones are shortened here, and the model can call one back.
+// A long conversation includes every old tool result, and pays for it again at every step.
+// Old results are shortened here, and the model can request the full text of one.
 //
-// Any change of the history makes the host read everything after it again at the
-// full price. So this happens rarely, for many results at once, and what is
-// shortened depends only on the history itself: the same history always gives
-// the same bytes, also after a restart.
+// Any change of the history invalidates the host's prompt cache from that point on, so
+// everything after it costs the full price again. So this happens rarely and for many
+// results at once, and what is shortened depends only on the history: the same history
+// always gives the same bytes, also after a restart.
 import { roughTokens } from "./guards.mjs";
 
-const LONG = 2400; // characters; there is little to win with shorter results
-const START = 900; // characters that stay
+const LONG = 2400; // characters; shortening smaller results saves little
+const START = 900; // characters that are kept
 const END = 500;
-const WORTH = 6000; // tokens a batch has to save, or it waits for the next one
+const WORTH = 6000; // minimum tokens a batch has to save, or it waits for the next one
 const PICTURE = 1200; // rough tokens
 
-/** After so many new tokens the next batch is due. The newest half always stays whole. */
+/** Number of new tokens after which the next batch is due. The newest half of a batch is never shortened. */
 const batchFor = (window) => Math.min(96_000, Math.max(32_000, (window || 200_000) * 0.25));
 
 const isOutput = ({ type }) => type === "function_call_output" || type === "custom_tool_call_output";
@@ -46,8 +46,8 @@ function shorten(output, id) {
 }
 
 /**
- * -> { input, folded, saved }: the same history with old results shortened,
- * the originals by id, and about how many tokens that saves at every step.
+ * Shortens old results in a history. -> { input, folded, saved }: the new history, the
+ * original results by id, and roughly how many tokens this saves at every step.
  */
 export function foldOld(input, { window } = {}) {
   const batch = batchFor(window);
@@ -83,9 +83,9 @@ export function foldOld(input, { window } = {}) {
   return { input: next, folded, saved: Math.round(saved) };
 }
 
-/** The originals of each conversation, as its last step had them. */
+/** Keeps the original results of each conversation, as of its latest step. */
 export class Recall {
-  #folded = new Map(); // thread id -> Map of an id -> the whole result
+  #folded = new Map(); // thread id -> Map of result id -> full result
 
   keep(threadId, folded) {
     if (folded.size) this.#folded.set(threadId, folded);

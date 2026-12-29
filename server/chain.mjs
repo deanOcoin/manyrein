@@ -1,6 +1,7 @@
-// A log in which every entry carries the hash of the one before it, so an entry
-// that was changed or taken out later shows. How many there are is written down
-// beside it, or the last ones could go unnoticed. It cannot prove who wrote it.
+// An append-only log in which every entry contains the hash of the previous one, so changed
+// or removed entries can be detected. The number of entries is stored separately, because
+// missing entries at the end would go unnoticed otherwise. It does not prove who wrote the
+// log.
 import { createHash } from "node:crypto";
 
 export const sha256 = (text) => createHash("sha256").update(text).digest("hex");
@@ -27,7 +28,7 @@ export class Chain {
     }
     const whole = { ...entry, previous: this.#tail };
     whole.hash = sha256(JSON.stringify(whole));
-    this.#store.append(this.#file, whole); // fails on a full disk, and then the log stays as it was
+    this.#store.append(this.#file, whole); // throws if the disk is full, and the log stays as it was
     this.#tail = whole.hash;
     this.#store.write(`${this.#file}.count`, ++this.#count);
     return whole;
@@ -46,7 +47,7 @@ export class Chain {
     try {
       count = this.#store.read(`${this.#file}.count`, 0);
     } catch {
-      // It can be damaged by a crash, which says nothing about the log.
+      // The count file can be damaged by a crash, which says nothing about the log.
     }
     return entries.length < count ? entries.length : -1;
   }

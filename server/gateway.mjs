@@ -1,6 +1,6 @@
-// The one place model traffic leaves this machine. The engine talks to this
-// gateway; the gateway holds the API keys, checks the request, picks a host,
-// translates if needed, meters the cost, and streams the answer back.
+// All model traffic leaves this machine through here. The engine talks to this gateway; the
+// gateway holds the API keys, checks the request, picks a host, translates if needed, meters
+// the cost, and streams the answer back.
 import http from "node:http";
 import https from "node:https";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -33,14 +33,14 @@ const KEEP_ALIVE_MS = 15_000;
 const USAGE_WAIT_MS = 3000;
 // A cut-off answer ends the turn with an error, so leave plenty of room.
 const DEFAULT_MAX_OUTPUT = 64_000;
-const MIN_USEFUL_OUTPUT = 4000; // a shorter answer is mostly thinking, and paid for nothing
+const MIN_USEFUL_OUTPUT = 4000; // a shorter answer is mostly thinking, and a waste of money
 
-/** Ends the turn at once and shows `message` to the user; never retried. */
+/** Ends the turn at once and shows `message` to the user. The engine does not retry it. */
 export class Stop extends Error {
   code = "inference_hook_denied";
 }
 
-/** fetch() gives up after five silent minutes; reasoning models need longer. */
+/** Used instead of fetch(), which gives up after five minutes of silence; reasoning models need longer. */
 export function post(url, headers, body, signal) {
   return new Promise((resolve, reject) => {
     const { request } = url.startsWith("https:") ? https : http;
@@ -54,7 +54,7 @@ export function post(url, headers, body, signal) {
       resolve,
     );
     outgoing.on("error", reject);
-    outgoing.setSocketKeepAlive(true, 60_000); // notices a connection that a sleeping laptop lost
+    outgoing.setSocketKeepAlive(true, 60_000); // detects a connection that was lost while a laptop slept
     outgoing.setTimeout(SILENCE_MS, () => outgoing.destroy(new Error("nothing came for half an hour.")));
     outgoing.end(JSON.stringify(body));
   });
@@ -69,17 +69,17 @@ async function readText(stream, limit = Infinity) {
   return text;
 }
 
-/** Long prompts can move the whole request to a higher price. */
+/** With tiered pricing, a long prompt moves the whole request to a higher price. */
 const rate = (price, input) => price?.tiers?.findLast((tier) => input > tier.above) ?? price;
 
-/** Prices are US dollars per million tokens. */
+/** Cost of a request in US dollars. Prices are per million tokens. */
 export function costOf(price, { input, cached, output }) {
   const p = rate(price, input);
   if (!p) return undefined;
   return ((input - cached) * p.in + cached * (p.cached ?? p.in) + output * p.out) / 1e6;
 }
 
-/** Turns a host's error into something a person can act on. */
+/** Turns a host's error into a message that tells the user what to do. */
 export function explainFailure(status, text, host, retryAfter) {
   let detail = text;
   try {
@@ -119,7 +119,7 @@ export function explainFailure(status, text, host, retryAfter) {
   }
   if ([402, 408, 409, 425, 429].includes(status) || status >= 500) {
     return {
-      code: "rate_limit_exceeded", // the only code for which the engine waits as told
+      code: "rate_limit_exceeded", // the only code for which the engine respects the wait time
       message:
         `${host.name} is busy or having trouble (${status}). ${detail}` +
         ` Please try again in ${retryAfter > 0 ? retryAfter : 5}s.`,
@@ -129,7 +129,7 @@ export function explainFailure(status, text, host, retryAfter) {
   return stop(`${host.name} refused the request (${status}). ${detail}`);
 }
 
-/** What the remaining budget can still pay for, as a max output size. */
+/** The maximum output size that the remaining budget can pay for. */
 export function affordableOutput({ left, price, inputTokens, limit }) {
   if (left == null || !price) return limit;
   const p = rate(price, inputTokens);
@@ -138,11 +138,11 @@ export function affordableOutput({ left, price, inputTokens, limit }) {
   return p.out ? Math.min(limit, Math.floor((forOutput * 1e6) / p.out)) : limit;
 }
 
-const dear = new Set(); // models for which a host has no cheaper route
+const dear = new Set(); // models that turned out to have no cheaper route at a host
 
 function buildRequest(route, body, maxOutput, { isPrivate, economy }) {
   const { host, model } = route;
-  // A spare host, or the other model of a pair, may offer different steps.
+  // A spare host, or the other model of a pair, may offer different effort levels.
   const effort = body.reasoning?.effort && pickEffort(body.reasoning.effort, model.efforts);
   const extra = {
     ...host.always,
@@ -151,7 +151,7 @@ function buildRequest(route, body, maxOutput, { isPrivate, economy }) {
   if (host.wire === "responses") {
     // Codex adds install, session and turn ids; third parties don't need them.
     const { client_metadata, ...rest } = body;
-    rest.input = rest.input.filter((item) => !item.encrypted_content?.startsWith("gw1:")); // OpenAI refuses thinking it did not write
+    rest.input = rest.input.filter((item) => !item.encrypted_content?.startsWith("gw1:")); // OpenAI rejects reasoning it did not write
     return {
       url: answersAt(host),
       payload: {
@@ -173,15 +173,15 @@ function buildRequest(route, body, maxOutput, { isPrivate, economy }) {
 
 /**
  * ctx.routes(slug, task) -> [{ host, model, key }], best first
- * ctx.taskFor(threadId)  -> { id, cap, spent, kept, rest, left, private, mix };
- *                           `kept` is for a later step, `left` this one's fair share
+ * ctx.taskFor(threadId) -> { id, cap, spent, kept, rest, left, private, mix }; `kept` is
+ * reserved for a later step, `left` is the fair share of this one
  * ctx.askForBudget(threadId, signal) -> whether the cap was raised
  * ctx.slot(host, signal) -> release(), for hosts that limit parallel requests
- * ctx.hold(taskId, dollars) -> letGo(), while an answer is being written
- * ctx.moneyBack(taskId, signal) -> whether another answer just let go
+ * ctx.hold(taskId, dollars) -> release(), reserves budget while an answer is being written
+ * ctx.moneyBack(taskId, signal) -> whether another answer just released its reserved budget
  * ctx.pickTools(threadId, specs) -> the tools this conversation may use now
- * ctx.folded(threadId, Map)   gets the old results that were shortened, in full
- * ctx.answered({ … })         gets every finished step, for training.mjs
+ * ctx.folded(threadId, Map) receives the full text of old results that were shortened
+ * ctx.answered({ … }) receives every finished step, for training.mjs
  * ctx.record(entry), ctx.sawCall(item), ctx.emit(type, data), ctx.shield, ctx.settings
  */
 export function createGateway(ctx) {
@@ -192,7 +192,7 @@ export function createGateway(ctx) {
     res.on("close", () => abort.abort());
     res.writeHead(200, { "content-type": "text/event-stream" });
     const send = (event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-    // Slow models can think for minutes; the engine hangs up on silence.
+    // Slow models can think for minutes, and the engine closes a silent connection.
     const keepAlive = setInterval(() => send({ type: "response.in_progress" }), KEEP_ALIVE_MS);
     try {
       await answer(ctx, { body, threadId, send, signal: abort.signal });
@@ -208,8 +208,8 @@ export function createGateway(ctx) {
 }
 
 /**
- * One short question outside any conversation, with the same keys, limits and
- * metering. -> { text, call }. `exact` keeps it on the chosen host.
+ * Asks one short question outside any conversation, with the same keys, limits and metering.
+ * -> { text, call }. `exact` keeps it on the chosen host.
  */
 export async function askOnce(
   ctx,
@@ -230,7 +230,7 @@ export async function askOnce(
       result.call = event.item;
   };
   const routes = (...args) => ctx.routes(...args).slice(0, exact ? 1 : undefined);
-  // The engine repeats its own requests; nobody else repeats these.
+  // The engine retries its own requests; these have to be retried here.
   for (let left = 3; ; left--) {
     try {
       await answer(
@@ -248,7 +248,7 @@ export async function askOnce(
   return result;
 }
 
-/** Whose step it is when two models take turns. A retry goes to the same one. */
+/** Which of the two models is next in take-turns mode. A retry goes to the same one. */
 export const whoseTurn = (models, input) => models[input.filter(startsStep).length % models.length];
 
 async function answer(ctx, { body, threadId, send, signal }) {
@@ -283,7 +283,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
       threadId,
       ...size,
       model: routes[0].model.slug,
-      tools: toolNames(tools), // those that really go out with this step
+      tools: toolNames(tools), // only those that are sent with this step
       window: routes[0].model.context,
       masked: ctx.settings.maskSecrets ? countMasked(input) : 0,
       ...(fold.saved > 0 && { folded: { count: fold.folded.size, saved: fold.saved } }),
@@ -299,7 +299,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
   if (repeats >= LOOP_NUDGE) input = [...input, loopNudge(repeats)];
 
   const inputTokens = Object.values(size.parts).reduce((a, b) => a + b, 0);
-  // Audn raises a smaller limit to its own minimum, and bills for it.
+  // Audn raises a smaller limit to its own minimum, and charges for it.
   const pays = (left, { price, minOutput }) =>
     affordableOutput({ left, price, inputTokens, limit: Infinity }) >=
     Math.max(MIN_USEFUL_OUTPUT, minOutput ?? 0);
@@ -314,14 +314,15 @@ async function answer(ctx, { body, threadId, send, signal }) {
     if (!more) break;
     task = ctx.taskFor(threadId);
   }
-  // A spare must be able to take over this conversation as it is.
+  // A spare host must be able to take over this conversation as it is.
   const fits = ({ context, vision }) =>
     inputTokens * 1.2 < (context || 128_000) && (vision || !size.parts.images);
-  let most = Infinity; // how long an answer may get, once a host has complained
-  let longest = 40_000; // and how long one result may be; the engine cuts them here already
+  let most = Infinity; // max output, lowered once a host has complained
+  let longest = 40_000; // max characters of one result; the engine already cuts them at this length
   let tools = body.tools;
   let failure;
-  // The engine asks again only if that can help, so a passing trouble beats a lasting one.
+  // Keep the most useful error: the engine only retries if that can help, so a temporary
+  // failure wins over a permanent one.
   const remember = (refused) => {
     if (!failure || (failure.code === "inference_hook_denied" && refused.code !== "inference_hook_denied"))
       failure = refused;
@@ -337,7 +338,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
       continue;
     }
     const maxOutput = affordableOutput({
-      left: pays(task.left, model) ? task.left : task.rest, // too little to share: first come, first served
+      left: pays(task.left, model) ? task.left : task.rest, // too little to share, so first come, first served
       price: model.price,
       inputTokens,
       limit: Math.min(model.maxOutput || Infinity, host.maxOutput ?? DEFAULT_MAX_OUTPUT, most),
@@ -373,7 +374,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
         );
       } catch (error) {
         if (signal.aborted) {
-          // The host was already reading, and bills for it.
+          // The host was already processing the request, and charges for it.
           return ctx.record({
             at: started,
             taskId: task.id,
@@ -397,7 +398,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
       if (upstream.statusCode !== 200) {
         const said = await readText(upstream, 4000);
         if (/encrypted.content/i.test(said) && input.some((item) => item.type === "reasoning")) {
-          // Only the account that wrote sealed thinking can read it. Go on without.
+          // Encrypted reasoning can only be read by the account that wrote it, so retry without it.
           input = input.filter((item) => item.type !== "reasoning");
           i--;
           continue;
@@ -418,7 +419,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
           /\b(?:custom|namespace)\b/.test(said) &&
           tools?.some((tool) => tool.type !== "function")
         ) {
-          // Some hosts take function tools only. Edits then go through exec_command.
+          // Some hosts only accept function tools. Edits then go through exec_command.
           tools = tools.filter((tool) => tool.type === "function");
           tellContext(tools);
           i--;
@@ -430,7 +431,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
           host,
           Number(upstream.headers["retry-after"]),
         );
-        // Many hosts count max_tokens against the window, or have a limit they do not list.
+        // Many hosts count max_tokens against the context window, or have an undocumented limit.
         if (
           [400, 413, 422].includes(upstream.statusCode) &&
           (refused.code === "context_length_exceeded" || /max_\w*tokens/.test(said)) &&
@@ -496,10 +497,10 @@ async function relay(ctx, options) {
   } = options;
   const { host, model } = route;
   let firstToken;
-  let written = 0; // rough tokens, for hosts that do not count
+  let written = 0; // rough tokens, for hosts that do not report usage
   let usage;
   let reportedCost;
-  let free = false; // refused before a word was written
+  let free = false; // failed before any output, so it costs nothing
   const sent = JSON.stringify(request.payload);
   const estimate = () => {
     const output = Math.ceil(written);
@@ -514,7 +515,7 @@ async function relay(ctx, options) {
   const forward = (event) => {
     if (event.type === "response.output_item.done") {
       items.push(event.item);
-      // The real value goes back in only where a command needs it.
+      // Put the real secrets back only in tool calls, where a command needs them.
       const item = ctx.shield.unmaskCall(event.item, sent);
       ctx.sawCall(item);
       written += roughTokens(item.arguments ?? item.input ?? "");
@@ -556,7 +557,8 @@ async function relay(ctx, options) {
         }
         if (!stream.finishReason) continue;
         if (chunk.usage && !chunk.choices?.length) break;
-        // Some hosts never close the connection, or never send the usage.
+        // Some hosts never close the connection, or never send the usage, so stop waiting after a
+        // while.
         hangup ??= setTimeout(() => upstream.destroy(), USAGE_WAIT_MS);
       }
       clearTimeout(hangup);
@@ -577,7 +579,7 @@ async function relay(ctx, options) {
       if (!finished) throw brokeOff();
     }
   } finally {
-    // An interrupted or unreported answer is still billed, so estimate it.
+    // An interrupted answer, or one without usage, is still charged, so estimate it.
     const estimated = !usage;
     const { input_tokens, input_tokens_details, output_tokens } = usage ?? estimate();
     const cached = input_tokens_details?.cached_tokens ?? 0;
@@ -591,7 +593,7 @@ async function relay(ctx, options) {
         input: input_tokens,
         cached,
         output: output_tokens,
-        // A negative cost would lift the cap for every other host.
+        // A negative cost would raise the cap for every other host.
         cost:
           reportedCost >= 0
             ? reportedCost

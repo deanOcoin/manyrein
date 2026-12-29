@@ -1,6 +1,6 @@
-// Authorized security work: engagements with an enforced scope, findings that
-// must be proven before they count, and an evidence log that shows tampering.
-// The network boundary lives in policy.mjs, the check of each command in checks.mjs.
+// Authorized security work: engagements with an enforced scope, findings that must be proven
+// before they count, and a tamper-evident evidence log. The network lock is in policy.mjs,
+// the check of each command in checks.mjs.
 import { randomBytes } from "node:crypto";
 import { plainCommand } from "../web/command.mjs";
 import { Chain, sha256 } from "./chain.mjs";
@@ -21,16 +21,16 @@ const CHECKS = {
   off: "Commands ran without a review. Only the network lock and a short list of forbidden tools applied.",
 };
 const MAX_EVIDENCE_OUTPUT = 100_000;
-const MIN_QUOTE = 12; // shorter quotes only count when they are a whole line of output
+const MIN_QUOTE = 12; // shorter quotes must match a whole line of output
 const REPLAYS = 3;
 const REPLAY_TIMEOUT = 30_000;
-export const VERIFY_AT_ONCE = 3; // findings; each needs a model and requests to the target
+export const VERIFY_AT_ONCE = 3; // findings; each one needs a model and sends requests to the target
 
 const newId = () => randomBytes(6).toString("hex");
 const words = (value) => String(value ?? "").trim();
 const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 
-/** Where something is, without what differs from one request to the next: "host /api/notes/*". */
+/** Normalizes a target, without the parts that differ between requests: "host /api/notes/*". */
 function spotOf(target) {
   const url = URL.parse(target.match(/https?:\/\/[^\s)"']+/)?.[0] ?? "");
   if (!url) return target.trim().toLowerCase();
@@ -39,7 +39,7 @@ function spotOf(target) {
     .map((part) => (/^(?:\d+|(?:\{|%7B).*|:\w+|\*|[0-9a-f-]{16,})$/i.test(part) ? "*" : part.toLowerCase()));
   return `${url.host} ${parts.join("/").replace(/\/$/, "")}`;
 }
-/** Numbers that people give to one and the same mistake. */
+/** CWE numbers that models use for the same mistake. */
 const SAME_MISTAKE = [
   [284, 285, 425, 566, 639, 862, 863, 1220],
   [287, 290, 321, 326, 327, 345, 347, 1391],
@@ -58,9 +58,9 @@ const isAlike = (a, b) =>
 
 export class Security {
   #app;
-  #logs = new Map(); // engagement id -> its evidence, as a Chain
-  #doubted = new Set(); // reports that looked like one that is there, until they come again
-  #checks = new Map(); // item id -> why that command was allowed or refused
+  #logs = new Map(); // engagement id -> its evidence log
+  #doubted = new Set(); // reports rejected as duplicates; the same report is accepted the second time
+  #checks = new Map(); // item id -> why the command was allowed or refused
 
   constructor(app) {
     this.#app = app;
@@ -68,7 +68,7 @@ export class Security {
 
   // --------------------------------------------------------- engagements
 
-  /** Removed ones stay on record, so their tasks can never lose their scope. */
+  /** Includes removed engagements, so their tasks can never lose their scope. */
   #records() {
     return this.#app.store.read("engagements.json", []);
   }
@@ -103,7 +103,7 @@ export class Security {
       rate:
         Number(input.rate) > 0
           ? Math.min(["own", "lab"].includes(input.kind) ? 500 : 50, Number(input.rate))
-          : null, // requests per second of the app's own tools; see rateOf
+          : null, // requests per second for the app's own tools; see rateOf
       private: Boolean(input.private),
       check: CHECKS[input.check] ? input.check : "auto",
       checker: input.checker || null,
@@ -119,7 +119,7 @@ export class Security {
     if (engagement.check === "off" && !["own", "lab"].includes(engagement.kind)) {
       throw new Error("Running commands without a check is only for your own systems and labs.");
     }
-    parseScope(engagement.scope, engagement.exclude); // throws on bad lines
+    parseScope(engagement.scope, engagement.exclude); // throws on invalid lines
     const others = this.#records().filter((entry) => entry.id !== engagement.id);
     this.#app.store.write("engagements.json", [engagement, ...others]);
     if (input.id) await this.#app.tasks.refreshScope(engagement.id);
@@ -133,7 +133,7 @@ export class Security {
       this.#records().map((entry) => (entry.id === id ? { ...entry, removed: true } : entry)),
     );
     const { tasks } = this.#app;
-    for (const task of tasks.list()) if (task.engagementId === id) tasks.stop(task.id); // also what an idle one left running
+    for (const task of tasks.list()) if (task.engagementId === id) tasks.stop(task.id); // also stops what an idle task left running
     this.#changed();
   }
 
@@ -141,7 +141,10 @@ export class Security {
     this.#app.emit("patch", { patch: { engagements: this.engagements(), findings: this.findings() } });
   }
 
-  /** Testing outside the agreed dates is not authorized testing. */
+  /**
+   * Throws if the engagement was removed or today is outside the agreed dates, when testing is
+   * not authorized.
+   */
   assertActive(task) {
     const engagement = this.engagementOf(task);
     if (!engagement) return;
@@ -189,11 +192,11 @@ The app checks every command and blocks every other host. A block is an answer, 
     return found;
   }
 
-  /** What a model reports is stored only with evidence that was really printed here. -> what to tell it */
+  /** Records a finding, but only with evidence that was really printed here. -> the reply for the model */
   async addFinding(task, lane, args) {
     const engagement = this.engagementOf(task);
     const given = Object.fromEntries(Object.entries(args).map(([key, value]) => [key, words(value)]));
-    // Anything wrong here goes back to the model, which can correct it.
+    // Errors here go back to the model, which can correct its report.
     const { score, severity } = scoreVector(given.cvss_vector);
     const kind = readWeakness(given.cwe ?? "");
     const receipt = this.receipt(engagement.id, given.evidence);
@@ -206,7 +209,8 @@ The app checks every command and blocks every other host. A block is an answer, 
     if (!proven && parts.some(Boolean))
       throw new No("A proof needs all four: proof_command, proof_shows, control_command and control_shows.");
 
-    // Models working side by side give one issue different names, but the output that proves it is the same.
+    // Parallel models give the same issue different names, but the output that proves it is the
+    // same.
     const isSame = ({ title, target, proof }) =>
       (title === given.title && target === given.target) ||
       (proven &&
@@ -214,7 +218,8 @@ The app checks every command and blocks every other host. A block is an answer, 
     const same = this.findings().find((entry) => entry.engagementId === engagement.id && isSame(entry));
     if (same && (same.status !== "unverified" || same.proof?.result?.verdict === "proven"))
       return `Already recorded as "${same.title}". It is settled; go on with something else or finish.`;
-    // The same weakness at the same place is probably one that somebody else just reported. Whoever insists is believed.
+    // The same weakness at the same place was probably just reported by another model. If the
+    // model sends the report again, it is accepted.
     const alike =
       !same &&
       this.findings().find(
@@ -279,8 +284,8 @@ The app checks every command and blocks every other host. A block is an answer, 
   }
 
   /**
-   * The newest logged output that `text` quotes, so a quote cannot be made up.
-   * Models often write a sentence around it, so either may contain the other.
+   * Finds the newest logged output that `text` quotes, so evidence cannot be made up. Models
+   * often write a sentence around the quote, so either may contain the other.
    */
   receipt(engagementId, text, lane) {
     const said = this.#app.shield.mask(text);
@@ -304,9 +309,9 @@ The app checks every command and blocks every other host. A block is an answer, 
   }
 
   /**
-   * A command that the app itself runs for a task: in an engagement checked like a
-   * model's, and logged. `ask`: wait for an answer if one is needed. `quiet`: it is
-   * part of something that the activity log names already.
+   * Runs a command of the app itself for a task. In an engagement it is checked and logged
+   * like a model's command. `ask`: wait for an answer if approval is needed. `quiet`: the
+   * activity log already has an entry for the action it belongs to.
    */
   async run(task, command, { byHand, ask, quiet, cwd = task.cwd, ...options }) {
     const { tasks } = this.#app;
@@ -341,8 +346,8 @@ The app checks every command and blocks every other host. A block is an answer, 
   }
 
   /**
-   * Runs a finding's own proof again: the normal command once, the attack three
-   * times. The app compares the output, so no model decides.
+   * Replays the proof of a finding: the normal command once, the attack three times. The app
+   * compares the output, so no model decides.
    */
   async replay(finding, { byHand = false } = {}) {
     const { proof } = finding;
@@ -400,8 +405,8 @@ The app checks every command and blocks every other host. A block is an answer, 
   // ------------------------------------------------------------ coverage
 
   /**
-   * What a sweep looked at, worked out from what really ran rather than from
-   * what the hunters say. `hunted`: [{ area, lane, status, text }]
+   * Records what a sweep covered, based on what really ran and not on what the hunters say.
+   * `hunted`: [{ area, lane, status, text }]
    */
   addCoverage(task, hunted) {
     const log = this.evidence(task.engagementId);
@@ -456,7 +461,7 @@ The app checks every command and blocks every other host. A block is an answer, 
     return this.#log(id).entries();
   }
 
-  /** What one of the app's own tools did to a target. */
+  /** Logs what one of the app's own tools did to a target. */
   logTool(task, lane, entry) {
     this.#record(task, lane, this.engagementOf(task), entry);
   }
@@ -485,7 +490,7 @@ The app checks every command and blocks every other host. A block is an answer, 
     this.#checks.set(itemId, check);
   }
 
-  /** A command that outlives its turn may never report back, so it is logged as it stands. */
+  /** A command that is still running when the turn ends may never report back, so it is logged now. */
   onTurnEnd(task, lane, open) {
     const engagement = this.engagementOf(task);
     if (!engagement) return;
@@ -510,7 +515,8 @@ The app checks every command and blocks every other host. A block is an answer, 
       });
       this.#checks.delete(item.id);
     }
-    // The engine ends the command itself and says so last. The same words in a page mean nothing.
+    // When the engine blocks a host, it ends the command and prints this as the last line. The
+    // same words elsewhere in the output mean nothing.
     const [, host, why] =
       (item.exitCode === -1 &&
         item.aggregatedOutput?.match(/Network access to "([^"]+)" was blocked: (.+)$/)) ||
@@ -535,7 +541,8 @@ The app checks every command and blocks every other host. A block is an answer, 
     const noHtml = (text) => text.replace(/\\*<(?=[a-z/!?])/gi, "\\<");
     const plain = (text) => noHtml(oneLine(String(text)));
     const cell = (text) => plain(text).replaceAll("|", "\\|");
-    // Written by a model, so it stays inside a quote: no headings or status lines of its own, and no HTML.
+    // Written by a model, so it stays inside a blockquote, with no headings or status lines of
+    // its own and no HTML.
     const quoted = (text) => noHtml(text).replace(/^/gm, "> ");
     const code = (text) => `\`\`\`text\n${text.replaceAll("```", "'''")}\n\`\`\``;
     const table = (head, rows) =>
@@ -639,11 +646,11 @@ ${having("unverified").length ? `\n## Not verified\n\nThese were reported but no
 - **Command checks:** ${CHECKS[engagement.check ?? "auto"]} ${stopped} refused, ${approved} approved by the tester.
 - **Evidence log:** ${evidence.length} commands. ${broken < 0 ? `The hash chain is intact; the last hash is \`${evidence.at(-1)?.hash ?? "none"}\`. It shows edits to the log; it cannot prove who wrote it.` : `**The log was changed at entry ${broken + 1}.**`}
 `;
-    // Text from a target must not load pictures in whoever opens this file.
+    // Text from a target must not load images when somebody opens the report.
     return this.#app.shield.mask(text).replace(/!+\[/g, "[");
   }
 
-  /** SARIF is what GitHub code scanning and most trackers import. */
+  /** Exports findings as SARIF, which GitHub code scanning and most issue trackers can import. */
   sarif(id) {
     const findings = this.findings().filter(
       (f) => f.engagementId === id && ["confirmed", "unverified"].includes(f.status),

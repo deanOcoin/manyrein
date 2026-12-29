@@ -1,11 +1,11 @@
-// The engine's own private home folder. It is rewritten at every start and is
-// separate from ~/.codex, so an existing Codex install is never touched.
+// The engine's own private home folder. It is rewritten at every start and is separate from
+// ~/.codex, so an existing Codex installation is never touched.
 import fs from "node:fs";
 import path from "node:path";
 
 /**
- * For models that were not trained on Codex. Short on purpose: it is resent
- * with every request, and long prompts written for GPT models hurt others.
+ * Instructions for models that were not trained on Codex. Short on purpose: they are sent
+ * again with every request, and long prompts written for GPT models make others worse.
  */
 const INSTRUCTIONS = `You are an agent working in the user's project folder through tools. Keep going until the request is fully handled, then stop.
 
@@ -28,9 +28,9 @@ Limits
 
 Finish with a short summary in plain language: what you did, how you checked it, and anything the user must decide.`;
 
-/** What the engine needs to know about a model. */
+/** Converts a model to the engine's model list format. */
 export function engineModel(model) {
-  // One value of the wrong type makes the engine refuse the whole list.
+  // One value of the wrong type makes the engine reject the whole list.
   const context = model.context > 0 && model.context < 1e9 ? Math.floor(Number(model.context)) : 128_000;
   return {
     slug: model.slug,
@@ -56,8 +56,8 @@ export function engineModel(model) {
     apply_patch_tool_type: "freeform",
     truncation_policy: { mode: "tokens", limit: 10_000 },
     context_window: context,
-    // Models with a million-token window work as well or better when the
-    // conversation is summarized earlier, and every step gets cheaper.
+    // Models with a million-token window work as well or better when the conversation is
+    // summarized earlier, and every step gets cheaper.
     auto_compact_token_limit: Math.min(250_000, Math.floor(context * 0.85)),
     input_modalities: model.vision ? ["text", "image"] : ["text"],
     experimental_supported_tools: [],
@@ -68,7 +68,7 @@ export function engineModel(model) {
   };
 }
 
-/** Stands for whichever of two models has its turn; the gateway decides. */
+/** Placeholder for the two models of take-turns mode; the gateway picks the actual one. */
 export const MIX = {
   slug: "mix",
   name: "Two models taking turns",
@@ -81,8 +81,9 @@ const text = (value) => JSON.stringify(value); // valid TOML for plain strings
 const catalogFile = (home) => path.join(home, "models.json");
 
 /**
- * New tasks read this file, so it can change while the engine runs. It replaces
- * the built-in list, so OpenAI's own entries stay in it for ChatGPT plans.
+ * Writes the engine's model list. New tasks read this file, so it can change while the
+ * engine runs. It replaces the built-in list, so OpenAI's own models are included for
+ * ChatGPT plans.
  */
 export function writeModelList(home, models, bundled) {
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -92,13 +93,13 @@ export function writeModelList(home, models, bundled) {
   );
 }
 
-/** An extra tool server: a command to run here, or an address. */
+/** Config of an extra MCP server: a command to run locally, or a URL. */
 export const toolServer = ({ target }) => ({
   ...(/^https?:\/\//.test(target)
     ? { url: target }
     : { command: process.env.SHELL ?? "/bin/sh", args: ["-c", target] }),
-  default_tools_approval_mode: "prompt", // otherwise a tool that calls itself harmless never asks
-  startup_timeout_sec: 20, // one that stays silent holds up the answer about all of them
+  default_tools_approval_mode: "prompt", // otherwise tools that call themselves harmless run without asking
+  startup_timeout_sec: 20, // one server that does not respond delays the list of all of them
 });
 
 const toolServers = (servers) =>

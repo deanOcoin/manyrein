@@ -1,7 +1,7 @@
-// A task is one piece of work in the sidebar. It owns lanes; each lane is one
-// Codex thread with its own role and model. Every event worth keeping is
-// logged in the same shape it streams in, so the browser rebuilds an old task
-// with the code that renders a live one.
+// A task is one piece of work in the sidebar. It has one or more lanes; each lane is a Codex
+// thread with its own role and model. Events worth keeping are logged in the same format in
+// which they are streamed, so the browser can render an old task with the same code as a
+// live one.
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -28,7 +28,7 @@ import { PRACTICE, readCalls, readEvents, tally } from "./toolcheck.mjs";
 import { parse } from "./tuning.mjs";
 
 const NATIVE = "chatgpt/"; // models billed to a ChatGPT plan, not to a key
-const NEVER_USED = /no rollout/i; // what the engine says about a conversation that has not run a turn
+const NEVER_USED = /no rollout/i; // the engine's error for a conversation that has not run a turn yet
 const MAX_OUTPUT_LOGGED = 60_000;
 const LOGGED = new Set([
   "turn/started",
@@ -39,7 +39,7 @@ const LOGGED = new Set([
   "error",
 ]);
 
-/** Steps that can change files. */
+/** Item types that can change files. */
 const STEPS = new Set(["commandExecution", "fileChange", "dynamicToolCall", "mcpToolCall"]);
 
 const newId = () => randomBytes(6).toString("hex");
@@ -51,14 +51,14 @@ export class Tasks {
   #lanes = new Map(); // threadId -> { task, lane }
   #loaded = new Set(); // threads this engine process has open
   #turns = new Map(); // threadId -> the running turn
-  #transcripts = new Map(); // threadId -> the file the engine writes it to
-  #calls = new Set(); // tools that models are using right now: AbortControllers
+  #transcripts = new Map(); // threadId -> path of the engine's transcript file
+  #calls = new Set(); // AbortControllers of the tool calls in progress
   #requests = new Map(); // approvals waiting for the user
   #runs = new Map(); // taskId -> AbortController of the running mode
-  #contexts = new Map(); // threadId -> what its last request was made of
-  #edits = new Map(); // item id -> the changes a patch wants to make
+  #contexts = new Map(); // threadId -> what the context of its last request consists of
+  #edits = new Map(); // item id -> the changes of a proposed patch
   #allowed = new Map(); // task id -> commands the user allowed for the whole task
-  #helpers = new Map(); // folder -> the profile our own git and cp use there
+  #helpers = new Map(); // folder -> profile name for our own git and cp
   #git; // the folder of the git program
   #cutOff = []; // tasks that were working when the app was closed
 
@@ -70,18 +70,18 @@ export class Tasks {
         this.#cutOff.push(task);
         continue;
       }
-      task.background = []; // they ended with the engine
+      task.background = []; // background processes ended with the engine
       for (const lane of task.lanes) this.#index(task, lane);
       if (task.status === "idle") continue;
       task.status = "idle";
-      // Tests that were locked for a builder must not stay locked for good.
+      // Unlock tests that were locked for a builder, or they would stay locked for good.
       task.locked = [];
       task.suffix = newId();
       this.#cutOff.push(task);
     }
   }
 
-  /** The app was closed in the middle of these. Once the engine runs, their changes can be recorded. */
+  /** Records the changes of requests that were cut off when the app was closed. Needs a running engine. */
   closeCutOff() {
     return Promise.all(this.#cutOff.map((task) => (task.exact ? this.#endTrial(task) : this.#close(task))));
   }
@@ -91,7 +91,7 @@ export class Tasks {
     const later = log.slice(log.findLastIndex((event) => event.method === "run/started"));
     const { runId } = later[0]?.params ?? {};
     const own = later.filter((event) => event.params.runId === runId);
-    if (!runId || own.some((event) => event.method === "run/finished")) return; // only a summary was cut off
+    if (!runId || own.some((event) => event.method === "run/finished")) return; // only a context summary was cut off
     const before = own.find((event) => event.params.before)?.params.before;
     const after = before && (await this.#app.snapshots.take(task.cwd, before).catch(() => undefined));
     this.note(task, undefined, "run/finished", {
@@ -147,7 +147,7 @@ export class Tasks {
     return this.#lanes.get(threadId)?.lane;
   }
 
-  /** How many of a task's conversations are working at this moment. */
+  /** Number of conversations of a task that are working right now. */
   parallel(task) {
     return task.lanes.filter((lane) => this.#turns.has(lane.threadId)).length;
   }
@@ -212,13 +212,13 @@ export class Tasks {
     for (const key of allowed) if (key in patch) task[key] = patch[key];
     this.save(task);
     if (patch.archived)
-      (this.stop(id), this.#app.browsers.close(task), this.#app.linux.forget(task).catch(() => {})); // out of sight must not mean still spending
+      (this.stop(id), this.#app.browsers.close(task), this.#app.linux.forget(task).catch(() => {})); // an archived task must not keep spending
     else if ("access" in patch && task.status !== "idle")
       this.#app.emit("toast", {
         tone: "warn",
         text: "This applies from the next step on. What is running now keeps its old access; press Stop to end it.",
       });
-    // Raising the cap answers the question whether to go on.
+    // Raising the cap also answers an open budget question.
     const asked =
       "cap" in patch && this.pending().find((view) => view.taskId === id && view.method === "app/budget");
     if (asked) this.answer(asked.key, "accept");
@@ -230,14 +230,14 @@ export class Tasks {
     this.#app.emit("task", { task });
   }
 
-  /** Something the user should see in the transcript, now and later. */
+  /** Adds an event to the transcript that the user sees now and later. */
   note(task, lane, method, params) {
     const event = { at: Date.now(), lane: lane?.key ?? "main", method, params };
     this.#app.store.append(`tasks/${task.id}.jsonl`, event);
     this.#tell(task, event);
   }
 
-  told = 0; // events so far, so that a page knows which ones the history it just got holds already
+  told = 0; // event counter, so a page can tell which events its loaded history already contains
   #tell = (task, event) => this.#app.emit("event", { n: ++this.told, taskId: task.id, ...event });
 
   addCost(threadId, entry) {
@@ -249,7 +249,7 @@ export class Tasks {
     this.save(task);
   }
 
-  /** Things only the gateway knows: what is in the context, and host changes. */
+  /** Handles what only the gateway knows: the contents of the context, and host changes. */
   fromGateway(type, { threadId, ...params }) {
     const { task, lane } = this.#lanes.get(threadId) ?? {};
     if (!task) return;
@@ -279,7 +279,7 @@ export class Tasks {
     });
   }
 
-  /** Told at the start, and again whenever any of it changes. */
+  /** The limits as text for the model. Sent at the start, and again whenever they change. */
   #limits(task, lane) {
     const { security } = this.#app;
     const limits = describeLimits({
@@ -319,7 +319,7 @@ export class Tasks {
   async openLane(task, { key, label, model, cwd = task.cwd, from, beforeTurnId, readOnly, helper, mix }) {
     await this.#app.engineUp();
     const lane = { key, label, model, cwd, readOnly, helper, mix };
-    // OpenAI refuses sealed thinking and summaries that it did not write.
+    // OpenAI rejects encrypted reasoning and summaries that it did not write.
     const cannotFork = from && model.startsWith(NATIVE) && !from.model.startsWith(NATIVE);
     if (cannotFork) {
       lane.news = this.#retell(task, beforeTurnId);
@@ -339,7 +339,7 @@ export class Tasks {
     lane.hasHelper = from ? from.hasHelper : dynamicTools.some(({ name }) => name === "ask_helper");
     lane.threadId = thread.id;
     this.#transcripts.set(thread.id, thread.path);
-    // A copied conversation still holds the limits of the one it came from.
+    // A copied conversation still contains the limits of the original, so send the current ones.
     lane.toldLimits = from ? null : this.#limits(task, lane);
     this.#loaded.add(thread.id);
     lane.openedAt = Date.now();
@@ -349,14 +349,14 @@ export class Tasks {
     return lane;
   }
 
-  /** The main conversation as plain text, for a model that cannot take it over as it is. */
+  /** The main conversation as plain text, for a model that cannot continue the original thread. */
   #retell(task, beforeTurnId) {
     const told = [];
     for (const { lane, method, params } of this.log(task.id)) {
       if (lane !== "main") continue;
       const { item } = params;
       if (method === "turn/started" && params.turn.id === beforeTurnId) {
-        told.pop(); // the request itself, which is sent again
+        told.pop(); // the request itself, because it is sent again
         break;
       }
       const undone = method === "app/undone" ? told.findIndex((entry) => entry.runId === params.runId) : -1;
@@ -392,7 +392,7 @@ export class Tasks {
     const params = this.#threadParams(task, lane);
     const resume = (tries) =>
       engine.call("thread/resume", { threadId: lane.threadId, ...params }).catch(async (error) => {
-        // Right after a restart, the engine from before can still be busy writing its last lines.
+        // Right after a restart, the previous engine may still be writing its last lines.
         if (!tries || !/active writer/i.test(error.message)) throw error;
         await sleep(300);
         return resume(tries - 1);
@@ -402,7 +402,7 @@ export class Tasks {
       this.#transcripts.set(lane.threadId, thread.path);
     } catch (error) {
       if (!NEVER_USED.test(error.message)) throw error;
-      // It was closed before its first turn, so there is nothing to go on from.
+      // The app was closed before the first turn, so there is no conversation to resume.
       const { thread } = await engine.call("thread/start", {
         ...params,
         dynamicTools: tools.registry(task, lane),
@@ -415,11 +415,15 @@ export class Tasks {
     this.#loaded.add(lane.threadId);
   }
 
-  /** Changes model. A different billing route needs a copy of the thread. */
+  /**
+   * Changes the model of a lane. Switching between a ChatGPT plan and API keys needs a copy of
+   * the thread.
+   */
   async #switchModel(task, lane, model) {
     if (lane.model === model) return lane;
-    this.#assertSignedIn(model); // before the conversation is copied for it
-    // An open conversation keeps the model list it started with.
+    this.#assertSignedIn(model); // check this before the conversation is copied
+    // An open conversation keeps the model list it started with, so it also needs a copy if the
+    // list has changed.
     const moved =
       lane.model.startsWith(NATIVE) !== model.startsWith(NATIVE) ||
       !(lane.openedAt > this.#app.hosts.listedAt);
@@ -428,7 +432,7 @@ export class Tasks {
     return lane;
   }
 
-  /** The engine would retry for a while and then show a raw HTTP error. */
+  /** Throws early, because the engine would retry for a while and then show a raw HTTP error. */
   #assertSignedIn(model) {
     if (model.startsWith(NATIVE) && !this.#app.signedIn())
       throw new Error("Sign in with your ChatGPT plan under Settings, or choose another model.");
@@ -460,7 +464,7 @@ export class Tasks {
     const stop = () => this.#interrupt(lane.threadId);
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted) stop();
-    // Said at the start, and again whenever the user changes the access level.
+    // Sent at the start, and again whenever the user changes the access level.
     const limits = this.#limits(task, lane);
     const news = limits !== lane.toldLimits || lane.news;
     try {
@@ -493,17 +497,20 @@ export class Tasks {
     }
   }
 
-  /** The engine keeps its own record of a conversation, from the first turn on. */
+  /** Size of the engine's transcript file, which exists from the first turn on. */
   #transcriptSize = ({ threadId }) =>
     fs.statSync(this.#transcripts.get(threadId) ?? "", { throwIfNoEntry: false })?.size ?? 0;
 
-  /** The tool calls that were added to it since it had `from` bytes. */
+  /** The tool calls added to the transcript after byte `from`. */
   #callsSince(lane, from, items) {
     if (!this.#transcriptSize(lane)) return [];
     return readCalls(fs.readFileSync(this.#transcripts.get(lane.threadId)).subarray(from).toString(), items);
   }
 
-  /** One turn in a folder of its own, to see what a model does. No list shows it, and nothing of it stays but its cost. */
+  /**
+   * Runs one turn in a separate folder to test a model. The task is never listed, and only its
+   * cost is kept.
+   */
   async trial({ model, cwd, text, signal }) {
     const task = this.create({
       cwd,
@@ -535,11 +542,11 @@ export class Tasks {
     this.#tasks.delete(task.id);
     this.#app.store.remove(`tasks/${task.id}.jsonl`);
     if (task.cwd.startsWith(PRACTICE) && this.#cutOff.includes(task))
-      fs.rmSync(task.cwd, { recursive: true, force: true }); // otherwise the check still reads it
-    this.save(task); // writes the others
+      fs.rmSync(task.cwd, { recursive: true, force: true }); // only after a restart, because a running check still reads it
+    this.save(task); // writes the list without this task
   }
 
-  /** Summarizes the main conversation now instead of when it is nearly full. */
+  /** Summarizes the main conversation now, instead of when the context is nearly full. */
   async compact(id) {
     const task = this.get(id);
     const main = task.lanes.find((lane) => lane.key === "main");
@@ -568,7 +575,10 @@ export class Tasks {
     }
   }
 
-  /** The engine drops an interrupt that arrives while a turn is only starting, so insist. */
+  /**
+   * Interrupts a turn. The engine drops an interrupt while a turn is still starting, so repeat
+   * it until the turn has ended.
+   */
   async #interrupt(threadId) {
     const running = this.#turns.get(threadId);
     if (!running || running.stopping) return;
@@ -580,18 +590,19 @@ export class Tasks {
     }
   }
 
-  /** The user's message: starts the chosen mode, or steers what is running. */
+  /** Handles a message from the user: starts the chosen mode, or steers the running turn. */
   async send(id, { text, images = [], mode }) {
     const task = this.get(id);
     const mainLane = () => task.lanes.find((lane) => lane.key === "main");
     const mainTurn = () => this.#turns.get(mainLane()?.threadId);
     const busy = this.#runs.get(id);
-    const next = busy?.signal.aborted; // written after Stop, so it is a new request
-    // A turn that is still starting can be steered in a moment. Steps in other conversations never can.
+    const next = busy?.signal.aborted; // written after Stop, so it starts a new request
+    // A turn that is still starting can be steered in a moment, so wait for it. Steps in other
+    // conversations cannot be steered.
     const starting = () => !mainTurn()?.id && (mainTurn() || !this.parallel(task));
     for (let i = 0; i < 50 && this.#runs.has(id) && (next || starting()); i++) await sleep(100);
     if (busy?.signal.aborted && !next) throw new Error("The task was stopped, so this message was not sent.");
-    this.#app.tools.learn(task, text); // addresses you name may be read, also without internet access
+    this.#app.tools.learn(task, text); // URLs in the message may be read, even without internet access
     const main = mainLane();
     const running = mainTurn();
     if (running?.summary) return this.queue(id, { text, images });
@@ -630,9 +641,9 @@ export class Tasks {
       });
   }
 
-  /** The first of the messages that wait for their turn. */
+  /** Sends the first queued message. */
   sendNext(task) {
-    if (!task.queue?.length || task.status !== "idle" || task.yourTurn) return; // your choice comes first
+    if (!task.queue?.length || task.status !== "idle" || task.yourTurn) return; // the user has to make a choice first
     this.sendWaiting(task.id, task.queue[0].id).catch((error) =>
       this.note(task, undefined, "run/failed", {
         message: `Your next message still waits, because it could not be sent. ${error.message}`,
@@ -640,11 +651,11 @@ export class Tasks {
     );
   }
 
-  /** Sends one of the messages that wait. It leaves the list only for good if it was taken. */
+  /** Sends a queued message, and puts it back into the queue if that fails. */
   async sendWaiting(id, messageId) {
     const task = this.get(id);
     const at = task.queue?.findIndex((message) => message.id === messageId) ?? -1;
-    if (at < 0) return; // a second click
+    if (at < 0) return; // already sent, such as after a double click
     const [message] = task.queue.splice(at, 1);
     this.save(task);
     try {
@@ -656,12 +667,15 @@ export class Tasks {
     }
   }
 
-  /** Aborted when the user stops what this task is doing. */
+  /** The signal that is aborted when the user stops the task. */
   signalOf(task) {
     return this.#runs.get(task.id)?.signal;
   }
 
-  /** Putting files back would pull them away under a task that works on them. */
+  /**
+   * Throws if a task is working in the same folder, because restoring files would change them
+   * underneath it.
+   */
   assertFolderFree(task) {
     const other = this.list().find((entry) => entry.cwd === task.cwd && entry.status !== "idle");
     if (other)
@@ -672,7 +686,7 @@ export class Tasks {
       );
   }
 
-  /** Messages that wait until the current work is done. */
+  /** Queues a message until the current work is done. */
   queue(id, message) {
     const task = this.get(id);
     if (task.status === "idle") return this.send(id, message);
@@ -688,7 +702,7 @@ export class Tasks {
     return message;
   }
 
-  /** What a model left running in the main conversation, such as a development server. */
+  /** Finds processes that a model left running in the main conversation, such as a development server. */
   async #findBackground(task) {
     const main = task.lanes.find((lane) => lane.key === "main");
     const known = this.#loaded.has(main?.threadId);
@@ -714,9 +728,9 @@ export class Tasks {
   }
 
   /**
-   * A program that detached itself is in no list and cannot be ended. But the
-   * network is open to a conversation, not to a program, so it can be closed
-   * here. Every turn sets the access again.
+   * A program that detached itself is not in any list and cannot be ended. But network access
+   * belongs to the conversation, not to the program, so it can be revoked here. Every turn
+   * sets the access again.
    */
   #cutOffNetwork({ threadId }) {
     this.#app.engine
@@ -724,7 +738,7 @@ export class Tasks {
       .catch(() => {});
   }
 
-  /** Nothing a step started may outlive it, except in the main conversation. */
+  /** Ends everything that a step left running. Only processes of the main conversation may keep running. */
   cleanLane(lane) {
     if (!this.#loaded.has(lane.threadId)) return undefined;
     this.#cutOffNetwork(lane);
@@ -733,7 +747,7 @@ export class Tasks {
       .catch(() => {});
   }
 
-  /** The lane follow-up questions go to, created or moved to `model` if needed. */
+  /** Returns the lane for follow-up questions, after creating it or switching it to `model` if needed. */
   async mainLane(task, model, more) {
     const main = task.lanes.find((lane) => lane.key === "main");
     if (main) return this.#switchModel(task, main, model);
@@ -778,7 +792,7 @@ export class Tasks {
       "item/commandExecution/outputDelta": "aggregatedOutput",
     }[method];
     const growing = field && running?.open.get(params.itemId);
-    if (growing) growing[field] = (growing[field] ?? "") + params.delta; // so a page opened now shows it too
+    if (growing) growing[field] = (growing[field] ?? "") + params.delta; // so a page that is opened now shows the output so far
     if (method === "item/started" && params.item.type === "fileChange")
       this.#edits.set(params.item.id, params.item.changes);
     if (method === "item/completed") {
@@ -791,7 +805,7 @@ export class Tasks {
       running?.items.push(item);
       this.#app.security.onItem(task, lane, item);
       this.#app.activity.onItem(task, lane, item);
-      // Later changes of the limits may not have survived the summary.
+      // The summary may have dropped later changes of the limits, so send them again.
       if (item.type === "contextCompaction") lane.toldLimits = null;
     }
     if (method === "item/completed" && !running) this.#findBackground(task);
@@ -802,7 +816,8 @@ export class Tasks {
 
   #finishTurn(task, lane, running, turn) {
     this.#turns.delete(lane.threadId);
-    // Questions about this turn are pointless now. One about a check that the app runs beside it is not.
+    // Questions about this turn no longer matter, except those about a check that the app itself
+    // runs (`lasting`).
     for (const [key, request] of this.#requests)
       if (request.view.taskId === task.id && request.view.lane === lane.key && !request.lasting)
         this.#drop(key);
@@ -820,7 +835,7 @@ export class Tasks {
         ? readEvents([...running.items, ...running.plans])
         : this.#callsSince(lane, running.from, running.items);
     const tools = tally(calls);
-    // Two models in turn, or a spare host, prove nothing about this one.
+    // With two models in turn, or a spare host, the result says nothing about this model.
     if (lane.model !== MIX.slug && !running.rerouted) this.#app.toolbox.used(lane.model, tools);
     const sum = (key) => running.requests.reduce((total, entry) => total + (entry[key] ?? 0), 0);
     this.note(task, lane, "turn/receipt", {
@@ -886,10 +901,11 @@ export class Tasks {
       if (isOver()) return; // stopped in the meantime
       if (check.decision !== "ask") return this.#settle(task, lane, id, params, check);
     }
-    // A judge or adviser only reads. Asking whether it may write would hold up the run for nothing.
+    // Read-only steps such as judges never get write access, and asking would only hold up the
+    // run.
     if (lane.readOnly && !isTool) return engine.reply(id, { decision: "decline" });
     if (task.archived)
-      return engine.reply(id, isTool ? { action: "decline", content: null } : { decision: "decline" }); // nobody sees it
+      return engine.reply(id, isTool ? { action: "decline", content: null } : { decision: "decline" }); // hidden task, so nobody would see the question
     if (
       params.command &&
       !this.#app.escalated.has(params.itemId) &&
@@ -905,8 +921,8 @@ export class Tasks {
       lane: lane.key,
       method,
       params,
-      // The engine does not say so itself, but an approval like this one means
-      // the command runs with more access than the task normally has.
+      // The engine does not say so itself, but an approval with an approvalId means that the
+      // command runs with more access than the task normally has.
       escalated: this.#app.escalated.has(params.itemId) || Boolean(params.approvalId),
       changes: this.#edits.get(params.itemId),
       check,
@@ -916,7 +932,10 @@ export class Tasks {
     this.#setStatus(task);
   }
 
-  /** A plan model's traffic skips the gateway, so what it asked for is read from the engine's own transcript. */
+  /**
+   * Requests of ChatGPT plan models skip the gateway, so read the requested permissions from
+   * the engine's own transcript.
+   */
   async #lookUpCall({ threadId }, itemId) {
     const { thread } = await this.#app.engine.call("thread/read", { threadId });
     const lines = fs
@@ -929,11 +948,11 @@ export class Tasks {
     this.#app.sawCall(call ?? { call_id: itemId, arguments: '{"sandbox_permissions": "unknown"}' });
   }
 
-  /** In an engagement nothing may leave the scope, and no command runs unseen. */
+  /** Decides about a request in an engagement: nothing may leave the scope, and no command runs unchecked. */
   async #review(task, lane, method, params) {
     const no = (reason) => ({ decision: "deny", reason, by: "rule" });
     try {
-      this.#app.security.assertActive(task); // the last day can pass while a task works
+      this.#app.security.assertActive(task); // the engagement can end while a task is running
     } catch (error) {
       return no(error.message);
     }
@@ -974,9 +993,12 @@ export class Tasks {
     });
   }
 
-  /** Whether the app itself may run a command of this task. You are asked wherever a model's command would ask you. */
+  /**
+   * Whether the app itself may run a command of this task. The user is asked in the same cases
+   * as for a model's command.
+   */
   async mayRun(task, command, cwd, signal) {
-    // A flow can begin with a check or a tool, before any model has been asked.
+    // A flow can begin with a check or a tool, before any lane exists.
     const lane = task.lanes.find((entry) => entry.key === "main") ??
       task.lanes[0] ?? { key: "main", cwd: task.cwd, model: task.models.main ?? "" };
     const params = { command, cwd };
@@ -999,8 +1021,9 @@ export class Tasks {
   }
 
   /**
-   * A question of the app itself, shown like those of the engine. -> whether you
-   * agree, or your own words. `lasting`: it does not end with the model's turn.
+   * Asks the user a question from the app itself, shown like those of the engine. -> true,
+   * false, or the user's own words. `lasting`: the question stays open when the model's turn
+   * ends.
    */
   #askUser(
     task,
@@ -1024,7 +1047,7 @@ export class Tasks {
     return open.answer;
   }
 
-  /** Takes a question back that nobody has to answer any more. */
+  /** Withdraws a question that no longer needs an answer. */
   #drop(key) {
     const request = this.#requests.get(key);
     if (!request) return;
@@ -1035,9 +1058,9 @@ export class Tasks {
   }
 
   /**
-   * Something outside the sandbox, such as clicking on a website or in another
-   * program. `key` is what "Allow for this task" covers; with `once`, there is no
-   * such answer. With the access level "bypass", nobody is asked. -> whether it may
+   * Asks before something is done outside the sandbox, such as clicking on a website or in
+   * another program. `key` is what "Allow for this task" applies to; `once` removes that
+   * option. With the access level "bypass", nobody is asked. -> whether it is allowed
    */
   async leave(task, lane, { key, title, detail, once }, signal) {
     if (task.archived) return false;
@@ -1045,9 +1068,9 @@ export class Tasks {
     return this.#askUser(task, lane, { method: "app/leave", params: { key, title, detail, once } }, signal);
   }
 
-  /** A model asks you something, with answers to click or words of your own. -> your answer, or false */
+  /** Lets a model ask the user something, with answers to click or free text. -> the answer, or false */
   askYou(task, lane, question, signal, options) {
-    if (task.archived) return false; // nobody would see it
+    if (task.archived) return false; // hidden task, so nobody would see it
     return this.#askUser(task, lane, { method: "app/question", params: question }, signal, options);
   }
 
@@ -1066,7 +1089,7 @@ export class Tasks {
     this.note(task, lane, "app/checked", { itemId: params.itemId, ...check });
     this.#app.engine.reply(id, { decision: check.decision === "allow" ? "accept" : "decline" });
     if (check.decision === "allow") return;
-    // The engine only tells the model "rejected", so say why.
+    // The engine only tells the model "rejected", so send the reason as well.
     this.#app.engine
       .call("turn/steer", {
         threadId: lane.threadId,
@@ -1088,12 +1111,13 @@ export class Tasks {
     }
     this.#requests.delete(key);
     const { view } = request;
-    // A script or file can change after you saw it, so wider access is given one time only.
+    // A script or file can change after the user saw it, so wider access is only given once.
     if (decision === "acceptForSession" && (view.escalated || view.changes)) decision = "accept";
     const allow = decision.startsWith("accept");
     const task = this.get(view.taskId);
     const lane = task.lanes.find((entry) => entry.key === view.lane);
-    // The engine would remember the words of a command. What its scripts say now is part of it, too.
+    // The engine would only remember the command text. Our own key also covers the current
+    // content of its scripts.
     if (decision === "acceptForSession" && view.params.command) {
       this.#allowed.set(
         task.id,
@@ -1104,7 +1128,7 @@ export class Tasks {
     if (view.method === "app/leave" && decision === "acceptForSession" && !view.params.once) {
       const { key: what } = view.params;
       this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(what));
-      // Steps side by side ask the same thing at the same moment; one answer is enough.
+      // Parallel steps ask for the same thing at the same moment; one answer is enough.
       for (const [other, waiting] of [...this.#requests])
         if (
           waiting.view.method === "app/leave" &&
@@ -1143,11 +1167,14 @@ export class Tasks {
     this.#setStatus(this.get(view.taskId));
   }
 
-  /** Your answer, for the list of what happened. What the safety check asked about is logged where it is settled. */
+  /**
+   * Adds the user's answer to the activity log. Requests that went through the safety check
+   * are logged in #settle.
+   */
   #log(task, lane, { method, params, changes, check }, allow) {
     const { activity } = this.#app;
     if (check || ["app/question", "app/budget"].includes(method)) return;
-    if (allow && params.itemId) return activity.allowed(params.itemId, "you"); // the thing itself is logged when it is done
+    if (allow && params.itemId) return activity.allowed(params.itemId, "you"); // the action itself is logged when it is done
     const tool = params._meta?.tool_name;
     const what =
       method === "app/leave"
@@ -1160,11 +1187,11 @@ export class Tasks {
     activity.add(task, lane, { kind: "decision", what, ok: allow, by: "you" });
   }
 
-  /** The engine died: finish what was open so nothing waits forever. */
+  /** Ends everything that was open after the engine has stopped, so nothing waits forever. */
   onEngineExit(reason) {
     this.#loaded.clear();
     this.#helpers.clear(); // a new engine starts with a fresh config
-    for (const stop of this.#calls) stop.abort(new Error("The engine stopped.")); // nobody waits for what these tools find
+    for (const stop of this.#calls) stop.abort(new Error("The engine stopped.")); // nobody needs the results of these tools any more
     for (const [key, { lasting }] of this.#requests) if (!lasting) this.#drop(key);
     for (const [threadId, running] of this.#turns) {
       this.#turns.delete(threadId);
@@ -1176,7 +1203,10 @@ export class Tasks {
     for (const task of this.#tasks.values()) this.#setStatus(task);
   }
 
-  /** Steps under way are recorded as far as they got: an undo has to know what they may have changed, and the log what ran. */
+  /**
+   * Records the steps in progress as far as they got: Undo has to know what they may have
+   * changed, and the activity log what ran.
+   */
   #cutSteps(task, lane, running) {
     for (const { since, ...item } of running.open.values()) {
       if (!STEPS.has(item.type)) continue;
@@ -1187,7 +1217,7 @@ export class Tasks {
     running.open.clear();
   }
 
-  /** The app closes. */
+  /** Records unfinished steps when the app closes. */
   close() {
     for (const [threadId, running] of this.#turns) {
       const { task, lane } = this.#lanes.get(threadId);
@@ -1195,7 +1225,7 @@ export class Tasks {
     }
   }
 
-  /** The engine only finds profiles by name once they are in its config. */
+  /** Writes the task's permission profiles to the engine's config, where it looks them up by name. */
   async #publish(task) {
     const { permissions } = this.#policy(task, task.cwd).config;
     await this.#app.engine.call("config/batchWrite", {
@@ -1211,32 +1241,36 @@ export class Tasks {
   /** Makes files read-only for every command and patch in this task. */
   async lock(task, files) {
     task.locked = files;
-    task.suffix = newId(); // a profile that is defined again merges with the old one
+    task.suffix = newId(); // a profile defined again under the same name is merged with the old one
     await this.#publish(task);
     this.save(task);
   }
 
   /**
-   * Too little budget is left: the model's request stays open while the user
-   * decides, so nothing is lost. -> whether to go on
+   * Asks the user when too little budget is left. The model's request stays open meanwhile, so
+   * nothing is lost. -> whether to go on
    */
   askForBudget(threadId, signal) {
     const { task, lane } = this.#lanes.get(threadId) ?? {};
     if (!task || signal.aborted) return false;
-    // Racers run out of money together; one question is enough.
+    // Racers run out of budget at the same time; one question is enough.
     const open = [...this.#requests.values()].find(
       ({ view }) => view.taskId === task.id && view.method === "app/budget",
     );
     return this.#askUser(task, lane, { method: "app/budget", params: {} }, signal, open && { open });
   }
 
-  /** Those of `files` that this task's patches and commands name, from a request on. The others are yours, or another task's. */
+  /**
+   * Those of `files` that this task's patches and commands mention, starting with a given
+   * request. The others belong to the user or to another task.
+   */
   touched(task, runId, files) {
     const log = this.log(task.id);
     const items = log
       .slice(log.findIndex((event) => event.params.runId === runId))
       .flatMap(({ method, params }) => (method === "item/completed" ? [params.item] : []));
-    // The engine tells reading, listing and searching apart from commands that can do more.
+    // The engine marks commands that only read, list or search. Only the others can change
+    // files.
     const said = items
       .flatMap((item) => [
         ...(item.changes ?? []).map((change) => change.path),
@@ -1250,8 +1284,8 @@ export class Tasks {
   }
 
   /**
-   * Files that changed while nothing of this task ran, and that it never named:
-   * most likely you worked on them yourself.
+   * Files that changed while no step of this task was running, and that it never mentioned.
+   * Most likely the user edited them.
    */
   #yours(task, runId, files) {
     const log = this.log(task.id);
@@ -1276,7 +1310,7 @@ export class Tasks {
       .map((file) => file.path);
   }
 
-  /** Files and conversation go back to before a request; later ones go with it. */
+  /** Resets files and conversation to the state before a request, which also undoes all later requests. */
   async undo(id, runId) {
     const task = this.get(id);
     this.assertFolderFree(task);
@@ -1287,7 +1321,8 @@ export class Tasks {
     );
     const run = finished.get(runId);
     if (!run?.before) throw new Error("There is no checkpoint for that request.");
-    // Only what this request and later ones of this task changed; your own edits elsewhere stay.
+    // Only revert what this request and later ones of this task changed; the user's edits
+    // elsewhere stay.
     const undone = [...finished.values()].slice([...finished.keys()].indexOf(runId));
     const since = this.log(id).find((event) => event.params.runId === runId).at;
     const isShared = [...this.#tasks.values()].some(
@@ -1296,7 +1331,7 @@ export class Tasks {
     let only = undone.every((entry) => entry.after)
       ? undone.map(({ before, after }) => [before, after])
       : undefined;
-    // Another task's work can be in these checkpoints too.
+    // These checkpoints can also contain changes of another task.
     const files = undone.every((entry) => entry.files) && undone.flatMap((entry) => entry.files);
     if (isShared && files)
       only = this.touched(
@@ -1309,7 +1344,10 @@ export class Tasks {
     await this.alone(task, () => this.#rewind(task, run, only, left));
   }
 
-  /** Keeps a task busy meanwhile: a second press would save the new state over the one to come back to. */
+  /**
+   * Marks a task as busy while `job` runs. Otherwise a second click would overwrite the saved
+   * state with the restored one.
+   */
   async alone(task, job) {
     this.#runs.set(task.id, new AbortController());
     this.#setStatus(task);
@@ -1328,12 +1366,13 @@ export class Tasks {
     const main = task.lanes.find((lane) => lane.key === "main");
     if (main && run.firstTurnId) {
       await this.openLane(task, { ...main, from: main, beforeTurnId: run.firstTurnId }).catch(() => {
-        // Then the model at least has to know that its work is gone.
+        // If the conversation cannot be reset, the model at least has to know that its changes are
+        // gone.
         main.news = "The user undid your last changes. The files are as they were before them.";
       });
     }
     this.#app.modes.remember({ id: runId, undone: true });
-    task.yourTurn = false; // a plan that waited for an answer is gone too
+    task.yourTurn = false; // a plan waiting for approval is gone too
     delete task.build;
     this.save(task);
     this.#app.activity.add(task, undefined, {
@@ -1349,7 +1388,7 @@ export class Tasks {
     });
   }
 
-  /** Brings back a state of the folder that was set aside. */
+  /** Restores a state of the folder that was saved earlier, such as before an undo. */
   async restoreFiles(id, checkpoint, only) {
     const task = this.get(id);
     this.assertFolderFree(task);
@@ -1365,7 +1404,7 @@ export class Tasks {
     });
   }
 
-  /** A scope edit takes effect on the next turn, under new profile names. */
+  /** Applies a changed scope from the next turn on, under new profile names. */
   async refreshScope(engagementId) {
     for (const task of this.#tasks.values()) {
       if (task.engagementId !== engagementId || task.archived) continue;
@@ -1375,12 +1414,13 @@ export class Tasks {
     }
   }
 
-  /** Runs our own git and cp inside walls; see helperProfile. -> its output */
+  /** Runs our own git and cp in a sandbox; see helperProfile. -> its output */
   async helper(cwd, command, { timeoutMs = 90_000, read = [], write = [] } = {}) {
     const { engine, store, modes } = this.#app;
     await this.#app.engineUp();
     if (!this.#git) {
-      // The real git: Apple's stand-in for it takes seconds to find it from inside walls.
+      // Find the real git. Apple's wrapper for it takes seconds to locate it from inside the
+      // sandbox.
       const { stdout } = await promisify(execFile)("git", ["--exec-path"], {
         cwd: store.dir,
         env: cleanEnv(process.env),
@@ -1400,8 +1440,8 @@ export class Tasks {
         path.dirname(this.#git),
         node.match(/^.*?\.app(?=\/)/)?.[0] ?? path.resolve(node, "../.."),
         import.meta.dirname,
-      ]; // a Mac app needs all of itself to run
-      // Only this folder's own checkpoints: git runs hooks that lie in a store.
+      ]; // a Mac app needs its whole bundle to run
+      // Only this folder's own checkpoints, because git runs hooks that it finds in a store.
       const value = helperProfile({
         cwd,
         dataDir: store.dir,
@@ -1435,8 +1475,9 @@ export class Tasks {
   }
 
   /**
-   * A program that stays, such as a language server, inside the same walls.
-   * -> { write(bytes), end(), done, complaint() }; `hear(bytes)` gets what it prints
+   * Runs a long-lived program, such as a language server, in the same sandbox as the task's
+   * commands.
+   * -> { write(bytes), end(), done, complaint() }; `hear(bytes)` receives its output
    */
   async stream(task, command, { cwd = task.cwd, hear }) {
     this.#app.security.assertActive(task);
@@ -1489,7 +1530,7 @@ export class Tasks {
     };
   }
 
-  /** Runs one command ourselves, inside the same walls the model works in. */
+  /** Runs one command of the app itself, in the same sandbox as the model's commands. */
   async exec(
     task,
     command,
@@ -1504,7 +1545,7 @@ export class Tasks {
     await this.#publish(task);
     const { permissions } = accessSettings({
       access,
-      readOnly: access === "look", // an engagement has access of its own, so it has to be said
+      readOnly: access === "look", // engagements have their own profiles, so this has to be set explicitly
       engagement: this.#app.security.engagementOf(task),
       name: this.#policy(task, cwd).name,
     });

@@ -1,6 +1,6 @@
-// Which tools really work with a model. Only two things count here, and neither
-// is a promise: a check that uses every tool once, through the same engine,
-// sandbox and host as a task, and the tool calls of real tasks.
+// Finds out which tools really work with a model. Only two things count as proof: a check
+// that uses every tool once, through the same engine, sandbox and host as a task, and the
+// tool calls of real tasks.
 import { randomBytes, randomInt } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,7 +13,7 @@ const CHECK_LIMIT = 5 * 60_000; // some reasoning models are slow
 const DAY = 24 * 60 * 60_000;
 export const PRACTICE = path.join(fs.realpathSync(os.tmpdir()), "tool-check-");
 
-/** How the engine's answer begins when one of its own tools did its job. */
+/** How the output of the engine's own tools begins when they succeed. */
 const DID = {
   exec_command: /^(?:Chunk ID|Wall time): /,
   write_stdin: /^(?:Chunk ID|Wall time): /,
@@ -21,7 +21,7 @@ const DID = {
   update_plan: /^Plan updated/,
 };
 
-/** You, the sandbox rules or a safety check said no. That says nothing about the tool. */
+/** The user, the sandbox rules or a safety check rejected the call, which says nothing about the tool. */
 const REFUSED =
   /rejected by (?:user|configuration)|(?:rejected|cancelled) MCP tool call|approval was rejected|^(?:patch|write_stdin) rejected: |^`[\s\S]*` rejected: |^aborted by user/;
 
@@ -42,10 +42,10 @@ function outcome({ namespace, name }, output, item) {
 }
 
 /**
- * The tool calls in a piece of the engine's own transcript. It is the only
- * place that also has the calls that failed before anything ran: the engine
- * tells the model about those, and nobody else. `items` are the events of the
- * same calls, which know how extra tools ended.
+ * Reads the tool calls from a part of the engine's transcript. Only the transcript also has
+ * the calls that failed before anything ran, because the engine reports those to the model
+ * and nowhere else. `items` are the events of the same calls, which show how extra tools
+ * ended.
  */
 export function readCalls(transcript, items = []) {
   const entries = transcript
@@ -77,7 +77,10 @@ const EVENTS = {
   plan: "update_plan",
 };
 
-/** The same for a model on a ChatGPT plan. It writes scripts that use the tools, so only the events tell them apart. */
+/**
+ * The same for a model on a ChatGPT plan. Such models write scripts that use the tools, so
+ * only the events show the single calls.
+ */
 export const readEvents = (items) =>
   items.flatMap((item) => {
     const name =
@@ -88,11 +91,11 @@ export const readEvents = (items) =>
           ? item.tool
           : undefined);
     if (!name || item.status === "declined") return [];
-    const failed = item.success === false || (item.status === "failed" && item.type !== "commandExecution"); // a command that ran and found an error did its job
+    const failed = item.success === false || (item.status === "failed" && item.type !== "commandExecution"); // a command that ran and exited with an error still worked as a tool
     return [{ name, ok: !failed, text: item.error?.message ?? "It reported an error." }];
   });
 
-/** -> { exec_command: { used: 12, failed: 1, why: "…" } } */
+/** Counts the calls per tool. -> { exec_command: { used: 12, failed: 1, why: "…" } } */
 export function tally(calls) {
   const tools = {};
   for (const { name, ok, text } of calls) {
@@ -104,7 +107,7 @@ export function tally(calls) {
   return tools;
 }
 
-/** The engine writes its errors for models; these are the ones people meet most. */
+/** Plain explanations for the most common engine errors, which are written for models. */
 const PLAIN = [
   [/Failed to find (?:expected lines|context)/i, () => "The lines it wanted to change are not in the file."],
   [
@@ -157,7 +160,7 @@ function picture(left, right) {
   ]);
 }
 
-/** What the model is asked to do, and how the app sees for itself that it happened. */
+/** The prompt for the check, and a function per tool that verifies the result without trusting the model. */
 function exercise(cwd, model) {
   const [now, later] = [randomBytes(4).toString("hex"), randomBytes(4).toString("hex")];
   const names = Object.keys(COLORS);
@@ -199,7 +202,7 @@ Then answer in one line: both codes${model.vision ? ", the color of the left hal
   };
 }
 
-/** What each tool did, in the end and not at the first try. */
+/** The result for one tool. A failed first try does not count against it if a later one worked. */
 function judge(id, { calls, tools: sent, text: answer }, proof) {
   if (sent && !sent.includes(id))
     return {
@@ -228,7 +231,7 @@ export class Toolbox {
     this.#app = app;
   }
 
-  /** The latest proof per model and tool: { slug: { exec_command: { ok, at, by, why } } } */
+  /** The latest result per model and tool: { slug: { exec_command: { ok, at, by, why } } } */
   all() {
     return this.#app.store.read("tools.json", {});
   }
@@ -243,21 +246,22 @@ export class Toolbox {
     this.#save({ ...all, [slug]: { ...all[slug], ...proofs } });
   }
 
-  /** The host put another model behind this name. */
+  /** Drops the results of a model, because the host now serves another one under this name. */
   forget(slug) {
     const { [slug]: _gone, ...rest } = this.all();
     this.#save(rest);
   }
 
   /**
-   * Real work counts too: any success, or a whole turn of nothing but failures.
-   * One or two are the model's own mistakes, such as a file that is not there.
+   * Learns from real tasks: any success counts, and so does a turn in which every call of a
+   * tool failed. One or two failures are usually the model's own mistakes, such as a missing
+   * file.
    */
   used(slug, tools) {
     const known = this.all()[slug] ?? {};
     const at = Date.now();
     const servers = this.#app.settings.servers.map(({ name }) => serverId(name));
-    const canFail = [...basicTools({}), ...servers]; // this app's own tools only fail to say no
+    const canFail = [...basicTools({}), ...servers]; // errors of the app's own tools only mean that a call was refused
     const news = Object.entries(tools).flatMap(([id, { used, failed, why }]) => {
       if (used > failed && (TOOLS[id] || servers.includes(id)))
         return known[id]?.ok && at - known[id].at < DAY ? [] : [[id, { ok: true, at, by: "work" }]];
@@ -268,7 +272,7 @@ export class Toolbox {
     if (news.length) this.#learn(slug, Object.fromEntries(news));
   }
 
-  /** Uses every tool once, with the real model. -> { exec_command: { ok, why } } */
+  /** Runs the check with the real model, which uses every tool once. -> { exec_command: { ok, why } } */
   async check(slug) {
     const model = this.#app.hosts.model(slug);
     const cwd = fs.mkdtempSync(PRACTICE);
@@ -281,7 +285,7 @@ export class Toolbox {
         signal: AbortSignal.timeout(CHECK_LIMIT),
       });
       const { status, error } = result;
-      // A host that is down proves nothing about the tools.
+      // If the host is down, that says nothing about the tools.
       if (status !== "completed")
         throw new Error(
           error ??

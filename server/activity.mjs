@@ -1,11 +1,11 @@
-// Everything that really happened on this computer, in one list: commands, file
-// changes, tools, clicks, and who allowed them. It is worked out from what ran,
-// never from what a model says it did.
+// Log of everything that was done on this computer: commands, file changes, tools, clicks,
+// and who allowed them. It is built from what actually ran, never from what a model says it
+// did.
 import { plainCommand } from "../web/command.mjs";
 import { Chain } from "./chain.mjs";
 import { blank } from "./guards.mjs";
 
-const SHOWN = 300; // entries in one answer
+const SHOWN = 300; // entries per response
 const LONGEST = 1500;
 
 export const KINDS = ["command", "edit", "tool", "outside", "decision", "change"];
@@ -36,7 +36,7 @@ export class Activity {
    *       "change"    you changed what a task may do
    */
   add(task, lane, { kind, what, ok, by = lane?.model, ...more }) {
-    if (task?.exact) return; // a check of a model in a practice folder
+    if (task?.exact) return; // only a model check in a practice folder
     const short = (text) => blank(this.#app.shield.mask(String(text)).slice(0, LONGEST));
     const entry = {
       at: Date.now(),
@@ -56,17 +56,17 @@ export class Activity {
     this.#app.emit("activity", { entry: saved });
   }
 
-  /** Who allowed a call is known before its result is. */
+  /** Remembers who allowed a call until its result arrives. */
   allowed(itemId, by) {
     this.#asked.set(itemId, by);
   }
 
-  /** What the engine reports as done. */
+  /** Logs an item that the engine reports as finished. */
   onItem(task, lane, item) {
     const allowedBy = this.#asked.get(item.id);
     this.#asked.delete(item.id);
     if (item.type === "commandExecution") {
-      // One that was refused did nothing; the decision is in the list already.
+      // A declined command did nothing, and the decision is logged already.
       if (item.status !== "declined")
         this.add(task, lane, {
           kind: "command",
@@ -97,7 +97,10 @@ export class Activity {
       });
   }
 
-  /** `kind`, `query` and `taskId` narrow it down. Newest first; `before` is where the last answer ended. */
+  /**
+   * Entries of a month, newest first, filtered by `kind`, `query` and `taskId`. `before` is
+   * the time of the last entry of the previous page.
+   */
   list({ month = monthOf(Date.now()), kind, query = "", taskId, before = Infinity } = {}) {
     if (!/^\d{4}-\d{2}$/.test(month)) throw new Error("Unknown month.");
     const entries = this.#chain(month).entries();
@@ -130,7 +133,7 @@ export class Activity {
     return [...new Set([...names, monthOf(Date.now())])].sort().reverse();
   }
 
-  /** The whole month as it is on disk, for keeping elsewhere. */
+  /** The whole month as JSON lines, the same as on disk, for export. */
   text(month) {
     return (
       this.list({ month }) &&

@@ -1,7 +1,6 @@
-// Eyes and hands on your computer for models, one small action at a time. A
-// window is shown as an outline with numbers, like a web page in browser.mjs;
-// pictures are there for what an outline cannot tell. The drivers/ folder has the
-// part that is different on every system.
+// Lets models see and control your computer, one small action at a time. A window is shown
+// as a numbered outline, like a web page in browser.mjs; screenshots are for what an outline
+// cannot show. The platform-specific part is in drivers/.
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -15,16 +14,22 @@ import { No, assertReadable } from "./reach.mjs";
 
 const run = promisify(execFile);
 const ANSWER_LIMIT = 15_000;
-const WIDEST = 1280; // pixels of a picture; more costs more and helps little
+const WIDEST = 1280; // width of a screenshot in pixels; more costs more and helps little
 const OUTLINE = 12_000; // characters
-const HANDS_OFF = 1200; // milliseconds without you moving the mouse
+const HANDS_OFF = 1200; // ms without mouse movement before a model continues
 
-/** Programs that hold your passwords or ask for them, and this app itself: it could press "Allow" on its own questions. */
+/**
+ * Programs that store or ask for passwords, and this app itself, because a model could press
+ * "Allow" on its own requests.
+ */
 const NEVER =
   /1password|bitwarden|lastpass|dashlane|keepass|enpass|nordpass|proton\.?pass|com\.apple\.(?:keychainaccess|passwords|securityagent|localauthentication|coreauth|loginwindow)|manyrein/i;
-/** In the version for the browser, this app is a page in it, where its own questions could be answered. */
+/** In the browser version, this app is a web page, where a model could also answer its own requests. */
 const isOwnPage = (title) => /^(?:\(\d+\) )?Manyrein(?: [-\u2013\u2014] .*)?$/.test(title ?? "");
-/** What is typed here runs with all your rights, or changes how the computer protects itself. */
+/**
+ * Programs in which typed text runs with all your rights, or which can change the security
+ * settings of the computer.
+ */
 const CAREFUL =
   /terminal|iterm|warp|kitty|alacritty|ghostty|wezterm|hyper|scripteditor|automator|shortcuts|systempreferences|systemsettings|activitymonitor|diskutility|consol/i;
 
@@ -194,7 +199,10 @@ const oneLine = (text) =>
     .trim();
 const short = (text, limit) => (text.length > limit ? `${text.slice(0, limit)}…` : text);
 
-/** What a driver saw, as lines: a [number] before everything that can be used, and plain text in between. */
+/**
+ * Turns the element list of a driver into lines: a [number] before every usable element, and
+ * plain text in between.
+ */
 export function outlineOf(list) {
   const lines = [];
   const kids = (n) => {
@@ -204,7 +212,7 @@ export function outlineOf(list) {
   };
   const nameOf = (entry) =>
     oneLine(entry.title) || oneLine(entry.description) || oneLine(entry.placeholder) || oneLine(entry.help);
-  const told = new Set(); // elements whose words are part of a line above them
+  const told = new Set(); // elements whose text is already part of a line above
   list.forEach((entry, n) => {
     if (told.has(n)) return;
     const { role } = entry;
@@ -227,7 +235,7 @@ export function outlineOf(list) {
       name = [name, ...words].filter(Boolean).join(" | ");
     }
     if (role === "AXRow" && !name) return;
-    if (role === "AXMenuItem" && !name) return; // a line between items
+    if (role === "AXMenuItem" && !name) return; // a separator
     const isSecret = role === "AXSecureTextField";
     const value = oneLine(entry.value);
     const isOn = ["AXCheckBox", "AXRadioButton"].includes(role) || entry.subrole === "AXSwitch";
@@ -246,7 +254,10 @@ export function outlineOf(list) {
   return lines.map(([, line]) => line);
 }
 
-/** Where a program is installed. The usual folders come first: other places can hold something with the same name. */
+/**
+ * Finds an installed program. The usual folders come first, because other places can contain
+ * something with the same name.
+ */
 function findProgram(name) {
   const wanted = `${name.toLowerCase().replace(/\.app$/, "")}.app`;
   for (const dir of [
@@ -267,15 +278,15 @@ export class Computer {
   #child;
   #next = 1;
   #open = new Map(); // question id -> { resolve, reject, timer }
-  #looks = new Map(); // task id -> { app, list, lines }: what its numbers mean
-  #pictures = new Map(); // task id -> how to get from a place in its last picture to one on the screen
-  #cursor; // where we put the mouse, to notice when you take it
+  #looks = new Map(); // task id -> { app, list, lines } of its last look, which its numbers refer to
+  #pictures = new Map(); // task id -> its last screenshot, to convert coordinates to the screen
+  #cursor; // where we last put the mouse, to notice when you move it
   #users = new Set(); // tasks that are using the computer now
-  #busy = Promise.resolve(); // one action at a time, whoever asks
+  #busy = Promise.resolve(); // queue, so that only one action runs at a time
 
   constructor(app) {
     this.#app = app;
-    app.shell?.events.on("hands", () => this.stop()); // you pressed Stop on the floating panel, or its shortcut
+    app.shell?.events.on("hands", () => this.stop()); // Stop on the floating panel, or its shortcut
   }
 
   get isSupported() {
@@ -321,7 +332,7 @@ export class Computer {
     });
   }
 
-  /** What the system allows this app to do, and which programs run. */
+  /** The permissions that the system gives this app, and the running programs. */
   status() {
     return this.#drive("status");
   }
@@ -340,9 +351,9 @@ export class Computer {
   // ------------------------------------------------------------ permission
 
   /**
-   * You allow a program, and with "for this task" everything the model does in
-   * it. Some are never open to a model, and some ask every time. `text` is what
-   * would be typed.
+   * Asks for permission to use a program. "For this task" covers everything the model does in
+   * it. Some programs are never allowed, and some ask every time. `text` is what would be
+   * typed.
    */
   async #ask({ leave }, program, what, text) {
     const name = `${program.name} ${program.id}`;
@@ -372,8 +383,8 @@ export class Computer {
   }
 
   /**
-   * Keys go to whatever is in front, and answering a question brings this app
-   * there. So the program that was allowed comes back first, or nothing is done.
+   * Keystrokes go to the program in front, and answering a question brings this app to the
+   * front. So bring the allowed program back first, and give up if that fails.
    */
   async #bring({ id, name, pid }, signal) {
     for (let tries = 0; tries < 10; tries++) {
@@ -385,7 +396,7 @@ export class Computer {
     throw new No(`${name} does not come to the front, so nothing was done.`);
   }
 
-  /** The same program still has to lie at a place when the mouse gets there. */
+  /** Checks that the position still belongs to the same program right before the mouse is used. */
   async #assertThere(at, program, signal) {
     for (const isLast of [false, true]) {
       if ((await this.#drive("under", at)).pid === program.pid) return;
@@ -394,7 +405,7 @@ export class Computer {
     }
   }
 
-  /** Runs one action after the other, and shows you that a model has the mouse. */
+  /** Runs actions one after the other, and shows you that a model is using the mouse. */
   #act(context, work) {
     const { task, signal } = context;
     const next = this.#busy.then(async () => {
@@ -409,7 +420,7 @@ export class Computer {
     return next;
   }
 
-  /** The task is done or stopped, so the panel goes away. */
+  /** Forgets a task that is done or stopped, and hides the panel if no other task uses the computer. */
   release(task) {
     this.#looks.delete(task.id);
     this.#pictures.delete(task.id);
@@ -418,17 +429,16 @@ export class Computer {
     this.#app.shell?.call("hands", { on: false }).catch(() => {});
   }
 
-  /** Stops every task that uses the computer. */
   stop() {
     for (const id of [...this.#users]) this.#app.tasks.stop(id);
   }
 
-  /** While you move the mouse yourself, a model waits. */
+  /** Waits while you are moving the mouse yourself. */
   async #whenFree(signal) {
     const until = Date.now() + 60_000;
     const isSame = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 4;
     let at = await this.#drive("where");
-    if (this.#cursor && isSame(at, this.#cursor)) return; // nobody touched it since our last action
+    if (this.#cursor && isSame(at, this.#cursor)) return; // not moved since our last action
     const enough = this.#cursor ? HANDS_OFF : 200;
     for (let still = 0; still < enough && Date.now() < until; still += 200) {
       await sleep(200, undefined, { signal });
@@ -485,7 +495,7 @@ export class Computer {
     };
   }
 
-  /** After an action: what is different in the same window. */
+  /** After an action, returns what changed in the same window. */
   async #changes(context, did) {
     const before = this.#looks.get(context.task.id);
     await sleep(350, undefined, { signal: context.signal });
@@ -503,7 +513,7 @@ export class Computer {
     return `${did}\n${fresh.length || gone ? `New or different in ${seen.app.name}${gone ? ` (${gone} lines are gone)` : ""}:\n${fresh.join("\n") || "(nothing new)"}` : "Nothing visible changed."}`;
   }
 
-  /** -> a picture of the front window, or of a part of the screen */
+  /** -> a screenshot of the front window, or of a part of the screen */
   async picture(context, { app, whole, x, y, width, height } = {}) {
     await this.#assertAllowed("screen");
     return this.#act(context, async () => {
@@ -547,11 +557,11 @@ export class Computer {
       const [left, top, wide, high] = area.map(Math.round);
       const file = path.join(os.tmpdir(), `look-${randomBytes(6).toString("hex")}.jpg`);
       try {
-        // Only the window itself, not what lies over it. For a part, the rest is cut away afterwards.
+        // Capture only the window itself, not what covers it. A smaller area is cropped afterwards.
         if (source?.id) {
           await run("/usr/sbin/screencapture", ["-x", "-o", "-t", "jpg", "-l", String(source.id), file]);
           const { stdout } = await run("/usr/bin/sips", ["-g", "pixelWidth", file]);
-          const dense = Number(stdout.match(/pixelWidth: (\d+)/)?.[1]) / source.frame[2]; // pixels for each point of the screen
+          const dense = Number(stdout.match(/pixelWidth: (\d+)/)?.[1]) / source.frame[2]; // pixels per screen point
           if (wide < source.frame[2] || high < source.frame[3])
             await run("/usr/bin/sips", [
               "-c",
@@ -584,7 +594,10 @@ export class Computer {
     });
   }
 
-  /** Places are given in the last picture, or without one in points of the screen. */
+  /**
+   * Converts coordinates in the last screenshot to screen points. Without a screenshot, they
+   * are screen points already.
+   */
   #toScreen({ task }, { x, y }) {
     const { left = 0, top = 0, scale = 1 } = this.#pictures.get(task.id) ?? {};
     return { x: Math.round(left + Number(x) * scale), y: Math.round(top + Number(y) * scale) };
@@ -592,7 +605,7 @@ export class Computer {
 
   // ---------------------------------------------------------------- acting
 
-  /** The place to use, and permission for the program that is really there. */
+  /** Returns the position to use, after asking for permission for the program that is really there. */
   async #aim(context, { element, x, y }, what, text) {
     await this.#assertAllowed("control");
     if (element == null && (x == null || y == null))
@@ -622,7 +635,8 @@ export class Computer {
       const flags = hold
         ? hold.split("+").reduce((sum, key) => sum | (FLAGS[key.trim().toLowerCase()] ?? 0), 0)
         : 0;
-      // Pressing works without moving your mouse. Rows and fields only react to a real click.
+      // Pressing through accessibility does not move your mouse. Rows and fields only react to a
+      // real click.
       const canPress =
         entry &&
         button === "left" &&
@@ -681,7 +695,10 @@ export class Computer {
     });
   }
 
-  /** Works in every program and for every letter. What you had copied is put back. */
+  /**
+   * Inserts text through the clipboard, which works in every program and for every character,
+   * and then restores what you had copied.
+   */
   async #paste(text) {
     await this.#drive("lend", { text });
     try {
@@ -746,7 +763,7 @@ export class Computer {
     });
   }
 
-  /** Chooses an entry of a program's menu by its words: "File > Export as PDF…" */
+  /** Chooses a menu item by its path: "File > Export as PDF…" */
   async menu(context, { app, path: words }) {
     return this.#act(context, async () => {
       await this.#assertAllowed("control");
@@ -799,7 +816,7 @@ export class Computer {
     });
   }
 
-  /** Opens a program, a file or folder of yours, or an address in your usual browser. */
+  /** Opens a program, one of your files or folders, or an address in your default browser. */
   async open(context, { what }) {
     const isAddress = /^(?:https?|mailto):/i.test(what);
     const isPlace = /^[~/]/.test(what);
@@ -832,7 +849,7 @@ export class Computer {
       const { id, name } = await this.#drive("bundle", { place: program });
       await this.#ask(context, { id, name }, "open it");
       await run("/usr/bin/open", [program]).catch((error) => Promise.reject(new No(error.stderr.trim())));
-      // A window can take a moment, or longer the first time.
+      // The window can take a moment to appear, and longer on the first start.
       let seen;
       for (let tries = 0; tries < 26 && !seen?.list.length; tries++) {
         await sleep(tries ? 400 : 250, undefined, { signal: context.signal });

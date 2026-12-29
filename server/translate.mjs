@@ -26,7 +26,7 @@ const PATCH_HELP = `Edit files by applying a patch. Put the patch in "input", in
 *** End Patch
 Use paths relative to the working directory. Copy about 3 unchanged lines (each starting with one space) around every change so the location is unambiguous. Add another @@ section for each separate place you change.`;
 
-/** Chat hosts have no namespaces and cap tool names at 64 characters. */
+/** Name of a tool for chat hosts, which have no namespaces and allow at most 64 characters. */
 export function chatToolName(namespace, name) {
   const full = namespace ? `${namespace}__${name}` : name;
   if (full.length <= 64) return full;
@@ -34,11 +34,11 @@ export function chatToolName(namespace, name) {
   return `${full.slice(0, 55)}_${hash}`;
 }
 
-/** Tool name the model sees -> how Codex knows that tool. */
+/** Maps the tool name that the model sees to Codex's own definition of the tool. */
 function flattenTools(specs, namespace, found = new Map()) {
   for (const spec of specs ?? []) {
     if (spec.type === "namespace") flattenTools(spec.tools, spec.name, found);
-    // Hosted tools (web_search and the like) only exist on OpenAI's servers.
+    // Hosted tools such as web_search only exist on OpenAI's servers.
     if (spec.type !== "function" && spec.type !== "custom") continue;
     found.set(chatToolName(namespace, spec.name), { spec, namespace });
   }
@@ -78,7 +78,7 @@ const imagesOf = (content) =>
     .filter((part) => part.type === "input_image" && part.image_url)
     .map((part) => ({ type: "image_url", image_url: { url: part.image_url } }));
 
-/** Plain text stays a string: some hosts reject content arrays. */
+/** Plain text stays a string, because some hosts reject content arrays. */
 function userContent(content) {
   const images = imagesOf(content);
   const text = textOf(content);
@@ -87,24 +87,24 @@ function userContent(content) {
 }
 
 /**
- * Codex needs call ids that are unique for the whole task, but some hosts start
- * again at "functions.shell:0" on every reply and expect that id back.
+ * Codex needs call ids that are unique within the whole task, but some hosts start again at
+ * "functions.shell:0" in every reply and expect that id back.
  */
 const engineCallId = (id) => `${id || "call"}~${randomUUID().slice(0, 8)}`;
 const hostCallId = (id) => id.replace(/~[0-9a-f]{8}$/, "");
 
-/** Marks whose thinking this is: hosts reject or misread another model's. */
+/** Marks which model wrote the thinking, because hosts reject or misread another model's. */
 const thinkingTag = (model) => `gw1:${model}`;
 
-/** Signed thinking (Claude, Gemini, GPT) must go back exactly as it came. */
+/** Signed thinking (Claude, Gemini, GPT) must be sent back unchanged. */
 const packDetails = (model, details) => `${thinkingTag(model)}\n${JSON.stringify(details)}`;
 
 export function toChatMessages(input, model) {
   const system = [];
   const messages = [];
   let step; // the assistant message being assembled
-  const pending = new Map(); // calls still waiting for a result
-  let held = []; // chat hosts want results directly after their calls
+  const pending = new Map(); // calls without a result so far
+  let held = []; // messages to add later, because chat hosts want results directly after their calls
 
   const say = (message) => {
     if (pending.size) return held.push(message);
@@ -151,7 +151,7 @@ export function toChatMessages(input, model) {
         if (details) {
           if (step?.tool_calls) step = undefined;
           assistant().reasoning_details = JSON.parse(details);
-          delete step.reasoning_content; // the same thinking, unsigned
+          delete step.reasoning_content; // the same thinking without a signature
           break;
         }
         const text = (item.content ?? []).map((part) => part.text).join("");
@@ -176,7 +176,7 @@ export function toChatMessages(input, model) {
       case "function_call_output":
       case "custom_tool_call_output": {
         let text = textOf(item.output) || "(no output)";
-        // Models trained elsewhere ask for tools like "read_file".
+        // Models trained for other agents ask for tools like "read_file".
         if (/^unsupported (?:custom tool )?call: /.test(text)) {
           text +=
             "\nUse only the tools you were given. Read files with exec_command, for example: sed -n '1,200p' path";
@@ -189,7 +189,7 @@ export function toChatMessages(input, model) {
         step = undefined;
         pending.delete(item.call_id);
         messages.push({ role: "tool", tool_call_id: id, content: text });
-        const images = imagesOf(item.output); // tool messages are text-only
+        const images = imagesOf(item.output); // images go into a separate message, because tool messages are text-only
         if (images.length) held.push({ role: "user", content: images });
         if (!pending.size) {
           messages.push(...held);
@@ -228,10 +228,10 @@ export function toChat(body) {
   return { request, tools };
 }
 
-/** Hosts disagree on where usage lives; Codex wants one shape. */
+/** Converts the usage data to the format Codex expects, because hosts report it in different fields. */
 export function toUsage(usage = {}) {
   const input = usage.prompt_tokens ?? 0;
-  // xAI counts thinking beside the answer; only the total has both.
+  // xAI does not include thinking in completion_tokens; only the total has both.
   const output = Math.max(usage.completion_tokens ?? 0, (usage.total_tokens ?? 0) - input);
   return {
     input_tokens: input,
@@ -250,11 +250,11 @@ export function toUsage(usage = {}) {
   };
 }
 
-// Some hosts leave a model's private thinking markup in the text.
+// Some hosts leave a model's internal thinking tags in the text.
 const OPEN_THINK = "<think>";
 const CLOSE_THINK = "</think>";
 
-/** Feed it Chat Completions chunks; it emits the events Codex understands. */
+/** Takes Chat Completions chunks and emits the events that Codex understands. */
 export class ChatStream {
   usage;
   finishReason;
@@ -267,11 +267,11 @@ export class ChatStream {
   #calls = new Map();
   #lastCall = "first";
   #details = []; // signed thinking, by index
-  #pending = ""; // text held back while it might be the start of a marker
+  #pending = ""; // text held back because it might be the start of a tag
   #thinking = false;
   #spoke = false;
 
-  /** `history` is what was sent, to tell a leaked call from a quoted one. */
+  /** `history` is the request that was sent, to tell a leaked call from a quoted one. */
   constructor(emit, { tools = new Map(), model, history = "" } = {}) {
     this.#emit = emit;
     this.#tools = tools;
@@ -289,7 +289,7 @@ export class ChatStream {
     if (typeof reasoning === "string") this.#write("reasoning", reasoning);
     for (const part of delta.reasoning_details ?? []) this.#detail(part);
     if (typeof delta.content === "string") this.#text(delta.content);
-    // Mistral sends thinking, and the first words of the answer, as parts.
+    // Mistral sends thinking, and the first words of the answer, as content parts.
     for (const part of Array.isArray(delta.content) ? delta.content : []) {
       if (part.type === "thinking") this.#write("reasoning", textOf(part.thinking));
       else if (part.text) this.#text(part.text);
@@ -297,13 +297,13 @@ export class ChatStream {
     for (const call of delta.tool_calls ?? []) this.#call(call);
     if (choice.finish_reason) {
       this.finishReason = readFinish(choice.finish_reason);
-      this.#finishItems(); // don't make tools wait for the usage chunk
+      this.#finishItems(); // do not make tools wait for the usage chunk
     }
   }
 
   /**
-   * Emits the final event. Throws if the answer is unusable and worth a retry.
-   * Some hosts never report usage; Codex needs it to know when to compact.
+   * Emits the final event. Throws if the answer is unusable and should be retried. `estimate`
+   * is used when a host does not report usage, because Codex needs it to know when to compact.
    */
   end(estimate) {
     if (!this.finishReason) this.#finishItems();
@@ -319,7 +319,7 @@ export class ChatStream {
       response.incomplete_details = { reason: "max_output_tokens" };
       return this.#emit({ type: "response.incomplete", response });
     }
-    // Codex would treat silence as "done" and end the turn with nothing said.
+    // Codex would treat an empty answer as "done" and end the turn without a message.
     if (!this.#spoke && !this.#calls.size) throw new Error("The model sent an empty answer.");
     this.#emit({ type: "response.completed", response });
   }
@@ -343,7 +343,7 @@ export class ChatStream {
     for (const call of calls) this.#emitCall(call);
   }
 
-  /** Streams send one block in pieces that share an index. */
+  /** Joins the pieces of a streamed block, which share an index. */
   #detail(part) {
     const at = part.index ?? this.#details.length;
     const whole = (this.#details[at] ??= {});
@@ -354,7 +354,7 @@ export class ChatStream {
   }
 
   #call(delta) {
-    // Some hosts leave the index out, others give every call the same one.
+    // Some hosts leave out the index, others give every call the same one.
     const key = delta.index ?? (delta.id || this.#lastCall);
     let call = this.#calls.get(key);
     const isOther = delta.id && call?.id ? delta.id !== call.id : isJson(call?.arguments);
@@ -385,13 +385,13 @@ export class ChatStream {
     );
   }
 
-  /** Splits <think> blocks out and holds leaked tool calls back. */
+  /** Separates <think> blocks from the answer, and holds back leaked tool calls. */
   #text(delta) {
     this.#pending += delta;
     for (;;) {
       const marker = this.#thinking ? CLOSE_THINK : OPEN_THINK;
       const at = this.#pending.indexOf(marker);
-      // Only a leading <think> is markup; later ones are just text about it.
+      // Only a <think> at the beginning is a tag; later ones are part of the text.
       const leading = !this.#spoke && !this.#pending.slice(0, at).trim();
       if (at >= 0 && (this.#thinking || leading)) {
         this.#write(this.#kind(), this.#pending.slice(0, at));
@@ -399,8 +399,8 @@ export class ChatStream {
         this.#thinking = !this.#thinking;
         continue;
       }
-      if (!this.#thinking && LEAKED_CALL.test(this.#pending)) return; // decided in #flushText
-      // Keep a tail that could still grow into a marker.
+      if (!this.#thinking && LEAKED_CALL.test(this.#pending)) return; // #flushText decides what to do with it
+      // Hold back a tail that could still become a tag.
       const tail = this.#pending.match(/<[^<>\s]{0,28}$/)?.[0].length ?? 0;
       const ready = this.#pending.length - tail;
       this.#write(this.#kind(), this.#pending.slice(0, ready));
@@ -482,10 +482,10 @@ function isJson(text) {
   }
 }
 
-/** No model is quiet for this long, but a connection that died without a word is. */
+/** No model is silent for this long, so the connection must be dead. */
 export const SILENCE_MS = 30 * 60_000;
 
-/** Parses a server-sent-event byte stream into JSON payloads. Hangs up when only keep-alives come. */
+/** Parses a server-sent event stream into JSON payloads. Closes the connection if only keep-alives arrive. */
 export async function* readEvents(stream) {
   const decoder = new TextDecoder();
   const silence = setTimeout(() => stream.destroy(), SILENCE_MS);
@@ -502,7 +502,7 @@ export async function* readEvents(stream) {
       }
     }
   } catch (error) {
-    if (!stream.destroyed) throw error; // we hung up ourselves
+    if (!stream.destroyed) throw error; // otherwise we closed it ourselves
   } finally {
     clearTimeout(silence);
   }

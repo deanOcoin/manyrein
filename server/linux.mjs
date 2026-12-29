@@ -1,9 +1,9 @@
-// Linux machines inside the app, for tools that only exist there. On a Mac this is
-// Apple's own open-source engine, kept in the app's folder: nothing is installed
-// on the system and no other app is needed. Docker and Podman work as well.
+// Linux machines (containers) for tools that only exist on Linux. On a Mac they run with
+// Apple's own open-source engine, kept in the app's folder: nothing is installed on the
+// system and no other app is needed. Docker and Podman work as well.
 //
-// A machine is prepared once and becomes an image. Every task then gets its own
-// copy of it, with nothing of your computer in it but the project folder.
+// A machine is prepared once and saved as an image. Every task then gets its own container
+// from it, which sees nothing of your computer but the project folder.
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import dns from "node:dns/promises";
@@ -23,14 +23,14 @@ const APPLE = {
   sha256: "bfa054108ad09e93d338d5a1c3e78eb36b7520893e38650aad47ffefa984fe45",
   size: 170_667_213,
 };
-const LONGEST = 400_000; // characters of output that are read at all
-const USER = "worker"; // commands of models run as this one, who cannot change the network lock
-const KEPT = [".git", ".codex", ".agents"]; // other programs run or believe what is in them, so they can only be read
+const LONGEST = 400_000; // max characters of output that are read
+const USER = "worker"; // runs the commands of models, without the rights to change the network lock
+const KEPT = [".git", ".codex", ".agents"]; // read-only, because other programs run or trust what is in them
 
 /**
- * `sets` are groups of programs that can be added; the first ones are there from
- * the start, and `then` is run once they are in. `room` is the free disk space in
- * GB that preparing needs: for a moment there are several copies.
+ * `sets` are groups of packages; those with `start` are installed by default, and `then`
+ * runs after the installation. `room` is the free disk space in GB needed for preparing,
+ * when several copies exist for a moment.
  */
 export const MACHINES = [
   {
@@ -192,7 +192,7 @@ const INSTALL = {
   apk: (names) => `apk add --no-cache ${names}`,
   dnf: (names) => `dnf install -y -q ${names}`,
 };
-/** What every machine needs for the lock and for running commands. */
+/** Packages that every machine needs for the network lock and for running commands. */
 const BASE = {
   apt: "iptables socat ca-certificates procps coreutils",
   apk: "iptables ip6tables socat ca-certificates procps coreutils shadow",
@@ -200,16 +200,16 @@ const BASE = {
 };
 
 const quote = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
-/** Named outright, because engines disagree about what an image starts by itself. */
+/** Always set, because engines disagree about the default entrypoint of an image. */
 const WAITS = (image) => ["--entrypoint", "/bin/sh", image, "-c", "sleep infinity"];
-const PACKAGE = /^[a-z0-9][a-z0-9+._-]{0,80}(?<!-)(?<!(?<!\+)\+)$/i; // to apt, "name-" means to remove it, and "name+" is another way to say install; g++ is a name
+const PACKAGE = /^[a-z0-9][a-z0-9+._-]{0,80}(?<!-)(?<!(?<!\+)\+)$/i; // apt removes a package for "name-", and installs it for "name+"; g++ is a real name
 
 /** Whether a folder or one above it is a git repository. */
 const isInRepository = (folder) =>
   fs.existsSync(path.join(folder, ".git")) ||
   (path.dirname(folder) !== folder && isInRepository(path.dirname(folder)));
 
-/** Hosts and addresses that a command mentions. */
+/** Hosts and IP addresses that a command mentions. */
 const HERE = ["localhost", "127.0.0.1"];
 const hostsIn = (command) => [
   ...new Set(
@@ -217,7 +217,7 @@ const hostsIn = (command) => [
   ),
 ];
 
-/** Ports of this computer that a command mentions: localhost:3000, or http://127.0.0.1/. */
+/** Local ports that a command mentions: localhost:3000, or http://127.0.0.1/. */
 const portsIn = (command) =>
   [
     ...new Set(
@@ -241,14 +241,14 @@ export class Linux {
   #app;
   #found; // the engine in use
   #starting;
-  #machines = new Map(); // container name -> see #box
+  #machines = new Map(); // container name -> its state, see #box
   #jobs = new Map(); // job id -> { box, task, lane, id, command, at }
-  #work; // { id, text, share } while something is being downloaded or prepared
+  #work; // { id, text, share } while something is downloading or being prepared
 
   constructor(app) {
     this.#app = app;
     this.dir = app.store.path("linux");
-    this.#prefix = `manyrein-${createHash("sha256").update(this.dir).digest("hex").slice(0, 6)}-`; // so that two copies of the app leave each other alone
+    this.#prefix = `manyrein-${createHash("sha256").update(this.dir).digest("hex").slice(0, 6)}-`; // keeps the containers of two copies of the app apart
   }
   #prefix;
 
@@ -271,7 +271,10 @@ export class Linux {
       () => undefined,
     );
 
-  /** -> { kind, name, program } of an engine that is ready, or undefined. `choice`: "auto", "apple" or "docker" */
+  /**
+   * Finds an engine that is ready. -> { kind, name, program } or undefined. `choice`: "auto",
+   * "apple" or "docker"
+   */
   async #look(choice = this.#app.settings.linuxEngine ?? "auto") {
     if (choice !== "docker" && this.#hasApple && fs.existsSync(this.#program))
       return { kind: "apple", name: "Built in (Apple)", program: this.#program };
@@ -294,7 +297,7 @@ export class Linux {
   async #start() {
     const { kind, program } = this.#found;
     if (kind === "apple") await this.#startApple();
-    // After a crash of the app, its machines and what runs in them are still there.
+    // Remove containers that are still running after a crash of the app.
     const list = await this.#quick(
       program,
       kind === "apple" ? ["ls", "-a"] : ["ps", "-a", "--format", "{{.Names}}"],
@@ -308,7 +311,7 @@ export class Linux {
   async #startApple() {
     const state = await this.#quick(this.#program, ["system", "status"]);
     if (/^status\s+running/m.test(state ?? "")) {
-      this.#ours = state.includes(path.join(this.dir, "data")); // left behind by a crash of this app: then it is ended with it
+      this.#ours = state.includes(path.join(this.dir, "data")); // left running by a crash of this app, so stop it when the app closes
       return;
     }
     fs.mkdirSync(path.join(this.dir, "data"), { recursive: true, mode: 0o700 });
@@ -333,9 +336,9 @@ export class Linux {
     });
     this.#ours = true;
   }
-  #ours = false; // we started it, so we end it
+  #ours = false; // we started the engine, so we stop it
 
-  /** One call of the engine. -> { code, stdout, stderr } */
+  /** Runs one engine command. -> { code, stdout, stderr } */
   async #call(args, { timeout = 60_000, signal, input } = {}) {
     const engine = await this.engine();
     if (!engine) throw new No("There is no Linux here yet. It can be set up on the Tools page.");
@@ -376,7 +379,7 @@ export class Linux {
   }
   #last = {};
 
-  /** What the Tools page shows. */
+  /** State for the Tools page. */
   async status() {
     const engine = await this.engine().catch((error) => ({ name: "", problem: error.message }));
     const others = engine?.kind === "apple" || this.#hasApple ? await this.#look("docker") : undefined;
@@ -407,7 +410,7 @@ export class Linux {
     return { ...this.#last, work: this.#work };
   }
 
-  /** Downloads Apple's engine into the app's folder, and checks that it is really Apple's. */
+  /** Downloads Apple's engine into the app's folder, and verifies that it really comes from Apple. */
   async install() {
     if (!this.#hasApple)
       throw new No(
@@ -466,9 +469,9 @@ export class Linux {
     return found;
   }
 
-  #preparing = new Map(); // machine id -> its promise, so two tasks do not do it twice
+  #preparing = new Map(); // machine id -> promise, so two tasks do not prepare the same one twice
 
-  /** Gets a system, installs its programs, and keeps the result as an image. */
+  /** Pulls a base image, installs the packages, and saves the result as an image. */
   prepare(id, wanted) {
     const machine = this.#definition(id);
     if (!this.#preparing.has(id))
@@ -506,7 +509,7 @@ export class Linux {
       );
       for (const [n, set] of chosen.entries()) {
         this.#tell({ id, text: `${name}: installing ${set.name}`, share: n / chosen.length });
-        // One name that a new release dropped must not cost all the others.
+        // A single package that a new release dropped must not make all the others fail.
         const { code } = await this.#call(["exec", box, "sh", "-c", INSTALL[manager](set.packages)], {
           timeout: 1_800_000,
         });
@@ -552,21 +555,22 @@ export class Linux {
     this.#app.emit("patch", { patch: { linux: await this.status() } });
   }
 
-  /** The copy of a machine that belongs to one task and one folder. It is started when it is first needed. -> its name */
+  /** The container for one task and one folder, started on first use. -> its name */
   async #box(task, lane, id) {
-    // Locked tests are single files, and only folders can be shared as read-only. So then all of it is.
+    // Locked tests are single files, but only folders can be mounted read-only, so the whole
+    // project becomes read-only.
     const isLook = task.access === "look" || Boolean(lane.readOnly) || task.locked?.length > 0;
     const name = `${this.#prefix}${createHash("sha256").update(`${task.id} ${lane.cwd} ${isLook}`).digest("hex").slice(0, 12)}-${id}`;
     if (!this.#machines.has(name)) {
       const box = {
         id,
         task: task.id,
-        lock: undefined, // what its network is set to
-        turn: Promise.resolve(), // changes of the network wait for each other
-        busy: new Map(), // mark or job -> the command that runs
-        relays: new Map(), // port of this computer -> { server, gateway, through }
-        made: [], // empty folders that only hold a place
-        watch: [], // { file, was } of what the mount cannot protect
+        lock: undefined, // the network rules that are set now
+        turn: Promise.resolve(), // queue for changes of the network rules
+        busy: new Map(), // mark or job id -> the running command
+        relays: new Map(), // local port -> { server, gateway, through }
+        made: [], // empty folders created only as mount points
+        watch: [], // { file, was } for files that a mount cannot protect
       };
       box.ready = this.#boot(name, box, lane.cwd, isLook, task.access);
       this.#machines.set(name, box);
@@ -591,9 +595,9 @@ export class Linux {
         const info = fs.statSync(file, { throwIfNoEntry: false });
         if (info?.isDirectory()) shares.push(...share(fs.realpathSync(file), `/work/${place}`, true));
         else if (info)
-          box.watch.push({ file, was: fs.readFileSync(file) }); // the .git of a worktree is a file
+          box.watch.push({ file, was: fs.readFileSync(file) }); // in a worktree, .git is a file
         else if (place === ".git" && isInRepository(path.dirname(cwd)))
-          box.watch.push({ file }); // even an empty one would cut this folder off from its repository
+          box.watch.push({ file }); // even an empty .git would cut this folder off from its repository
         else {
           fs.mkdirSync(file);
           box.made.push(file);
@@ -619,7 +623,7 @@ export class Linux {
     );
   }
 
-  /** Puts back what the mount could not protect. -> what happened, in words */
+  /** Restores files that the mount could not protect. -> a description of what was restored */
   #restore({ watch }) {
     const said = [];
     for (const { file, was } of watch) {
@@ -638,7 +642,7 @@ export class Linux {
     return said;
   }
 
-  /** Ends a machine with everything that runs in it. */
+  /** Removes a container with everything that runs in it. */
   async #end(name) {
     const box = this.#machines.get(name);
     this.#machines.delete(name);
@@ -658,9 +662,9 @@ export class Linux {
   }
 
   /**
-   * What you test often runs on this computer, where a machine cannot reach it.
-   * A port that a command names is passed on, for this one machine and only
-   * while something answers there. -> all that are passed on
+   * What you test often runs on this computer, where a container cannot reach it. So a local
+   * port that a command names is forwarded, only for this container and only if something is
+   * listening there. -> all forwarded ports
    */
   async #relay(name, open, ports) {
     for (const port of ports) {
@@ -687,7 +691,7 @@ export class Linux {
       const listens = await new Promise((resolve) =>
         server.once("error", () => resolve(false)).listen(0, gateway, () => resolve(true)),
       );
-      if (!listens) continue; // Docker Desktop keeps its network to itself
+      if (!listens) continue; // Docker Desktop hides its network from the host
       server.unref();
       open.set(port, { server, gateway, through: server.address().port });
       await this.#call([
@@ -701,7 +705,10 @@ export class Linux {
     return open;
   }
 
-  /** Sets the network for a new command and everything that runs already. One at a time, or the last one would cut off the others. */
+  /**
+   * Updates the network rules for a new command and all running ones. One update at a time, or
+   * the last one would cut off the others.
+   */
   #lock(name, task, command) {
     const box = this.#machines.get(name);
     return this.#inTurn(box, () => this.#setLock(name, box, task, command));
@@ -713,9 +720,9 @@ export class Linux {
   }
 
   /**
-   * What a machine may reach: nothing, the public internet, or the hosts of an
-   * engagement that its commands name. Rules and names are set as root; the
-   * commands run as somebody who cannot change them.
+   * Sets what a container can reach: nothing, the public internet, or the hosts of an
+   * engagement that its commands name. The firewall rules and host names are set as root;
+   * commands run as a user who cannot change them.
    */
   async #setLock(name, box, task, command) {
     const all = [...box.busy.values(), command].join("\n");
@@ -771,7 +778,8 @@ export class Linux {
         rules.push(`iptables -A OUTPUT -d ${gateway} -p tcp --dport ${through} -j ACCEPT`);
       here = portsIn(command).filter((port) => relays.has(port));
     } else if (isOnline) {
-      // The machine's own name server first; then everything but your computer and your network.
+      // Allow the container's own name server first, then everything except this computer and your
+      // local network.
       rules.push(
         "for s in $(sed -n 's/^nameserver //p' /etc/resolv.conf); do iptables -A OUTPUT -d $s -p udp --dport 53 -j ACCEPT; iptables -A OUTPUT -d $s -p tcp --dport 53 -j ACCEPT; done",
       );
@@ -787,7 +795,8 @@ export class Linux {
       rules.push("iptables -A OUTPUT -j ACCEPT");
     }
     rules.push("iptables -A OUTPUT -j REJECT", "ip6tables -P OUTPUT DROP 2>/dev/null; true");
-    // Without name servers a lookup fails at once; with one that is locked away, nmap goes on asking for minutes.
+    // Remove the name servers when the container is offline, so lookups fail at once. With a
+    // blocked name server, nmap retries for minutes.
     const lookups = `[ -f /etc/resolv.open ] || cat /etc/resolv.conf > /etc/resolv.open\n${isOnline ? "cat /etc/resolv.open" : ":"} > /etc/resolv.conf`;
     const script = `set -e\n${lookups}\n${rules.join("\n")}\nsed -i '/# scope$/d' /etc/hosts 2>/dev/null || { grep -v '# scope$' /etc/hosts > /tmp/hosts; cat /tmp/hosts > /etc/hosts; }\n${names.map((line) => `echo ${quote(`${line} # scope`)} >> /etc/hosts`).join("\n")}`;
     if (box.lock === script) return { refused, here };
@@ -800,7 +809,7 @@ export class Linux {
     return { refused, here };
   }
 
-  /** What is there to use, with a first start if you agree. */
+  /** Makes sure that a machine is ready to use, and asks you before the first setup. */
   async assertReady(id, leave) {
     const machine = this.#definition(id);
     if (this.#preparing.has(id)) return this.#preparing.get(id);
@@ -822,9 +831,9 @@ export class Linux {
   }
 
   /**
-   * Runs one command. -> { code, output, refused, here, restored }; `refused` are
-   * hosts it named that the scope does not cover, `here` are ports that lead to
-   * this computer. `isPeek`: a look at a job, which needs no network.
+   * Runs one command. -> { code, output, refused, here, restored }; `refused` are the hosts it
+   * named that are out of scope, `here` the ports that lead to this computer. `isPeek` only
+   * checks on a job and needs no network.
    */
   async exec(task, lane, id, command, { timeout = 120_000, signal, input, isPeek } = {}) {
     await this.engine();
@@ -833,7 +842,8 @@ export class Linux {
     if (!box) throw new No("That machine was just removed. Try again.");
     const mark = randomBytes(5).toString("hex");
     const seconds = Math.ceil(timeout / 1000);
-    // Ending the engine's client would leave the command running in the machine. So it is found by its mark, and ended with everything it started.
+    // Killing the engine's client would leave the command running in the container. So find it
+    // by its mark, and kill it with all its child processes.
     const stop = () =>
       this.#call([
         "exec",
@@ -847,7 +857,7 @@ export class Linux {
       const reaches = isPeek ? { refused: [], here: [] } : await this.#lock(name, task, command);
       signal?.throwIfAborted();
       signal?.addEventListener("abort", stop, { once: true });
-      // Without new rights, no program in there can use more than this user has.
+      // --no-new-privs, so that no program in there can gain more rights than this user has.
       const { code, stdout, stderr } = await this.#call(
         [
           "exec",
@@ -886,12 +896,12 @@ export class Linux {
     }
   }
 
-  /** Something that takes long goes on by itself; its output waits in a file. -> job id */
+  /** Starts a long command in the background, with its output in a file. -> job id */
   async begin(task, lane, id, command) {
     const job = randomBytes(3).toString("hex");
     const name = await this.engine().then(() => this.#box(task, lane, id));
     const { busy } = this.#machines.get(name);
-    busy.set(job, command); // its hosts stay open while other commands run
+    busy.set(job, command); // keeps its hosts reachable while other commands run
     const { code, output, ...reaches } = await this.exec(
       task,
       lane,
@@ -933,7 +943,10 @@ export class Linux {
     };
   }
 
-  /** Adds programs to a task's machine. The app does it as root, and only root gets online for that moment. */
+  /**
+   * Installs packages in a task's container. This runs as root, and only root is online during
+   * the installation.
+   */
   async add(task, lane, id, packages, signal) {
     const wrong = packages.find((name) => !PACKAGE.test(name));
     if (!packages.length || wrong !== undefined)
@@ -944,7 +957,7 @@ export class Linux {
     const command = INSTALL[this.#definition(id).manager](packages.map(quote).join(" "), "--no-remove");
     return this.#inTurn(box, async () => {
       await this.#setLock(name, box, task, "");
-      box.lock = undefined; // it is set again below
+      box.lock = undefined; // forces the rules to be set again below
       try {
         await this.#must(
           [
@@ -973,19 +986,19 @@ export class Linux {
     });
   }
 
-  /** What to type in a terminal to look around in a machine yourself. */
+  /** The command for opening a shell in a machine yourself. */
   async shellCommand(id, cwd) {
     const engine = await this.engine();
     if (!engine || !(await this.#isReady(id))) throw new No("Set this machine up first.");
     return `${quote(engine.program)} run --rm -it -v ${quote(cwd)}:/work -w /work --entrypoint ${id === "alpine" ? "/bin/sh" : "/bin/bash"} ${quote(`manyrein/${id}:latest`)}`;
   }
 
-  /** A task that is gone needs its machines no more. */
+  /** Removes the containers of a deleted task. */
   async forget(task) {
     for (const [name, box] of this.#machines) if (box.task === task.id) await this.#end(name);
   }
 
-  /** The app ends: so do its machines, and the engine if we started it. */
+  /** Removes all containers when the app closes, and stops the engine if we started it. */
   close() {
     const names = [...this.#machines.keys()];
     for (const box of this.#machines.values()) this.#leave(box);
@@ -995,7 +1008,7 @@ export class Linux {
         .on("error", () => {})
         .unref();
     if (!this.#found) {
-      // Nobody needed Linux this time, but a crash before it can have left our engine running.
+      // Linux was not used this time, but our engine may still be running after an earlier crash.
       if (this.#hasApple && fs.existsSync(this.#program))
         end("/bin/sh", [
           "-c",
@@ -1006,7 +1019,8 @@ export class Linux {
       return;
     }
     const { program } = this.#found;
-    // Both in one go: this process is gone before it could send a second command.
+    // Everything in one shell command, because this process exits before it could start a second
+    // one.
     if (this.#ours)
       end("/bin/sh", ["-c", '[ $# -gt 0 ] && "$0" rm -f "$@"; "$0" system stop', program, ...names]);
     else if (names.length) end(program, ["rm", "-f", ...names]);

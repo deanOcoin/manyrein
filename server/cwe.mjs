@@ -1,5 +1,5 @@
-// Names and categories of weaknesses. Models propose a number; what it means
-// comes from here, so an invented one is sent back.
+// Names and OWASP categories of weaknesses. Models propose a CWE number; its meaning is
+// looked up here, so an invented number is rejected.
 import fs from "node:fs";
 import path from "node:path";
 import { No } from "./reach.mjs";
@@ -20,10 +20,10 @@ const OWASP = {
   A10: "Mishandling of Exceptional Conditions",
 };
 
-/** Numbers that many still use although they are gone, or were never more than the name of a group. */
+/** Numbers that are still in common use although they were removed, or were only ever categories. */
 const SUCCESSORS = { 613: [1463, 1464], 264: [284], 255: [522], 310: [327], 16: [1188] };
 
-/** "CWE-89 (SQL injection)" -> { cwe, weakness, owasp } */
+/** Parses "CWE-89 (SQL injection)" -> { cwe, weakness, owasp } */
 export function readWeakness(text) {
   const number = text.match(/\d+/)?.[0];
   if (!number) return { cwe: "" };

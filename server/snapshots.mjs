@@ -1,6 +1,6 @@
-// Checkpoints of a project folder, kept in a separate git store under the app's
-// own data folder. The user's repository, index and branches are never touched,
-// and folders that are not git repositories work just the same.
+// Checkpoints of a project folder, kept in a separate git store in the app's own checkpoint
+// folder. The user's repository, index and branches are never touched, and folders that are
+// not git repositories work just the same.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -13,7 +13,10 @@ const SKIP = ["node_modules", ".venv", "venv", ".next", "__pycache__", ".git", "
 
 const DAY = 86_400;
 const KEEP_DAYS = 30;
-/** Forgets old checkpoints and gives their space back. Runs inside a store; what a request is writing right now is newer than an hour. */
+/**
+ * Deletes old checkpoints and frees their space. Runs inside a store. Objects newer than an
+ * hour are kept, because a request may be writing them right now.
+ */
 const TIDY = `
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 old=$(($(date +%s) - ${KEEP_DAYS * DAY}))
@@ -23,7 +26,7 @@ git --git-dir=. for-each-ref --format='%(committerdate:unix) %(refname)' refs/ch
 git --git-dir=. -c gc.autoDetach=false -c core.hooksPath=/dev/null gc --quiet --prune=1.hour.ago
 touch tidied`;
 
-/** Where the checkpoints of one folder are kept. */
+/** Path of the git store for one folder. */
 export const storeOf = (dir, cwd) =>
   path.join(dir, `${createHash("sha256").update(cwd).digest("hex").slice(0, 16)}.git`);
 
@@ -36,7 +39,7 @@ export class Snapshots {
   }
 
   get #env() {
-    // No hooks, filters or signing from the user's own git settings.
+    // Ignore hooks, filters and signing from the user's own git settings.
     return {
       PATH: process.env.PATH,
       HOME: this.#dir,
@@ -73,16 +76,17 @@ export class Snapshots {
   }
 
   /**
-   * Stages the folder as it is now. Not with `git add`: where the folder holds
-   * another repository, git would run inside it and obey its .git/config, which
-   * a sandboxed command can write. That runs code outside the sandbox.
+   * Stages the current state of the folder. This does not use `git add`: if the folder
+   * contains another repository, git would run inside it and obey its .git/config, which a
+   * sandboxed command can write. That would run code outside the sandbox.
    *
-   * What the project ignored at checkpoint `since` is left out, also if a new
-   * .gitignore uncovers it: it was there all along. -> what is left out now
+   * Files that the project ignored at checkpoint `since` are left out, even if a new
+   * .gitignore no longer ignores them, because they existed all along. -> what is left out now
    */
   async #stage(cwd, since) {
     const store = await this.#store(cwd);
-    // Cargo marks its output, which can be gigabytes. Any other folder may hold source, unless .gitignore lists it.
+    // Cargo marks its output folder, which can be gigabytes. Any other "target" folder may
+    // contain source code, unless .gitignore lists it.
     const output = fs.existsSync(path.join(cwd, "target/CACHEDIR.TAG")) ? ["/target"] : [];
     fs.writeFileSync(path.join(store, "info/exclude"), [...SKIP, ...output].join("\n"));
     const empty = { GIT_INDEX_FILE: path.join(store, "no-index") }; // so every file counts as new
@@ -105,7 +109,7 @@ export class Snapshots {
       return files;
     };
     const known = (await this.#git(cwd, "ls-files", "-z")).split("\0").filter(Boolean);
-    // git refuses to look at files whose folder has since become a link.
+    // git refuses files whose parent folder has been replaced by a symlink.
     const folders = new Map([[".", true]]);
     const isFolder = (dir) => {
       if (!folders.has(dir))
@@ -130,7 +134,7 @@ export class Snapshots {
         });
         return [...new Set([...ignored, ...hidden])];
       } catch (error) {
-        // One file nobody may read is no reason to go without a checkpoint.
+        // Skip a file that cannot be read, instead of failing the whole checkpoint.
         const locked = error.stderr?.match(
           /^error: open\("(.+)"\): (?:Permission denied|Operation not permitted)/m,
         )?.[1];
@@ -144,7 +148,7 @@ export class Snapshots {
       const store = storeOf(this.#dir, cwd);
       const create = async () => {
         await run("git", ["init", "--quiet", "--bare", store], { env: this.#env });
-        // Keep the exact bytes, whatever line endings the project asks git for.
+        // Keep the exact bytes, whatever line endings the project configures for git.
         fs.writeFileSync(
           path.join(store, "info/attributes"),
           "* -text !filter !ident !working-tree-encoding\n",
@@ -156,11 +160,15 @@ export class Snapshots {
     return this.#ready.get(cwd);
   }
 
-  /** Records the folder as it is now and returns an id for that moment. To be compared with `since`, if given. */
+  /**
+   * Records the current state of the folder and returns its checkpoint id. Pass `since` if the
+   * result will be compared with that checkpoint.
+   */
   async take(cwd, since) {
     const left = await this.#stage(cwd, since);
     const tree = (await this.#git(cwd, "write-tree")).trim();
-    // A commit keeps the tree from being garbage collected, and remembers what is not in it.
+    // The commit protects the tree from garbage collection, and its message lists what was left
+    // out.
     const input = `checkpoint\n\n${JSON.stringify(left)}`;
     const commit = (
       await this.#run(await this.#store(cwd), cwd, ["commit-tree", tree, "-F", "-"], { input })
@@ -169,16 +177,16 @@ export class Snapshots {
     return commit;
   }
 
-  /** Everything that changed between two moments, however it was changed. Files go after "--". */
+  /** Diff of everything that changed between two checkpoints. File names go after "--". */
   diff(cwd, from, to, ...flags) {
     const only = flags.includes("--") ? flags.splice(flags.indexOf("--")) : [];
     return this.#git(cwd, "diff", "--no-ext-diff", "--no-color", ...flags, from, to, ...only);
   }
 
   /**
-   * Brings the changes between two moments of one folder into another. The patch
-   * stays a file, so text in any encoding survives. The other folder's own
-   * repository is never opened: its settings could run code.
+   * Applies the changes between two checkpoints of one folder to another. The patch stays a
+   * file, so text in any encoding survives. The other folder's own repository is never opened,
+   * because its settings could run code.
    */
   async transfer(cwd, from, before, after) {
     const patch = path.join(await this.#store(cwd), "patch");
@@ -196,9 +204,9 @@ export class Snapshots {
   }
 
   /**
-   * Puts files back as they were; files created since then are removed. With
-   * `only`, other files stay as they are. It lists file names, or pairs of
-   * checkpoints that stand for everything that changed between them.
+   * Restores files from a checkpoint and removes files created since then. With `only`, all
+   * other files stay as they are. It contains file names, or pairs of checkpoints that stand
+   * for everything that changed between them.
    */
   async restore(cwd, id, only) {
     await this.#stage(cwd, id);
@@ -230,8 +238,8 @@ export class Snapshots {
 }
 
 /**
- * The same jobs, each as one process inside walls: `exec(cwd, command)` runs it
- * there and gives back its output.
+ * The same operations, each in its own sandboxed process: `exec(cwd, command)` runs the
+ * command there and returns its output.
  */
 export function walledSnapshots(dir, exec) {
   const job =
@@ -242,7 +250,7 @@ export function walledSnapshots(dir, exec) {
         [process.execPath, import.meta.filename, dir, method, JSON.stringify([cwd, ...args])],
         options(...args),
       );
-  // Two tasks can share a folder, and git allows only one change of an index at a time.
+  // Two tasks can share a folder, but git allows only one index change at a time.
   const busy = new Map(); // folder -> promise of the last change
   const oneByOne =
     (change) =>
@@ -255,13 +263,13 @@ export function walledSnapshots(dir, exec) {
       );
       return next;
     };
-  /** Once a week for every store, each within its own walls. */
+  /** Cleans up every store once a week, each in its own sandbox. */
   const tidy = async () => {
     for (const name of fs.readdirSync(dir).filter((entry) => entry.endsWith(".git"))) {
       const store = path.join(dir, name);
       const last = fs.statSync(path.join(store, "tidied"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
       if (Date.now() - last > 7 * DAY * 1000)
-        await exec(store, ["/bin/sh", "-c", TIDY], { timeoutMs: 600_000 }).catch(() => {}); // again next time
+        await exec(store, ["/bin/sh", "-c", TIDY], { timeoutMs: 600_000 }).catch(() => {}); // try again next time
     }
   };
   const transfer = job("transfer", (from) => ({ read: [path.dirname(from), storeOf(dir, from)] }));

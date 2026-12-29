@@ -1,4 +1,4 @@
-// Puts the parts together and defines every action the browser may ask for.
+// Wires the parts together and defines every API action the browser can call.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter, once } from "node:events";
@@ -51,7 +51,7 @@ const DEFAULTS = {
   servers: [],
 };
 
-/** A secret that survives restarts, so open tabs and placeholders keep working. */
+/** Returns a secret that is kept across restarts, so open tabs and placeholders stay valid. */
 function lasting(store, name) {
   const saved = store.read("secrets.json", {});
   if (!saved[name]) store.write("secrets.json", { ...saved, [name]: randomBytes(32).toString("hex") });
@@ -69,11 +69,12 @@ export async function startApp({ dataDir, bin, port, shell }) {
     keys,
     port,
     engineBin: bin,
-    shell, // what only the desktop app can do; undefined in a browser
+    shell, // features of the desktop app; undefined in a browser
     settings: { ...DEFAULTS, ...store.read("settings.json", {}) },
     shield: new SecretShield(lasting(store, "placeholders")),
     escalated: new Set(), // calls where the model asked to leave the sandbox
-    // Each job can be done again, so one that a crash of the engine cut off is.
+    // Snapshot jobs are safe to repeat, so one that failed because the engine crashed is
+    // retried.
     snapshots: walledSnapshots(checkpointsOf(store.dir), (...args) =>
       app.tasks
         .helper(...args)
@@ -107,10 +108,10 @@ export async function startApp({ dataDir, bin, port, shell }) {
 
   // -------------------------------------------------------------- gateway
 
-  const held = new Map(); // task id -> [answers being written, what they may cost at most]
-  const freed = new EventEmitter().setMaxListeners(0); // a task's id, whenever one of its answers is done
+  const held = new Map(); // task id -> [answers in progress, their maximum cost]
+  const freed = new EventEmitter().setMaxListeners(0); // emits a task's id whenever one of its answers is done
   app.sawCall = (item) => {
-    // Read the way the engine reads it: JSON can spell the same wish in many ways.
+    // Parsed the same way as in the engine, because JSON can write the same value in many ways.
     const { sandbox_permissions: wish } = parse(item.arguments ?? "") ?? {};
     if (wish && wish !== "use_default") app.escalated.add(item.call_id);
   };
@@ -122,8 +123,8 @@ export async function startApp({ dataDir, bin, port, shell }) {
     taskFor(threadId) {
       const task = app.tasks.taskFor(threadId);
       if (!task) return { spent: 0 };
-      // Conversations side by side share what is left, minus what answers that
-      // are being written right now may still cost.
+      // Parallel conversations share what is left of the budget, minus the maximum cost of the
+      // answers in progress.
       const [running, promised] = held.get(task.id) ?? [0, 0];
       const active = Math.max(tasks.parallel(task), app.modes.width(task));
       const kept = app.modes.kept(task);
@@ -152,7 +153,10 @@ export async function startApp({ dataDir, bin, port, shell }) {
       add(1);
       return () => (add(-1), freed.emit(id));
     },
-    /** Waits until money that a running answer had reserved is free again. -> whether there was any */
+    /**
+     * Waits until a running answer releases the budget it reserved. -> false if there was none
+     * to wait for
+     */
     async moneyBack(id, signal) {
       if (!held.get(id)?.[0]) return false;
       await once(freed, id, { signal }).catch(() => {});
@@ -188,9 +192,9 @@ export async function startApp({ dataDir, bin, port, shell }) {
     engineVersion = userAgent.match(/\/([\w.-]+)/)?.[1];
   }
   let starting;
-  /** Waits for a restart that is going on, or starts an engine that is gone. */
+  /** Waits for a restart in progress, or starts the engine if it is not running. */
   app.engineUp = () => {
-    if (app.closing) return Promise.reject(new Error("The app is closing.")); // or a flow's next step would start one that nobody ends
+    if (app.closing) return Promise.reject(new Error("The app is closing.")); // a flow's next step would start an engine that nobody stops
     if (!starting && engine.running) return undefined;
     return (starting ??= startEngine().finally(() => (starting = undefined)));
   };
@@ -205,7 +209,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
     try {
       tasks.onNotification(message);
     } catch (error) {
-      failed(error); // such as a full disk; the other tasks go on
+      failed(error); // such as a full disk; the other tasks continue
     }
   });
   engine.on("request", (message) =>
@@ -270,13 +274,13 @@ export async function startApp({ dataDir, bin, port, shell }) {
   // -------------------------------------------------------------- actions
 
   let practice; // { url, engagementId, close } while the practice target runs
-  let samples; // a copy of the practice project, in which every tool has something to find
+  let samples; // copy of the practice project, which has something to find for every tool
   const practiceFolder = () => {
     samples ??= fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "manyrein-practice-"));
-    fs.cpSync(path.join(import.meta.dirname, "samples"), samples, { recursive: true }); // as new, whatever the last check did to it
+    fs.cpSync(path.join(import.meta.dirname, "samples"), samples, { recursive: true }); // start from a fresh copy, the last check may have changed it
     return samples;
   };
-  const newest = new Map(); // host id -> the key that was entered last, while hosts are still being asked about it
+  const newest = new Map(); // host id -> last key entered, to notice a newer one while a key is being tested
   const api = {
     state: async () => ({
       tasks: tasks.list(),
@@ -305,7 +309,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
 
     // Work
     newTask: async ({ prompt, images, ...options }) => {
-      app.modes.assertCanRun({ access: "edit", models: {}, ...options }); // otherwise there would be a task that never began
+      app.modes.assertCanRun({ access: "edit", models: {}, ...options }); // check first, or a task would be created that can never start
       const task = tasks.create({ prompt, ...options });
       await tasks.send(task.id, { text: prompt, images });
       return task;
@@ -342,7 +346,10 @@ export async function startApp({ dataDir, bin, port, shell }) {
         engagementId: practice?.engagementId,
       });
     },
-    /** The target with deliberate mistakes, and an engagement that allows nothing else. */
+    /**
+     * Starts or stops the practice target, which has deliberate mistakes, with an engagement
+     * that allows nothing else.
+     */
     practice: async ({ stop }) => {
       if (stop) {
         practice?.close();
@@ -415,7 +422,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
       if (/[^\x21-\x7e]/.test(next) || (key && !next))
         throw new Error("That is not a key: it is empty or has characters that no key has. Copy it again.");
       newest.set(host, next);
-      if (next) await app.hosts.tryKey(host, next); // first, because a wrong key must not replace one that works
+      if (next) await app.hosts.tryKey(host, next); // test first, so a wrong key never replaces a working one
       if (newest.get(host) !== next)
         throw new Error("You changed this key again meanwhile, so this one was not saved.");
       next ? keys.set(host, next) : keys.delete(host);
@@ -441,7 +448,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
       const others = () => app.settings.customHosts.filter((other) => other.id !== host.id);
       saveSettings({ customHosts: [...others(), host] });
       await api.saveKey({ host: host.id, key }).catch((error) => {
-        if (!id) saveSettings({ customHosts: others() }); // or the next try would add it a second time
+        if (!id) saveSettings({ customHosts: others() }); // otherwise a retry would add the host twice
         throw error;
       });
     },
@@ -545,7 +552,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
     notes: async ({ taskId }) => ({ notes: store.lines(notebook(tasks.get(taskId))) }),
     removeNote: async ({ taskId, at }) => removeNote(store, tasks.get(taskId), at),
 
-    // What happened, and examples from it
+    // Activity log and training examples
     activity: async (which) => app.activity.list(which),
     activityText: async ({ month }) => ({ text: app.activity.text(month) }),
     training: async () => app.training.view(),
@@ -570,7 +577,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
     await engine.call("config/mcpServer/reload");
   }
 
-  /** Shows that the lock holds before any model gets to run. */
+  /** Tests that the network lock works before any model runs. */
   async function testScope(scope, exclude) {
     const domains = parseScope(scope, exclude);
     const name = `selftest_${randomBytes(6).toString("hex")}`;

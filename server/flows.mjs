@@ -1,5 +1,5 @@
-// Runs a flow, the graph that you draw in the editor. Each step is made of the
-// same blocks as the built-in ways of working in modes.mjs.
+// Runs a flow, the graph that you draw in the editor. Its steps use the same building blocks
+// as the built-in modes in modes.mjs.
 import {
   PLACE,
   VARIABLES,
@@ -15,9 +15,9 @@ import { MIX } from "./engine-home.mjs";
 import { VERIFY_AT_ONCE } from "./security.mjs";
 import { parseJson } from "./tuning.mjs";
 
-const MOST_STEPS = 200; // a flow that needs more is going in circles
-const PASSED_ON = 24_000; // characters of a result that the next step gets
-const PASSED_ON_BY_ALL = 60_000; // of a "For each", for all its items together
+const MOST_STEPS = 200; // more than this means the flow is going in circles
+const PASSED_ON = 24_000; // characters of a result that are passed to the next step
+const PASSED_ON_BY_ALL = 60_000; // for all items of a "For each" together
 const MOST_ITEMS = 24;
 const PICKS_THE_WAY = ["decide", "ask"];
 
@@ -27,7 +27,7 @@ const short = (text, limit) =>
     : `${text.slice(0, limit / 2)}\n… (${text.length - limit} characters left out) …\n${text.slice(-limit / 2)}`;
 const tagged = (tag, text, more = "") => `<${tag}${more}>\n${text}\n</${tag}>`;
 
-/** The part of a sentence before its first pause, for a list of steps. */
+/** The first part of a sentence, as a short title in lists. */
 function titleOf(text) {
   const [line] = text
     .replace(/[*_`#]+/g, "")
@@ -37,7 +37,7 @@ function titleOf(text) {
   return (pause < 0 ? line : line.slice(0, 12 + pause)).trim().slice(0, 60);
 }
 
-/** One entry of a list, as text for a model and as a short title for you. */
+/** One list entry -> { text, title }: the text for a model, and a short title for you. */
 function readItem(item) {
   if (typeof item !== "object" || !item) return { text: String(item), title: titleOf(String(item)) };
   const title =
@@ -56,9 +56,9 @@ function readItem(item) {
 }
 
 /**
- * The list in a step's answer: "items" in its JSON as it was asked, else the longest
- * list there, else its bullet points. An empty list means that there is nothing to
- * do, and undefined that there is no list at all.
+ * Extracts the list from a step's answer: "items" in its JSON as requested, else the longest
+ * list there, else its bullet points. An empty list means there is nothing to do, undefined
+ * that there is no list at all.
  */
 export function listIn(text) {
   const found = parseJson(text);
@@ -77,15 +77,15 @@ export class Flow {
   #flow;
   #app;
   #rounds = new Map(); // edge -> how often it was taken
-  #results = new Map(); // step id -> what it said
-  #sources = new Map(); // step id -> the steps that led to it, the last time it ran
-  #waiting = new Map(); // step id -> the steps that led to it and are done
+  #results = new Map(); // step id -> its output
+  #sources = new Map(); // step id -> the steps that led to its last run
+  #waiting = new Map(); // step id -> the finished steps that led to it
   #running = new Map(); // step id -> its promise
-  #widths = new Map(); // step id -> conversations it has at once, to share the budget
+  #widths = new Map(); // step id -> number of parallel conversations, to share the budget
   #asked = false; // whether the main conversation has seen the request
   #check = "";
   #comment = "";
-  #locked = []; // { id, files, at } of every step that locked what it wrote
+  #locked = []; // { id, files, at } for each step that locked its files
   #copies = 0;
 
   constructor(run, flow) {
@@ -94,7 +94,10 @@ export class Flow {
     this.#app = run.app;
   }
 
-  /** Goes on until no branch is left. A step that fails without a way for it stops the others too. */
+  /**
+   * Runs until no branch is left. A step that fails without a connection for failure stops the
+   * other branches too.
+   */
   async go() {
     const { signal } = this.#run;
     const halt = new AbortController();
@@ -125,7 +128,7 @@ export class Flow {
     try {
       while (this.#running.size || (this.#waiting.size && !failure)) {
         const ready = failure ? [] : [...this.#waiting.keys()].filter((id) => !this.#isExpected(id));
-        // Two that wait for each other would wait forever, so then the first one goes.
+        // Two steps that wait for each other would never start, so the first one goes ahead.
         for (const id of ready.length || this.#running.size || failure
           ? ready
           : [...this.#waiting.keys()].slice(0, 1))
@@ -139,7 +142,7 @@ export class Flow {
     if (failure) throw failure;
   }
 
-  /** A step waits as long as another branch that is still going can arrive at it. */
+  /** Whether another active branch can still reach this step, so it has to wait. */
   #isExpected(id) {
     if (this.#running.has(id)) return true;
     const others = [...this.#running.keys(), ...this.#waiting.keys()].filter((other) => other !== id);
@@ -148,10 +151,14 @@ export class Flow {
 
   #isOpen = (edge) => !edge.max || (this.#rounds.get(edge) ?? 0) < edge.max;
 
-  /** Ways with a limit come first, as long as they have rounds left; then the others. */
+  /**
+   * Follows the connections out of a step. Those with a limit come first while they have
+   * rounds left, then the others.
+   */
   #goOn(node, out) {
     let ways = from(this.#flow, node.id, out);
-    // "Go on if it fails" without a line for that means the same way as otherwise. What came out says that it failed.
+    // With "Go on if it fails" but no connection for failure, take the normal one. The step's
+    // output says that it failed.
     if (!ways.length && out === "failed" && ["model", "tool"].includes(node.kind))
       ways = from(this.#flow, node.id, "done");
     const limited = ways.filter((edge) => edge.max);
@@ -175,7 +182,10 @@ export class Flow {
 
   // ----------------------------------------------------- what a step reads
 
-  /** Steps that only pick the way pass on what led to them, too. */
+  /**
+   * The given steps, plus the ones before a step that only picks the way, because it passes on
+   * their output.
+   */
   #behind(sources, seen = new Set()) {
     for (const id of sources) {
       if (seen.has(id)) continue;
@@ -192,7 +202,10 @@ export class Flow {
       .filter(Boolean)
       .join("\n\n");
 
-  /** {{check}} is what the last check printed, and {{Check}} the step with exactly that name. */
+  /**
+   * Value of a {{variable}}. {{check}} is the output of the last check, and {{Check}} the step
+   * with exactly that name.
+   */
   async #valueOf(given, sources, item) {
     const named =
       !Object.hasOwn(VARIABLES, given) && this.#flow.nodes.find((node) => node.name.trim() === given);
@@ -216,14 +229,14 @@ export class Flow {
   }
 
   /**
-   * The instructions of a step, and by themselves everything they do not mention:
-   * the request, and what the steps before it said, unless it was there anyway.
+   * Builds the prompt of a step. What its instructions do not mention is added to them: the
+   * request, and the output of the previous steps, unless the conversation has it already.
    */
   async #compose(node, sources, { item, knows = false } = {}) {
     const prompt = node.prompt?.trim() ?? "";
     const said = mentions(prompt);
     const isMain = talkOf(node) === "main";
-    const isListed = node.kind === "each" && (node.over ?? "list") === "list"; // each item was taken out of what they said
+    const isListed = node.kind === "each" && (node.over ?? "list") === "list"; // the items were already taken from that output
     const passed = (isListed ? [] : this.#behind(sources))
       .map((id) => nodeOf(this.#flow, id))
       .filter(
@@ -253,7 +266,7 @@ export class Flow {
 
   // ---------------------------------------------------------- the steps
 
-  /** -> which way to go on */
+  /** Runs a step. -> the outcome, which decides the connection to follow */
   async #perform(node, sources) {
     this.#share(node.id, 1);
     if (node.kind !== "model" || !node.optional) return this[`_${node.kind}`](node, sources);
@@ -287,7 +300,7 @@ export class Flow {
       await run.startOver(model, node.id);
       this.#asked = false;
     }
-    if (node.lock) await this.#release(node.id); // on another round, it has to be able to change its own files
+    if (node.lock) await this.#release(node.id); // in another round, the step must be able to change its own files
     const before = node.lock && (await this.#moment());
     const text = [
       await this.#compose(node, sources, { knows: talk === "main" && this.#asked }),
@@ -316,10 +329,13 @@ export class Flow {
     return "done";
   }
 
-  /** A copy of the folder for one step only. Several can ask at the same moment, and a loop asks again. */
+  /**
+   * Creates a copy of the folder for one step only. The number keeps names unique when steps
+   * run in parallel or repeat.
+   */
   #copy = () => this.#run.copy(`copy-${++this.#copies}`);
 
-  /** Whether a "For each" waits for a list from this step, perhaps after a decision. */
+  /** Whether a "For each" needs a list from this step, possibly after a decision. */
   #feedsList(id, seen = new Set()) {
     return from(this.#flow, id).some(({ to }) => {
       const next = nodeOf(this.#flow, to);
@@ -328,7 +344,7 @@ export class Flow {
     });
   }
 
-  /** The main conversation as it is, or as it was before this request while someone works in it. */
+  /** The main conversation, or its state before this request while another step is working in it. */
   #mainNow() {
     const { task, history } = this.#run;
     const main = task.lanes.find((lane) => lane.key === "main");
@@ -354,10 +370,10 @@ export class Flow {
       this.#results.set(node.id, "There was nothing to do.");
       return "done";
     }
-    const together = Math.min(items.length, node.together ?? (files === "change" ? 1 : 4)); // two at once would change the same files
+    const together = Math.min(items.length, node.together ?? (files === "change" ? 1 : 4)); // parallel changes would touch the same files
     this.#share(node.id, together);
     const reports = [];
-    const room = Math.min(PASSED_ON / 4, PASSED_ON_BY_ALL / items.length - 100); // every item gets its part, instead of the middle ones none
+    const room = Math.min(PASSED_ON / 4, PASSED_ON_BY_ALL / items.length - 100); // every item gets a share, or the ones in the middle would be cut out
     const looked = items.map(({ title, text }) => ({
       area: { name: title, where: text === title ? "" : text.slice(0, 300) },
     }));
@@ -386,7 +402,8 @@ export class Flow {
     try {
       await Promise.all(Array.from({ length: together }, work));
     } finally {
-      // In an engagement, each item is a part of the target. Coverage shows what became of it, also after a stop.
+      // In an engagement, each item is a part of the target. Record what became of it for the
+      // coverage, also after a stop.
       if (run.task.engagementId && !["open", "confirmed"].includes(node.over))
         this.#app.security.addCoverage(run.task, looked);
     }
@@ -477,8 +494,8 @@ export class Flow {
     if (!pick)
       throw new Error(`"${node.name}" has no result to keep: ${advice?.why ?? "nobody passed the check."}`);
     await this.#app.modes.adopt(run.task, pick);
-    run.firstTurnId = pick.turnId; // so that Undo and a fresh start take the winner's work back as well
-    this.#asked = true; // the winner's conversation is the main one now
+    run.firstTurnId = pick.turnId; // so Undo and a fresh start also revert the winner's work
+    this.#asked = true; // the winner's conversation is now the main one
     this.#results.set(node.id, `Kept result ${pick.letter} by ${pick.model}. ${advice?.why ?? ""}`.trim());
     return "done";
   }
@@ -627,7 +644,7 @@ export class Flow {
     return this.#app.snapshots.take(task.cwd, this.#run.before);
   }
 
-  /** What a step wrote becomes read-only for every later one. */
+  /** Makes the files that a step wrote read-only for every later step. */
   async #lock(id, before) {
     const { snapshots, tasks } = this.#app;
     const { task } = this.#run;

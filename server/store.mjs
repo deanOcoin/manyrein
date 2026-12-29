@@ -1,4 +1,4 @@
-// Small files under one private folder. Nothing here is ever sent anywhere.
+// JSON files in one private folder. Nothing here is ever sent anywhere.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -17,12 +17,12 @@ export class Store {
       return JSON.parse(fs.readFileSync(this.path(name), "utf8"));
     } catch (error) {
       if (error.code === "ENOENT") return fallback;
-      // Never overwrite data we could not understand.
+      // Never overwrite data that could not be read.
       throw new Error(`${this.path(name)} is damaged: ${error.message}`);
     }
   }
 
-  /** Written to a temporary file first, so a crash never leaves half a file. */
+  /** Writes to a temporary file first, so a crash never leaves half a file. */
   write(name, value) {
     const file = this.path(name);
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -36,7 +36,7 @@ export class Store {
 
   append(name, entry) {
     const file = this.path(name);
-    // A crash can cut the last line short; the next one must not be glued to it.
+    // A crash can cut off the last line, and the next entry must not be appended to it.
     let start = "";
     if (!this.#whole.has(file)) {
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -46,7 +46,7 @@ export class Store {
     fs.appendFileSync(file, `${start}${JSON.stringify(entry)}\n`, { mode: 0o600 });
   }
 
-  /** Reads only the last byte: a log can be large. */
+  /** Whether the last line is incomplete. Reads only the last byte, because a log can be large. */
   #isCut(file) {
     const { size } = fs.statSync(file, { throwIfNoEntry: false }) ?? { size: 0 };
     if (!size) return false;
@@ -57,7 +57,6 @@ export class Store {
     return last[0] !== 10;
   }
 
-  /** The files in one of its folders. */
   names(dir) {
     return fs.existsSync(this.path(dir)) ? fs.readdirSync(this.path(dir)) : [];
   }
@@ -74,13 +73,13 @@ export class Store {
       try {
         return line ? [JSON.parse(line)] : [];
       } catch {
-        return []; // a line cut short by a crash
+        return []; // skip a line that was cut off by a crash
       }
     });
   }
 
   remove(name) {
-    this.#whole.clear(); // its folder may be gone with it
+    this.#whole.clear(); // the folder of such a file may be removed too
     fs.rmSync(this.path(name), { recursive: true, force: true });
   }
 }
