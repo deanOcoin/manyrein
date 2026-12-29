@@ -40,6 +40,8 @@ import { ACCESS, checkpointsOf } from "../policy.mjs";
 import { Folder, No, Target, lookUp, openWeb } from "../reach.mjs";
 import { fitArguments } from "./arguments.mjs";
 import browser from "./browser.mjs";
+import code from "./code.mjs";
+import codesec from "./codesec.mjs";
 import computer from "./computer.mjs";
 import decode from "./decode.mjs";
 import help from "./help.mjs";
@@ -52,7 +54,7 @@ import web from "./web.mjs";
 import webapp from "./webapp.mjs";
 import work from "./work.mjs";
 
-const PACKS = [help, work, web, browser, computer, linux, programs, decode, recon, webapp, intel, report];
+const PACKS = [help, work, code, web, browser, computer, linux, codesec, programs, decode, recon, webapp, intel, report];
 
 const LONGEST = 30_000; // characters of one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;
@@ -333,7 +335,9 @@ export class Tools {
       // What only works on its arguments leaves no trace on this computer, so it is not worth a line.
       if (by === "check" || (tool.reach === "none" && !tool.writes)) return;
       const kind = tool.writes ? "edit" : ["browser", "computer"].includes(tool.reach) ? "outside" : "tool";
-      this.#app.activity.add(task, lane, { kind, what: `${tool.name}: ${tool.shown?.(args) ?? gist(id, args)}`, ok: !exitCode, ms: Date.now() - started, by: by === "you" ? "you" : lane.model, where: tool.reach, ...(exitCode && { why: output }), ...(check && { allowedBy: check.by === "rule" ? "a fixed rule" : check.by }) });
+      // A click is worth its name, not the number it had: the tool's own first line says it.
+      const did = kind === "outside" && !exitCode && /^(?:Clicked|Typed|Pressed|Chose|Filled|Scrolled|Dragged|Opened)\b[^\n]{0,300}/.exec(output)?.[0];
+      this.#app.activity.add(task, lane, { kind, what: did || `${tool.name}: ${tool.shown?.(args) ?? gist(id, args)}`, ok: !exitCode, ms: Date.now() - started, by: by === "you" ? "you" : lane.model, where: tool.reach, ...(exitCode && { why: output }), ...(check && { allowedBy: check.by === "rule" ? "a fixed rule" : check.by }) });
     };
     try {
       const answer = await tool.run(args, context);
