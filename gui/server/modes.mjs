@@ -234,6 +234,13 @@ export class Modes {
     return Boolean(lane?.helper);
   }
 
+  /** Everything the current request has changed so far, or undefined without a checkpoint. */
+  async changesOf(task, file) {
+    const run = this.#running.get(task.id);
+    if (!run?.before) return undefined;
+    return run.changes(...(file ? ["--", file] : []));
+  }
+
   /** How many steps of a task work side by side, including ones that are only starting. */
   width(task) {
     return this.#running.get(task.id)?.width ?? 0;

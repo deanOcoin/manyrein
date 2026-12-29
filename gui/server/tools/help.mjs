@@ -44,6 +44,7 @@ export default {
       },
       required: ["question"],
       reach: "none",
+      talk: true,
       only: ({ lane }) => !lane?.readOnly,
       async run({ question, options }, { askYou }) {
         const answer = await askYou({ question: String(question).slice(0, 2000), options: (Array.isArray(options) ? options : []).slice(0, 5).map((option) => String(option).slice(0, 200)) });
@@ -74,6 +75,7 @@ export default {
       input: { brief: { type: "string", description: "What to do, which files matter, what must not change, and how to tell that it is done" } },
       required: ["brief"],
       reach: "none",
+      talk: true,
       only: ({ task, lane, app }) => app.modes.hasHelper(task, lane),
       run: ({ brief }, { app, task, lane }) => app.modes.askHelper(task, lane, brief),
     },

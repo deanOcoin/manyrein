@@ -80,14 +80,25 @@ function commandsIn(line) {
 /** Changes files without a patch. */
 const WRITES = /^(?:sed\s(?:.*\s)?-\w*i|perl\s+-\w*i|git\s+(?:apply|checkout|restore|reset|stash|revert|merge|rebase|pull)\b|patch\s|(?:cat|echo|printf)\b.*?>>?\s*(?![\s&>]|\/(?:dev|tmp)\/)|tee\s+(?:-a\s+)?(?!-|\/(?:dev|tmp)\/))/;
 
+const EDITS = ["edit_file", "write_file", "make_picture"];
+
+/** Tests that ran through run_tests and check_code look like the command they ran: "npm test\n(exit code 1)\n…" */
+function asCommand(item) {
+  if (item.type !== "dynamicToolCall" || !["run_tests", "check_code"].includes(item.tool) || item.success === false) return item;
+  const text = item.contentItems?.map((part) => part.text ?? "").join("\n") ?? "";
+  const [, command, code, rest] = /^(.*)\n\(exit code (\d+)[^)]*\)\n([\s\S]*)$/.exec(text) ?? [];
+  return command ? { type: "commandExecution", command, exitCode: Number(code), aggregatedOutput: rest } : item;
+}
+
 /**
  * Verdicts: "proven", "stale" (ran, but files changed afterwards),
  * "contradicted" (ran and failed) and "unproven" (never ran, or nobody can tell).
  */
-export function checkClaims(text, items) {
+export function checkClaims(text, all) {
+  const items = all.map(asCommand);
   const sentences = plainly(text).split(/(?<=[.!?])\s+|\n+/);
   const ran = items.map((item) => (item.type === "commandExecution" && !NEVER_RAN.test(item.aggregatedOutput ?? "") ? commandsIn(plainCommand(item.command)) : []));
-  const lastEdit = items.findLastIndex((item, n) => (item.type === "fileChange" && !["failed", "declined"].includes(item.status)) || ran[n].some((one) => WRITES.test(one.text)));
+  const lastEdit = items.findLastIndex((item, n) => (item.type === "fileChange" && !["failed", "declined"].includes(item.status)) || (item.type === "dynamicToolCall" && EDITS.includes(item.tool) && item.success !== false) || ran[n].some((one) => WRITES.test(one.text)));
   return CHECKS.flatMap(({ label, claim, command }) => {
     const claimed = sentences.some((line) => {
       const { index, 0: said } = claim.exec(line) ?? {};

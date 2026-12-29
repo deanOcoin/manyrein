@@ -97,6 +97,15 @@ export class Folder {
     }
   }
 
+  has(name) {
+    try {
+      return Boolean(this.read(name, { max: 1 }));
+    } catch (error) {
+      if (error instanceof No) return false;
+      throw error;
+    }
+  }
+
   isFolder(name = ".") {
     const file = path.resolve(this.root, name);
     return isIn(file, this.root) && Boolean(fs.lstatSync(file, { throwIfNoEntry: false })?.isDirectory());

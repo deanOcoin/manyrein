@@ -164,8 +164,9 @@ export async function toolBench(t, files = {}, { packs, scope = ["127.0.0.1", "l
     hosts: { key() {}, model() {}, eyes() {}, host: (id) => ({ id, name: id }) },
     tasks: { signalOf() {}, addCost() {}, log: () => [], list: () => [], exec: run, mayRun: async () => ({ decision: "allow", by: "rule", reason: "a test" }) },
   };
-  app.modes = { hasHelper: () => false };
+  app.modes = { hasHelper: () => false, changesOf: async () => undefined };
   app.computer = {};
+  app.engineBin = ENGINE;
   app.security = new Security(app);
   app.tools = new Tools(app, packs);
   const { id: engagementId } = await app.security.saveEngagement({ name: "Lab", kind: "lab", authorization: "My own machine", confirmed: true, rate: 500, scope, ...engagement });

@@ -48,6 +48,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
     store,
     keys,
     port,
+    engineBin: bin,
     shell, // what only the desktop app can do; undefined in a browser
     settings: { ...DEFAULTS, ...store.read("settings.json", {}) },
     shield: new SecretShield(lasting(store, "placeholders")),

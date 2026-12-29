@@ -28,8 +28,8 @@
 //   passive       true: also allowed in a look-only engagement
 //   shown(args)   one short line for the evidence log
 //   risky(args)   the same thing written as a command, if it should be checked first
-//   sample        arguments for "Try it" and for the check of the tool itself;
-//                 without one, the tool only makes sense inside a conversation.
+//   talk          true: it only makes sense inside a conversation
+//   sample        arguments for "Try it" and for the check of the tool itself.
 //                 PRACTICE in it stands for the address of the practice target
 //   expect        a pattern that the answer to the sample has to match
 //   run(args, ctx) -> text, or { text, images: ["data:…"] }; throw `No` if the call was wrong
@@ -44,8 +44,9 @@ import linux from "./linux.mjs";
 import recon from "./recon.mjs";
 import report from "./report.mjs";
 import web from "./web.mjs";
+import work from "./work.mjs";
 
-const PACKS = [help, web, browser, computer, linux, decode, recon, report];
+const PACKS = [help, work, web, browser, computer, linux, decode, recon, report];
 
 const LONGEST = 30_000; // characters of one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;
@@ -87,7 +88,7 @@ export class Tools {
       icon,
       about,
       tools: tools.map((tool) => ({
-        ...Object.fromEntries(["id", "name", "about", "reach", "asks", "sends", "costs", "needs", "writes", "rare", "sample"].map((key) => [key, tool[key]])),
+        ...Object.fromEntries(["id", "name", "about", "reach", "asks", "sends", "costs", "needs", "writes", "rare", "talk", "sample"].map((key) => [key, tool[key]])),
         input: tool.input ?? {},
         required: tool.required ?? [],
         checks: Boolean(tool.expect),
@@ -251,8 +252,11 @@ export class Tools {
       /** One question to a model, outside the conversation, paid from the same budget. */
       ask: (question) => app.ask({ threadId: lane.threadId, signal: signal ?? AbortSignal.timeout(180_000), ...question }),
       askYou: (question) => app.tasks.askYou(task, lane, question, signal),
-      /** A command in the sandbox, with what the model itself may do and no more. */
-      run: (command, options) => app.tasks.exec(task, command, { cwd: lane.cwd, signal, ...options }),
+      /** A command in the sandbox, with what the model itself may do and no more. In an engagement it is checked first. */
+      run: async (command, options) => {
+        if (task.access === "full" && !(await context.leave({ key: `run ${command}`, title: "May I run this?", detail: command }))) throw new No("The user did not allow that command.");
+        return app.security.run(task, command, { ask: by === "work", byHand: by !== "work", cwd: lane.cwd, signal, access: lane.readOnly ? "look" : task.access, ...options });
+      },
       find: (need) => this.find(task, lane, need),
       describe: (found) => found.map((entry) => this.#spec(entry)),
     };
@@ -285,6 +289,8 @@ export class Tools {
       }
     }
     const context = this.#context(tool, task, lane, signal, by);
+    // Without the sandbox, every change is yours to allow, as it is for commands.
+    if (tool.writes && task.access === "full" && !(await context.leave({ key: "change files", title: "May I change files in this folder?", detail: `${tool.name}: ${args.file ?? ""}` }))) throw new No("The user did not allow that change.");
     const started = Date.now();
     const log = (output, exitCode) => isTarget && security.logTool(task, lane, { command: `${id} ${tool.shown?.(args) ?? JSON.stringify(args).slice(0, 300)}`, exitCode, output, check });
     try {
@@ -321,7 +327,7 @@ export class Tools {
 
   /** You use a tool yourself: in a folder, or in an engagement for tools that touch a target. */
   async tryOut(id, args, { cwd, engagementId, by = "you", signal = AbortSignal.timeout(120_000) }) {
-    if (!this.#tools.get(id)?.sample) throw new No("This tool only makes sense inside a conversation.");
+    if (this.#tools.get(id)?.talk) throw new No("This tool only makes sense inside a conversation.");
     const task = { id: `by-hand-${engagementId ?? "none"}`, suffix: randomBytes(6).toString("hex"), cwd, access: "internet", mode: "solo", engagementId, spent: 0, cap: null, models: {}, lanes: [], title: "By hand" };
     const lane = { key: "main", label: "You", model: "you", cwd, threadId: undefined };
     try {

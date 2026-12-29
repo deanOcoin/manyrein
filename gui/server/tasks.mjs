@@ -949,7 +949,7 @@ export class Tasks {
     const log = this.log(task.id);
     const items = log.slice(log.findIndex((event) => event.params.runId === runId)).flatMap(({ method, params }) => (method === "item/completed" ? [params.item] : []));
     // The engine tells reading, listing and searching apart from commands that can do more.
-    const said = items.flatMap((item) => [...(item.changes ?? []).map((change) => change.path), ...(item.commandActions ?? []).filter((action) => action.type === "unknown").map((action) => action.command)]).join("\n");
+    const said = items.flatMap((item) => [...(item.changes ?? []).map((change) => change.path), ...(item.type === "dynamicToolCall" && item.arguments?.file ? [item.arguments.file] : []), ...(item.commandActions ?? []).filter((action) => action.type === "unknown").map((action) => action.command)]).join("\n");
     return files.filter((file) => said.includes(path.basename(file)));
   }
 
@@ -1049,11 +1049,11 @@ export class Tasks {
   }
 
   /** Runs one command ourselves, inside the same walls the model works in. */
-  async exec(task, command, { cwd = task.cwd, timeoutMs = 60_000, signal } = {}) {
+  async exec(task, command, { cwd = task.cwd, timeoutMs = 60_000, signal, access = task.access === "look" ? "edit" : task.access } = {}) {
     this.#app.security.assertActive(task);
     await this.#publish(task);
     const { permissions } = accessSettings({
-      access: task.access === "look" ? "edit" : task.access,
+      access,
       engagement: this.#app.security.engagementOf(task),
       name: this.#policy(task, cwd).name,
     });
