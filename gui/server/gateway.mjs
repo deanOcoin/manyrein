@@ -129,11 +129,13 @@ export function affordableOutput({ left, price, inputTokens, limit }) {
   return p.out ? Math.min(limit, Math.floor((forOutput * 1e6) / p.out)) : limit;
 }
 
-function buildRequest(route, body, maxOutput, isPrivate) {
+const dear = new Set(); // models for which a host has no cheaper route
+
+function buildRequest(route, body, maxOutput, { isPrivate, economy }) {
   const { host, model } = route;
   // A spare host, or the other model of a pair, may offer different steps.
   const effort = body.reasoning?.effort && pickEffort(body.reasoning.effort, model.efforts);
-  const extra = { ...host.always, ...(isPrivate && host.private) };
+  const extra = { ...host.always, ...(isPrivate ? host.private : economy && !dear.has(model.slug) && host.economy) };
   if (host.wire === "responses") {
     // Codex adds install, session and turn ids; third parties don't need them.
     const { client_metadata, ...rest } = body;
@@ -312,7 +314,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
       continue;
     }
     const cut = longest < 40_000;
-    const request = buildRequest(route, visible(model, { ...body, tools, input: cut ? shortenResults(input, longest) : input }), maxOutput, task.private);
+    const request = buildRequest(route, visible(model, { ...body, tools, input: cut ? shortenResults(input, longest) : input }), maxOutput, { isPrivate: task.private, economy: ctx.settings.economy });
     const letGo = ctx.hold(task.id, costOf(model.price, { input: inputTokens, cached: 0, output: maxOutput }) ?? 0);
     let release = () => {};
     try {
@@ -342,6 +344,11 @@ async function answer(ctx, { body, threadId, send, signal }) {
         if (/encrypted.content/i.test(said) && input.some((item) => item.type === "reasoning")) {
           // Only the account that wrote sealed thinking can read it. Go on without.
           input = input.filter((item) => item.type !== "reasoning");
+          i--;
+          continue;
+        }
+        if (upstream.statusCode === 400 && ctx.settings.economy && host.economy && !task.private && !dear.has(model.slug)) {
+          dear.add(model.slug); // no provider of this model has a cheaper route
           i--;
           continue;
         }

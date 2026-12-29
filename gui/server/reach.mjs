@@ -182,6 +182,7 @@ function readBody(response, max) {
     let size = 0;
     const done = (cut) => {
       response.destroy();
+      unpack?.destroy(); // or it goes on unpacking what it already has: a small answer can hold gigabytes
       resolve({ body: Buffer.concat(chunks).subarray(0, max), cut });
     };
     stream.on("data", (chunk) => {
@@ -233,6 +234,8 @@ const newAgents = () => [new http.Agent({ keepAlive: true, maxSockets: 6, timeou
 const WEB = newAgents();
 
 const hasHeader = (headers, name) => Object.keys(headers).some((key) => key.toLowerCase() === name);
+/** These say where a request ends. Set by hand, they could hide a second request in the first one. */
+const FRAMING = ["content-length", "transfer-encoding"];
 
 const readUrl = (text) => {
   let url;
@@ -357,6 +360,8 @@ export class Target {
   /** One HTTP request, in scope at every redirect, at the engagement's pace. */
   request(url, { method = "GET", headers, follow = 0, signal = this.signal, ...options } = {}) {
     if (this.engagement.passive && !READING.includes(method.toUpperCase())) throw new No("This engagement is look-only: only GET, HEAD and OPTIONS are allowed.");
+    const framing = FRAMING.find((name) => hasHeader(headers ?? {}, name));
+    if (framing) throw new No(`The header ${framing} is set by the app, because it decides where a request ends.`);
     const send = () => travel(url, { ...options, method: method.toUpperCase(), follow, signal, trust: false, agents: this.#agents, headers: { ...(!hasHeader(headers ?? {}, "user-agent") && { "user-agent": "Manyrein/1.0 (authorized security test)" }), accept: "*/*", ...headers }, addressesOf: (next) => this.addresses(next.hostname) });
     return this.pace.run(send, signal);
   }
@@ -364,8 +369,8 @@ export class Target {
   /** A plain or encrypted connection to one port. The caller closes it. */
   async connect(host, port, { secure = false, servername, timeout = 4000, ...options } = {}) {
     if (this.engagement.passive) throw new No("This engagement is look-only. Connections other than web requests are not allowed.");
-    const [{ address }] = await this.addresses(host);
-    const open = () =>
+    const addresses = await this.addresses(host);
+    const open = (address) =>
       new Promise((resolve, reject) => {
         const name = servername ?? (net.isIP(bare(host)) ? undefined : bare(host));
         const socket = secure ? tls.connect({ host: address, port, servername: name, rejectUnauthorized: false, timeout, ...options }) : net.connect({ host: address, port, timeout });
@@ -375,7 +380,15 @@ export class Target {
         socket.once("error", fail);
         this.signal?.addEventListener("abort", () => fail(this.signal.reason), { once: true });
       });
-    return this.pace.run(open, this.signal);
+    // A name often leads to two addresses, and what you test may listen on only one of them.
+    for (const [n, { address }] of addresses.slice(0, 4).entries()) {
+      try {
+        return await this.pace.run(() => open(address), this.signal);
+      } catch (error) {
+        this.signal?.throwIfAborted();
+        if (n === Math.min(addresses.length, 4) - 1) throw error;
+      }
+    }
   }
 
   close() {

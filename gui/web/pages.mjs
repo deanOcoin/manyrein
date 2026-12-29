@@ -1,9 +1,11 @@
 // The start screen, spending and settings.
-import { Composer, defaultOptions, fillRoles, groupsFor } from "./composer.mjs";
+import { fillRoles } from "./choices.mjs";
+import { Composer, defaultOptions, groupsFor } from "./composer.mjs";
+import { pickFolder, saveFile } from "./native.mjs";
+import { SetupButtons } from "./setups.mjs";
 import { api, attempt, set, state, toast, useDraft } from "./store.mjs";
-import { lookAtServers } from "./tools.mjs";
 import { askToNotify, hostName, modelName } from "./transcript.mjs";
-import { Icon, TextField, ago, count, customTip, duration, html, money, tip, useEffect, useState } from "./ui.mjs";
+import { Icon, TextField, ago, count, customTip, html, money, tip, useEffect, useState } from "./ui.mjs";
 
 const STARTERS = [
   ["Explain this project", "Give me a tour of this project: what it does, how it is organized, how to run it, and the three files I should read first."],
@@ -19,17 +21,26 @@ const SECURITY_STARTERS = [
   ["AI features", "If this project calls a language model, test it for prompt injection, data leaks through tool calls, and unsafe handling of the model's output."],
 ];
 
+/** What the start page is set to right now, for the menu's "Save setup". */
+let latest;
+export const startOptions = () => latest ?? defaultOptions();
+
+/** Choices that come from elsewhere, such as a flow or a file, on top of what is there. */
+const merged = (options, draft) => {
+  const next = { ...options, ...draft, models: { ...options.models, ...draft?.models } };
+  return { ...next, models: fillRoles(next.mode, next.models) };
+};
+
 export function StartPage() {
-  const [options, setOptions] = useState(() => {
-    const first = { ...defaultOptions(), ...state.draft };
-    return { ...first, models: fillRoles(first.mode, first.models) };
-  });
+  const [options, setOptions] = useState(() => merged(defaultOptions(), state.draft));
+  latest = options;
   const [text, setText] = useDraft("new");
   const [info, setInfo] = useState();
   const change = (patch) => setOptions((now) => ({ ...now, ...patch }));
   useEffect(() => {
     if (!state.draft) return;
-    change({ ...state.draft, models: fillRoles(state.draft.mode, options.models) });
+    const { draft } = state;
+    setOptions((now) => merged(now, draft));
     set({ draft: undefined });
   }, [state.draft]);
   useEffect(() => {
@@ -52,7 +63,8 @@ export function StartPage() {
   const engagement = state.engagements.find((entry) => entry.id === options.engagementId);
   const starters = engagement ? SECURITY_STARTERS : STARTERS;
   return html`
-    <div class="page" style=${{ display: "grid" }}>
+    <div class="page start">
+      <div class="corner"><${SetupButtons} options=${options} /></div>
       <div class="welcome">
         <h1>What should we work on?</h1>
         ${!ready && html`<${FirstKey} />`}
@@ -76,7 +88,7 @@ export function StartPage() {
             ${groupsFor(options.engagementId).map(([group, modes]) => html`
               <div key=${group} role="group" aria-label=${group}>
                 <h3>${group}</h3>
-                ${modes.map((mode) => html`<button type="button" key=${mode.id} class="choice" aria-pressed=${mode.id === options.mode} onClick=${() => change({ mode: mode.id, models: fillRoles(mode.id, options.models) })} ...${customTip(`${mode.name}: costs ${mode.cost}`, mode.tip)}><b>${mode.name}</b><p>${mode.tagline}</p></button>`)}
+                ${modes.map((mode) => html`<button type="button" key=${mode.id} class=${`choice ${mode.flow ? "of-flow" : ""}`} aria-pressed=${mode.id === options.mode} onClick=${() => change({ mode: mode.id, models: fillRoles(mode.id, options.models) })} ...${customTip(`${mode.name}: costs ${mode.cost}`, mode.tip)}><b>${mode.name}</b><p>${mode.tagline}</p></button>`)}
               </div>`)}
           </div>
         </section>
@@ -91,8 +103,8 @@ export function StartPage() {
 
 function FolderPicker({ cwd, change, missing }) {
   const pick = async () => {
-    const result = await attempt("pickFolder");
-    if (result?.folder) change({ cwd: result.folder });
+    const folder = await pickFolder();
+    if (folder) change({ cwd: folder });
   };
   const recent = [...new Set(state.tasks.map((task) => task.cwd))].slice(0, 6);
   return html`
@@ -109,9 +121,14 @@ function FolderPicker({ cwd, change, missing }) {
 const FirstKey = () => html`
   <section class="card">
     <h2>First, connect a model</h2>
-    <p class="muted">Add a key for any service you already pay, or sign in with your ChatGPT plan. Keys stay on this computer.</p>
+    <p>The easiest start is <b>NanoGPT</b>: one small prepaid balance for about 600 models from every maker, web search included. Most of this app was tested with it.</p>
     <div class="row wrap">
-      ${["nanogpt", "openrouter", "audn", "openai"].map((id) => state.hosts.find((host) => host.id === id)).filter(Boolean).map((host) => html`<button type="button" key=${host.id} class="button" onClick=${() => set({ keyFor: host.id })} ...${customTip(host.name, host.note ?? "")}>${host.name}</button>`)}
+      <button type="button" class="button primary" onClick=${() => set({ keyFor: "nanogpt" })} ...${tip("nanogpt")}>Use NanoGPT</button>
+      <a class="button" href="https://nano-gpt.com/api" target="_blank" rel="noopener noreferrer" ...${customTip("Create a key", "Opens nano-gpt.com, where you add a few dollars and create the key.")}>Get a key</a>
+    </div>
+    <p class="muted">Or something you already pay for. Keys stay on this computer.</p>
+    <div class="row wrap">
+      ${["openrouter", "audn", "openai"].map((id) => state.hosts.find((host) => host.id === id)).filter(Boolean).map((host) => html`<button type="button" key=${host.id} class="button" onClick=${() => set({ keyFor: host.id })} ...${customTip(host.name, host.note ?? "")}>${host.name}</button>`)}
       <button type="button" class="button" onClick=${signIn} ...${tip("chatgpt")}>ChatGPT plan</button>
       <button type="button" class="quiet" onClick=${() => set({ page: "models" })}>All hosts</button>
     </div>
@@ -182,12 +199,18 @@ export function SettingsPage() {
         ${toggle("maskSecrets", "Hide passwords and keys from model hosts", "maskSecrets")}
         ${toggle("failover", "Continue on another host when one fails", "failover")}
       </section>
+      <section class="card">
+        <h2>Quality and cost</h2>
+        <div class="row" ...${tip("expert")}><span style=${{ flex: 1 }}>Expert that other models may ask when they are stuck</span><button type="button" class="menu-button field" onClick=${() => set({ picking: { title: "Who is the expert?", current: settings.expert, optional: true, onPick: (expert) => save({ expert: expert ?? null }) } })}><span class="clip">${settings.expert ? modelName(settings.expert) : "Nobody"}</span><${Icon} name="down" size=${13} /></button></div>
+        <label class="check" ...${tip("foldResults")}><input type="checkbox" checked=${settings.foldResults !== false} onChange=${(event) => save({ foldResults: event.target.checked })} /><span>Shorten old results in long conversations</span></label>
+        ${toggle("economy", "Take the cheapest route on NanoGPT", "economy")}
+      </section>
+      <${TrainingCard} />
       <section class="card" ...${tip("chatgpt")}>
         <h2>ChatGPT plan</h2>
         <p class="muted">Use GPT models through your subscription. This sign-in belongs to this app only; your existing Codex sign-in is not touched.</p>
         <div class="row">${account ? html`<span class="chip ok">Signed in${account.email ? ` as ${account.email}` : ""}</span><button type="button" class="button push" onClick=${() => attempt("logout")}>Sign out</button>` : html`<button type="button" class="button primary" onClick=${signIn}>Continue with ChatGPT</button>`}</div>
       </section>
-      <${ExtraTools} servers=${settings.servers} />
       <section class="card">
         <h2>About</h2>
         <p>An independent fork of OpenAI's open-source Codex, under the Apache 2.0 licence. It is not made or endorsed by OpenAI. The engine is Codex ${state.engineVersion}, unmodified.</p>
@@ -197,29 +220,30 @@ export function SettingsPage() {
   `;
 }
 
-function ExtraTools({ servers }) {
-  const [form, setForm] = useState({ name: "", target: "" });
-  useEffect(() => void lookAtServers(), [servers]);
-  const field = (key) => ({ value: form[key], onInput: (event) => setForm({ ...form, [key]: event.target.value }) });
-  const add = async (event) => {
-    event.preventDefault();
-    if (await attempt("saveServer", form)) setForm({ name: "", target: "" });
+/** Examples for training a model of your own. Off until you switch it on. */
+function TrainingCard() {
+  const { training } = state.settings;
+  const [data, setData] = useState();
+  const [thinking, setThinking] = useState(false);
+  useEffect(() => void (training && api("training").then(setData, () => {})), [training]);
+  const save = async () => {
+    const { text } = await api("trainingText", { thinking });
+    if (text) await saveFile("training-examples.jsonl", text, "application/x-ndjson");
   };
+  const clear = async () => {
+    if (!confirm("Delete all collected examples from this computer?")) return;
+    await attempt("clearTraining");
+    setData(await api("training"));
+  };
+  const terms = Object.entries(data?.terms ?? {});
   return html`
     <section class="card">
-      <h2 ...${tip("servers")}>Extra tools</h2>
-      <p class="muted">Connect MCP tool servers. New tasks can use them right away.</p>
-      ${servers.map(({ name, target }) => {
-        const now = state.servers?.find((entry) => entry.name === name && !entry.unknown);
-        return html`<div key=${name} class="row"><b>${name}</b><code class="clip" style=${{ flex: 1 }}>${target}</code>
-          ${now && html`<span class=${`chip ${now.error ? "bad" : "ok"}`} ...${customTip(name, now.error ?? now.tools.join(", "))}>${now.error ? "Not working" : `${now.tools.length} ${now.tools.length === 1 ? "tool" : "tools"}`}</span>`}
-          <button type="button" class="quiet" onClick=${() => attempt("removeServer", { name })} ...${tip("removeServer")}>Remove</button></div>`;
-      })}
-      <form class="row wrap" onSubmit=${add}>
-        <input required style=${{ width: "130px" }} placeholder="Name" aria-label="Name" ...${field("name")} ...${tip("serverName")} />
-        <input required class="mono" style=${{ flex: "1 1 260px", width: "auto" }} placeholder="npx -y @scope/server, or https://…" aria-label="Command or address" ...${field("target")} ...${tip("serverTarget")} />
-        <button class="button" ...${tip("servers")}>Add</button>
-      </form>
+      <h2 ...${tip("training")}>Training examples</h2>
+      <label class="check" ...${tip("training")}><input type="checkbox" checked=${training} onChange=${(event) => attempt("saveSettings", { training: event.target.checked })} /><span>Collect my finished work as examples for training a model of my own</span></label>
+      ${training && data && html`
+        <p class="muted small">${data.total ? `${data.total} ${data.total === 1 ? "example" : "examples"} so far, ${data.good} of them good. Failed, undone and badly rated work is left out.` : "Nothing yet. Only models whose terms allow it are collected, and never security work or private tasks."}</p>
+        ${terms.length > 0 && html`<ul class="plain-list">${terms.map(([slug, { allowed, why, source }]) => html`<li key=${slug} class="row"><span class=${`chip ${allowed ? "ok" : ""}`}>${allowed ? "Allowed" : "Not collected"}</span><b>${modelName(slug)}</b><span class="muted small clip" ...${customTip(modelName(slug), `${why}${source ? `\n${source}` : ""}`)}>${why}</span></li>`)}</ul>`}
+        <div class="row wrap"><button type="button" class="button" disabled=${!data.good} onClick=${save} ...${tip("trainingSave")}>Save as JSONL</button><label class="check small" ...${tip("trainingThinking")}><input type="checkbox" checked=${thinking} onChange=${(event) => setThinking(event.target.checked)} /><span>With the thinking</span></label>${data.total > 0 && html`<button type="button" class="quiet push" onClick=${clear}>Delete all</button>`}</div>`}
     </section>
   `;
 }

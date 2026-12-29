@@ -1,0 +1,444 @@
+/* The flow editor, and flows shown in a conversation ------------------------ */
+
+.flow-page {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-row: 1 / -1;
+  min-width: 0;
+}
+.flow-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  min-height: 0;
+}
+.flow {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface);
+  touch-action: none;
+  outline: none;
+  contain: strict;
+}
+.flow.editable {
+  cursor: grab;
+}
+.flow.panning,
+.flow.panning * {
+  cursor: grabbing !important;
+}
+.flow.on-line {
+  cursor: pointer;
+}
+.flow > canvas:first-child {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.flow-world {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+.fnode {
+  position: absolute;
+  inset: 0 auto auto 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: 0 1px 2px light-dark(rgb(30 32 28 / 0.06), rgb(0 0 0 / 0.3)), 0 4px 14px light-dark(rgb(30 32 28 / 0.06), rgb(0 0 0 / 0.24));
+  user-select: none;
+  contain: layout style;
+  transition: border-color 0.14s, box-shadow 0.14s;
+}
+.editable .fnode {
+  cursor: default;
+}
+.fnode:hover {
+  border-color: var(--muted);
+}
+.fnode:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.fnode.chosen {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent), 0 6px 20px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.fnode.goal {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.fnode.odd .fstate {
+  color: var(--warn);
+}
+.fnode.wrong {
+  border-color: var(--bad);
+}
+.fnode.wrong .fstate {
+  color: var(--bad);
+}
+.fnode.running {
+  border-color: var(--accent);
+  animation: glow 1.8s ease-in-out infinite;
+}
+.fnode.done .fstate {
+  color: var(--ok);
+}
+.fnode.failed {
+  border-color: var(--bad);
+}
+.fnode.failed .fstate {
+  color: var(--bad);
+}
+@keyframes glow {
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+}
+.fhead {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  height: 60px;
+  padding: 0 12px;
+}
+.ficon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  color: var(--hue, var(--accent));
+  background: color-mix(in srgb, var(--hue, var(--accent)) 14%, transparent);
+}
+.k-start {
+  --hue: var(--accent);
+}
+.k-model,
+.k-each {
+  --hue: light-dark(#4460b8, #9db2f5);
+}
+.k-race {
+  --hue: light-dark(#8a56b0, #c79be8);
+}
+.k-check,
+.k-tool {
+  --hue: light-dark(#3c6e7a, #86c3d1);
+}
+.k-decide,
+.k-ask {
+  --hue: light-dark(#96690c, #e4b75c);
+}
+.k-verify {
+  --hue: light-dark(#ac3024, #f08e80);
+}
+.k-end,
+.k-note {
+  --hue: var(--muted);
+}
+.ftitle {
+  display: grid;
+  min-width: 0;
+}
+.ftitle b,
+.ftitle small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ftitle b {
+  font-weight: 600;
+  line-height: 1.35;
+}
+.ftitle small {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+/* From far away only the names count, so they get the room. */
+.far .ftitle small {
+  display: none;
+}
+.far .ftitle b {
+  font-size: 19px;
+  line-height: 1.15;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.far .fouts {
+  font-size: 15px;
+}
+.fstate {
+  display: grid;
+  place-items: center;
+  width: 18px;
+}
+.fouts {
+  display: grid;
+  grid-auto-rows: 24px;
+  border-top: 1px solid var(--line);
+  padding-top: 1px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.fouts span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 16px 0 12px;
+  line-height: 24px;
+  text-align: right;
+}
+.k-note.fnode {
+  background: var(--warn-tint);
+  border-style: dashed;
+  box-shadow: none;
+}
+.fnote {
+  padding: 11px 13px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  white-space: pre-line;
+}
+.port {
+  position: absolute;
+  top: 31px;
+  width: 11px;
+  height: 11px;
+  margin: -5.5px;
+  border: 2px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--raised);
+  transition: border-color 0.12s, scale 0.12s, background-color 0.12s;
+}
+.port.in {
+  left: 0;
+}
+.port.out {
+  left: 100%;
+}
+.port.out.bad {
+  border-color: var(--bad);
+}
+/* A finger or a hurried hand hits a larger circle than the one it sees. */
+.editable .port.out::after {
+  content: "";
+  position: absolute;
+  inset: -11px;
+  border-radius: 50%;
+}
+.editable .port.out {
+  cursor: crosshair;
+}
+.editable .port.out:hover {
+  scale: 1.45;
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.flow-lasso {
+  display: none;
+  position: absolute;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  pointer-events: none;
+}
+.flow-bar {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--raised) 88%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: var(--shadow);
+  cursor: default;
+}
+.flow-bar .button {
+  margin-right: 4px;
+}
+.flow-bar .quiet {
+  min-width: 46px;
+}
+.flow-map {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  width: 172px;
+  height: 108px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--raised) 88%, transparent);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  touch-action: none;
+}
+.flow-line-tools {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  z-index: 3;
+}
+.line-tools {
+  position: absolute;
+  translate: -50% 16px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px 3px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+  cursor: default;
+  animation: rise 0.14s ease-out;
+}
+.quick-add {
+  position: absolute;
+  z-index: 5;
+  display: grid;
+  gap: 5px;
+  width: 320px;
+  padding: 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  cursor: default;
+  animation: rise 0.14s ease-out;
+}
+.quick-list {
+  max-height: 340px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.quick-list .option[aria-selected="true"] {
+  background: var(--sunken);
+}
+.flow-side {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 16px 16px 30px;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  overscroll-behavior: contain;
+}
+.flow-side fieldset {
+  display: grid;
+  gap: 8px;
+}
+.places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.problem {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 7px;
+  align-items: start;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--warn-tint);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+.problem svg {
+  margin-top: 2px;
+  color: var(--warn);
+}
+.problem.bad {
+  background: var(--bad-tint);
+}
+.problem.bad svg {
+  color: var(--bad);
+}
+.problem:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.hints ul {
+  display: grid;
+  gap: 6px;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.small-flow {
+  border-radius: 9px;
+  background: var(--sunken);
+}
+.small-flow [data-node] {
+  cursor: pointer;
+}
+.run > .small-flow {
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+}
+.miniature {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+.miniature path {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.1;
+}
+.miniature rect {
+  fill: color-mix(in srgb, var(--hue, var(--accent)) 50%, var(--raised));
+  stroke: none;
+}
+.flow-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(244px, 1fr));
+  gap: 12px;
+}
+.flow-card {
+  grid-template-rows: 1fr auto;
+}
+.flow-open {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  text-align: left;
+}
+.flow-open .miniature {
+  margin-bottom: 5px;
+}
+@media (max-width: 960px) {
+  .flow-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(140px, 38vh);
+  }
+  .flow-side {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .flow-map {
+    display: none;
+  }
+}

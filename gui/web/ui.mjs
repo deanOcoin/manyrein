@@ -1,5 +1,5 @@
 // Shared building blocks for every screen.
-import { h } from "./vendor/preact.mjs";
+import { Component, h } from "./vendor/preact.mjs";
 import { useEffect, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
 import { place, tip } from "./tips.mjs";
@@ -8,6 +8,31 @@ export const html = htm.bind(h);
 export * from "./vendor/hooks.mjs";
 export { render } from "./vendor/preact.mjs";
 export { customTip, quietTip, tip } from "./tips.mjs";
+
+/** Draws a part again only when `same(before, now)` says that something in it changed. */
+export function memo(Part, same) {
+  return class extends Component {
+    shouldComponentUpdate(next) {
+      return !same(this.props, next);
+    }
+    render(props) {
+      return h(Part, props);
+    }
+  };
+}
+/** An error in one part of the page stays there: the rest goes on, and you can try again. */
+export class Guard extends Component {
+  componentDidCatch(error) {
+    console.error(error);
+    this.setState({ error });
+  }
+  render({ children }, { error }) {
+    if (!error) return children;
+    return html`<div class="notice bad guard" role="alert"><${Icon} name="alert" /><div><span>This part of the page stopped working: ${error.message}</span><button type="button" class="button" onClick=${() => this.setState({ error: undefined })}>Try again</button></div></div>`;
+  }
+}
+
+export const calm = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)") ?? { matches: false };
 
 const ICONS = {
   plus: "M12 5v14M5 12h14",
@@ -46,6 +71,26 @@ const ICONS = {
   moon: "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z",
   refresh: "M20 11.5a8 8 0 1 0-2 5.8M20 5v6.5h-6.5",
   pin: "M9 4h6l-1 6 3.5 3.5h-11L10 10zM12 13.5V21",
+  window: "M4 5h16v14H4zM4 9h16M7 7h.01M9.5 7h.01",
+  screen: "M3.5 5h17v11.500h-17zM9 20h6M12 16.500V20",
+  box: "M12 3l8 4.200v9.600L12 21l-8-4.200V7.200zM4 7.200l8 4.300 8-4.300M12 11.500V21",
+  graph: "M4 5h5v5H4zM15 4h5v5h-5zM15 15h5v5h-5zM9 7.500h3.500v10H15M12.500 6.500H15",
+  export: "M12 15V4M7.500 8L12 3.500 16.500 8M5 14v5.500h14V14",
+  import: "M12 4v11M7.500 10.500L12 15l4.500-4.500M5 14v5.500h14V14",
+  play: "M8 5.500v13l10.500-6.500z",
+  undo: "M9 6L4.500 10.500 9 15M5 10.500h9a5 5 0 0 1 0 10h-2",
+  redo: "M15 6l4.500 4.500L15 15M19 10.500h-9a5 5 0 0 0 0 10h2",
+  fit: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  tidy: "M4 6h7M4 12h12M4 18h9M18 6h2M20 12h.01M17 18h3",
+  copies: "M8.500 8.500H20V20H8.500zM15.500 8.500V4H4v11.500h4.500",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.500V12l3 2",
+  hand: "M8 12V6.500a1.500 1.500 0 0 1 3 0V11M11 11V4.800a1.500 1.500 0 0 1 3 0V11M14 11V6.500a1.500 1.500 0 0 1 3 0v7.500c0 4-2.300 7-5.800 7-2.700 0-4.200-1.300-5.500-3.700L4.200 14c-.9-1.700 1-3 2.300-1.700L8 14",
+  sidebar: "M4 5h16v14H4zM9.500 5v14",
+  book: "M5 4.500h10.500A3.500 3.500 0 0 1 19 8v12H8.500A3.500 3.500 0 0 1 5 16.500zM8.500 8.500H15M8.500 12H15",
+  bolt: "M13 3L5 13.500h6L10.500 21 19 10.500h-6z",
+  more: "M6 12h.01M12 12h.01M18 12h.01",
+  note: "M5 4h14v11l-5 5H5zM14 20v-5h5",
+  linux: "M4 5h16v14H4zM7.500 9.500l3 2.500-3 2.500M12.500 15h4",
 };
 
 export const Icon = ({ name, size = 16 }) => html`

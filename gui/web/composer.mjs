@@ -1,17 +1,13 @@
 // Where requests are written, with every choice that shapes how they run.
+import { fillRoles, readyModels, suggestModel, suggestions } from "./choices.mjs";
 import { visible } from "./command.mjs";
+import { openFlow } from "./flow-editor.mjs";
+import { ACCESS, EFFORTS } from "./levels.mjs";
 import { api, attempt, openTask, set, state, toast } from "./store.mjs";
 import { ToolsMenu } from "./tools.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
 import { Icon, Menu, TextField, count, customTip, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
 
-export const ACCESS = {
-  look: { name: "Look only", icon: "eye", text: "Reads the folder. Cannot change anything or go online." },
-  edit: { name: "Edit folder", icon: "edit", text: "Changes files in this folder only. No internet. Asks before anything wider." },
-  internet: { name: "Edit and internet", icon: "globe", text: "Also reaches public websites, for example to install packages. Your own local services stay blocked." },
-  full: { name: "Everything", icon: "alert", text: "No sandbox at all. You approve every single command. Only for work that cannot run any other way." },
-};
-export const EFFORTS = { low: "Quick", medium: "Balanced", high: "Deep", max: "Maximum" };
 const CAPS = [null, 0.25, 1, 5, 20];
 const LAST = "last-choices";
 
@@ -25,39 +21,9 @@ export function defaultOptions() {
   return { effort: "high", access: "edit", cap: null, private: false, trusted: false, check: "", cwd: state.suggestedFolder, ...last, mode, models, engagementId: undefined };
 }
 
-const readyModels = () =>
-  state.models.filter((model) => model.tools !== false && (model.plan || state.hosts.find((host) => host.id === model.host)?.usable));
-
-/** A sensible first pick among models the user can already pay for. */
-function suggestModel() {
-  const ready = readyModels();
-  const favorite = ready.find((model) => state.settings.favorites?.includes(model.slug));
-  const liked = [/^gpt-6\.\d+-(sol|astra)$/, /kimi-k3\.\d+-pro$/, /warlock/, /pingu/, /glm-5\.\d+$/, /./];
-  return favorite ?? liked.map((pattern) => ready.find((model) => pattern.test(model.id))).find(Boolean);
-}
-
-/**
- * Gives every empty role a model, so a mode works with one click. Prefers a
- * model that is not used yet, because a second model has other blind spots,
- * and never one that costs far more than the user's own choice.
- */
-export function fillRoles(modeId, models) {
-  const filled = { ...models };
-  const main = modelOf(models.main);
-  const cost = (model) => (model.price ? model.price.in * 10 + model.price.out : 0);
-  const fair = readyModels().filter((model) => !main?.price || cost(model) <= cost(main) * 2);
-  const roles = state.modes.find((mode) => mode.id === modeId)?.roles ?? [];
-  for (const role of roles) {
-    if (filled[role.id] || role.optional || role.id === "stronger") continue;
-    const used = roles.map((other) => filled[other.id]); // other modes' roles don't count
-    const value = (model) => (used.includes(model.slug) ? -100 : 0) - (model.tested?.security === false && modeId === "sweep" ? 200 : 0) + (role.id === "hunter" && model.security ? 50 : 0) + (model.scores?.coding ?? 0) / 10 + (state.settings.favorites?.includes(model.slug) ? 20 : 0);
-    filled[role.id] = fair.toSorted((a, b) => value(b) - value(a))[0]?.slug ?? models.main;
-  }
-  return filled;
-}
-
+/** Work without the sandbox is a decision for one task, so it is never remembered. */
 export const remember = ({ mode, effort, access, cap, private: isPrivate, models, cwd }) =>
-  localStorage.setItem(LAST, JSON.stringify({ mode, effort, access: access === "full" ? "edit" : access, cap, private: isPrivate, models, cwd }));
+  localStorage.setItem(LAST, JSON.stringify({ mode, effort, access: ["full", "bypass"].includes(access) ? "edit" : access, cap, private: isPrivate, models, cwd }));
 
 /** `task` is undefined on the start screen. */
 export function Composer({ task, options, change, text, setText }) {
@@ -121,6 +87,7 @@ export function Composer({ task, options, change, text, setText }) {
   return html`
     ${task?.background?.length > 0 &&
     html`<div class="background" ...${tip("background")}>${task.background.map(({ processId, command }) => html`<div key=${processId} class="row"><span class="dot running"></span><span class="muted small">Still running</span><code class="clip">${visible(command)}</code><button type="button" class="quiet" data-always-works onClick=${() => attempt("endBackground", { taskId: task.id, processId })} ...${tip("background")}>End it</button></div>`)}</div>`}
+    ${options.access === "bypass" && !options.engagementId && html`<p class="bypass" ...${tip("bypass")}><${Icon} name="bolt" size=${14} />Bypass is on: this model can change anything on this computer without asking.</p>`}
     <div class="composer" onDragOver=${(event) => event.preventDefault()} onDrop=${(event) => (event.preventDefault(), addImages(event.dataTransfer.files))}>
       ${task?.queue?.length > 0 &&
       html`<ol class="queue" ...${tip("queued")}>${task.queue.map((message, n) => html`<li key=${n} class="row"><${Icon} name="steps" size=${13} /><span class="clip">${message.text || "Picture"}</span>
@@ -148,7 +115,7 @@ export function Composer({ task, options, change, text, setText }) {
       <div class="composer-tools">
         <${ModeMenu} task=${task} options=${options} change=${change} />
         <${ModelsMenu} mode=${mode} options=${options} change=${change} />
-        <${ToolsMenu} task=${task} options=${options} roles=${mode?.roles ?? []} access=${ACCESS[options.access].name} />
+        <${ToolsMenu} task=${task} options=${options} change=${change} roles=${mode?.roles ?? []} />
         <${EffortMenu} options=${options} change=${change} />
         <${AccessMenu} options=${options} change=${change} />
         <${CapMenu} options=${options} change=${change} spent=${task?.spent} />
@@ -222,17 +189,21 @@ function ModeMenu({ task, options, change }) {
   return html`
     <${Menu} width=${420} label=${html`<${Icon} name="steps" />${mode?.name}`} ...${tip("mode")}>
       ${(close) =>
-        groupsFor(options.engagementId).map(([group, modes]) => html`
+        html`${groupsFor(options.engagementId).map(([group, modes]) => html`
           <div key=${group} role="group" aria-label=${group}>
             <div class="nav-heading">${group}</div>
             ${modes.map((entry) => {
               const tooLate = entry.id === "lead" && main && !main.hasHelper; // tools are fixed once a conversation starts
-              return html`<${Option} key=${entry.id} on=${entry.id === options.mode} disabled=${tooLate} name=${entry.name} text=${entry.tagline} words=${customTip(entry.name, entry.tip)} note=${tooLate ? "new tasks only" : entry.cost} onClick=${() => (change({ mode: entry.id, models: fillRoles(entry.id, options.models) }), close())} />`;
+              return html`<${Option} key=${entry.id} on=${entry.id === options.mode} disabled=${tooLate} name=${entry.name} text=${entry.tagline} words=${customTip(entry.name, entry.tip)} note=${tooLate ? "new tasks only" : entry.flow ? `${entry.flow.nodes.length - 1} steps` : entry.cost} onClick=${() => (change({ mode: entry.id, models: fillRoles(entry.id, options.models) }), close())} />`;
             })}
           </div>`)}
+          <button type="button" class="option" onClick=${() => (close(), openFlow(flowIdOf(options.mode)))} ...${tip("openAsFlow")}><${Icon} name="graph" /><b>Open as a graph</b><span></span><small>See every step, change it, and keep it as your own.</small></button>`}
     <//>
   `;
 }
+
+/** The flow that shows how a way of working is built. */
+const flowIdOf = (mode) => (mode.startsWith("flow:") ? mode.slice(5) : state.flows.some((flow) => flow.id === mode) ? mode : { sweep: "webtest", verify: "webtest", fix: "hardening" }[mode]);
 
 function ModelsMenu({ mode, options, change }) {
   const roles = mode?.roles ?? [];
@@ -244,14 +215,15 @@ function ModelsMenu({ mode, options, change }) {
   }
   return html`
     <${Menu} width=${380} label=${html`<${Icon} name="layers" />${chosen < needed ? `${chosen} of ${needed} models` : `${chosen} models`}`} ...${tip("models")}>
-      ${(close) =>
-        roles.map(
+      ${(close) => html`
+        <div class="row wrap" style=${{ padding: "6px 9px" }}>${suggestions().map(({ id, name, about, model }) => html`<button type="button" key=${id} class="chip pick" onClick=${() => change({ models: fillRoles(options.mode, { ...options.models, main: model.slug }, { fresh: true }) })} ...${customTip(name, `${about} Sets every role around ${model.name}.`)}>${name}</button>`)}</div>
+        ${roles.map(
           (role) => html`
             <button type="button" key=${role.id} class="option" onClick=${() => (close(), pick(role))}>
               <span></span><b>${role.name}</b><span class="muted small">${options.models[role.id] ? `${modelName(options.models[role.id])} · ${hostName(modelOf(options.models[role.id])?.host)}` : role.optional ? "Optional" : "Choose…"}</span><small>${role.tip}</small>
             </button>
           `,
-        )}
+        )}`}
     <//>
   `;
 }
@@ -269,6 +241,8 @@ const EffortMenu = ({ options, change }) => {
   `;
 };
 
+const BYPASS = "Turn on Bypass for this task?\n\nThe model can then run any command, change any of your files and use your programs without asking. A mistake, or a page that tricks it, can do real damage. Passwords and keys in protected folders are no longer walled off either.\n\nStop ends it at any time, and the Activity page lists everything it did.";
+
 function AccessMenu({ options, change }) {
   if (options.engagementId) {
     const engagement = state.engagements.find((entry) => entry.id === options.engagementId);
@@ -276,9 +250,9 @@ function AccessMenu({ options, change }) {
   }
   const current = ACCESS[options.access];
   return html`
-    <${Menu} width=${360} label=${html`<${Icon} name=${current.icon} />${current.name}`} ...${tip("access")}>
+    <${Menu} width=${380} class=${options.access === "bypass" ? "alarm" : ""} label=${html`<${Icon} name=${current.icon} />${current.name}`} ...${tip("access")}>
       ${(close) => html`
-        ${Object.entries(ACCESS).map(([id, entry]) => html`<${Option} key=${id} on=${id === options.access} icon=${entry.icon} name=${entry.name} text=${entry.text} onClick=${() => (change({ access: id }), close())} />`)}
+        ${Object.entries(ACCESS).map(([id, entry]) => html`<${Option} key=${id} on=${id === options.access} icon=${entry.icon} name=${entry.name} text=${entry.text} onClick=${() => (close(), (id !== "bypass" || options.access === "bypass" || confirm(BYPASS)) && change({ access: id }))} />`)}
         <hr style=${{ margin: "6px 0" }} />
         <${Option} on=${options.private} icon="lock" name="Private routing" text="Only hosts that promise to keep nothing, enforced by the host." note=${options.private ? "On" : "Off"} onClick=${() => change({ private: !options.private })} />
       `}

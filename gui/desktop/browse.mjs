@@ -101,7 +101,9 @@ export class Browser {
   /** Shows a page in a part of the app's window, or takes it back out of sight. */
   place(id, bounds) {
     const window = this.#window();
+    const { id: _id, ...area } = bounds ?? {};
     const next = bounds && this.#views.get(id);
+    if (!next && !this.#shown) return;
     if (this.#shown && this.#shown !== next && !this.#shown.view.webContents.isDestroyed()) {
       this.#stage.contentView.addChildView(this.#shown.view);
       this.#shown.view.setBounds({ x: 0, y: 0, ...SIZE });
@@ -109,7 +111,7 @@ export class Browser {
     }
     if (next && window && !window.isDestroyed()) {
       if (this.#shown !== next) window.contentView.addChildView(next.view);
-      const { x, y, width, height } = Object.fromEntries(Object.entries(bounds).map(([key, value]) => [key, Math.max(0, Math.round(value))]));
+      const { x, y, width, height } = Object.fromEntries(Object.entries(area).map(([key, value]) => [key, Math.max(0, Math.round(value))]));
       next.view.setBounds({ x, y, width, height });
       next.view.setBorderRadius(8);
       next.view.webContents.setZoomFactor(Math.max(0.25, Math.min(1, width / SIZE.width)));

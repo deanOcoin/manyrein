@@ -34,10 +34,10 @@ test("every tool says what it is for, and what it says fits", async (t) => {
 });
 
 test("every tool that works offline gives the right answer to its own sample", async (t) => {
-  const { app, cwd } = await toolBench(t);
+  const { app, cwd, engagementId } = await toolBench(t);
   const offline = app.tools.view().flatMap((pack) => pack.tools).filter((tool) => tool.checks && ["none", "folder"].includes(tool.reach) && !tool.needs);
   assert.ok(offline.length > 5);
-  for (const { id } of offline) assert.deepEqual([id, await app.tools.check(id, { cwd })], [id, { ok: true, why: undefined }]);
+  for (const { id, engagement } of offline) assert.deepEqual([id, await app.tools.check(id, { cwd, engagementId: engagement ? engagementId : undefined })], [id, { ok: true, why: undefined }]);
   assert.equal(app.tools.status().transform_text.ok, true);
 });
 

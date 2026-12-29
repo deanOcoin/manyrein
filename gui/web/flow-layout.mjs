@@ -7,8 +7,10 @@ export const WIDTH = 236;
 export const GRID = 12;
 const TITLE = 62; // the name and the line below it
 const ROW = 24; // one result, when there are several
-const GAP_X = 84;
+const GAP_X = 72;
 const GAP_Y = 36;
+const GAP_ROW = 92; // between two rows, with room for a line on its way back to the left
+const PER_ROW = 4;
 
 export const heightOf = (node) => (node.kind === "note" ? 96 : TITLE + (outsOf(node).length > 1 ? outsOf(node).length * ROW + 6 : 0));
 export const inPort = (node) => ({ x: node.x, y: node.y + TITLE / 2 });
@@ -28,20 +30,26 @@ export function boundsOf(nodes) {
 
 /**
  * The line of a connection as Bézier points: [start, control, control, end] or
- * two such pieces. A way back runs below both steps, so it never hides one.
+ * two such pieces. A way to the left runs at the height `y`.
  */
-export function curveOf(a, b, low = Math.max(a.y, b.y)) {
+export function curveOf(a, b, y = Math.max(a.y, b.y) + 88) {
   if (b.x >= a.x + 24) {
     const pull = Math.min(130, Math.max(36, (b.x - a.x) / 2));
     return [[a, { x: a.x + pull, y: a.y }, { x: b.x - pull, y: b.y }, b]];
   }
-  const y = low + 58;
   const middle = { x: (a.x + b.x) / 2, y };
   const reach = Math.max(60, Math.min(120, (a.x - b.x) / 4 + 50));
   return [
     [a, { x: a.x + reach, y: a.y }, { x: a.x + reach, y }, middle],
     [middle, { x: b.x - reach, y }, { x: b.x - reach, y: b.y }, b],
   ];
+}
+
+/** The line between two steps. On its way to the left it goes between them, or below both, so it never hides one. */
+export function lineBetween(start, out, end) {
+  const [startEnds, endEnds] = [start, end].map((node) => node.y + heightOf(node));
+  const y = end.y - startEnds > 24 ? (startEnds + end.y) / 2 : start.y - endEnds > 24 ? (endEnds + start.y) / 2 : Math.max(startEnds, endEnds) + 34;
+  return curveOf(outPort(start, out), inPort(end), y);
 }
 
 export function pointOn([a, b, c, d], t) {
@@ -78,7 +86,18 @@ function forward(flow) {
   return flow.edges.filter((edge) => !back.has(edge));
 }
 
-/** Arranges the steps from left to right in columns, with few crossings. Notes stay where they are. */
+/** Cuts a long flow into rows, like text, where the fewest lines cross. -> the first column of each row */
+function rowsOf(count, edges, column) {
+  const starts = [0];
+  while (count - starts.at(-1) > PER_ROW + 1) {
+    const crossing = (at) => edges.filter((edge) => column.get(edge.from) < at && column.get(edge.to) >= at).length;
+    const full = starts.at(-1) + PER_ROW;
+    starts.push(crossing(full - 1) < crossing(full) ? full - 1 : full);
+  }
+  return starts;
+}
+
+/** Arranges the steps from left to right in columns and, if there are many, in rows. Notes stay where they are. */
 export function tidy(flow) {
   const steps = flow.nodes.filter((node) => node.kind !== "note");
   if (!steps.length) return flow;
@@ -112,9 +131,15 @@ export function tidy(flow) {
     for (const list of columns.toReversed()) spread(list, (node) => average(from(plain, node.id).map((edge) => place.get(edge.to))) ?? place.get(node.id));
     for (const list of columns) spread(list, (node) => average(into(plain, node.id).map(portOf)) ?? place.get(node.id));
   }
-  const top = Math.min(...steps.map((node) => place.get(node.id)));
-  return {
-    ...flow,
-    nodes: flow.nodes.map((node) => (node.kind === "note" ? node : { ...node, x: snap(column.get(node.id) * (WIDTH + GAP_X)), y: snap(place.get(node.id) - top) })),
-  };
+  const starts = rowsOf(columns.length, plain.edges, column);
+  const rowOf = (node) => starts.findLastIndex((at) => column.get(node.id) >= at);
+  const at = new Map();
+  let top = 0;
+  for (const row of starts.keys()) {
+    const inRow = steps.filter((node) => rowOf(node) === row);
+    const first = Math.min(...inRow.map((node) => place.get(node.id)));
+    for (const node of inRow) at.set(node.id, { x: snap((column.get(node.id) - starts[row]) * (WIDTH + GAP_X)), y: snap(top + place.get(node.id) - first) });
+    top = Math.max(...inRow.map((node) => at.get(node.id).y + heightOf(node))) + GAP_ROW;
+  }
+  return { ...flow, nodes: flow.nodes.map((node) => ({ ...node, ...at.get(node.id) })) };
 }

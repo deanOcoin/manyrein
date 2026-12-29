@@ -1,7 +1,10 @@
 // The "Tools" menu: what a model can do here, whether that was ever shown to
 // work with it, and how it went in this task.
+import { ACCESS } from "./levels.mjs";
+import { toolOf } from "./results.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
 import { TOOLS, basicTools, serverId, toolsFor } from "./toolbox.mjs";
+import { SETTINGS, without } from "./segments.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
 import { Icon, Menu, ago, customTip, html, money, tip, useEffect } from "./ui.mjs";
 
@@ -111,7 +114,7 @@ function ModelTools({ slug, task, options, access }) {
   const busy = state.checking.includes(slug);
   const cost = costOf(model);
   const checkedAt = Math.max(0, ...Object.values(state.toolbox[slug] ?? {}).map(({ at, by }) => (by === "check" ? at : 0)));
-  const invented = Object.keys(used).filter((id) => !TOOLS[id] && !/^mcp__|mcp_resource/.test(id));
+  const invented = Object.keys(used).filter((id) => !TOOLS[id] && !toolOf(id) && !/^mcp__|mcp_resource/.test(id));
   const asks = options.engagementId ? [] : { look: ["apply_patch"], full: ["exec_command", "apply_patch"] }[options.access] ?? [];
   return html`
     <section>
@@ -132,26 +135,54 @@ function ModelTools({ slug, task, options, access }) {
   `;
 }
 
+const NEXT = { always: "needed", needed: "off", off: "always" };
+
+/** The app's own tools, pack by pack, for this task only. */
+function Packs({ task, options, change }) {
+  const used = usedHere(task);
+  const where = options.engagementId ? "engagement" : options.access;
+  return html`
+    <section>
+      <header class="row"><b>The app's own tools</b><button type="button" class="quiet push" onClick=${() => set({ page: "tools", taskId: null })} ...${tip("navTools")}>All tools</button></header>
+      <ul>
+        ${state.packs.map((pack) => {
+          const usual = state.settings.packs?.[pack.id] ?? pack.usual[where];
+          const now = options.packs?.[pack.id] ?? usual;
+          const uses = pack.tools.reduce((sum, tool) => sum + (used[tool.id]?.used ?? 0), 0);
+          const next = NEXT[now];
+          return html`<li key=${pack.id} class=${`tool ${now === "off" ? "off" : ""}`} ...${customTip(pack.name, `${pack.about} ${SETTINGS[now][1]}`)}>
+            <span class="muted"><${Icon} name=${pack.icon} /></span><b>${pack.name}</b>
+            <button type="button" class=${`chip pick ${now === "always" ? "accent" : ""}`} onClick=${() => change({ packs: without(options.packs, pack.id, next === usual ? undefined : next) })} aria-label=${`${pack.name}: ${SETTINGS[now][0]}. Click for ${SETTINGS[next][0]}`}>${SETTINGS[now][0]}</button>
+            ${uses > 0 && html`<small>Used ${times(uses)} in this task</small>`}
+          </li>`;
+        })}
+      </ul>
+      <p class="muted small">This holds for this task only. On the Tools page you set it for all.</p>
+    </section>
+  `;
+}
+
 /** What does not depend on the model: the internet and extra tools. */
 function SharedTools({ task, options, access }) {
   const { servers } = state.settings;
   useEffect(() => void (options.engagementId || lookAtServers()), [servers]);
   const scoped = Boolean(options.engagementId);
-  const online = scoped || ["internet", "full"].includes(options.access);
+  const online = scoped || ["internet", "full", "bypass"].includes(options.access);
   const used = usedHere(task);
   return html`
     <section>
       <header><b>For every model</b></header>
       <ul>
-        <${Tool} name="Internet" about="Commands such as curl or git can reach websites. There is no separate web search tool." look=${online ? "on" : "off"} details=${[scoped ? "Only the hosts in the scope of this engagement." : online ? "Through commands. There is no separate web search." : `Access is set to "${access}". Choose "Edit and internet" to open it.`]} />
+        <${Tool} name="Internet for commands" about="Commands such as curl or npm can reach websites. Searching the web and reading pages is a tool of the app and works without it." look=${online ? "on" : "off"} details=${[scoped ? "Only the hosts in the scope of this engagement." : online ? undefined : `Access is set to "${access}". Choose "Edit and internet" to open it.`]} />
         ${serversOf(options).map(({ id, look, why, tools }) => html`<${Tool} key=${id} name=${id} about=${tools?.length ? `Extra tools: ${tools.join(", ")}` : "Extra tools you connected in Settings."} look=${look} words=${look === "works" ? `${tools.length} ${tools.length === 1 ? "tool" : "tools"} connected` : undefined} details=${[why, inThisTask(used[serverId(id)])]} />`)}
       </ul>
-      <button type="button" class="quiet" onClick=${() => set({ page: "settings" })} ...${tip("servers")}>${servers.length ? "Change extra tools" : "Connect extra tools"}</button>
+      <button type="button" class="quiet" onClick=${() => set({ page: "tools", taskId: null })} ...${tip("servers")}>${servers.length ? "Change extra tools" : "Connect extra tools"}</button>
     </section>
   `;
 }
 
-export function ToolsMenu({ task, options, roles, access }) {
+export function ToolsMenu({ task, options, roles, change }) {
+  const access = ACCESS[options.access].name;
   const slugs = [...new Set(roles.map((role) => options.models[role.id]))].filter(modelOf);
   if (!slugs.length) return null;
   // A broken extra tool shows on the button as soon as it is known.
@@ -160,6 +191,7 @@ export function ToolsMenu({ task, options, roles, access }) {
   return html`
     <${Menu} width=${430} label=${html`<span style=${{ color: `var(--${tone || "muted"})`, display: "flex" }}><${Icon} name=${{ ok: "check", bad: "alert" }[tone] ?? "gear"} /></span>${busy ? "Checking…" : words}`} ...${tip("tools")}>
       ${() => html`<div class="tools">
+        <${Packs} task=${task} options=${options} change=${change} />
         ${slugs.map((slug) => html`<${ModelTools} key=${slug} slug=${slug} task=${task} options=${options} access=${access} />`)}
         <${SharedTools} task=${task} options=${options} access=${access} />
       </div>`}

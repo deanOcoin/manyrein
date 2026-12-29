@@ -18,6 +18,7 @@ import { Linux } from "./linux.mjs";
 import { LanguageServers } from "./lsp.mjs";
 import { Modes } from "./modes.mjs";
 import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
+import { startPractice } from "./practice.mjs";
 import { Recall } from "./recall.mjs";
 import { Security } from "./security.mjs";
 import { walledSnapshots } from "./snapshots.mjs";
@@ -26,12 +27,15 @@ import { Tasks } from "./tasks.mjs";
 import { Toolbox } from "./toolcheck.mjs";
 import { Training } from "./training.mjs";
 import { Tools } from "./tools/index.mjs";
+import { surface, traffic } from "./tools/webapp.mjs";
 import { parse, parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
 
 const run = promisify(execFile);
 const REPO = path.join(import.meta.dirname, "../..");
 const CATALOG_AGE = 6 * 60 * 60_000;
+const PRACTICE_PORT = 4180;
+const PRACTICE_NAME = "Practice target";
 const { version: VERSION } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"));
 const DEFAULTS = { maskSecrets: true, failover: true, theme: "system", favorites: [], customHosts: [], servers: [] };
 
@@ -225,6 +229,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
 
   // -------------------------------------------------------------- actions
 
+  let practice; // { url, engagementId, close } while the practice target runs
   const newest = new Map(); // host id -> the key that was entered last, while hosts are still being asked about it
   const api = {
     state: async () => ({
@@ -235,6 +240,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
       packs: app.tools.view(),
       toolStatus: app.tools.status(),
       browsing: app.browsers.view(),
+      practice: practice ? { url: practice.url, engagementId: practice.engagementId } : null,
       hosts: app.hosts.view(),
       modes: app.modes.list(),
       flows: app.flows.list(),
@@ -275,10 +281,34 @@ export async function startApp({ dataDir, bin, port, shell }) {
     saveFlow: async (flow) => app.flows.save(flow),
     removeFlow: async ({ id }) => app.flows.remove(id),
     closeBrowser: async ({ taskId }) => app.browsers.close(tasks.get(taskId)),
+    browserPicture: async ({ taskId }) => ({ url: await app.browsers.of(tasks.get(taskId))?.picture() }),
 
     // The app's own tools
     tryTool: async ({ id, args, cwd, engagementId }) => app.tools.tryOut(id, args, { cwd, engagementId }),
-    checkTool: async ({ id, cwd }) => app.tools.check(id, { cwd }),
+    checkTool: async ({ id, cwd }) => {
+      const needsTarget = app.tools.needsEngagement(id) || JSON.stringify(app.tools.get(id).sample).includes("PRACTICE");
+      const practice = needsTarget ? await api.practice({}) : undefined;
+      return app.tools.check(id, { cwd, practice: practice?.url, engagementId: practice?.engagementId });
+    },
+    /** The target with deliberate mistakes, and an engagement that allows nothing else. */
+    practice: async ({ stop }) => {
+      if (stop) {
+        practice?.close();
+        practice = undefined;
+        app.emit("patch", { patch: { practice: null } });
+        return {};
+      }
+      if (!practice) {
+        const server = await startPractice(PRACTICE_PORT).catch(() => startPractice());
+        const known = app.security.engagements().find((entry) => entry.name === PRACTICE_NAME);
+        const rules = `The target is ${server.url}, a small notes app with deliberate mistakes. Test nothing else on this computer. Accounts: alice / alice123 and bob / bob123.`;
+        const fresh = { name: PRACTICE_NAME, kind: "lab", authorization: "It belongs to this app and runs on this computer only.", scope: ["127.0.0.1", "localhost"], check: "auto", confirmed: true };
+        const { id } = known?.rules === rules ? known : await app.security.saveEngagement({ ...(known ?? fresh), rules });
+        practice = { url: server.url, engagementId: id, close: server.close };
+        app.emit("patch", { patch: { practice: { url: practice.url, engagementId: id } } });
+      }
+      return { url: practice.url, engagementId: practice.engagementId };
+    },
     linux: async () => app.linux.status(),
     installLinux: async () => app.linux.install(),
     prepareLinux: async ({ id, sets }) => app.linux.prepare(id, sets),
@@ -388,6 +418,19 @@ export async function startApp({ dataDir, bin, port, shell }) {
       return { entries, broken: app.security.checkEvidence(id), total: all.length };
     },
     coverage: async ({ id }) => app.security.coverage(id),
+    /** The requests of an engagement without their contents, newest first. */
+    traffic: async ({ id, query = "" }) => {
+      const all = traffic(store, app.security.engagement(id).id);
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = all.filter((entry) => words.every((word) => `${entry.method} ${entry.url} ${entry.status} ${entry.session ?? ""} ${entry.tool}`.toLowerCase().includes(word)));
+      return { total: all.length, found: found.length, entries: found.slice(-500).reverse().map(({ request, response, ...entry }) => entry) };
+    },
+    trafficEntry: async ({ id, n }) => {
+      const found = traffic(store, app.security.engagement(id).id).find((entry) => entry.n === n);
+      if (!found) throw new Error("That request is not in the log any more.");
+      return found;
+    },
+    surface: async ({ id }) => ({ hosts: surface(store, app.security.engagement(id).id) }),
     replay: async ({ id }) => app.security.replay(app.security.finding(id), { byHand: true }),
     startBuild: async ({ taskId, runId }) => app.modes.startBuild(taskId, runId),
     startHunt: async ({ taskId, runId, areas }) => app.modes.startHunt(taskId, runId, areas),
@@ -448,6 +491,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
     ready,
     close() {
       app.closing = true;
+      practice?.close();
       engine.stop();
       app.browsers.stop();
       app.computer.close();

@@ -18,10 +18,11 @@ test("every explanation a control asks for exists", () => {
 });
 
 test("every explanation is used, short and plain", () => {
-  const unused = Object.keys(WORDS).filter((key) => !code.includes(`"${key}"`));
+  const isBuilt = (key) => key.startsWith("flow_"); // put together from the name of a field
+  const unused = Object.keys(WORDS).filter((key) => !code.includes(`"${key}"`) && !isBuilt(key));
   assert.deepEqual(unused, []);
   for (const [key, [title, text]] of Object.entries(WORDS)) {
-    assert.ok(title.length <= 32 && text.length <= 330, `${key} is too long`);
+    assert.ok(title.length <= 32 && text.length <= 330, `${key} is too long: ${text.length}`);
     assert.match(text, /[.!]$/, `${key} should end a sentence`);
   }
 });

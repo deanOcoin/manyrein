@@ -481,7 +481,7 @@ export default {
   name: "Encoding and crypto",
   icon: "swap",
   about: "Decodes, hashes and recognizes data, looks into tokens and certificates, and breaks weak ciphers. Works offline.",
-  when: ({ engagement }) => (engagement ? "always" : "needed"),
+  when: () => "needed",
   tools: [
     {
       id: "transform_text",

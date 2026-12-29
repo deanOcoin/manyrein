@@ -1,4 +1,5 @@
 // The model list, used both to pick a model and to manage hosts and prices.
+import { load, suggestions } from "./choices.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
 import { ToolChip, checkTools } from "./tools.mjs";
 import { hostName } from "./transcript.mjs";
@@ -7,14 +8,11 @@ import { Dialog, Icon, IconButton, ago, count, customTip, html, money, tip, useM
 const SHOWN = 120;
 const perMillion = (value) => (value == null ? "" : value === 0 ? "free" : `$${value < 0.1 ? value.toFixed(3) : value.toFixed(2)}`);
 const isUsable = (model) => model.plan || state.hosts.find((host) => host.id === model.host)?.usable;
-/** Agents mostly read: weigh input about ten to one. */
-const typical = (model) => (model.price ? model.price.in * 10 + model.price.out : model.plan ? 0 : Infinity);
-
 const rank = ({ scores }) => (scores?.coding ?? 0) + (scores?.cyber ?? 0) / 2;
 
 const SORTS = {
   best: ["Suggested", (a, b) => rank(b) - rank(a) || (b.created ?? 0) - (a.created ?? 0)],
-  price: ["Cheapest", (a, b) => typical(a) - typical(b)],
+  price: ["Cheapest", (a, b) => load(a) - load(b)],
   newest: ["Newest", (a, b) => (b.created ?? 0) - (a.created ?? 0)],
   context: ["Most context", (a, b) => (b.context ?? 0) - (a.context ?? 0)],
   coding: ["Coding score", (a, b) => (b.scores?.coding ?? -1) - (a.scores?.coding ?? -1)],
@@ -134,6 +132,7 @@ export function ModelPicker() {
   const close = () => set({ picking: undefined });
   return html`<${Dialog} title=${title} wide onClose=${close}>
     ${optional && current && html`<div class="row"><button type="button" class="button" onClick=${() => (onPick(undefined), close())} ...${tip("leaveEmpty")}>Leave this role empty</button></div>`}
+    ${suggestions().length > 0 && html`<div class="suggested">${suggestions().map(({ id, name, about, model }) => html`<button type="button" key=${id} class="choice" aria-pressed=${model.slug === current} onClick=${() => (onPick(model.slug), close())} ...${customTip(name, `${about} Worked out from today's prices and scores.`)}><span class="muted small">${name}</span><b class="clip">${model.name}</b><span class="muted small num">${model.price ? `$${model.price.in} in, $${model.price.out} out` : "In your plan"}</span></button>`)}</div>`}
     <${ModelTable} security=${security} startReady=${state.hosts.some((host) => host.usable) || Boolean(state.account)} current=${current} onPick=${(slug) => (onPick(slug), close())} />
     <p class="muted small">Missing a model? <button type="button" class="link" onClick=${() => (close(), set({ page: "models" }))} ...${tip("navModels")}>Add or change keys</button></p><//>`;
 }
@@ -181,7 +180,7 @@ export function ModelsPage() {
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const ready = state.hosts.filter((host) => host.usable);
-  const rest = state.hosts.filter((host) => !host.usable && (!host.local || host.custom)).sort((a, b) => Boolean(b.custom) - Boolean(a.custom));
+  const rest = state.hosts.filter((host) => !host.usable && (!host.local || host.custom)).sort((a, b) => Boolean(b.custom) - Boolean(a.custom)); // NanoGPT comes first in the server's list
   const refresh = async () => (setBusy(true), await attempt("refreshModels"), setBusy(false));
   return html`
     <div class="page"><div class="page-body">
@@ -204,7 +203,7 @@ export function ModelsPage() {
 
 const HostCard = ({ host }) => html`
   <article class="card">
-    <header class="row"><h3>${host.name}</h3>
+    <header class="row"><h3>${host.name}</h3>${host.id === "nanogpt" && !host.usable && html`<span class="chip accent" ...${tip("nanogpt")}>Recommended</span>`}
       ${host.usable && html`<span class="chip ok push" ...${tip(host.keyFrom === "environment" ? "hostEnvironment" : "hostKey")}><${Icon} name="check" size=${12} />${host.local ? "Running" : host.keyFrom === "environment" ? "Key from your shell" : "Ready"}</span>`}
     </header>
     ${host.note && html`<p class="muted small">${host.note}</p>`}

@@ -1,7 +1,7 @@
 // Model output is untrusted, so it is turned into elements, never into HTML.
 // Images are shown as links: loading one would let a page or a prompt leak
 // data through its address.
-import { html, tip } from "./ui.mjs";
+import { calm, html, memo, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 const INLINE =
   /(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)|!?\[([^\]\n]{0,500})\]\(<?([^()\s>]*(?:\([^()]*\)[^()\s>]*)*)>?(?:\s+"[^"]*")?\)|\*\*([\s\S]+?)\*\*|\*([^*\s](?:[^*\n]*[^*\s])?)\*|(?<!\w)_([^_\n]+?)_(?!\w)|~~([\s\S]+?)~~|(https?:\/\/[^\s<>()\]]*[^\s<>()\].,;:!?'"])/g;
@@ -103,6 +103,57 @@ export function markdown(text, depth = 0) {
     out.push(html`<p>${inline(paragraph.join("\n"))}</p>`);
   }
   return out;
+}
+
+// ---------------------------------------------------------- growing texts
+
+/**
+ * Cuts a text where one block ends and an unrelated one begins, so a text that
+ * grows only has to be read again from its last cut on.
+ */
+export function cut(text) {
+  const parts = [];
+  let from = 0;
+  let at = 0;
+  let fence;
+  let wasBlank = false;
+  for (const line of text.split("\n")) {
+    const mark = line.match(FENCE)?.[1];
+    // Indented lines and list items can still belong to the list before them.
+    if (wasBlank && !fence && line.trim() && !/^\s/.test(line) && !ITEM.test(line) && at > from) {
+      parts.push(text.slice(from, at));
+      from = at;
+    }
+    if (fence ? line.trim().startsWith(fence) : mark) fence = fence ? undefined : mark;
+    wasBlank = !line.trim();
+    at += line.length + 1;
+  }
+  parts.push(text.slice(from));
+  return parts;
+}
+
+const Block = memo(({ text }) => markdown(text), (a, b) => a.text === b.text);
+
+/** A text of a model. While it is `live`, it appears evenly instead of in bursts. */
+export function Prose({ text, live, class: extra = "" }) {
+  const shown = useSteady(text, live);
+  return html`<div class=${`prose ${extra}`}>${cut(shown).map((part, n) => html`<${Block} key=${n} text=${part} />`)}</div>`;
+}
+
+/** How much of a growing text to show now: it catches up fast, but never in one jump. */
+function useSteady(text, live) {
+  const [, redraw] = useState(0);
+  const at = useRef(live && text.length < 400 ? 0 : text.length); // what was there before you came is there at once
+  if (!live || calm.matches || at.current > text.length) at.current = text.length;
+  useEffect(() => {
+    if (at.current >= text.length) return;
+    const frame = requestAnimationFrame(() => {
+      at.current = Math.min(text.length, at.current + Math.max(2, Math.ceil((text.length - at.current) / 9)));
+      redraw((n) => n + 1);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+  return at.current >= text.length ? text : text.slice(0, at.current);
 }
 
 function list(lines, [, indent, marker], depth) {

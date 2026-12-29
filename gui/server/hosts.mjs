@@ -42,6 +42,7 @@ const noTraining = { provider: { zdr: true, data_collection: "deny" } };
  * price:     how to read a price from one catalog entry
  * modelsDev: this host's id in models.dev, for prices it does not publish
  * private:   request fields that make the host itself enforce no-retention
+ * economy:   request fields that ask for the cheapest route, if you want that
  * always:    request fields every call to this host needs
  * parallel:  requests the host allows at once
  * maker:     the model maker's own API, which already uses the right sampling
@@ -79,6 +80,7 @@ export const HOSTS = [
         1000,
       ),
     private: noTraining,
+    economy: { caching: true }, // measured with Kimi: a first request for $0.0023 instead of $0.0115
     balance: ["https://api.nano-gpt.com/api/check-balance", (json) => json.usd_balance, "POST"],
   },
   {

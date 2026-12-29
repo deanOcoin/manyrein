@@ -1,0 +1,170 @@
+// A setup as a small file: the way of working or a whole flow, the models and
+// the limits. No keys, no folders, no engagements. What comes from a file is
+// shown before it is used, and it never gets more access by itself.
+import { visible } from "./command.mjs";
+import { ACCESS, EFFORTS } from "./levels.mjs";
+import { KINDS, readFlow } from "./flow-rules.mjs";
+import { Miniature } from "./flow-view.mjs";
+import { fileName, openFile, saveFile } from "./native.mjs";
+import { toolOf } from "./results.mjs";
+import { api, set, state, toast } from "./store.mjs";
+import { Dialog, Icon, customTip, html, tip, useMemo, useState } from "./ui.mjs";
+
+const modeOf = (id) => state.modes.find((mode) => mode.id === id);
+const flowOf = (mode = "") => (mode.startsWith("flow:") ? state.flows.find((flow) => flow.id === mode.slice(5)) : undefined);
+const last = (slug) => slug.split("/").at(-1).toLowerCase();
+const isReady = (model) => model && model.tools !== false && (model.plan || state.hosts.find((host) => host.id === model.host)?.usable);
+
+/** The text of the file. `flow`: as it is in the editor right now */
+function writeSetup(options, flow = flowOf(options.mode)) {
+  const kept = Object.fromEntries(["effort", "access", "cap", "private", "check", "firstWins", "packs"].filter((name) => options[name] != null && options[name] !== "" && options[name] !== false).map((name) => [name, options[name]]));
+  const models = Object.fromEntries(Object.entries(options.models ?? {}).filter(([, slug]) => slug));
+  return JSON.stringify(
+    {
+      manyrein: "setup",
+      version: 1,
+      name: flow?.name ?? modeOf(options.mode)?.name ?? "Setup",
+      savedAt: new Date().toISOString().slice(0, 10),
+      options: { ...(!flow && { mode: options.mode }), ...kept, ...(Object.keys(models).length && { models }) },
+      ...(flow && { flow: { name: flow.name, about: flow.about, nodes: flow.nodes, edges: flow.edges } }),
+    },
+    null,
+    1,
+  );
+}
+
+const pick = (value, table) => (Object.hasOwn(table, value) ? value : undefined);
+
+/** -> what a file asks for, with only what belongs in one. Throws in plain words. */
+export function readSetup(text) {
+  let given;
+  try {
+    given = JSON.parse(text);
+  } catch {
+    throw new Error("This file is not a setup: it cannot be read.");
+  }
+  if (Array.isArray(given?.nodes)) given = { manyrein: "setup", name: given.name, flow: given }; // only a flow is fine, too
+  if (given?.manyrein !== "setup") throw new Error("This file is not a setup of this app.");
+  if (given.version > 1) throw new Error("This setup comes from a newer version of the app. Update the app first.");
+  const { options = {}, flow } = given;
+  const models = Object.fromEntries(Object.entries(options.models ?? {}).filter(([role, slug]) => /^[a-z]{1,20}$/i.test(role) && typeof slug === "string").slice(0, 10).map(([role, slug]) => [role, slug.slice(0, 200)]));
+  return {
+    name: String(given.name ?? "Setup").slice(0, 60),
+    flow: flow && { ...readFlow(flow), id: undefined },
+    options: {
+      mode: typeof options.mode === "string" ? options.mode.slice(0, 60) : undefined,
+      effort: pick(options.effort, EFFORTS),
+      access: pick(options.access, ACCESS),
+      cap: Number(options.cap) > 0 ? Number(options.cap) : undefined,
+      private: options.private === true || undefined,
+      check: typeof options.check === "string" ? options.check.slice(0, 2000) : undefined,
+      firstWins: options.firstWins === true || undefined,
+      packs: Object.fromEntries(Object.entries(options.packs ?? {}).filter(([id, value]) => state.packs.some((pack) => pack.id === id) && ["always", "needed", "off"].includes(value))),
+      models,
+    },
+  };
+}
+
+const COMMANDS = { run_tests: "command", linux_run: "command", run_applescript: "script", browser_run: "code" };
+/** Everything in a setup that runs something on this computer. -> [[where, command]] */
+function commandsIn({ options, flow }) {
+  const nodes = flow?.nodes ?? [];
+  return [
+    ...(options.check ? [["Done when this passes", options.check]] : []),
+    ...nodes.filter((node) => node.kind === "check" && node.command?.trim()).map((node) => [node.name, node.command]),
+    ...nodes.filter((node) => node.kind === "tool").map((node) => [node.name, node.args?.[COMMANDS[node.tool]] ?? `${toolOf(node.tool)?.name ?? node.tool} ${node.args ? JSON.stringify(node.args) : ""}`]),
+  ];
+}
+
+/** The same model, the same model at another host, or nothing. */
+function nearest(slug) {
+  const same = state.models.find((model) => model.slug === slug);
+  if (isReady(same)) return slug;
+  return state.models.filter((model) => last(model.id) === last(slug) && isReady(model)).sort((a, b) => (a.price?.in ?? 0) - (b.price?.in ?? 0))[0]?.slug;
+}
+
+/** Puts models that work here into a setup. -> { ready, changed: [[wanted, instead]] } */
+function fitModels(setup) {
+  const changed = new Map();
+  const fit = (slug) => {
+    if (!slug) return slug;
+    const found = nearest(slug);
+    if (found !== slug) changed.set(slug, found);
+    return found;
+  };
+  const step = (node) => ({ ...node, ...Object.fromEntries(["model", "helper", "partner", "judge"].filter((name) => node[name]).map((name) => [name, fit(node[name])])), ...(node.models && { models: node.models.map(fit).filter(Boolean) }) });
+  const models = Object.fromEntries(Object.entries(setup.options.models).map(([role, slug]) => [role, fit(slug)]).filter(([, slug]) => slug));
+  return { ready: { ...setup, options: { ...setup.options, models }, flow: setup.flow && { ...setup.flow, nodes: setup.flow.nodes.map(step) } }, changed: [...changed] };
+}
+
+export const saveSetup = (options, flow) => {
+  const text = writeSetup(options, flow);
+  return saveFile(`${fileName(JSON.parse(text).name)}.manyrein`, text);
+};
+export async function importSetup(file) {
+  const given = file ?? (await openFile(".manyrein,.json,application/json"));
+  if (!given) return;
+  try {
+    set({ setup: readSetup(given.text) });
+  } catch (error) {
+    toast(error.message, "bad");
+  }
+}
+
+/** The two buttons, side by side. */
+export const SetupButtons = ({ options, flow }) => html`
+  <span class="pair" role="group" aria-label="Setup">
+    <button type="button" class="button" onClick=${() => saveSetup(options, flow)} ...${tip("saveSetup")}><${Icon} name="export" size=${15} />Save</button>
+    <button type="button" class="button" onClick=${() => importSetup()} ...${tip("importSetup")}><${Icon} name="import" size=${15} />Import</button>
+  </span>
+`;
+
+/** What a file brings, before anything of it is used. */
+export function SetupDialog() {
+  const { ready, changed } = useMemo(() => fitModels(state.setup), [state.setup, state.models]);
+  const { name, flow, options } = ready;
+  const [busy, setBusy] = useState(false);
+  const close = () => set({ setup: undefined });
+  const commands = commandsIn(ready);
+  const mode = modeOf(options.mode);
+  const wants = options.access && !["look", "edit"].includes(options.access) ? ACCESS[options.access] : undefined;
+  const nameOf = (slug) => state.models.find((model) => model.slug === slug)?.name ?? slug.split("/").at(-1);
+  const use = async (alsoStart) => {
+    setBusy(true);
+    try {
+      const saved = flow && (await api("saveFlow", { ...flow, name: flow.name || name }));
+      if (saved) toast(`"${saved.name}" is in your flows now.`);
+      const { access, models, ...rest } = options;
+      // More access than that is always your own choice, made in the task.
+      const draft = { ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)), access: access === "look" ? "look" : "edit", models, mode: saved ? `flow:${saved.id}` : mode ? options.mode : "solo" };
+      close();
+      if (alsoStart) set({ page: "task", taskId: null, draft });
+    } catch (error) {
+      toast(error.message, "bad");
+      setBusy(false);
+    }
+  };
+  return html`
+    <${Dialog} title=${`Import "${name}"`} onClose=${close}>
+      ${flow
+        ? html`<section class="card"><div class="row"><div style=${{ flex: 1 }}><b>${flow.name}</b><p class="muted small">${flow.about || "A flow without a description."} ${flow.nodes.filter((node) => !["start", "note"].includes(node.kind)).length} steps.</p></div><${Miniature} flow=${flow} width=${190} height=${84} /></div></section>`
+        : html`<p>Way of working: <b>${mode?.name ?? "Solo"}</b>. <span class="muted">${mode?.tagline ?? (options.mode ? "This app has no such way of working, so Solo takes its place." : "")}</span></p>`}
+      <dl class="facts">
+        ${Object.entries(options.models).map(([role, slug]) => html`<dt key=${role}>${mode?.roles.find((entry) => entry.id === role)?.name ?? (role === "main" ? "Main model" : role)}</dt><dd>${nameOf(slug)}</dd>`)}
+        ${options.effort && html`<dt>Thinking</dt><dd>${EFFORTS[options.effort]}</dd>`}
+        ${options.cap && html`<dt>Budget cap</dt><dd>$${options.cap}</dd>`}
+        ${options.private && html`<dt>Private routing</dt><dd>On</dd>`}
+      </dl>
+      ${changed.length > 0 && html`<div class="notice"><${Icon} name="swap" /><div>${changed.map(([wanted, instead]) => html`<span key=${wanted}><b>${last(wanted)}</b> ${instead ? html`comes from ${nameOf(instead)} at another host here.` : "is not available here, so your main model takes its place."}</span>`)}</div></div>`}
+      ${commands.length > 0 &&
+      html`<div class="notice warn"><${Icon} name="terminal" /><div><b>It runs these on your computer when you use it. Read them first.</b>${commands.map(([where, command]) => html`<div key=${where + command}><span class="muted small">${where}</span><pre class="output">${visible(command)}</pre></div>`)}</div></div>`}
+      ${wants && html`<div class="notice warn" ...${customTip(wants.name, wants.text)}><${Icon} name="alert" /><div>It was saved with the access "${wants.name}". You get "Edit folder"; choose more yourself if you want that.</div></div>`}
+      ${flow && html`<p class="muted small">Steps come from the file as they are. ${flow.nodes.some((node) => KINDS[node.kind].security) ? "Some need a security engagement." : ""}</p>`}
+      <div class="row wrap">
+        <button type="button" class="button primary" disabled=${busy} onClick=${() => use(true)} ...${tip("setupUse")}>Import and use</button>
+        ${flow && html`<button type="button" class="button" disabled=${busy} onClick=${() => use(false)} ...${tip("setupKeep")}>Only keep the flow</button>`}
+        <button type="button" class="button push" onClick=${close}>Cancel</button>
+      </div>
+    <//>
+  `;
+}

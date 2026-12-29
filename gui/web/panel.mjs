@@ -1,8 +1,10 @@
 // The details panel beside a task: changes, context, cost and findings.
-import { attempt, set, state } from "./store.mjs";
+import { FlowView } from "./flow-view.mjs";
+import { desktop } from "./native.mjs";
+import { api, attempt, set, state } from "./store.mjs";
 import { FindingCard } from "./security.mjs";
 import { Changed, modelName, modelOf } from "./transcript.mjs";
-import { IconButton, count, customTip, html, money, tip, useState } from "./ui.mjs";
+import { Icon, IconButton, count, customTip, html, money, tip, useEffect, useLayoutEffect, useRef, useState } from "./ui.mjs";
 
 const PARTS = {
   instructions: ["Instructions", "var(--muted)"],
@@ -16,27 +18,84 @@ const PARTS = {
 };
 
 export function Panel({ task, close }) {
-  const [tab, setTab] = useState("changes");
+  const [picked, setTab] = useState();
+  const view = state.views[task.id];
+  const run = Object.values(view?.runs ?? {}).findLast((entry) => entry.flow && !entry.undone);
+  const page = state.browsing[task.id];
   const tabs = [
     ["changes", "Changes"],
+    ...(run ? [["flow", "Flow"]] : []),
+    ...(page ? [["browser", "Browser"]] : []),
     ["context", "Context"],
     ["cost", "Cost"],
     ...(task.engagementId ? [["findings", "Findings"]] : []),
   ];
-  const view = state.views[task.id];
+  // What is going on right now comes first, until you choose something else.
+  const lively = page && task.status !== "idle" ? "browser" : run?.status === "running" ? "flow" : "changes";
+  const tab = tabs.some(([id]) => id === picked) ? picked : lively;
   return html`
     <aside class="panel" aria-label="Task details">
       <div class="tabs" role="tablist">
-        ${tabs.map(([id, name]) => html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${() => setTab(id)} ...${tip(id === "findings" ? "taskFindings" : id)}>${name}</button>`)}
+        ${tabs.map(([id, name]) => html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${() => setTab(id)} ...${tip({ findings: "taskFindings", flow: "taskFlow", browser: "taskBrowser" }[id] ?? id)}>${name}</button>`)}
         <span class="push" style=${{ alignSelf: "center" }}><${IconButton} icon="close" tipKey="panelToggle" onClick=${close} /></span>
       </div>
       <div class="panel-body">
         ${tab === "changes" && html`<${Changes} task=${task} view=${view} />`}
+        ${tab === "flow" && html`<${LiveFlow} run=${run} />`}
+        ${tab === "browser" && html`<${LiveBrowser} key=${task.id} task=${task} page=${page} />`}
         ${tab === "context" && html`<${Context} view=${view} task=${task} />`}
         ${tab === "cost" && html`<${Cost} view=${view} task=${task} />`}
         ${tab === "findings" && html`<${Findings} task=${task} />`}
       </div>
     </aside>
+  `;
+}
+
+/** The flow of the last request, as large as the panel allows. A click opens what a step said. */
+const LiveFlow = ({ run }) => html`
+  <p class="clip muted small">${run.text}</p>
+  <${FlowView} flow=${run.flow} steps=${run.steps ?? []} running=${run.status === "running"} height=${420} onOpen=${(id) => {
+    const lane = run.steps?.findLast((step) => step.node === id)?.lane;
+    if (lane) set({ laneKey: lane });
+  }} />
+  <button type="button" class="button" style=${{ justifySelf: "start" }} onClick=${() => set({ page: "flows", taskId: null, flowId: run.mode.slice(5) })} ...${tip("openFlow")}><${Icon} name="graph" />Open the flow</button>
+`;
+
+const PICTURE_EVERY = 1200;
+
+/** The browser that the model uses. In the desktop app it is the real page, which you can use too; elsewhere a picture of it. */
+function LiveBrowser({ task, page }) {
+  const box = useRef();
+  const [picture, setPicture] = useState();
+  useLayoutEffect(() => {
+    if (!desktop) return;
+    const place = () => {
+      const { x, y, width, height } = box.current.getBoundingClientRect();
+      // Menus and dialogs of this page would lie behind the real page, so it steps aside for them.
+      const isCovered = document.querySelector("dialog[open], .menu:popover-open");
+      const next = isCovered ? null : { id: task.id, x, y, width, height };
+      if (JSON.stringify(next) !== last) desktop.placeBrowser(next), (last = JSON.stringify(next));
+    };
+    let last;
+    place();
+    const timer = setInterval(place, 250);
+    addEventListener("resize", place);
+    return () => (clearInterval(timer), removeEventListener("resize", place), desktop.placeBrowser(null));
+  }, [task.id]);
+  useEffect(() => {
+    if (desktop) return;
+    let timer;
+    const look = async () => {
+      if (!document.hidden) await api("browserPicture", { taskId: task.id }).then(({ url }) => url && setPicture(url), () => {});
+      timer = setTimeout(look, PICTURE_EVERY);
+    };
+    look();
+    return () => clearTimeout(timer);
+  }, [task.id]);
+  return html`
+    <div class="row"><div class="stack" style=${{ gap: 0, flex: 1, minWidth: 0 }}><b class="clip">${page.title || "Page"}</b><span class="muted small clip" ...${customTip("Address", page.url)}>${page.url}</span></div><button type="button" class="button" onClick=${() => attempt("closeBrowser", { taskId: task.id })} ...${tip("closeBrowser")}>Close</button></div>
+    <div class="browser-pane" ref=${box}>${picture && html`<img src=${picture} alt=${`What the browser shows: ${page.title}`} />`}</div>
+    <p class="muted small">${desktop ? "This is the real page. Click and type in it yourself whenever you want, for example to sign in." : "A picture of the page, renewed every second. The desktop app shows the page itself, and you can use it there."}</p>
   `;
 }
 
@@ -72,6 +131,7 @@ function Context({ view, task }) {
         ${entries.sort((a, b) => b[1] - a[1]).map(([id, tokens]) => html`<tr key=${id} ...${tip("contextPart")}><td><span class="row"><span class="dot" style=${{ background: PARTS[id][1] }}></span>${PARTS[id][0]}</span></td><td class="num">${count(tokens)}</td><td class="num muted">${Math.round((tokens / total) * 100)}%</td></tr>`)}
       </tbody>
     </table>
+    ${context.folded && html`<p class="row" ...${tip("folded")}><span class="chip ok">${count(context.folded.saved)} tokens saved</span>${context.folded.count} old ${context.folded.count === 1 ? "result is" : "results are"} shortened</p>`}
     ${context.masked > 0 && html`<p class="row" ...${tip("masked")}><span class="chip ok">${context.masked} hidden</span>${context.masked === 1 ? "secret was" : "secrets were"} kept from the host</p>`}
     ${context.flagged?.length > 0 && html`<div class="notice warn" ...${tip("flagged")}><div><b>Suspicious text in command output</b>${context.flagged.map((entry) => html`<code key=${entry.callId}>${entry.text}</code>`)}</div></div>`}
     ${state.laneKey === "main" && html`<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => attempt("compact", { taskId: task.id })} ...${tip("compact")}>Summarize now</button>`}

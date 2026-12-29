@@ -23,6 +23,7 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 let window;
 let origin; // of the page, once the server answers
 let server; // { call, close }
+let browser; // the one that models use, see browse.mjs
 let wantsToQuit = false;
 let isLeaving = false;
 let busy = { running: 0, waiting: 0 };
@@ -125,7 +126,7 @@ async function startServer() {
     lastWords = (lastWords + chunk).slice(-3000);
     if (!app.isPackaged) process.stderr.write(chunk);
   });
-  const browser = new Browser(() => window, (name, data) => server.call("event", name, data).catch(() => {}));
+  browser = new Browser(() => window, (name, data) => server.call("event", name, data).catch(() => {}));
   server = wire({ on: (hear) => child.on("message", hear), post: (message) => child.postMessage(message) }, {
     progress: async (text, share) => tell("progress", text, share),
     permissions: async (ask) => permissions(ask),
@@ -196,6 +197,10 @@ answer("open-setup", async () => {
 answer("reveal", (file) => shell.showItemInFolder(path.resolve(String(file))));
 answer("permissions", (ask) => permissions(ask));
 listen("theme", (theme) => (nativeTheme.themeSource = ["light", "dark"].includes(theme) ? theme : "system"));
+listen("place-browser", (bounds) => {
+  const isPlace = bounds && ["x", "y", "width", "height"].every((key) => Number.isFinite(bounds[key]));
+  browser?.place(String(bounds?.id), isPlace ? bounds : undefined);
+});
 listen("ready", () => {
   if (window.webContents.getURL().startsWith("file:")) return;
   for (const place of toOpen.splice(0)) openPlace(place);

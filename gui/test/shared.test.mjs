@@ -152,6 +152,9 @@ test("tools that need another one first come along once it was used", async (t) 
   await app.tools.call(task, lane, "browser_open", { url: "https://example.com" });
   for (const id of ["browser_click", "browser_type", "browser_read", "browser_picture"]) assert.ok(seen().has(id), id);
   assert.ok(app.tools.visible(task, { ...lane, model: "chatgpt/gpt", threadId: undefined }).has("browser_click"), "a plan model's list cannot grow, so it has them from the start");
+  assert.ok(!seen().has("hash_data"));
+  app.tools.mentioned(lane, "Use hash_data on it, and no_such_tool.");
+  assert.ok(seen().has("hash_data"), "a request that names a tool gets it at once");
   // Notes only take room when there are some from before.
   assert.ok(!seen().has("read_notes"));
   await app.tools.call(task, lane, "save_note", { note: "The tests need port 3000." });

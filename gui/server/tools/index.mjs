@@ -28,28 +28,30 @@
 //   after         the tool (or one of those) that has to be used first; this one comes with it
 //   passive       true: also allowed in a look-only engagement
 //   shown(args)   one short line for the evidence log
-//   risky(args)   the same thing written as a command, if it should be checked first
+//   risky(args, ctx) the same thing written as a command, if it should be checked first
 //   talk          true: it only makes sense inside a conversation
 //   sample        arguments for "Try it" and for the check of the tool itself.
 //                 PRACTICE in it stands for the address of the practice target
 //   expect        a pattern that the answer to the sample has to match
 //   run(args, ctx) -> text, or { text, images: ["data:…"] }; throw `No` if the call was wrong
 import { randomBytes } from "node:crypto";
-import { checkpointsOf } from "../policy.mjs";
+import { ACCESS, checkpointsOf } from "../policy.mjs";
 import { Folder, No, Target, lookUp, openWeb } from "../reach.mjs";
 import { fitArguments } from "./arguments.mjs";
 import browser from "./browser.mjs";
 import computer from "./computer.mjs";
 import decode from "./decode.mjs";
 import help from "./help.mjs";
+import intel from "./intel.mjs";
 import linux from "./linux.mjs";
 import programs from "./programs.mjs";
 import recon from "./recon.mjs";
 import report from "./report.mjs";
 import web from "./web.mjs";
+import webapp from "./webapp.mjs";
 import work from "./work.mjs";
 
-const PACKS = [help, work, web, browser, computer, linux, programs, decode, recon, report];
+const PACKS = [help, work, web, browser, computer, linux, programs, decode, recon, webapp, intel, report];
 
 const LONGEST = 30_000; // characters of one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;
@@ -86,18 +88,34 @@ export class Tools {
 
   /** For the browser: everything except the code. */
   view() {
-    return this.#packs.map(({ id, name, icon, about, tools }) => ({
+    const usual = (when) => ({ ...Object.fromEntries(ACCESS.map((access) => [access, when({ access, mode: "solo" })])), engagement: when({ engagement: {}, access: "edit", mode: "solo" }) });
+    return this.#packs.map(({ id, name, icon, about, tools, when }) => ({
       id,
       name,
       icon,
       about,
+      usual: usual(when), // what it is set to in each kind of task, unless you chose
       tools: tools.map((tool) => ({
         ...Object.fromEntries(["id", "name", "about", "reach", "asks", "sends", "costs", "needs", "writes", "rare", "talk", "sample"].map((key) => [key, tool[key]])),
         input: tool.input ?? {},
         required: tool.required ?? [],
         checks: Boolean(tool.expect),
+        engagement: this.needsEngagement(tool.id),
       })),
     }));
+  }
+
+  /** Whether a tool makes sense only in a security engagement. */
+  needsEngagement(id) {
+    const { reach, only } = this.#tools.get(id);
+    const fits = (engagementId) => {
+      try {
+        return !only || Boolean(only({ task: { engagementId }, lane: {}, app: this.#app }));
+      } catch {
+        return false;
+      }
+    };
+    return reach === "target" || (!fits() && fits("any"));
   }
 
   // ------------------------------------------------------ who gets which
@@ -186,6 +204,12 @@ export class Tools {
       .map(([, tool]) => tool);
     this.#open(lane, best.map((tool) => tool.id));
     return best;
+  }
+
+  /** Tools that a request calls by name are in front of the model at once, without looking them up. */
+  mentioned(lane, text) {
+    const names = new Set(String(text).match(/\b[a-z]+(?:_[a-z0-9]+)+\b/g));
+    this.#open(lane, [...names].filter((name) => this.#tools.has(name)));
   }
 
   /** Puts tools in front of the model from its next step on. */
@@ -288,17 +312,17 @@ export class Tools {
     let ignored;
     ({ args, ignored } = fitArguments(tool, args));
 
+    const context = this.#context(tool, task, lane, signal, by);
     const isTarget = tool.reach === "target" || (["browser", "linux"].includes(tool.reach) && Boolean(task.engagementId));
     let check;
     if (isTarget) {
       const engagement = security.engagementOf(task);
-      const what = tool.risky?.(args) ?? (engagement.check === "all" && `${id} ${tool.shown?.(args) ?? JSON.stringify(args)}`);
+      const what = tool.risky?.(args, context) ?? (engagement.check === "all" && `${id} ${tool.shown?.(args) ?? JSON.stringify(args)}`);
       if (what) {
         check = by === "work" ? await tasks.mayRun(task, what, lane.cwd, signal) : { decision: "allow", reason: "You used it yourself.", by: "you" };
         if (check.decision !== "allow") throw new No(`The app did not do that: ${check.reason} Do not look for another way to do the same thing.`);
       }
     }
-    const context = this.#context(tool, task, lane, signal, by);
     // Without the sandbox, every change is yours to allow, as it is for commands.
     if (tool.writes && task.access === "full" && !(await context.leave({ key: "change files", title: "May I change files in this folder?", detail: `${tool.name}: ${args.file ?? ""}` }))) throw new No("The user did not allow that change.");
     const started = Date.now();

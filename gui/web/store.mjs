@@ -24,6 +24,14 @@ export const state = {
   account: null,
   toasts: [],
   said: "", // the latest news about a task, for screen readers
+  world: 0, // goes up whenever models, settings and other shared things change
+  packs: [], // the app's own tools
+  toolStatus: {}, // how each of them went the last time
+  browsing: {}, // task id -> the page its browser shows
+  flows: [],
+  linux: undefined, // the machines, once somebody looked
+  setup: undefined, // a setup from a file that waits for your yes
+  palette: false,
 };
 
 const listeners = new Set();
@@ -140,7 +148,7 @@ export async function connect() {
 
 /** Runs after every reconnect too, so nothing missed stays missing. */
 async function load() {
-  Object.assign(state, await api("state"), { ready: true, connected: true, views: {} });
+  Object.assign(state, await api("state"), { ready: true, connected: true, views: {}, world: state.world + 1 });
   if (!state.tasks.some((task) => task.id === state.taskId)) state.taskId = null;
   changed();
   if (state.taskId) openTask(state.taskId, state.laneKey);
@@ -191,11 +199,24 @@ const HANDLERS = {
   },
   patch({ patch }) {
     Object.assign(state, patch);
+    state.world++;
+  },
+  activity({ entry }) {
+    for (const listener of watching) listener(entry);
   },
   toast({ text, tone }) {
     toast(text, tone);
   },
 };
+
+const watching = new Set();
+/** For the page that shows what happens. -> stops listening */
+export function watchActivity(listener) {
+  watching.add(listener);
+  return () => watching.delete(listener);
+}
+
+export const taskNow = (id) => state.tasks.find((task) => task.id === id);
 
 // -------------------------------------------------------------- transcript
 
@@ -220,6 +241,8 @@ function apply(view, event) {
   const lane = laneOf(view, key);
   const last = lane.turns.at(-1);
   const turn = lane.turns.findLast((t) => t.id === params.turnId) ?? lane.turns.findLast((t) => !t.kind);
+  if (turn) turn.v = (turn.v ?? 0) + 1; // so a turn that nothing happened to is not drawn again
+  if (last && last !== turn) last.v = (last.v ?? 0) + 1;
   switch (method) {
     case "turn/started":
       lane.turns.push({ id: params.turn.id, status: "running", items: [], at });
@@ -260,7 +283,8 @@ function apply(view, event) {
       const from = lane.turns.findIndex((t) => t.id === params.runId);
       for (const gone of from < 0 ? [] : lane.turns.slice(from)) {
         gone.undone = true;
-        if (gone.runId) view.runs[gone.runId].undone = true;
+        gone.v = (gone.v ?? 0) + 1;
+        if (gone.runId) view.runs[gone.runId] = { ...view.runs[gone.runId], undone: true };
       }
       const note = { id: `note-${at}`, type: "note", method, ...params };
       lane.turns.push({ id: note.id, status: "completed", items: [note], at });

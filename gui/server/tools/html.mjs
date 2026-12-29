@@ -48,7 +48,10 @@ export function* piecesOf(html) {
     yield { tag, attrs, close: Boolean(name[1]) };
     at = end + 1;
     if (!name[1] && RAW.has(tag)) {
-      const stop = html.toLowerCase().indexOf(`</${tag}`, at);
+      // From here on, not in a lower-case copy: made at every tag, that would take minutes on a hostile page.
+      const ends = new RegExp(`</${tag}`, "gi");
+      ends.lastIndex = at;
+      const stop = ends.exec(html)?.index ?? -1;
       yield { text: html.slice(at, stop < 0 ? html.length : stop), raw: true };
       at = stop < 0 ? html.length : stop;
     }

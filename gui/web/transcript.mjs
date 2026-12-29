@@ -1,9 +1,12 @@
 // The conversation: what was asked, what the models did, and what it cost.
+import { diffLines } from "./approvals.mjs";
 import { plainCommand as unwrapped, visible } from "./command.mjs";
-import { Diff, markdown, parseDiff } from "./markdown.mjs";
-import { api, attempt, set, state, toast } from "./store.mjs";
+import { FlowView } from "./flow-view.mjs";
+import { Diff, Prose, markdown, parseDiff } from "./markdown.mjs";
+import { ToolCall, isLooking as isLookingTool, toolOf } from "./results.mjs";
+import { api, attempt, set, state, taskNow, toast } from "./store.mjs";
 import { TOOLS } from "./toolbox.mjs";
-import { Icon, IconButton, count, customTip, duration, html, money, quietTip, tip, useEffect, useLayoutEffect, useRef, useState } from "./ui.mjs";
+import { Icon, IconButton, calm, count, customTip, duration, html, memo, money, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 export const modelOf = (slug) => state.models.find((model) => model.slug === slug);
 export const hostName = (id) => (id === "chatgpt" ? "ChatGPT plan" : (state.hosts.find((host) => host.id === id)?.name ?? id));
@@ -15,60 +18,74 @@ const elapsed = (since) => duration(Math.max(0, Date.now() - since));
 
 export function Transcript({ task }) {
   const view = state.views[task.id];
-  const box = useRef();
-  const [away, setAway] = useState(false); // scrolled up to read something
-  const last = useRef(0);
-  useLayoutEffect(() => {
-    if (!away) box.current.scrollTop = box.current.scrollHeight;
-  });
-  const onScroll = () => {
-    const { scrollTop, scrollHeight, clientHeight } = box.current;
-    const up = scrollTop < last.current; // then every small step counts
-    setAway(scrollHeight - scrollTop - clientHeight > (up ? 1 : 60));
-    last.current = scrollTop;
-  };
   const lane = view?.lanes?.[state.laneKey];
   const isMain = state.laneKey === "main";
-  const running = task.status === "running" && lane?.turns.findLast((turn) => !turn.kind);
+  const idle = task.status === "idle";
+  const { box, column, away, follow } = useFollowing(lane?.turns.filter((turn) => turn.kind === "run").length);
+  const newest = lane?.turns.findLast((turn) => !turn.kind);
+  const shared = { task, idle, world: state.world };
   return html`
-    <div class="scroll" ref=${box} onScroll=${onScroll}>
-      <div class="column">
+    <div class="scroll" ref=${box}>
+      <div class="column" ref=${column}>
         ${!view || view.loading ? html`<p class="muted">Loading…</p>` : null}
         ${lane?.turns.map((turn) => {
           const { id, runId, undone } = turn;
-          if (turn.kind === "run") return html`<${RunStart} key=${id} task=${task} run=${view.runs[runId]} undone=${undone} />`;
+          if (turn.kind === "run") return html`<${RunStart} key=${id} ...${shared} run=${view.runs[runId]} undone=${undone} />`;
           if (undone) return null;
-          if (turn.kind === "end") return html`<${RunEnd} key=${id} task=${task} run=${view.runs[runId]} />`;
-          return html`<${Turn} key=${id} task=${task} turn=${turn} isMain=${isMain} />`;
+          if (turn.kind === "end") return html`<${RunEnd} key=${id} ...${shared} run=${view.runs[runId]} />`;
+          return html`<${Turn} key=${id} ...${shared} turn=${turn} v=${turn.v} isMain=${isMain} isLast=${turn === newest} />`;
         })}
-        ${task.status === "running" && html`<${Working} turn=${running?.status === "running" ? running : undefined} />`}
+        ${task.status === "running" && html`<${Working} turn=${newest?.status === "running" ? newest : undefined} />`}
       </div>
-      ${away && html`<button type="button" class="button jump" onClick=${() => setAway(false)} ...${tip("jump")}><${Icon} name="down" />Latest</button>`}
+      ${away && html`<button type="button" class="button jump" onClick=${follow} ...${tip("jump")}><${Icon} name="down" />Latest</button>`}
     </div>
   `;
 }
 
-/** Docked above the composer, so a question is in view wherever you have scrolled. */
-export function Approvals({ task }) {
-  const [first, ...rest] = state.requests.filter((request) => request.taskId === task.id);
-  const Question = first?.method === "app/budget" ? Budget : Approval;
-  return first && html`<${Question} key=${first.key} request=${first} task=${task} more=${rest.length} />`;
-}
-
-/** The next step does not fit the cap. The model waits, so nothing is lost. */
-function Budget({ request, task }) {
-  const more = Math.max(task.cap * 2, 0.5);
-  return html`
-    <section class="approval" role="alertdialog" aria-label="Budget question">
-      <div class="row"><${Icon} name="coin" /><h3>The budget may not cover the next step. Go on?</h3></div>
-      <p>${money(task.spent)} of ${money(task.cap)} is spent, and the next answer could go over. The work is paused, not lost.</p>
-      <div class="row wrap">
-        <button type="button" class="button primary" onClick=${() => attempt("updateTask", { taskId: task.id, patch: { cap: more } })} ...${tip("raiseCap")}>Raise the cap to ${money(more)}</button>
-        <button type="button" class="button" onClick=${() => attempt("answer", { key: request.key, decision: "decline" })} ...${tip("stopAtCap")}>Stop here</button>
-        <span class="muted small">Or pick another amount below.</span>
-      </div>
-    </section>
-  `;
+/** Keeps the newest part in view, gliding instead of jumping, until you scroll up to read something. */
+function useFollowing(requests) {
+  const box = useRef();
+  const column = useRef();
+  const go = useRef();
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    let isAway = false;
+    let frame = 0;
+    let [lastTop, lastHeight] = [0, 0];
+    const rest = () => el.scrollHeight - el.clientHeight - el.scrollTop;
+    const step = () => {
+      frame = 0;
+      const left = rest();
+      if (isAway || left < 1) return;
+      el.scrollTop += left > 1200 || calm.matches ? left : Math.max(1, left * 0.24);
+      frame = requestAnimationFrame(step);
+    };
+    const wake = () => (frame ||= requestAnimationFrame(step));
+    const leave = (value) => {
+      if (isAway === value) return;
+      setAway((isAway = value));
+      if (!value) wake();
+    };
+    go.current = () => leave(false);
+    const onScroll = () => {
+      const { scrollTop, scrollHeight } = el;
+      // The page itself only ever moves down, so up is you, unless something above got shorter.
+      if (scrollTop < lastTop - 1 && scrollHeight >= lastHeight) leave(true);
+      else if (rest() < 30) leave(false);
+      [lastTop, lastHeight] = [scrollTop, scrollHeight];
+    };
+    const onWheel = ({ deltaY }) => deltaY < 0 && el.scrollTop > 0 && leave(true);
+    const grown = new ResizeObserver(wake);
+    grown.observe(column.current);
+    grown.observe(el);
+    el.scrollTop = el.scrollHeight;
+    el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: true });
+    return () => (grown.disconnect(), cancelAnimationFrame(frame));
+  }, []);
+  useEffect(() => go.current?.(), [requests]); // you wrote something, so you want to see what comes of it
+  return { box, column, away, follow: () => go.current() };
 }
 
 export async function askToNotify() {
@@ -86,7 +103,7 @@ function Working({ turn }) {
   return html`
     <div class="working">
       <span class="dot running"></span>
-      ${turn ? `Working for ${elapsed(turn.at)}` : "Working"}
+      <span class="shine">${turn ? `Working for ${elapsed(turn.at)}` : "Working"}</span>
       ${turn?.notice && html`<span class="clip">${turn.notice.message} ${turn.notice.additionalDetails ?? ""}</span>`}
       ${!state.settings.notify && "Notification" in window && html`<button type="button" class="quiet push" onClick=${askToNotify} ...${tip("notify")}>Tell me when it is done</button>`}
     </div>
@@ -95,7 +112,9 @@ function Working({ turn }) {
 
 // ------------------------------------------------------------------- runs
 
-function RunStart({ task, run, undone }) {
+const sameRun = (a, b) => a.run === b.run && a.undone === b.undone && a.idle === b.idle && a.world === b.world;
+
+const RunStart = memo(({ task, run, undone }) => {
   const mode = state.modes.find((entry) => entry.id === run.mode);
   if (undone) return html`<p class="undone" ...${tip("undone")}><${Icon} name="back" size=${13} /><s>${run.text || mode?.name}</s></p>`;
   return html`
@@ -107,7 +126,7 @@ function RunStart({ task, run, undone }) {
       ${run.mode !== "solo" && run.steps && html`<${Steps} task=${task} run=${run} mode=${mode} />`}
     </div>
   `;
-}
+}, sameRun);
 
 function Steps({ task, run, mode }) {
   const open = (step) => step.lane && set({ laneKey: step.lane });
@@ -115,8 +134,10 @@ function Steps({ task, run, mode }) {
     <section class="run">
       <header ...${mode ? customTip(mode.name, mode.tip) : {}}>
         <${Icon} name="steps" /><b>${mode?.name ?? "Second opinion"}</b>
-        <span class="muted small push">${run.status === "running" ? "Working" : { done: "Finished", failed: "Failed", stopped: "Stopped", choosing: "Your turn to choose", planning: "Your turn to check the plan" }[run.status]}</span>
+        ${run.flow && html`<button type="button" class="quiet push" onClick=${() => set({ page: "flows", flowId: run.mode.slice(5) })} ...${tip("openFlow")}>Open the flow</button>`}
+        <span class=${`muted small ${run.flow ? "" : "push"}`}>${run.status === "running" ? "Working" : { done: "Finished", failed: "Failed", stopped: "Stopped", choosing: "Your turn to choose", planning: "Your turn to check the plan" }[run.status]}</span>
       </header>
+      ${run.flow && html`<${FlowView} flow=${run.flow} steps=${run.steps} running=${run.status === "running"} onOpen=${(id) => open(run.steps.findLast((step) => step.node === id) ?? {})} />`}
       ${run.steps.map((step, n) => {
         const own = step.lane && step.lane !== "main"; // a conversation of its own to open
         return html`
@@ -133,7 +154,7 @@ function Steps({ task, run, mode }) {
   `;
 }
 
-function RunEnd({ task, run }) {
+const RunEnd = memo(({ task, run }) => {
   const { message, error, files, candidates, chosen } = run;
   const alreadyShown = state.views[task.id].lanes.main?.turns.some((turn) => turn.error?.message === error);
   return html`
@@ -149,7 +170,7 @@ function RunEnd({ task, run }) {
     ${files?.length > 0 && (!candidates || chosen) && html`<${Changed} task=${task} run=${run} />`}
     ${!files && run.status === "stopped" && run.before && html`<button type="button" class="button" style=${{ justifySelf: "start" }} disabled=${task.status !== "idle"} onClick=${() => undo(task, run)} ...${tip("undo")}>Undo what it did so far</button>`}
   `;
-}
+}, sameRun);
 
 async function bringBack(task, checkpoint, only) {
   if (await attempt("restoreFiles", { taskId: task.id, checkpoint, only })) toast("Those files are back in your folder.");
@@ -297,22 +318,22 @@ function Candidates({ task, run }) {
 
 // ------------------------------------------------------------------ turns
 
-function Turn({ task, turn, isMain }) {
+const Turn = memo(({ task, turn, isMain, isLast }) => {
   return html`
     <div class="turn">
       ${turn.plan?.length > 0 && html`<${Plan} steps=${turn.plan} live=${turn.status === "running"} />`}
       ${grouped(turn.items).map((entry) =>
-        entry.group ? html`<${Looked} key=${entry.group[0].id} items=${entry.group} />` : html`<${Item} key=${entry.id} item=${entry} task=${task} isMain=${isMain} check=${turn.checks?.[entry.id]} />`,
+        entry.group ? html`<${Looked} key=${entry.group[0].id} items=${entry.group} />` : html`<${Item} key=${entry.id} item=${entry} task=${task} isMain=${isMain} live=${turn.status === "running"} check=${turn.checks?.[entry.id]} />`,
       )}
       ${turn.error && html`<${TurnError} error=${turn.error} task=${task} />`}
       ${turn.status === "interrupted" && html`<p class="muted small">Stopped.</p>`}
-      ${turn.receipt && html`<${Receipt} turn=${turn} task=${task} isMain=${isMain} />`}
+      ${turn.receipt && html`<${Receipt} turn=${turn} task=${task} isMain=${isMain} isLast=${isLast} />`}
     </div>
   `;
-}
+}, (a, b) => a.turn === b.turn && a.v === b.v && a.idle === b.idle && a.world === b.world && a.isMain === b.isMain && a.isLast === b.isLast);
 
 const isLooking = (item) =>
-  item.type === "commandExecution" && item.status === "completed" && item.exitCode === 0 && item.commandActions?.length > 0 && item.commandActions.every((action) => action.type !== "unknown");
+  isLookingTool(item) || (item.type === "commandExecution" && item.status === "completed" && item.exitCode === 0 && item.commandActions?.length > 0 && item.commandActions.every((action) => action.type !== "unknown"));
 
 /** Folds runs of plain reading into one line, so real work stands out. */
 function grouped(items) {
@@ -326,19 +347,19 @@ function grouped(items) {
 }
 
 function Looked({ items }) {
-  const actions = items.flatMap((item) => item.commandActions);
+  const actions = items.flatMap((item) => item.commandActions ?? (item.tool === "read_files" ? [item.arguments?.files].flat().map(() => ({ type: "read" })) : [{ type: "look" }]));
   const read = actions.filter((action) => action.type === "read").length;
   const other = actions.length - read;
   const words = [read && `Read ${read} ${read === 1 ? "file" : "files"}`, other && `looked around ${other} ${other === 1 ? "time" : "times"}`].filter(Boolean).join(", ");
   return html`
     <details class="step">
-      <summary ...${tip("command")}><${Icon} name="eye" /><span class="muted">${words}</span></summary>
+      <summary ...${tip("command")}><${Icon} name="eye" /><span class="muted">${words[0].toUpperCase()}${words.slice(1)}</span></summary>
       <div class="step-body">${items.map((item) => html`<${Item} key=${item.id} item=${item} />`)}</div>
     </details>
   `;
 }
 
-function Item({ item, task, isMain, check }) {
+const Item = memo(({ item, task, isMain, live, check }) => {
   switch (item.type) {
     case "userMessage": {
       if (isMain) return null; // shown with the request itself
@@ -351,10 +372,10 @@ function Item({ item, task, isMain, check }) {
       if (/^\s*(?:```(?:json)?\s*)?\{\s*"(?:ok|best|areas|result)"/.test(item.text)) {
         return html`<details class="thinking"><summary>Answer for the app</summary><div class="mono">${item.text}</div></details>`;
       }
-      return html`<div class="prose">${markdown(item.text)}</div>`;
+      return html`<${Prose} text=${item.text} live=${live && !item.done} />`;
     case "reasoning":
       return item.thinking
-        ? html`<details class="thinking"><summary ...${tip("thinking")}>${item.done ? "Thought" : "Thinking…"}</summary><div>${item.thinking}</div></details>`
+        ? html`<details class="thinking"><summary ...${tip("thinking")}>${item.done ? "Thought" : html`<span class="shine">Thinking…</span>`}</summary><div>${item.thinking}</div></details>`
         : null;
     case "commandExecution":
       return html`<${Command} item=${item} check=${check} />`;
@@ -373,12 +394,7 @@ function Item({ item, task, isMain, check }) {
         `,
       );
     case "dynamicToolCall":
-      return html`
-        <details class="step">
-          <summary ...${tip("tool")}><${Icon} name=${{ report_finding: "flag", ask_helper: "swap" }[item.tool] ?? "target"} /><span class="clip">${{ report_finding: `Finding: ${item.arguments.title ?? ""}`, ask_helper: `Asked the helper: ${item.arguments.brief ?? ""}` }[item.tool] ?? `Checked ports on ${item.arguments.host ?? ""}`}</span></summary>
-          <div class="step-body"><pre class="output">${item.contentItems?.map((part) => part.text).join("\n") ?? "Running…"}</pre></div>
-        </details>
-      `;
+      return html`<${ToolCall} item=${item} />`;
     case "mcpToolCall":
       return html`
         <details class="step">
@@ -393,9 +409,7 @@ function Item({ item, task, isMain, check }) {
     default:
       return null;
   }
-}
-
-const diffLines = ({ kind, diff }) => (kind.type === "add" ? diff.replace(/\n$/, "").replace(/^/gm, "+") : diff).split("\n");
+}, (a, b) => a.item === b.item && a.check === b.check && a.live === b.live && a.isMain === b.isMain && a.item.type !== "note");
 
 const checkTip = (check) => check && customTip(check.by === "you" ? "Your decision" : check.by === "rule" ? "Safety rule" : `Checked by ${modelName(check.by)}`, check.reason);
 
@@ -478,15 +492,15 @@ const CLAIMS = {
   unproven: ["warn", "help", "claimUnproven"],
 };
 
-function Receipt({ turn, task, isMain }) {
+function Receipt({ turn, task, isMain, isLast }) {
   const { receipt } = turn;
   const [rated, setRated] = useState();
   const answer = turn.items.findLast((item) => item.type === "agentMessage")?.text;
-  const last = isMain && task.status === "idle" && state.views[task.id].lanes.main.turns.findLast((entry) => !entry.kind) === turn;
+  const last = isMain && isLast && task.status === "idle";
   const rate = (good) => (setRated(good), attempt("rate", { taskId: task.id, model: receipt.model, good }));
   const failures = Object.entries(receipt.tools ?? {}).filter(([, { failed }]) => failed);
   const failed = failures.reduce((sum, [, tool]) => sum + tool.failed, 0);
-  const other = () => set({ picking: { title: "Which model should do it instead?", current: task.models.main, security: true, onPick: (main) => attempt("updateTask", { taskId: task.id, patch: { models: { ...task.models, main } } }) } });
+  const other = () => set({ picking: { title: "Which model should do it instead?", current: task.models.main, security: true, onPick: (main) => attempt("updateTask", { taskId: task.id, patch: { models: { ...taskNow(task.id).models, main } } }) } });
   return html`
     ${receipt.declined && html`<${Notice} tone="warn" icon="flag"><span ...${tip("declined")}><b>${modelName(receipt.model)} declined this.</b> That happens with authorized testing too. Nothing was sent to another model.</span>${isMain && html`<button type="button" class="button" onClick=${other} ...${tip("declined")}>Choose another model</button>`}<//>`}
     ${receipt.claims?.length > 0 &&
@@ -499,7 +513,7 @@ function Receipt({ turn, task, isMain }) {
     <div class="receipt">
       ${receipt.estimated && html`<span class="chip" ...${tip("estimated")}>Estimate</span>`}
       <span ...${tip("receipt")}>${receipt.requests ? `${receipt.cost == null ? "Price unknown" : money(receipt.cost)} · ${count(receipt.input + receipt.output)} tokens${receipt.cached ? `, ${Math.round((receipt.cached / receipt.input) * 100)}% cached` : ""} · ` : ""}${duration(receipt.ms)} · ${modelName(receipt.model)}</span>
-      ${failed > 0 && html`<span ...${tip("failedCalls", failures.map(([id, tool]) => `\n${TOOLS[id]?.[0] ?? id} (${tool.failed}): ${tool.why}`).join(""))}>· ${failed} failed tool ${failed === 1 ? "call" : "calls"}</span>`}
+      ${failed > 0 && html`<span ...${tip("failedCalls", failures.map(([id, tool]) => `\n${TOOLS[id]?.[0] ?? toolOf(id)?.name ?? id} (${tool.failed}): ${tool.why}`).join(""))}>· ${failed} failed tool ${failed === 1 ? "call" : "calls"}</span>`}
       <span class="row push">
         ${answer && html`<button type="button" class="quiet" onClick=${() => navigator.clipboard.writeText(answer).then(() => toast("Copied."))} ...${tip("copyAnswer")}>Copy</button>`}
         ${last && html`<button type="button" class="quiet" onClick=${() => set({ picking: { title: "Who should give a second opinion?", onPick: (slug) => attempt("secondOpinion", { taskId: task.id, model: slug }) } })} ...${tip("opinion")}>Second opinion</button>`}
@@ -508,56 +522,5 @@ function Receipt({ turn, task, isMain }) {
           : html`<span class="small">Rated ${rated ? "good" : "bad"}</span>`}
       </span>
     </div>
-  `;
-}
-
-// -------------------------------------------------------------- approvals
-
-const RISKS = [
-  [/\bsudo\b|\bdoas\b/, "bad", "Runs as administrator."],
-  [/\brm\b|\bunlink\b|\bshred\b|-delete\b/, "bad", "Deletes files."],
-  [/\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|\beval\b|\bbase64\s+(?:-d|--decode|-D)/, "bad", "Runs downloaded or hidden text as code, so the command alone does not show what will happen."],
-  [/\bgit\s+push\b/, "warn", "Publishes commits to a remote."],
-  [/\bgit\s+(?:reset\s+--hard|clean|restore|rebase|checkout\s+--|branch\s+-D)/, "warn", "Can throw away work in git."],
-  [/\b(?:npm|pnpm|yarn|bun|pip3?|uv|cargo|gem|brew|apt|apt-get|go)\s+(?:i|install|add|get|ci|update|upgrade|sync)\b/, "warn", "Installs packages, which can run their own scripts."],
-  [/\b(?:curl|wget|nc|ssh|scp|sftp|rsync|telnet|ftp)\b/, "warn", "Talks to another computer."],
-  [/\b(?:chmod|chown)\b/, "warn", "Changes who may use a file."],
-  [/\b(?:kill|pkill|killall|launchctl|systemctl|osascript)\b/, "warn", "Stops or controls other programs."],
-  [/\b(?:docker|podman|kubectl)\b/, "warn", "Controls containers, which can reach outside the sandbox."],
-];
-
-export const risksOf = (command) => RISKS.filter(([pattern]) => pattern.test(command)).map(([, tone, text]) => ({ tone, text }));
-
-/** The second half of a double-click would answer the next question, which nobody has read. */
-const once = (event) => event.detail > 1 && event.stopPropagation();
-
-function Approval({ request, task, more }) {
-  const { params, escalated, check, changes, key } = request;
-  const tool = params._meta?.tool_name;
-  const command = tool ? JSON.stringify(params._meta.tool_params, null, 2) : plainCommand(params.command);
-  const risks = tool ? [{ tone: "warn", text: "Extra tools run outside the sandbox." }] : risksOf(command);
-  const folder = task.lanes.find((lane) => lane.threadId === params.threadId)?.cwd ?? task.cwd;
-  if (params.cwd && params.cwd !== folder) risks.push({ tone: "warn", text: `Runs in another folder: ${visible(params.cwd)}` });
-  const careful = check || changes || risks.some((risk) => risk.tone === "bad"); // then no answer is suggested
-  const answer = (decision) => attempt("answer", { key, decision });
-  return html`
-    <section class="approval" role="alertdialog" aria-label="Permission needed" onClickCapture=${once}>
-      <div class="row"><${Icon} name="shield" /><h3>May I ${tool ? `use ${params.serverName}: ${tool}` : params.command ? "run this" : "make this change"}?</h3>${more > 0 && html`<span class="muted small push">${more} more waiting</span>`}</div>
-      ${check && html`<p ...${quietTip("safetyCheck")}><b>Why you are asked:</b> ${check.reason}</p>`}
-      ${params.reason && html`<p>The model says: ${params.reason}</p>`}
-      ${command && html`<pre class="output">${command}</pre>`}
-      ${changes && html`<div class="wanted">${changes.map((change) => html`<div key=${change.path}><code>${visible(change.path)}</code><${Diff} lines=${diffLines(change)} /></div>`)}</div>`}
-      <div class="stack" style=${{ gap: "5px" }} ...${quietTip("risk")}>
-        ${changes && task.access !== "full" && html`<span class="row"><span class="chip warn">Wider access</span>This writes outside the project folder, or into a protected part of it.</span>`}
-        ${escalated && !changes && task.access !== "full" && html`<span class="row"><span class="chip warn">Wider access</span>Could change files outside this folder. Blocked folders stay blocked.</span>`}
-        ${risks.map((risk) => html`<span key=${risk.text} class="row"><span class=${`chip ${risk.tone}`}>${risk.tone === "bad" ? "Careful" : "Note"}</span>${risk.text}</span>`)}
-        ${!escalated && !check && !changes && !risks.length && html`<span class="muted">Nothing unusual stands out. Read it before you allow it.</span>`}
-      </div>
-      <div class="row wrap">
-        <button type="button" class=${`button ${careful ? "" : "primary"}`} onClick=${() => answer("accept")} ...${tip("approve")}>Allow once</button>
-        ${!escalated && !changes && html`<button type="button" class="button" onClick=${() => answer("acceptForSession")} ...${tip("approveTask")}>Allow for this task</button>`}
-        <button type="button" class="button danger" onClick=${() => answer("decline")} ...${tip("decline")}>Do not allow</button>
-      </div>
-    </section>
   `;
 }

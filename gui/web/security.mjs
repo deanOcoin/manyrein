@@ -1,7 +1,9 @@
 // Authorized security work: engagements, findings, evidence and reports.
 import { visible } from "./command.mjs";
 import { markdown } from "./markdown.mjs";
+import { fileName, saveFile } from "./native.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
+import { SiteMap, Traffic } from "./traffic.mjs";
 import { modelName } from "./transcript.mjs";
 import { Dialog, Icon, ago, customTip, html, tip, useEffect, useState } from "./ui.mjs";
 
@@ -38,17 +40,14 @@ const VERDICTS = {
 };
 const by = (name) => (name?.includes("/") ? modelName(name) : name);
 
-function save(name, text, type) {
-  const link = document.createElement("a");
-  link.href = `data:${type};charset=utf-8,${encodeURIComponent(text)}`;
-  link.download = name;
-  link.click();
-}
-
 export function SecurityPage() {
   const [editing, setEditing] = useState();
-  const [chosen, setChosen] = useState();
+  const [chosen, setChosen] = useState(state.engagementId); // the palette can ask for one
   const engagement = state.engagements.find((entry) => entry.id === chosen) ?? state.engagements[0];
+  const practice = async () => {
+    const started = await attempt("practice", {});
+    if (started) setChosen(started.engagementId), toast(`The practice target runs at ${started.url}. Only this computer can reach it.`);
+  };
   return html`
     <div class="page"><div class="page-body">
       <header>
@@ -58,10 +57,11 @@ export function SecurityPage() {
       <div class="row wrap">
         ${state.engagements.map((entry) => html`<button type="button" key=${entry.id} class=${`button ${entry === engagement ? "primary" : ""}`} onClick=${() => setChosen(entry.id)} ...${tip("engagement")}>${entry.name}</button>`)}
         <button type="button" class="button" onClick=${() => setEditing({})} ...${tip("engagement")}><${Icon} name="plus" />New engagement</button>
+        <button type="button" class="button push" onClick=${practice} ...${tip("practice")}><${Icon} name="target" />${state.practice ? "Practice target is on" : "Practice target"}</button>
       </div>
       ${engagement
         ? html`<${EngagementView} key=${engagement.id} engagement=${engagement} edit=${() => setEditing(engagement)} />`
-        : html`<div class="empty"><${Icon} name="target" size=${28} /><p>No engagement yet. Create one to unlock the security modes, the findings board and reports.</p></div>`}
+        : html`<div class="empty"><${Icon} name="target" size=${28} /><p>No engagement yet. Create one to unlock the security modes, the findings board and reports.</p><p class="small">Want to look around first? The practice target is a small website with deliberate mistakes that runs only on this computer.</p><button type="button" class="button primary" onClick=${practice} ...${tip("practice")}>Start the practice target</button></div>`}
     </div></div>
     ${editing && html`<${EngagementForm} engagement=${editing} close=${(id) => (setEditing(undefined), id && setChosen(id))} />`}
   `;
@@ -81,6 +81,7 @@ function EngagementView({ engagement, edit }) {
           <button type="button" class="button primary" onClick=${() => start("sweep")} ...${tip("sweep")}><${Icon} name="target" />Start a sweep</button>
         </span>
       </div>
+      ${state.practice?.engagementId === engagement.id && html`<p class="row wrap"><span class="chip ok"><span class="dot running"></span>Running</span><a href=${state.practice.url} target="_blank" rel="noopener noreferrer">${state.practice.url}</a><button type="button" class="quiet" onClick=${() => attempt("practice", { stop: true })} ...${tip("practiceStop")}>Stop it</button></p>`}
       <p class="muted small" ...${tip("authorization")}>Authorized by: ${engagement.authorization}</p>
       <p ...${tip("scope")}><span class="muted">In scope:</span> ${engagement.scope.map((host) => html`<code key=${host} style=${{ marginRight: "8px" }}>${host}</code>`)}</p>
       ${engagement.exclude.length > 0 && html`<p ...${tip("exclude")}><span class="muted">Never touch:</span> ${engagement.exclude.map((host) => html`<code key=${host} style=${{ marginRight: "8px" }}>${host}</code>`)}</p>`}
@@ -88,9 +89,11 @@ function EngagementView({ engagement, edit }) {
       <p class="row wrap"><span class="chip" ...${tip("checkMode", CHECKS[engagement.check ?? "auto"][1])}><${Icon} name="shield" size=${12} />${CHECKS[engagement.check ?? "auto"][0]}</span>${engagement.passive && html`<span class="chip" ...${tip("passive")}>Look only</span>`}${engagement.private && html`<span class="chip" ...${tip("engagementPrivate")}>Private hosts only</span>`}</p>
     </section>
     <div class="tabs" role="tablist" style=${{ padding: 0 }}>
-      ${[["findings", `Findings (${findings.length})`, "finding"], ["coverage", "Coverage", "coverage"], ["evidence", "Evidence log", "evidence"], ["report", "Report", "report"]].map(([id, name, words]) => html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${() => setTab(id)} ...${tip(words)}>${name}</button>`)}
+      ${[["findings", `Findings (${findings.length})`, "finding"], ["traffic", "Requests", "traffic"], ["map", "Site map", "siteMap"], ["coverage", "Coverage", "coverage"], ["evidence", "Evidence log", "evidence"], ["report", "Report", "report"]].map(([id, name, words]) => html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${() => setTab(id)} ...${tip(words)}>${name}</button>`)}
     </div>
     ${tab === "findings" && (findings.length ? html`<div class="stack">${findings.map((finding) => html`<${FindingCard} key=${finding.id} finding=${finding} start=${start} />`)}</div>` : html`<div class="empty">Nothing recorded yet. Start a sweep, or give any task this engagement and ask for a review.</div>`)}
+    ${tab === "traffic" && html`<${Traffic} engagement=${engagement} />`}
+    ${tab === "map" && html`<${SiteMap} engagement=${engagement} />`}
     ${tab === "coverage" && html`<${Coverage} id=${engagement.id} />`}
     ${tab === "evidence" && html`<${Evidence} id=${engagement.id} />`}
     ${tab === "report" && html`<${Report} engagement=${engagement} />`}
@@ -190,11 +193,11 @@ function Evidence({ id }) {
 function Report({ engagement }) {
   const [text, setText] = useState();
   useEffect(() => void attempt("report", { id: engagement.id }).then((result) => setText(result?.text)), [engagement, state.findings]);
-  const file = engagement.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  const sarif = async () => save(`${file}.sarif`, (await api("report", { id: engagement.id, format: "sarif" })).text, "application/json");
+  const file = fileName(engagement.name);
+  const sarif = async () => saveFile(`${file}.sarif`, (await api("report", { id: engagement.id, format: "sarif" })).text);
   if (!text) return html`<p class="muted">Loading…</p>`;
   return html`
-    <div class="row"><button type="button" class="button primary" onClick=${() => save(`${file}.md`, text, "text/markdown")} ...${tip("report")}>Download report</button><button type="button" class="button" onClick=${sarif} ...${tip("sarif")}>Download SARIF</button></div>
+    <div class="row"><button type="button" class="button primary" onClick=${() => saveFile(`${file}.md`, text, "text/markdown")} ...${tip("report")}>Download report</button><button type="button" class="button" onClick=${sarif} ...${tip("sarif")}>Download SARIF</button></div>
     <article class="card prose">${markdown(text)}</article>
   `;
 }
@@ -242,6 +245,7 @@ function EngagementForm({ engagement, close }) {
           ${Object.entries(CHECKS).map(([id, [name, text]]) => html`<label key=${id} class="check"><input type="radio" name="check" checked=${(form.check ?? "auto") === id} disabled=${id === "off" && !["own", "lab"].includes(form.kind)} onChange=${() => setForm({ ...form, check: id })} /><span><b>${name}</b><br /><span class="muted small">${text}</span></span></label>`)}
           ${(form.check ?? "auto") === "auto" && html`<div class="row" ...${tip("checker")}><span class="muted small">Checked by</span><button type="button" class="button" onClick=${() => set({ picking: { title: "Who should check commands?", current: form.checker, onPick: (checker) => setForm((now) => ({ ...now, checker })) } })}>${form.checker ? modelName(form.checker) : "The task's verifier"}</button>${form.checker && html`<button type="button" class="quiet" onClick=${() => setForm({ ...form, checker: null })}>Reset</button>`}</div>`}
         </fieldset>
+        <label class="row" ...${tip("rate")}><span>Requests per second, at most</span><input type="number" min="1" max=${["own", "lab"].includes(form.kind) ? 500 : 50} style=${{ width: "90px" }} placeholder="10" value=${form.rate ?? ""} onInput=${(event) => setForm({ ...form, rate: event.target.value })} /></label>
         <label class="check" ...${tip("engagementPrivate")}><input type="checkbox" checked=${form.private} onChange=${(event) => setForm({ ...form, private: event.target.checked })} /><span>Only use model hosts that promise to keep nothing</span></label>
         <div class="row wrap">
           <button type="button" class="button" disabled=${test === "running" || !form.scope.trim()} onClick=${check} ...${tip("testScope")}><${Icon} name="lock" />${test === "running" ? "Testing…" : "Test the lock"}</button>

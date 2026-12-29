@@ -176,7 +176,7 @@ export class Tasks {
   update(id, patch) {
     const task = this.get(id);
     if (patch.access && patch.access !== task.access) this.#app.activity.add(task, undefined, { kind: "change", what: `Access changed from "${task.access}" to "${patch.access}"`, by: "you" });
-    const allowed = ["title", "models", "effort", "mode", "access", "cap", "check", "private", "archived", "findingId", "hunt", "firstWins"];
+    const allowed = ["title", "models", "effort", "mode", "access", "cap", "check", "private", "archived", "findingId", "hunt", "firstWins", "packs"];
     for (const key of allowed) if (key in patch) task[key] = patch[key];
     this.save(task);
     if (patch.archived) this.stop(id), this.#app.browsers.close(task), this.#app.linux.forget(task).catch(() => {}); // out of sight must not mean still spending
@@ -386,6 +386,7 @@ export class Tasks {
     await this.#app.engineUp();
     await this.#load(task, lane);
     signal?.throwIfAborted();
+    this.#app.tools.mentioned(lane, text);
     const finished = new Promise((resolve) => {
       this.#turns.set(lane.threadId, { resolve, requests: [], items: [], plans: [], open: new Map(), startedAt: Date.now(), from: this.#transcriptSize(lane) });
     });
