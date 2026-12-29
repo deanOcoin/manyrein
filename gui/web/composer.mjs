@@ -235,7 +235,7 @@ const EffortMenu = ({ options, change }) => {
   const efforts = modelOf(options.models.main)?.efforts ?? [];
   if (!efforts.length) return null;
   return html`
-    <${Menu} width=${300} label=${EFFORTS[options.effort]} ...${tip("effort", `This model offers: ${efforts.join(", ")}.`)}>
+    <${Menu} width=${300} label=${EFFORTS[options.effort] ?? "Thinking"} ...${tip("effort", `This model offers: ${efforts.join(", ")}.`)}>
       ${(close) =>
         Object.entries(EFFORTS).map(
           ([id, name]) => html`<${Option} key=${id} on=${id === options.effort} name=${name} text=${{ low: "Fast and cheap. Good for small, clear jobs.", medium: "A bit of thinking before acting.", high: "Thinks problems through. A good default for real work.", max: "As long as it needs. Slow and dear; for the hardest problems." }[id]} onClick=${() => (change({ effort: id }), close())} />`,
