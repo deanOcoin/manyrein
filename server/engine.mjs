@@ -1,5 +1,6 @@
 // Drives the unmodified Codex engine: `codex-app-server` speaking
-// newline-delimited JSON-RPC on stdio. Protocol: codex-rs/app-server/README.md
+// newline-delimited JSON-RPC on stdio. Protocol:
+// https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createInterface } from "node:readline";

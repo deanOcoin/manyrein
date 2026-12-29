@@ -1,6 +1,16 @@
-OpenAI Codex
-Copyright 2025 OpenAI
+Manyrein
+Copyright 2026 Dean Mostafa
 
-This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
-Copyright (c) 2016-2022 Florian Dehau
-Copyright (c) 2023-2025 The Ratatui Developers
+Manyrein runs codex-app-server, the engine of OpenAI Codex (https://github.com/openai/codex,
+Apache License 2.0, Copyright 2025 OpenAI). It is downloaded unmodified from OpenAI's releases
+and is not part of this repository. Manyrein is not made or endorsed by OpenAI.
+
+This repository includes:
+
+- server/vendor/codex/models.json from OpenAI Codex. Copyright 2025 OpenAI. Apache License 2.0.
+- web/vendor: Preact (MIT, Copyright 2015-present Jason Miller) and htm (Apache License 2.0,
+  Copyright 2018 Google Inc.).
+- server/vendor/cvss4: the CVSS 4.0 calculator by FIRST.Org and Red Hat, with one rounding fix.
+  See the LICENSE file there.
+- server/vendor/cwe: weakness names from CWE. Copyright 2006-2026 The MITRE Corporation.
+  See the README there for its terms of use.

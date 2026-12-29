@@ -301,7 +301,7 @@ app.on("before-quit", (event) => {
   Promise.race([server?.call("stop"), new Promise((resolve) => setTimeout(resolve, 1500))]).catch(() => {}).finally(() => app.quit());
 });
 
-app.setAboutPanelOptions({ applicationName: NAME, applicationVersion: app.getVersion(), copyright: "An independent fork of OpenAI's open-source Codex, Apache 2.0. Not made or endorsed by OpenAI." });
+app.setAboutPanelOptions({ applicationName: NAME, applicationVersion: app.getVersion(), copyright: "Apache 2.0. Runs on OpenAI's open-source Codex engine. Not made or endorsed by OpenAI." });
 // Not with a top-level await: Electron only gets ready once this file has been read to its end.
 app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((contents, permission, allow) => allow(contents === window?.webContents && ["notifications", "clipboard-sanitized-write"].includes(permission)));

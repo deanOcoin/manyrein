@@ -11,7 +11,7 @@ import { parseArgs, promisify } from "node:util";
 
 const run = promisify(execFile);
 const HERE = import.meta.dirname;
-const REPO = path.join(HERE, "../..");
+const REPO = path.join(HERE, "..");
 const OUT = path.join(HERE, "out");
 const STAGE = path.join(OUT, "stage");
 const NAME = "Manyrein";
@@ -25,9 +25,9 @@ const say = (text) => console.log(text);
 function stage() {
   fs.rmSync(STAGE, { recursive: true, force: true });
   const copy = (from, to = from) => fs.cpSync(path.join(REPO, from), path.join(STAGE, to), { recursive: true });
-  for (const name of ["gui/server", "gui/web", "gui/engine.json", "gui/package.json", "codex-rs/models-manager/models.json", "LICENSE", "NOTICE"]) if (fs.existsSync(path.join(REPO, name))) copy(name);
-  for (const name of fs.readdirSync(HERE)) if (/\.(?:mjs|cjs|js|html)$/.test(name) && name !== "build.mjs") copy(`gui/desktop/${name}`);
-  fs.writeFileSync(path.join(STAGE, "package.json"), JSON.stringify({ name: "manyrein", productName: NAME, version, description: "Many models, one harness", license: "Apache-2.0", type: "module", main: "gui/desktop/main.mjs" }, null, 2));
+  for (const name of ["server", "web", "engine.json", "LICENSE", "NOTICE"]) if (fs.existsSync(path.join(REPO, name))) copy(name);
+  for (const name of fs.readdirSync(HERE)) if (/\.(?:mjs|cjs|js|html)$/.test(name) && name !== "build.mjs") copy(`desktop/${name}`);
+  fs.writeFileSync(path.join(STAGE, "package.json"), JSON.stringify({ name: "manyrein", productName: NAME, version, description: "Many models, one harness", license: "Apache-2.0", type: "module", main: "desktop/main.mjs" }, null, 2));
 }
 
 /** The icon in every size a system asks for, drawn from one file. */
@@ -154,7 +154,7 @@ const [built] = await packager({
   icon: picture,
   appBundleId: ID,
   appCategoryType: PLIST.LSApplicationCategoryType,
-  appCopyright: "An independent fork of OpenAI's open-source Codex, Apache 2.0",
+  appCopyright: "Apache 2.0. Not made or endorsed by OpenAI",
   extendInfo: PLIST,
   darwinDarkModeSupport: true,
   electronVersion: JSON.parse(fs.readFileSync(path.join(HERE, "node_modules/electron/package.json"), "utf8")).version,

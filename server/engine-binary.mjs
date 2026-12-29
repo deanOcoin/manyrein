@@ -26,7 +26,7 @@ async function download(folder, tell) {
   const release = packages[`${process.platform}-${process.arch}`];
   if (!release) {
     throw new Error(
-      `There is no ready-made engine for ${process.platform}-${process.arch}. Build it (cd codex-rs && cargo build --release -p codex-app-server), then set CODEX_ENGINE to the program.`,
+      `There is no ready-made engine for ${process.platform}-${process.arch}. Build it from https://github.com/openai/codex (cd codex-rs && cargo build --release -p codex-app-server), then set CODEX_ENGINE to the program.`,
     );
   }
   const megabytes = Math.round(release.size / 1e6);

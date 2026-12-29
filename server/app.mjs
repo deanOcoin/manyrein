@@ -36,7 +36,6 @@ import { parse, parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
 
 const run = promisify(execFile);
-const REPO = path.join(import.meta.dirname, "../..");
 const CATALOG_AGE = 6 * 60 * 60_000;
 const PRACTICE_PORT = 4180;
 const PRACTICE_NAME = "Practice target";
@@ -150,7 +149,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
   const { engine, tasks } = app;
   let engineVersion;
   const home = store.path("engine");
-  const bundledCatalog = JSON.parse(fs.readFileSync(path.join(REPO, "codex-rs/models-manager/models.json"), "utf8"));
+  const bundledCatalog = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "vendor/codex/models.json"), "utf8"));
   const listModels = () => writeModelList(home, app.hosts.models(), bundledCatalog);
   let restarts = [];
   async function startEngine() {

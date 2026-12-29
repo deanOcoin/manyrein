@@ -216,7 +216,7 @@ export function SettingsPage() {
       </section>
       <section class="card">
         <h2>About</h2>
-        <p>An independent fork of OpenAI's open-source Codex, under the Apache 2.0 licence. It is not made or endorsed by OpenAI. The engine is Codex ${state.engineVersion}, unmodified.</p>
+        <p>Open source under the Apache 2.0 licence. The engine is OpenAI's open-source Codex ${state.engineVersion}, unmodified. Manyrein is not made or endorsed by OpenAI.</p>
         <p class="row" ...${tip("dataFolder")}><span class="muted">Data folder</span><code>${state.dataDir}</code></p>
       </section>
     </div></div>
