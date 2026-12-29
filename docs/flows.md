@@ -27,8 +27,8 @@ between models did not beat plain sampling with the same budget
 
 ![The flow editor](images/flow-light.png)
 
-Every mode can be opened as a graph, changed and kept. **Flows** also has bigger ones to start
-from: Careful change, Bug hunt, Review panel, Research, Code audit, Web app test, Fix and retest,
+Solo, Lead and helper, Until it passes, Plan build check, Tests first, Race and Council can be opened
+as graphs, changed and kept. **Flows** also has bigger ones to start from: Careful change, Bug hunt, Review panel, Research, Code audit, Web app test, Fix and retest,
 and Puzzle team.
 
 **Steps**

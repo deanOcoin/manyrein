@@ -5,9 +5,9 @@
 <h1 align="center">Manyrein</h1>
 
 <p align="center">
-  <b>Many models, one set of reins.</b><br>
-  A desktop app for coding and security work with any AI model you like,<br>
-  which shows you what really happened instead of what the model says happened.
+  A Mac app that runs the Codex agent engine with any model, for coding and pentesting.<br>
+  Chain models in a node editor, run tools in built-in Kali VMs, and let the app re-run<br>
+  the tests and exploits that a model says worked.
 </p>
 
 <p align="center">
@@ -29,51 +29,48 @@
 
 ## Why
 
-Coding agents usually tie you to one company's models and ask you to believe them. Manyrein runs
-Claude, GPT, Gemini, Kimi, GLM, DeepSeek, Mistral, security-tuned models or one on your own computer,
-side by side, and checks their work. You bring the keys and pay the hosts directly. There is no
-account, no telemetry and no markup.
+I wanted Codex's agent loop and sandbox with whatever model fits the job: Claude for one step, a cheap
+DeepSeek for the next, a security-tuned model for a pentest, or something local through Ollama. So
+Manyrein puts a small gateway between the unmodified [Codex](https://github.com/openai/codex) engine
+and 21 model hosts, and builds a desktop app around it. You use your own API keys and pay the hosts
+directly.
 
-It runs on the engine of OpenAI's open-source [Codex](https://github.com/openai/codex), unmodified,
-so you get its agent loop and its sandbox with whatever model you choose.
+## What it does
 
-## What makes it different
+**Checks claims against the command log.** If a model writes "all tests pass", the app looks for a
+test run after the last file change and labels the claim as backed up, out of date, not true or without
+proof. In security work, a finding needs a quote that a command really printed. If it comes with a
+proof command, the app runs the attack three times and the normal request once, and compares the output.
 
-**It checks what models claim.** When a model says the tests pass, the app looks for a test run after
-the last change, and marks the claim as backed up, out of date, not true or without proof. A security
-finding is refused unless its evidence was really printed, and the app replays the attack itself,
-three times, next to a normal request.
+**Node editor for multi-model workflows.** Steps can be models, shell checks, loops over a list, races
+between models in separate copies of the folder, yes/no decisions, direct tool calls, or questions to
+you. Fifteen flows come with the app, from a plain race to a complete web app test. Open one, change it,
+and export it as a small `.manyrein` file. The editor stays at 60 fps with 60 steps on screen.
 
-**You draw how models work together.** Race models against each other in private copies, lock the
-tests before anyone builds, let a council disagree, or draw your own graph with loops, checks,
-decisions and questions to you. It lights up as it runs, and you can share it as one small file.
+**Kali without Docker.** On macOS 26, the app downloads Apple's `container` engine into its own folder
+and runs Kali, Ubuntu, Debian, Alpine, Fedora, Parrot or REMnux as lightweight VMs. Every task gets a
+fresh copy that sees only the project folder. What it can reach on the network is set from outside the VM.
 
-**A scope that is enforced, not requested.** In a security engagement, the sandbox blocks every
-address that is not covered. A model cannot talk its way out of that, and one button proves the lock
-before you start.
+**Pentest scopes in the sandbox.** You list the targets you are authorized to test. Everything else is
+blocked by the sandbox, including for tools that ignore proxy settings, and a button tests the block
+before you start. Findings get CVSS 4.0 scores, and reports export as Markdown or SARIF.
 
-**Kali in a click.** Kali, Ubuntu and five more Linux systems run inside the app, each task in its own
-copy, with only your project folder and only the network you allow. No Docker or other app needed on a
-recent Mac.
+**Browser and Mac control.** Models get a page or window as a numbered outline, which works without
+image input and costs a fraction of a screenshot. You approve each program, and Cmd+Shift+Esc stops it.
 
-**Hands and eyes, with your permission.** Models can use a real browser that you can watch and take
-over, and the programs on your Mac. You are asked per program, and Cmd+Shift+Esc stops everything.
+**Spending caps per task.** You see the estimated price before a step and the real one after it. When a
+task gets close to its cap, it pauses, asks, and continues from there.
 
-**A budget that pauses instead of failing.** Set a cap in dollars. When it runs low, the task waits
-and asks, then goes on where it stopped. You see the price before each step and the cost after it.
-
-**Undo for files and conversation.** Every request gets a checkpoint. Undo takes back the model's
-work, leaves files alone that you edited yourself in the meantime, and can be undone too.
-
-**Hover over anything** to read what it does. Nothing in the app needs a manual.
+**Undo.** Each request starts with a checkpoint of the files and the conversation. Undo skips files you
+edited yourself in the meantime and offers them separately.
 
 ## A look around
 
 | | |
 |---|---|
 | ![Start page](docs/images/start.png) **Start** by what matters most: get it done, spend less, be sure, or get more ideas | ![A finished task](docs/images/task.png) **A task**: what the model did, the change, and the proof that the tests pass |
-| ![The flow editor in dark mode](docs/images/flow-dark.png) **Flows**: draw who does what, in which order, and what happens when something fails | ![The Tools page](docs/images/tools.png) **Tools**: 116 of them in 16 packs. One button checks which work on your computer |
-| ![Findings](docs/images/security.png) **Security work**: findings with replayed proof, a site map, coverage, checklists and reports | ![The activity log](docs/images/activity.png) **Activity**: every command, change, tool and permission, in a log that shows tampering |
+| ![The flow editor in dark mode](docs/images/flow-dark.png) **Flows**: draw who does what, in which order, and what happens when something fails | ![The Tools page](docs/images/tools.png) **Tools**: 116 in 16 packs. "Check all" runs them on a sample project |
+| ![Findings](docs/images/security.png) **Security work**: findings with replayed proof, a site map, coverage, checklists and reports | ![The activity log](docs/images/activity.png) **Activity**: every command, file change, tool call and approval, in a hash-chained log |
 | ![Models and keys](docs/images/models.png) **Models**: about 1,500 models from 21 hosts, with live prices | |
 
 ## Install
@@ -155,8 +152,8 @@ The server and the interface are plain JavaScript without dependencies or a buil
 - Two access levels switch the sandbox off. They are never remembered, and everything still lands in
   the activity log.
 
-These limits reduce risk. They cannot make a model trustworthy, so look at what it changed. Use the
-security tools only on systems you own or are allowed to test.
+Still read the diff before you ship it, and use the security tools only on systems you own or are
+allowed to test.
 
 ## Limits
 
