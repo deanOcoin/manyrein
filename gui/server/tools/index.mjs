@@ -397,15 +397,15 @@ export class Tools {
   // ------------------------------------------------------------- by hand
 
   /** You use a tool yourself: in a folder, or in an engagement for tools that touch a target. */
-  async tryOut(id, args, { cwd, engagementId, by = "you", as = "by-hand" }) {
+  async tryOut(id, args, { cwd, engagementId, by = "you", as = "by-hand", signal }) {
     const { talk, reach, writes } = this.#tools.get(id) ?? {};
     if (talk) throw new No("This tool only makes sense inside a conversation.");
     if (!cwd && (["folder", "linux"].includes(reach) || writes)) throw new No("Choose a folder first.");
     const task = { id: `${as}-${engagementId ?? "none"}`, suffix: randomBytes(6).toString("hex"), cwd, access: "internet", mode: "solo", engagementId, spent: 0, cap: null, models: {}, lanes: [], title: "By hand" };
     const lane = { key: "main", label: "You", model: "you", cwd, threadId: undefined };
     const minutes = reach === "linux" ? 45 : 2; // the first use of a system downloads and prepares it
-    return this.call(task, lane, id, args, { signal: AbortSignal.timeout(minutes * 60_000), by }).catch((error) => {
-      throw error.name === "TimeoutError" ? new No(`This took longer than ${minutes} minutes, so it was stopped.`) : error;
+    return this.call(task, lane, id, args, { signal: signal ?? AbortSignal.timeout(minutes * 60_000), by }).catch((error) => {
+      throw error.name === "TimeoutError" && !signal ? new No(`This took longer than ${minutes} minutes, so it was stopped.`) : error;
     });
   }
 
