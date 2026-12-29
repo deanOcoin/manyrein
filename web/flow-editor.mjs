@@ -1,5 +1,5 @@
-// The editor for flows: who does what, in which order, and what happens when
-// something fails. Drag from a step's right edge to go on from it.
+// The flow editor: who does what, in which order, and what happens when a step fails. Drag
+// from the right edge of a step to connect it to the next one.
 import { Arguments } from "./forms.mjs";
 import { GRID, WIDTH, boundsOf, heightOf, outPort, snap, tidy } from "./flow-layout.mjs";
 import {
@@ -45,10 +45,10 @@ const newId = () => Math.random().toString(36).slice(2, 9);
 const keyOf = (edge) => edge && `${edge.from} ${edge.out} ${edge.to}`;
 const modelName = (slug) => state.models.find((model) => model.slug === slug)?.name ?? slug.split("/").at(-1);
 const world = { model: (slug) => state.models.some((model) => model.slug === slug), tool: toolOf };
-const STEPS = "manyrein-steps"; // marks steps on the clipboard
+const STEPS = "manyrein-steps"; // identifies steps on the clipboard
 
 let opened = 0;
-/** Opens a flow in the editor. Without one: an empty flow. */
+/** Opens a flow in the editor, or an empty one without an id. */
 export const openFlow = (id) => set({ page: "flows", flowId: id ?? "new", flowKey: ++opened, taskId: null });
 
 const EMPTY = {
@@ -61,7 +61,7 @@ const EMPTY = {
   edges: [{ from: "start", out: "done", to: "first" }],
 };
 
-/** A name nobody else has: "Check", "Check 2", … */
+/** Returns a name that no other step has: "Check", "Check 2", … */
 function freeName(flow, name) {
   const taken = new Set(flow.nodes.map((node) => node.name.trim().toLowerCase()));
   for (let n = 1; ; n++)
@@ -74,7 +74,7 @@ const overlaps = (a, b) =>
   a.x + WIDTH + 12 > b.x &&
   a.y < b.y + heightOf(b) + 12 &&
   a.y + heightOf(a) + 12 > b.y;
-/** The next place downwards that is not taken. */
+/** Moves a step down until it does not overlap another one. */
 function freePlace(flow, node) {
   const at = { ...node, x: snap(node.x), y: snap(node.y) };
   while (flow.nodes.some((other) => other.kind !== "note" && overlaps(at, other))) at.y += GRID * 2;
@@ -83,7 +83,10 @@ function freePlace(flow, node) {
 
 // ---------------------------------------------------------------- editor
 
-/** Keeps a flow with its history. `change(next, merge)`: with the same `merge`, quick changes in a row count as one. */
+/**
+ * Keeps a flow with its undo history. `change(edit, merge)`: quick changes in a row with the
+ * same `merge` count as one.
+ */
 function useFlow(saved) {
   const [flow, setFlow] = useState(() => saved ?? EMPTY);
   const past = useRef([]);
@@ -105,7 +108,7 @@ function useFlow(saved) {
     if (!from.current.length) return;
     to.current = [...to.current, now.current];
     last.current = {};
-    put({ ...from.current.at(-1), id: now.current.id }); // it may have been saved under an id meanwhile
+    put({ ...from.current.at(-1), id: now.current.id }); // a save may have assigned the id in the meantime
     from.current = from.current.slice(0, -1);
   };
   return {
@@ -144,9 +147,10 @@ export function FlowEditor({ saved }) {
   const attach = useMemo(() => (id, element) => stage.current?.attach(id, element), []);
 
   // ------------------------------------------------------------- saving
-  // `done` is the flow as the server has it, `mine` whether that is a copy of your own.
+  // `done` is the last version saved on the server. `mine` is false for built-in and new
+  // flows, which get an id of their own with the first save.
   const keeper = useRef({ done: flow, mine: isOwn, isOpen: true, busy: undefined, timer: 0 });
-  /** Saves what is there now, one save after the other, until the server has the latest. */
+  /** Saves the current version. Repeats until the server has the latest one, with one request at a time. */
   const save = useCallback(() => {
     const kept = keeper.current;
     clearTimeout(kept.timer);
@@ -155,7 +159,7 @@ export function FlowEditor({ saved }) {
       try {
         while (kept.done !== now.current) {
           const sent = now.current;
-          // The flows that come with the app stay as they are; what you change becomes your own.
+          // Built-in flows never change. Editing one saves a copy that belongs to the user.
           const result = await api(
             "saveFlow",
             kept.mine
@@ -169,7 +173,7 @@ export function FlowEditor({ saved }) {
           );
           kept.done = sent;
           if (kept.mine) continue;
-          // Only what the server decided comes from its answer. You may have gone on writing.
+          // Only take the id and the name from the response, the user may have kept editing.
           const next = {
             ...now.current,
             id: result.id,
@@ -197,7 +201,7 @@ export function FlowEditor({ saved }) {
     return () => clearTimeout(keeper.current.timer);
   }, [flow]);
   useEffect(() => {
-    // Whoever leaves, by a click or by closing the window, has not lost the last words.
+    // Save pending changes when the user leaves the editor or closes the window.
     const leave = () => void (keeper.current.done !== now.current && save());
     addEventListener("pagehide", leave);
     return () => {
@@ -239,7 +243,7 @@ export function FlowEditor({ saved }) {
 
   // ------------------------------------------------------------ changing
   const choose = (ids) => (setChosen(new Set(ids)), setLine(undefined));
-  /** `renamed` is { from, to } of an answer that got other words, so its line goes along. */
+  /** `renamed` is { from, to } of an answer that was renamed, so that its edge is kept. */
   const patch = (id, values, merge = Object.keys(values).join(), renamed) =>
     change((before) => {
       const nodes = before.nodes.map((node) => (node.id === id ? clean({ ...node, ...values }) : node));
@@ -250,7 +254,7 @@ export function FlowEditor({ saved }) {
       const edges = before.edges
         .map((edge) => (edge.from === id && edge.out === renamed?.from ? { ...edge, out: renamed.to } : edge))
         .filter((edge) => edge.from !== id || outs.includes(edge.out));
-      // Texts name other steps, so a new name has to reach them.
+      // Texts refer to other steps by name, so a rename has to update them too.
       if (values.name === undefined || !old.name.trim() || !values.name.trim()) return { ...next, edges };
       const place = new RegExp(
         `\\{\\{\\s*${old.name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\}\\}`,
@@ -270,7 +274,7 @@ export function FlowEditor({ saved }) {
         })),
       };
     }, `${id} ${merge}`);
-  /** Whether so many more steps still fit. Beyond the limit, nothing could be saved any more. */
+  /** Whether `more` steps still fit. A flow above the limit could not be saved any more. */
   const hasRoom = (more) =>
     now.current.nodes.length + more <= LIMITS.nodes ||
     void toast(`A flow can have at most ${LIMITS.nodes} steps.`, "warn");
@@ -335,7 +339,7 @@ export function FlowEditor({ saved }) {
     if (!gone.size) return;
     change((before) => {
       const kept = before.edges.filter((edge) => !gone.has(edge.from) && !gone.has(edge.to));
-      // One step taken out of a row leaves the row whole.
+      // Removing a single step from a chain connects its neighbours.
       const [only] = gone.size === 1 ? gone : [];
       const [ins, outs] = [
         before.edges.filter((edge) => edge.to === only && !edge.max),
@@ -357,7 +361,7 @@ export function FlowEditor({ saved }) {
     });
     choose([]);
   };
-  /** Steps with the lines between them, as copies. */
+  /** Inserts copies of steps, with the edges between them. */
   const paste = ({ nodes, edges }, by = GRID * 3) => {
     if (!hasRoom(nodes.length)) return;
     const ids = new Map(nodes.map((node) => [node.id, newId()]));
@@ -525,7 +529,7 @@ export function FlowEditor({ saved }) {
       onUp = () => (lasso.current.style.display = "none");
     }
 
-    // Near an edge the view comes along.
+    // Scroll the view when the pointer is near an edge.
     let edge = 0;
     const follow = () => {
       edge = 0;
@@ -571,7 +575,7 @@ export function FlowEditor({ saved }) {
       addEventListener(name, listener);
     event.preventDefault();
   };
-  /** Where on the page a small menu belongs, within the editor. */
+  /** Position of a small menu next to the pointer, kept within the editor. */
   const place = ({ clientX, clientY }) => {
     const box = root.current.getBoundingClientRect();
     return {
@@ -617,7 +621,7 @@ export function FlowEditor({ saved }) {
         focused
           ? (choose([focused]),
             requestAnimationFrame(() => document.querySelector(".flow-side input")?.select()))
-          : false, // on a button, Enter presses it
+          : false, // Enter on a button presses the button
       n: () => !mod && setAdding(place(center())),
       z: () => mod && (event.shiftKey ? redo() : undo()),
       y: () => mod && redo(),
@@ -658,7 +662,7 @@ export function FlowEditor({ saved }) {
       if (given?.manyrein === STEPS && Array.isArray(given.nodes))
         paste({ nodes: given.nodes, edges: given.edges ?? [] });
     } catch {
-      // Something else is on the clipboard, which is fine.
+      // Something other than steps is on the clipboard, which is fine.
     }
   };
 
@@ -671,11 +675,12 @@ export function FlowEditor({ saved }) {
           (choose([stops.id]), stage.current.reveal(flow.nodes.find((node) => node.id === stops.id)))
       );
     const kept = keeper.current;
-    if (!kept.mine && !saved) kept.done = undefined; // a new flow that nobody changed is not on the server yet
+    if (!kept.mine && !saved) kept.done = undefined; // an unchanged new flow is not on the server yet, so force a save
     await save();
-    if (kept.done !== now.current) return; // the reason was said
+    if (kept.done !== now.current) return; // the save failed and already showed why
     const { id } = kept.mine ? now.current : saved;
-    // The basics are ways of working already, which do a little more than their graph can say.
+    // The basic flows also exist as modes, which do a little more than their graph can show.
+    // Prefer the mode.
     set({
       page: "task",
       taskId: null,
@@ -822,7 +827,7 @@ const clean = (node) =>
     Object.entries(node).filter(([key, value]) => value !== undefined && (key === "name" || value !== "")),
   );
 
-/** Lines a step up with others that are close, or else with the grid. -> { place, guides } */
+/** Aligns a step with others nearby, or else with the grid. -> { place, guides } */
 function align(own, wish, others, near, isFree) {
   if (isFree) return { place: wish, guides: [] };
   const place = { x: snap(wish.x), y: snap(wish.y) };
@@ -903,7 +908,7 @@ const LineTools = ({ edge, isLoop, change, insert, remove }) => html`
 
 // ------------------------------------------------------------- quick add
 
-/** `isBetween`: it goes into a line, where a step has to have a way out. */
+/** `isBetween`: the step is inserted into an edge, so only steps with an output are offered. */
 function QuickAdd({ style, onPick, close, isBetween }) {
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
@@ -1090,11 +1095,12 @@ const Choices = ({ name, table, value, onPick, title }) => html`
   </fieldset>
 `;
 
-/** Instructions, with buttons for what a flow can fill in. */
+/** Text field for instructions, with buttons that insert placeholders. */
 function PromptField({ node, flow, patch, label, placeholder, rows = 7 }) {
   const box = useRef();
   const [all, setAll] = useState(false);
-  // Only what has run by then has a result, and what is close by is what people look for.
+  // Only steps that have run by then have a result. The closest ones come first, they are the
+  // most likely choice.
   const earlier = flow.nodes.filter(
     (other) =>
       other.id !== node.id &&
@@ -1172,7 +1178,7 @@ const SWITCHES = {
   retest: ["Attack fixed findings again", "Checks confirmed findings after a fix, instead of new ones."],
 };
 
-/** Where a step leads, and a way to connect it without pulling a line. */
+/** Shows where a step leads, and connects it without dragging an edge. */
 function Ways({ node, flow, connect, cut }) {
   const nameOf = (id) => flow.nodes.find((other) => other.id === id)?.name;
   const goals = flow.nodes.filter((other) => !["start", "note"].includes(other.kind));
@@ -1379,7 +1385,8 @@ function Inspector({ node, flow, patch, connect, cut, remove, copy, problems }) 
 }
 
 function ToolField({ node, patch }) {
-  // A name that came from the tool before goes with it; one of your own stays.
+  // A default name or the name of the previous tool is replaced along with the tool. A custom
+  // name stays.
   const isGiven = [KINDS.tool.name, toolOf(node.tool)?.name].includes(node.name.replace(/ \d+$/, ""));
   return html`
     <label class="field" ...${tip("flow_tool")}>
@@ -1436,7 +1443,10 @@ function RacersField({ node, patch }) {
   `;
 }
 
-/** Each answer has its own line, so a new name moves the line along, and words are only taken once they are complete. */
+/**
+ * Each answer has its own edge, so renaming an answer has to update the edge. That is why a
+ * new text is only applied once it is complete.
+ */
 function AnswersField({ node, patch }) {
   const answers = answersOf(node);
   const free = () => {

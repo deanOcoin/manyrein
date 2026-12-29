@@ -1,7 +1,7 @@
-// Draws a flow and lets you move around in it. The steps are elements, so their
-// text stays sharp and can be read aloud; the lines and the grid share one
-// canvas. Positions are never measured, everything of one frame is drawn at
-// once, and while nothing moves nothing is drawn.
+// Draws a flow and handles panning and zooming. The steps are DOM elements, so their text
+// stays sharp and works with screen readers. The edges and the grid share one canvas.
+// Positions are never measured, a frame is drawn in one go, and nothing is drawn while
+// nothing moves.
 import {
   GRID,
   WIDTH,
@@ -17,37 +17,37 @@ import { calm } from "./ui.mjs";
 
 const [CLOSEST, FARTHEST] = [2.2, 0.18];
 const FRICTION = 0.93;
-const FAR = 0.62; // below this, cards show only their names, but large
+const FAR = 0.62; // below this zoom, cards only show their names, in large type
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
 export class Stage {
   view = { x: 0, y: 0, k: 1 };
-  places = new Map(); // step id -> where it is right now, which differs from the flow while something moves
-  states = new Map(); // step id -> "running", "done" or "failed", in a flow that runs
+  places = new Map(); // step id -> current position, which differs from the flow during a movement
+  states = new Map(); // step id -> "running", "done" or "failed", during a run
   chosenLine; // an edge
   hoverLine;
-  loose; // a line you are pulling: { from, out, x, y }
+  loose; // the edge being dragged: { from, out, x, y }
   guides = [];
   #root;
   #canvas;
   #world;
   #flow = { nodes: [], edges: [] };
-  #elements = new Map(); // step id -> its element
+  #elements = new Map(); // step id -> DOM element
   #size = { width: 0, height: 0 };
   #frame = 0;
-  #goal; // a view to glide to
-  #speed; // after you let go of the background
-  #travel; // steps on their way to new places: { from, to, at }
+  #goal; // the view to animate to
+  #speed; // of the view after the background was dragged and released
+  #travel; // steps moving to new positions: { from, to, at }
   #colors;
   #quiet;
   #isFar = false;
-  #isYours = false; // you chose what is in view
+  #isYours = false; // the user has moved the view
   #onDraw;
   #ends = [];
   #isSeen = true;
   #forget;
 
-  /** `onDraw` is called after every frame, for what follows the view, such as the small map. */
+  /** `onDraw` is called after every frame, for things that follow the view, such as the minimap. */
   constructor(root, { onDraw } = {}) {
     this.#root = root;
     this.#canvas = root.querySelector("canvas");
@@ -56,7 +56,7 @@ export class Stage {
     const resized = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       this.#size = { width, height };
-      if (!this.#isYours && width) this.fit(false); // until you move it, it shows everything
+      if (!this.#isYours && width) this.fit(false); // show the whole flow until the user moves the view
       this.draw();
     });
     resized.observe(root);
@@ -65,13 +65,13 @@ export class Stage {
     colors.addEventListener("change", recolor);
     const themed = new MutationObserver(recolor);
     themed.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    // Out of sight, a running flow has nothing to draw.
+    // Do not draw a running flow while it is off screen.
     const seen = new IntersectionObserver(([entry]) => {
       this.#isSeen = entry.isIntersecting;
       if (this.#isSeen) this.draw();
     });
     seen.observe(root);
-    // A window that moves to another screen can keep its size and still need more or fewer pixels.
+    // Moving the window to another screen can change the pixel ratio without changing the size.
     const denser = () => {
       const screen = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
       const redraw = () => (this.draw(), denser());
@@ -104,7 +104,7 @@ export class Stage {
     return this.#size;
   }
 
-  /** `glide`: the steps travel to their new places instead of jumping. */
+  /** `glide`: animates the steps to their new positions. */
   setFlow(flow, { glide = false } = {}) {
     const before = this.places;
     this.#flow = flow;
@@ -135,7 +135,7 @@ export class Stage {
     return this.#elements.get(id);
   }
 
-  /** Steps that are about to be moved get a layer of their own, so nothing else is painted again for them. */
+  /** Gives steps that are about to be moved their own layer, so that nothing else has to be repainted. */
   lift(ids, isUp) {
     for (const id of ids) {
       const element = this.#elements.get(id);
@@ -143,7 +143,7 @@ export class Stage {
     }
   }
 
-  /** Moves some steps for now, without touching the flow. */
+  /** Moves steps temporarily, without changing the flow. */
   move(places) {
     for (const [id, place] of places) this.places.set(id, place);
     this.#place(places.keys());
@@ -158,12 +158,12 @@ export class Stage {
     }
   }
 
-  /** The step as it lies now. */
+  /** The step at its current position. */
   at = (node) => ({ ...node, ...this.places.get(node.id) });
 
   // ------------------------------------------------------------- the view
 
-  /** A place on the screen as a place in the flow, and the other way round. */
+  /** Converts a point on the screen to a point in the flow. toScreen() does the reverse. */
   toFlow({ clientX, clientY }) {
     const { left, top } = this.#root.getBoundingClientRect();
     return {
@@ -181,14 +181,14 @@ export class Stage {
     this.#moving();
   }
 
-  /** Goes on moving after you let go, and slows down. */
+  /** Keeps moving after the pointer is released, and slows down. */
   fling(vx, vy) {
     if (calm.matches || Math.hypot(vx, vy) < 1.5) return;
     this.#speed = { x: clamp(vx, -90, 90), y: clamp(vy, -90, 90) };
     this.#moving();
   }
 
-  /** Zooms while the place under `at` stays where it is. */
+  /** Zooms around the point `at`, which stays in place. */
   zoom(factor, at = { x: this.#size.width / 2, y: this.#size.height / 2 }, { glide = false } = {}) {
     const start = this.#goal ?? this.view;
     const k = clamp(start.k * factor, FARTHEST, CLOSEST);
@@ -203,7 +203,7 @@ export class Stage {
     this.#moving();
   }
 
-  /** Shows all of it, or one part. */
+  /** Fits the whole flow, or some of its steps, into the view. */
   fit(glide = true, nodes = this.#flow.nodes, { margin = 48, closest = 1 } = {}) {
     const box = boundsOf(nodes.map(this.at));
     const { width, height } = this.#size;
@@ -225,7 +225,7 @@ export class Stage {
     this.#isYours = nodes !== this.#flow.nodes;
   }
 
-  /** Brings a step into view if it is not. */
+  /** Moves a step into view if it is not visible. */
   reveal(node) {
     const { x, y } = this.toScreen(this.at(node));
     const { width, height } = this.#size;
@@ -239,7 +239,7 @@ export class Stage {
     this.#moving();
   }
 
-  /** Text is drawn as a picture while it moves, and sharp again right after. */
+  /** Moves the text as a bitmap during a movement, and renders it sharp again right after. */
   #hold() {
     if (!this.#quiet) this.#world.style.willChange = "transform";
     clearTimeout(this.#quiet);
@@ -298,7 +298,7 @@ export class Stage {
       if (t === 1) this.#travel = undefined;
       again = true;
     }
-    if (again && !this.#travel) this.#hold(); // still gliding
+    if (again && !this.#travel) this.#hold(); // still animating
     const { x, y, k } = this.view;
     this.#world.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
     if (this.#isFar !== k < FAR) this.#root.classList.toggle("far", (this.#isFar = k < FAR));
@@ -320,20 +320,20 @@ export class Stage {
     return this.#colors;
   }
 
-  /** The line of an edge, from where its steps are now. */
+  /** The curve of an edge, from the current positions of its steps. */
   curve(edge) {
     const a = this.#flow.nodes.find((node) => node.id === edge.from);
     const b = this.#flow.nodes.find((node) => node.id === edge.to);
     return a && b ? lineBetween(this.at(a), edge.out, this.at(b)) : undefined;
   }
 
-  /** The middle of a line, where its label sits. */
+  /** The middle of an edge, where its label goes. */
   middle(edge) {
     const curve = this.curve(edge);
     return curve && (curve.length > 1 ? curve[0][3] : pointOn(curve[0], 0.5));
   }
 
-  /** The line under a place in the flow, if one is near. */
+  /** The closest edge to a point in the flow, or undefined if none is within reach. */
   lineAt(point, reach = 9) {
     let best;
     let near = reach / this.view.k;
@@ -447,7 +447,7 @@ export class Stage {
     context.fillText(text, x, y + 0.5);
   }
 
-  /** The whole flow in a small picture, with a frame around what is in view. */
+  /** Draws the minimap: the whole flow, with a frame around the visible part. */
   map(canvas) {
     const box = boundsOf(this.#flow.nodes.map(this.at));
     const { clientWidth: width, clientHeight: height } = canvas;
@@ -495,7 +495,7 @@ export class Stage {
     );
   }
 
-  /** Puts a place of the small map into the middle. */
+  /** Centers the view on a point of the minimap. */
   goTo({ x, y }) {
     if (!this.mapView) return;
     const { k, left, top } = this.mapView;
@@ -510,14 +510,14 @@ export class Stage {
   }
 }
 
-/** Wheel, trackpad and pinch. -> stops listening */
+/** Handles wheel, trackpad and pinch. Returns a function that removes the listener. */
 export function wheelMoves(root, stage) {
   const onWheel = (event) => {
-    if (event.target.closest(".quick-add, .flow-over")) return; // lists and buttons that lie over the picture
+    if (event.target.closest(".quick-add, .flow-over")) return; // menus and buttons on top of the canvas
     event.preventDefault();
     const { left, top } = root.getBoundingClientRect();
     const scale = event.deltaMode === 1 ? 18 : 1;
-    // A pinch on a trackpad arrives as a wheel with Ctrl.
+    // Browsers report a pinch on a trackpad as a wheel event with Ctrl.
     if (event.ctrlKey || event.metaKey)
       stage.zoom(Math.exp(-clamp(event.deltaY * scale, -60, 60) * 0.011), {
         x: event.clientX - left,

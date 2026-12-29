@@ -19,7 +19,7 @@ export const customTip = (title, text) => ({
   "aria-description": text, // read by screen readers without hover or focus
 });
 
-/** For a control that people work in, where a card would be in the way. Explain mode still covers it. */
+/** For controls that people work in, where a card would be in the way. Explain mode still shows it. */
 export const quietTip = (key) => ({ ...tip(key), "data-tip-quiet": true });
 
 let card;
@@ -29,11 +29,11 @@ let timer;
 /** Puts a floating element next to its anchor and keeps it on screen. */
 export function place(element, anchor, gap = 8) {
   const box = anchor.getBoundingClientRect();
-  // At most as tall as the roomier side, so it does not cover its anchor.
+  // At most as tall as the larger side, so it does not cover its anchor.
   element.style.maxHeight = `min(560px, ${Math.max(240, box.top - gap - 8, innerHeight - box.bottom - gap - 8)}px)`;
   const { offsetWidth: width, offsetHeight: height } = element;
   const below = box.bottom + gap + height <= innerHeight || box.top < height + gap;
-  // Entries of a list have neighbours above and below, which stay in reach.
+  // Show it beside list entries, so that the entries above and below stay reachable.
   const beside = anchor.matches(".nav-item") && box.right + gap + width <= innerWidth - 8;
   const top = beside ? box.top : below ? box.bottom + gap : box.top - gap - height;
   const left = beside ? box.right + gap : Math.min(Math.max(8, box.left), innerWidth - width - 8);
@@ -81,7 +81,7 @@ export function startTips() {
     const target = event.target.closest?.("[data-tip]");
     return target?.dataset.tipQuiet && !explaining() ? undefined : target;
   };
-  let tabbed = false; // the page moves the focus itself too, which explains nothing
+  let tabbed = false; // the page also moves the focus itself, which should not open a card
   document.addEventListener("pointerdown", () => (tabbed = false), true);
 
   document.addEventListener("pointerover", (event) => {

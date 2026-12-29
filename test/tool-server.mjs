@@ -1,4 +1,4 @@
-// A tiny MCP server for the tests: one tool that says hello.
+// A minimal MCP server for the tests, with one tool that says hello.
 import readline from "node:readline";
 
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");

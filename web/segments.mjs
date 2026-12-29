@@ -1,4 +1,4 @@
-// When models get a pack of tools: always, when they look for it, or never.
+// When models get a tool pack: always, on demand, or never.
 import { customTip, html } from "./ui.mjs";
 
 export const SETTINGS = {
@@ -10,7 +10,7 @@ export const SETTINGS = {
   off: ["Off", "Models cannot use it."],
 };
 
-/** Three choices next to each other. `usual` is what holds while you have chosen nothing. */
+/** Three options side by side. `usual` applies while nothing is chosen. */
 export function Segments({ value, usual, onPick, label }) {
   const now = value ?? usual;
   return html`

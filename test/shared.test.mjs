@@ -57,7 +57,7 @@ test("near misses in arguments are put right, and everything else is explained a
   );
   assert.throws(() => fit({ file: "a", start: 1.5 }), /whole number, not 1\.5/);
   assert.deepEqual(fitArguments({}, undefined), { args: {}, ignored: [] });
-  // Two arguments could be meant, so nobody guesses.
+  // This could be meant for two arguments, so it must not guess.
   assert.throws(
     () =>
       fitArguments(
@@ -103,7 +103,7 @@ test("old results shrink rarely, all at once, and always in the same way", () =>
   );
   assert.equal(folded.get("r1"), whole[2].output);
   assert.deepEqual(foldOld(whole, { window }).input, input, "the same history gives the same bytes");
-  // Pictures are dear, and an old one is rarely looked at again.
+  // Images are expensive, and old ones are rarely looked at again.
   const pictures = talk(60, 3000).map((item, n) =>
     item.output && n < 60
       ? {
@@ -140,7 +140,7 @@ test("a model can call back what was shortened, in the real engine", live, async
   const context = app.tasks.log(task.id).findLast(({ method }) => method === "context").params;
   assert.ok(context.folded.saved > 10_000, JSON.stringify(context.folded));
 
-  // Everything that happened is in the activity log, and nobody can change it unseen.
+  // The activity log has every command, and a change to it is detected.
   const { entries, broken, total } = await api.activity({ kind: "command" });
   assert.equal(broken, -1);
   assert.equal(entries.length, 24);
@@ -249,7 +249,7 @@ test("tools that need another one first come along once it was used", async (t) 
   assert.ok(!seen().has("hash_data"));
   app.tools.mentioned(lane, "Use hash_data on it, and no_such_tool.");
   assert.ok(seen().has("hash_data"), "a request that names a tool gets it at once");
-  // Notes only take room when there are some from before.
+  // The tool for reading notes is only included if there are earlier notes.
   assert.ok(!seen().has("read_notes"));
   await app.tools.call(task, lane, "save_note", { note: "The tests need port 3000." });
   assert.ok(

@@ -18,7 +18,7 @@ import { COLORS } from "../server/toolcheck.mjs";
 const installed = path.join(os.homedir(), ".manyrein/engine-0.180.0/bin/codex-app-server");
 export const ENGINE = process.env.CODEX_ENGINE ?? (existsSync(installed) ? installed : undefined);
 
-/** Waits for something that is about to happen, however busy the computer is. */
+/** Waits until a condition is true. The timeout is long, for busy computers. */
 export async function until(isSo, ms = 20_000) {
   for (const end = Date.now() + ms; Date.now() < end;) {
     if (await isSo()) return;
@@ -51,7 +51,7 @@ const USAGE = {
   },
 };
 
-/** The colors at both ends of the first line of a picture that is sent as a data address. */
+/** The first and the last color in the top row of a PNG data URL. */
 function colorsOf(url) {
   const png = Buffer.from(url.split(",")[1], "base64");
   const at = png.indexOf("IDAT");
@@ -61,7 +61,7 @@ function colorsOf(url) {
   );
 }
 
-/** A scripted model that takes the app's tool check. The options make it fail in one place. */
+/** A scripted model that takes the app's tool check. The options make it fail in one step. */
 export const examinee =
   ({ patch, plan, colors } = {}) =>
   (body) => {
@@ -94,7 +94,7 @@ export const examinee =
           ? call("view_image", { path: "picture.png" })
           : undefined,
     ];
-    // It claims success whatever happened, as models do.
+    // It always claims success, as real models do.
     return (
       steps[results.length]?.() ??
       say(
@@ -129,7 +129,7 @@ export async function mockHost(
     for await (const chunk of req.setEncoding("utf8")) text += chunk;
     const body = JSON.parse(text);
     if (text === "{}")
-      return res.writeHead(req.headers.authorization === `Bearer ${wrongKey}` ? 401 : 400).end("{}"); // only asks whether the key is right
+      return res.writeHead(req.headers.authorization === `Bearer ${wrongKey}` ? 401 : 400).end("{}"); // only checks whether the key is valid
     requests.push({ body, headers: req.headers });
     const answer = await respond(body, requests.length);
     if (answer.status) {
@@ -177,7 +177,7 @@ export async function testApp(t, hosts, settings = {}) {
   }));
   write("settings.json", { customHosts, ...settings });
   write("keys.json", Object.fromEntries(Object.keys(hosts).map((id) => [id, `key-for-${id}-0123456789`])));
-  // Already listed, so the test does not depend on public catalogs.
+  // Write the model list now, so that the test does not depend on public catalogs.
   write(
     "models.json",
     Object.entries(hosts).flatMap(([id, host]) =>
@@ -196,7 +196,7 @@ export async function testApp(t, hosts, settings = {}) {
     ),
   );
   const running = {};
-  /** Starts the server, or closes it and starts it again with the same data. */
+  /** Starts the server, or restarts it with the same data. */
   const restart = async () => {
     running.close?.();
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -248,9 +248,9 @@ export async function testApp(t, hosts, settings = {}) {
 }
 
 /**
- * The app's own tools without the engine: a project folder with `files`, and an
- * engagement whose scope is this computer. `use(id, args)` -> the answer's text;
- * tools that touch a target get the engagement by themselves. `packs`: only these.
+ * Sets up the app's own tools without the engine: a project folder with `files`, and an
+ * engagement whose scope is this computer. `use(id, args)` returns the text of the answer.
+ * Tools that touch a target get the engagement automatically. `packs`: load only these.
  */
 export async function toolBench(
   t,

@@ -1,6 +1,5 @@
-// Model output is untrusted, so it is turned into elements, never into HTML.
-// Images are shown as links: loading one would let a page or a prompt leak
-// data through its address.
+// Model output is untrusted, so it is rendered as elements, never as HTML. Images are shown
+// as links: loading one would let a page or a prompt leak data through its address.
 import { calm, html, memo, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 const INLINE =
@@ -35,7 +34,10 @@ export function inline(text) {
 const FENCE = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
-/** The line below the head of a table: |---|:-:| . Cell by cell, because one pattern for it is slow on a line full of blanks. */
+/**
+ * The separator below a table header: |---|:-:|. Checked cell by cell, because a single
+ * regex for it is slow on a line full of blanks.
+ */
 const isRule = (line = "") =>
   /^[|:\s-]+$/.test(line) &&
   line.includes("-") &&
@@ -54,7 +56,7 @@ const cells = (row) =>
     .map((cell) => cell.trim().replaceAll("\\|", "|"));
 
 export function markdown(text, depth = 0) {
-  if (depth > 30) return [text]; // hostile nesting would overflow the stack and take the page down
+  if (depth > 30) return [text]; // hostile nesting would overflow the stack and crash the page
   const lines = text.split("\n");
   const out = [];
   let i = 0;
@@ -80,7 +82,7 @@ export function markdown(text, depth = 0) {
     const heading = line.match(/^\s*(#{1,6})\s+(.*?)\s*#*$/);
     if (heading) {
       i++;
-      // The page already has its own top headings.
+      // The page has its own top headings, so these start at h3.
       out.push(html`<${`h${Math.min(6, heading[1].length + 2)}`}>${inline(heading[2])}</ />`);
       continue;
     }
@@ -134,8 +136,8 @@ export function markdown(text, depth = 0) {
 // ---------------------------------------------------------- growing texts
 
 /**
- * Cuts a text where one block ends and an unrelated one begins, so a text that
- * grows only has to be read again from its last cut on.
+ * Splits a text between independent blocks, so that a growing text only has to be parsed
+ * again from its last split.
  */
 export function cut(text) {
   const parts = [];
@@ -173,10 +175,10 @@ export function Prose({ text, live, class: extra = "" }) {
   `;
 }
 
-/** How much of a growing text to show now: it catches up fast, but never in one jump. */
+/** Returns how much of a growing text to show now. It catches up fast, but never in one jump. */
 function useSteady(text, live) {
   const [, redraw] = useState(0);
-  const at = useRef(live && text.length < 400 ? 0 : text.length); // what was there before you came is there at once
+  const at = useRef(live && text.length < 400 ? 0 : text.length); // text that was already there is shown at once
   if (!live || calm.matches || at.current > text.length) at.current = text.length;
   useEffect(() => {
     if (at.current >= text.length) return;
@@ -255,7 +257,7 @@ export function parseDiff(text) {
 
 const CLASS = { "+": "added", "-": "removed", "@": "hunk" };
 
-const DIFF_AT_ONCE = 500; // lines; tens of thousands would hold up the page for seconds
+const DIFF_AT_ONCE = 500; // lines; tens of thousands would block the page for seconds
 
 export function Diff({ lines }) {
   const [isWhole, setWhole] = useState(false);

@@ -1,4 +1,4 @@
-// Where requests are written, with every choice that shapes how they run.
+// The input for requests, with all the options that control how they run.
 import { fillRoles, readyModels, suggestModel, suggestions } from "./choices.mjs";
 import { visible } from "./command.mjs";
 import { openFlow } from "./flow-editor.mjs";
@@ -25,7 +25,7 @@ const CAPS = [null, 0.25, 1, 5, 20];
 const NONE = [];
 const LAST = "last-choices";
 
-/** What a new task starts with: whatever was used last. */
+/** Options for a new task: the ones used last. */
 export function defaultOptions() {
   const last = JSON.parse(localStorage.getItem(LAST) ?? "{}");
   const ready = readyModels();
@@ -49,7 +49,10 @@ export function defaultOptions() {
   };
 }
 
-/** Work without the sandbox is a decision for one task, so it is never remembered. */
+/**
+ * Stores the options for the next task. Running without the sandbox is a decision for one
+ * task, so it is never remembered.
+ */
 export const remember = ({ mode, effort, access, cap, private: isPrivate, models, cwd }) =>
   localStorage.setItem(
     LAST,
@@ -98,11 +101,11 @@ export function Composer({ task, options, change, text, setText }) {
     }
   };
   const send = async () => {
-    const optionalText = mode?.security; // the engagement or the finding says what to do
+    const optionalText = mode?.security; // the instructions come from the engagement or the finding
     if (busy || (!text.trim() && !images.length && !optionalText)) return;
     if (blocked && !running) return toast(blocked, "warn");
     setBusy(true);
-    setText(""); // sending can take seconds, and people go on typing
+    setText(""); // sending can take seconds, and the user may keep typing
     setImages(NONE);
     try {
       if (task) await api("send", { taskId: task.id, text, images, options: running ? undefined : options });
@@ -293,7 +296,7 @@ export function Composer({ task, options, change, text, setText }) {
   `;
 }
 
-/** The middle half of what requests like this one have cost before. */
+/** -> [lower quartile, upper quartile] of what similar requests cost, or undefined if there are too few */
 function usualCost({ mode, models }) {
   const costs = state.runs
     .filter((run) => run.mode === mode && run.main === models.main && run.cost > 0)
@@ -353,7 +356,6 @@ function Hint({ task, options, blocked }) {
 
 // ------------------------------------------------------------------ menus
 
-/** One choice in a menu: a name and one plain sentence. */
 const Option = ({ on, icon, name, text, note, onClick, disabled, words }) => html`
   <button
     type="button"
@@ -375,7 +377,7 @@ const Option = ({ on, icon, name, text, note, onClick, disabled, words }) => htm
 export const modesFor = (engagementId) =>
   state.modes.filter((mode) => !mode.hidden && (!mode.security || engagementId));
 
-/** The ways of working, by what matters to you: [["Spend less", [mode, …]], …] */
+/** The modes by group: [["Spend less", [mode, …]], …] */
 export const groupsFor = (engagementId) => [...Map.groupBy(modesFor(engagementId), (mode) => mode.group)];
 
 function ModeMenu({ task, options, change }) {
@@ -423,7 +425,7 @@ function ModeMenu({ task, options, change }) {
   `;
 }
 
-/** The flow that shows how a way of working is built. */
+/** -> id of the flow that shows how a mode works */
 const flowIdOf = (mode) =>
   mode.startsWith("flow:")
     ? mode.slice(5)

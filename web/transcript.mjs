@@ -36,7 +36,7 @@ const plainCommand = (command) => visible(unwrapped(command));
 
 const elapsed = (since) => duration(Math.max(0, Date.now() - since));
 
-const AT_ONCE = 150; // parts of a conversation that are on the page at first, and that come with every "earlier"
+const AT_ONCE = 150; // turns that are rendered at first, and added with every click on "earlier"
 
 export function Transcript({ task }) {
   const view = state.views[task.id];
@@ -47,7 +47,8 @@ export function Transcript({ task }) {
     lane?.turns.filter((turn) => turn.kind === "run").length,
   );
   const newest = lane?.turns.findLast((turn) => !turn.kind);
-  // The first part that is shown stays the first one. New parts come at the end, and nothing you read slides away.
+  // The first visible turn stays the first one. New turns are added at the end, so what you
+  // are reading does not move.
   const total = lane?.turns.length ?? 0;
   const first = useRef({});
   const [, redraw] = useState(0);
@@ -58,7 +59,7 @@ export function Transcript({ task }) {
     const below = box.current.scrollHeight - box.current.scrollTop;
     first.current.at = Math.max(0, hidden - AT_ONCE);
     redraw((n) => n + 1);
-    requestAnimationFrame(() => (box.current.scrollTop = box.current.scrollHeight - below)); // what you were reading stays where it is
+    requestAnimationFrame(() => (box.current.scrollTop = box.current.scrollHeight - below)); // keeps the scroll position
   };
   const shared = { task, idle, world: state.world };
   return html`
@@ -103,7 +104,7 @@ export function Transcript({ task }) {
   `;
 }
 
-/** Keeps the newest part in view, gliding instead of jumping, until you scroll up to read something. */
+/** Scrolls smoothly along with new output, until the user scrolls up to read something. */
 function useFollowing(requests) {
   const box = useRef();
   const column = useRef();
@@ -131,7 +132,8 @@ function useFollowing(requests) {
     go.current = () => leave(false);
     const onScroll = () => {
       const { scrollTop, scrollHeight } = el;
-      // The page itself only ever moves down, so up is you, unless something above got shorter.
+      // This only ever scrolls down itself, so a movement up comes from the user, unless content
+      // above got shorter.
       if (scrollTop < lastTop - 1 && scrollHeight >= lastHeight) leave(true);
       else if (rest() < 30) leave(false);
       [lastTop, lastHeight] = [scrollTop, scrollHeight];
@@ -145,7 +147,7 @@ function useFollowing(requests) {
     el.addEventListener("wheel", onWheel, { passive: true });
     return () => (grown.disconnect(), cancelAnimationFrame(frame));
   }, []);
-  useEffect(() => go.current?.(), [requests]); // you wrote something, so you want to see what comes of it
+  useEffect(() => go.current?.(), [requests]); // follow the output again after sending a request
   return { box, column, away, follow: () => go.current() };
 }
 
@@ -248,10 +250,10 @@ function Steps({ run, mode }) {
 
 const open = (step) => step.lane && set({ laneKey: step.lane });
 
-/** One line per step of a run: who, how long, how much, and how it went. */
+/** One row for each step of a run: who, how long, how much, and how it went. */
 export function StepRows({ run, withOutput }) {
   return (run.steps ?? []).map((step, n) => {
-    const own = step.lane && step.lane !== "main"; // a conversation of its own to open
+    const own = step.lane && step.lane !== "main"; // it has its own conversation, which can be opened
     return html`
       <${own ? "button" : "div"}
         key=${n}
@@ -367,7 +369,7 @@ function TestPlan({ task, run }) {
   `;
 }
 
-/** The scout's list. Nothing is tested until the user starts it. */
+/** The list of areas from the scout. Nothing is tested until the user starts it. */
 function HuntPlan({ task, run }) {
   const [areas, setAreas] = useState(run.areas);
   const [extra, setExtra] = useState("");
@@ -479,7 +481,7 @@ export function LazyDiff({ params }) {
       (error) => setDiff(error),
     );
   useEffect(() => {
-    // Only when someone opens the section it sits in.
+    // Load the diff only when the section around it is opened.
     const parent = box.current.closest("details");
     if (!parent || parent.open) load();
     else parent.addEventListener("toggle", load, { once: true });
@@ -615,7 +617,7 @@ const isLooking = (item) =>
     item.commandActions?.length > 0 &&
     item.commandActions.every((action) => action.type !== "unknown"));
 
-/** Folds runs of plain reading into one line, so real work stands out. */
+/** Folds consecutive read-only items into one line, so that real work stands out. */
 function grouped(items) {
   const out = [];
   for (const item of items) {

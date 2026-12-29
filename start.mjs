@@ -6,8 +6,8 @@ import path from "node:path";
 import { cleanEnv } from "./server/engine.mjs";
 import { dataDir, launch, runningCopy } from "./server/launch.mjs";
 
-// On macOS every program of yours, sandboxed or not, can read the environment
-// that another one was started with. So this starts again without keys in it.
+// On macOS any program of the same user, sandboxed or not, can read the environment that a
+// process was started with. So this restarts itself without the keys in it.
 const held = path.join(dataDir, "shell-keys.json");
 const clean = cleanEnv(process.env);
 const keys = Object.entries(process.env).filter(([name]) => !(name in clean));
@@ -17,7 +17,7 @@ if (keys.length && process.platform === "darwin" && process.execve) {
   process.execve(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)], clean);
 }
 if (fs.existsSync(held)) {
-  Object.assign(process.env, JSON.parse(fs.readFileSync(held, "utf8"))); // what is set later stays private
+  Object.assign(process.env, JSON.parse(fs.readFileSync(held, "utf8"))); // not visible to others, because it is set after the start
   fs.rmSync(held);
   if (process.env.npm_command)
     console.log(
@@ -40,7 +40,7 @@ function openWindow(url) {
 const already = await runningCopy();
 if (already) {
   console.log(`\n  Already running: ${already}\n`);
-  openWindow(new URL(already).origin); // the browser still knows the key
+  openWindow(new URL(already).origin); // the browser still has the key
   process.exit();
 }
 

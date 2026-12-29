@@ -14,7 +14,7 @@ const EXEC = {
   parameters: { type: "object", properties: { cmd: { type: "string" } }, required: ["cmd"] },
 };
 
-/** What the engine would receive for these chunks. */
+/** The items that the engine would receive for these chunks. */
 function items(deltas, finish_reason = "stop") {
   const done = [];
   const stream = new ChatStream(
@@ -113,7 +113,8 @@ test("secrets of every shape are hidden, and long numbers survive", () => {
   );
   const sent = '{"id": 1234567890123456789}';
   assert.equal(shield.unmaskCall({ type: "function_call", arguments: sent }, "").arguments, sent);
-  // Once seen, a secret is hidden when it stands alone; and only its own conversation gets it back.
+  // Once seen, a secret is also masked when it stands alone, and only its own conversation can
+  // unmask it.
   const placeholder = shield.mask("curl -u admin:iK$zYTx:asL?bc~.R6ss").match(/\[\[.*\]\]/)[0];
   const use = { type: "function_call", arguments: JSON.stringify({ cmd: `echo ${placeholder}` }) };
   assert.match(shield.unmaskCall(use, `earlier: ${placeholder}`).arguments, /R6ss/);
@@ -149,7 +150,8 @@ test(
   live,
   async (t) => {
     const text = "日本語のテスト、ünïcode — 🙂 ".repeat(5000);
-    // Many hosts count the longest possible answer against the window, and say so only when it is too much.
+    // Many hosts count max_tokens against the context window, and only say so when the sum is
+    // too large.
     const host = await mockHost(({ max_tokens }) =>
       max_tokens > 20_000
         ? {

@@ -1,4 +1,4 @@
-// The Activity page: everything that really happened on this computer.
+// The Activity page: the log of what the models, the app and the user did on this computer.
 import { visible } from "./command.mjs";
 import { saveFile } from "./native.mjs";
 import { attempt, openTask, state, watchActivity } from "./store.mjs";

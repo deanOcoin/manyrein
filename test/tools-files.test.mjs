@@ -1,5 +1,5 @@
-// The pack that looks inside files. Every sample is made here, many of them
-// byte by byte, and every reader also gets damaged and hostile ones.
+// The pack that inspects files. All samples are built here, many of them byte by byte, and
+// every reader also gets damaged and hostile ones.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -148,7 +148,7 @@ function pngBlock(type, data) {
   return Buffer.concat([be32(data.length), body, be32(zlib.crc32(body))]);
 }
 const [WIDTH, HEIGHT] = [60, 40];
-/** A colorful picture whose lowest bits spell `hidden`. */
+/** A colorful PNG with `hidden` in the lowest bits of its pixels. */
 function png({ hidden = "", extra = [], height = HEIGHT } = {}) {
   const bits = [...Buffer.from(hidden)].flatMap((byte) =>
     [7, 6, 5, 4, 3, 2, 1, 0].map((bit) => (byte >> bit) & 1),
@@ -170,7 +170,7 @@ function png({ hidden = "", extra = [], height = HEIGHT } = {}) {
   ]);
 }
 
-/** Camera data with a place: 48° 8' 14.4" N, 11° 34' 31.8" E */
+/** EXIF data with a location: 48° 8' 14.4" N, 11° 34' 31.8" E */
 function exif() {
   const texts = [];
   const text = (value) => {
@@ -215,7 +215,7 @@ function jpeg(...blocks) {
   ]);
 }
 
-/** A dynamic 64-bit program with one import list, made by hand. */
+/** A dynamic 64-bit ELF program with one import list, built by hand. */
 function elf({ pie = true, relro = true, now = true, execStack = false, canary = true, rpath = "" } = {}) {
   const names = [
     "",
@@ -278,7 +278,7 @@ function elf({ pie = true, relro = true, now = true, execStack = false, canary =
 /** A 64-bit Windows program that imports from kernel32, with a debug file name. */
 function pe({ traits = 0x4160, tail = Buffer.alloc(0) } = {}) {
   const functions = ["VirtualAllocEx", "CreateRemoteThread", "IsDebuggerPresent"];
-  const base = 0x2000; // where the section lies in memory
+  const base = 0x2000; // virtual address of the section
   const hints = functions.map((name) => padded(latin(`\0\0${name}`), 24));
   const thunks = u64(...functions.map((_, i) => base + 0x100 + i * 24), 0);
   const pdb = Buffer.concat([latin("RSDS"), Buffer.alloc(20), latin("C:\\work\\evil.pdb\0")]);
@@ -489,7 +489,8 @@ const apk = () =>
 const RELATION = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const relations = (...list) =>
   `<?xml version="1.0"?><Relationships>${list.map(([id, type, target, outside]) => `<Relationship Id="${id}" Type="${RELATION}/${type}" Target="${target}"${outside ? ' TargetMode="External"' : ""}/>`).join("")}</Relationships>`;
-// A project that LibreOffice wrote: the reader has to agree with another program, not only with this test.
+// A project written by LibreOffice, so that the reader is also tested against another
+// program and not only against the samples built here.
 const VBA = zlib.inflateRawSync(
   Buffer.from(
     "7VfNbxtFFH+7G7v2UrdOSSPVQtXgSJAm2Wh2117bhK3YzyQowREuyQGXyB+bxmDvWrsbJVEUySSVQIhDL0iAhAQCpKqntgfUM0KIAxLcuMKdf4GY2WTbWhUSdoIERXnWb2c8M2/e7PzmvXn780/Dv35xL/UbPCEzwMBBNw7RnjaK4NH/JAAdth10u92Hzd1Tearkj7AMOBwi/EVCPs+E5an8v+V1cMjPBwQG2KR0YRsGkVFyYnrn60fnoM9x/cqp/ePbD+J3EMcZgl7/DxAj9TgBS/AMwVmCRE8/uQJg+DROPNUyr8vpHVHTC4ZZKHC6IBlcJqtnOZUv8Fwun1UVXeFNEau76QS76NQ3mpZ8VPAJ9rVKy5LTy6qy5DpvWzWfDJmzmm3NsX1ryw+mxqRp2XK9hmNrTqtd8RvVpiUKclosiIIgYBwM0BZn5bSkSPmcoQliXpN6Qfr1JVVOq4KKFSmnSNmcegTSM6vJaTNr5gxezQp8jswYIK+TrgT75pzj+cjY8i27brlo3l5zrifYF+bwkfDyjpgXBV3KYE4zC5jjec3k8kZG5DBWsFbgeYyzyu7MsmrMPNLChzOvOO47XrtSs64/3BReFrJTKACfEQtTSAoeCfZvfTHUhkUSheuwAU2wgB/A96n79zrUoedSgO/Q9K04oJHoHAO3h4NmFkYIPRDyE3mDvvYKPRKlWZlmz0zSLgWx6IU4feHBR5+7KxE4S6dfpll6lHY9v+40Lfoqfckjl0IdyOqClSWAXYfht4CZKM/uANkNAWdELHEQGxrSInEGMhLsjgnTeAyPgfZSeaVh1x3Y9MqlbW+lmFyRMmXGEqZ9aFbHigsGUmDDd1rkVDhRm/ly3yiurTVqwzeNIqx1oAG1i3vGV53YpzcNQTchr+OMxmVVMBWOx7zK3VJ1I9sxFKWjpTKdiPC+0fn4hluBFjIbTctDML6Vl66UNSfZajk2Ey8vkildx3PWfASl9Ypr1ctFMM15zeAzZVgsFaf1hYUx5r3k/hKhcRqjoWL13e/QQqPqjlfc7f3a+b1fKEg/u8d0u5c6Pzymb/ZDOEdF4S5hkL5/m4dUPCkkY899e/HOnErx3/uXTXpKT008rzKTKpVUqcf8/Vg52V1AfXIXFN93G9UNHyy0rK4SpyQVGaXJ2iBYHHGGEmxUkUL2ehWKbcsev5JgaQSgN1rIQ7cUD5Xgd/sGM057VLvtbBKHhXWr2UScZT+oEZYAPqCuluiJpDeFMHP5RVQBVHNaLcsmmYO/XvGRa6G2VfG9ydEEmzTsOoKv+zj9p/Jvyz+Z/1F96gS5RmfoqL4MKignWH+MxL3ANh3mL4PmP0tkB4rwKnl7Da4dw36SZE+BfSbMw/rVW6X+yv4mtAa0PxLaHyT/C77hU2G9TsKse6L9P7IfGeD9g2/Lb8L3Xw1PwOoxmUgR+9GeHLgfnXPhGg7v32Peu0/yP4j98wSf/Ufy/z8B",
@@ -587,7 +588,7 @@ const onePage = (content, fonts, ...more) =>
     ...more,
   ]);
 
-/** The packing of old PDF and TIFF files, with the usual early change of the width. */
+/** LZW as in old PDF and TIFF files, with the usual early change of the code width. */
 function lzw(bytes) {
   const out = [];
   let [held, bits, width, codes, text] = [0n, 0n, 9n, new Map(), ""];
@@ -661,7 +662,7 @@ const pcap = (packets) =>
     ]),
   ]);
 
-/** A whole TCP connection; `mixed` sends the pieces in the wrong order and one of them twice. */
+/** A complete TCP connection. `mixed` sends the packets in the wrong order and one of them twice. */
 function connection(at, from, portA, to, portB, talk, { mixed, first = 0xfffffff0 } = {}) {
   let [x, y] = [1000, first]; // the second one wraps around on purpose
   const out = [];
@@ -966,7 +967,7 @@ test("bytes can be viewed from anywhere", async () => {
   assert.match(
     await look("view_bytes", "x", Buffer.alloc(9000), { length: 100_000 }),
     /\n\*\n[\s\S]*start 0x1000/,
-  ); // at most 4096, repeats left out
+  ); // at most 4096 bytes, without repeated lines
   await assert.rejects(async () => look("view_bytes", "x", bytes, { start: 600 }), /ends at 600/);
   await assert.rejects(
     async () => look("view_bytes", "x", bytes, { start: "ten" }),
@@ -1180,7 +1181,8 @@ test("app packages: Android, iOS, Java, npm and browser extensions", async () =>
     /<uses-sdk minSdkVersion="21" targetSdkVersion="30"\/>/,
   );
 
-  // A list in the binary form of Apple: { CFBundleIdentifier: "a.b", NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }, UIBackgroundModes: ["voip"] }
+  // A binary property list: { CFBundleIdentifier: "a.b", NSAppTransportSecurity: {
+  // NSAllowsArbitraryLoads: true }, UIBackgroundModes: ["voip"] }
   const objects = [
     Buffer.from([0xd3, 1, 2, 3, 4, 5, 6]),
     ...["CFBundleIdentifier", "NSAppTransportSecurity", "UIBackgroundModes"].map((key) =>
@@ -1434,7 +1436,7 @@ test("PDF: words and lines come from where the letters stand", async () => {
     );
     assert.match(said, /--- Page 1 ---\nHello world\nKarl again\n\ngrün \(ok\)/, name);
   }
-  // Two bytes for each letter, which only the font's own list explains.
+  // Two bytes per character, which only the font's own character map can decode.
   const map =
     "1 begincodespacerange <0000> <ffff> endcodespacerange 1 beginbfchar <0001> <0041> endbfchar 1 beginbfrange <0002> <0004> <0062> endbfrange 1 beginbfrange <0005> <0006> [<00660066> <D83DDE00>] endbfrange";
   assert.match(
@@ -1927,7 +1929,7 @@ test("files outside of the folder and wrong calls are refused politely", async (
 
 // ------------------------------------------------------ damaged samples
 
-/** Numbers that look random and are the same in every run. */
+/** Pseudorandom numbers that are the same in every run. */
 function dice(seed) {
   let state = seed;
   return (sides) => {
@@ -1951,7 +1953,7 @@ function damage(good, roll) {
 
 const ROUNDS = 300;
 const LIMIT = 200; // ms
-/** Time that this process worked. The clock on the wall also counts what others do on this computer. */
+/** CPU time of this process. Wall time would include other programs on this computer. */
 const worked = () => {
   const { user, system } = process.cpuUsage();
   return (user + system) / 1000;
@@ -2096,7 +2098,7 @@ const SAMPLES = [
 
 for (const [id, name, good, args] of SAMPLES) {
   test(`${id} survives ${ROUNDS} damaged ${name.split(".").at(-1)} files${args ? " (one conversation)" : ""}`, async () => {
-    await look(id, name, good, args); // the sample itself has to work
+    await look(id, name, good, args); // the undamaged sample has to work
     const roll = dice(good.length + id.length);
     for (let round = 0; round < ROUNDS; round++) {
       const bytes = damage(good, roll);
@@ -2111,7 +2113,7 @@ for (const [id, name, good, args] of SAMPLES) {
         return worked() - started;
       };
       const time = await tryIt();
-      if (time > LIMIT) assert.ok((await tryIt()) < LIMIT, `round ${round} took ${time} ms`); // the first time may include compiling and cleaning up
+      if (time > LIMIT) assert.ok((await tryIt()) < LIMIT, `round ${round} took ${time} ms`); // the first run may include compilation and garbage collection
     }
     assert.ok(process.memoryUsage().arrayBuffers < 700 << 20);
   });
@@ -2245,8 +2247,8 @@ test("long runs of blanks and zeros in the middle of a text take no time", async
   assert.ok(worked() - started < 6000, `${worked() - started} ms`);
 });
 
-// Each of these is small, but many of its parts lead to the same expensive one.
-// Without a limit on all work together they took minutes or ended the process.
+// Each of these files is small, but many of its parts refer to the same expensive one.
+// Without a limit on the total work, they took minutes or crashed the process.
 test("parts that share one expensive part do not multiply the work", async () => {
   const names = Array.from({ length: 3000 }, (_, i) => i);
   const fontPage = (font, ...more) =>
@@ -2262,7 +2264,7 @@ test("parts that share one expensive part do not multiply the work", async () =>
   const longName = tar([
     ["././@LongLink", "n".repeat(1 << 20), { type: "L" }],
     ["short", "x"],
-  ]).subarray(0, -1024); // without the end of the archive
+  ]).subarray(0, -1024); // without the end marker of the archive
   const started = worked();
   for (const [id, name, bytes, expected] of [
     ["read_document", "trailers.pdf", latin(`%PDF-1.4\n${"trailer<".repeat(60_000)}`), /0 pages/],

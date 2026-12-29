@@ -1,4 +1,4 @@
-// The walls around the app's own tools. Each test is an attack that once worked.
+// Security limits of the app's own tools. Each test is an attack that once worked.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -49,7 +49,7 @@ test("a file is never written or found through a link", async (t) => {
   assert.equal(folder.isFolder("link"), false);
   await assert.rejects(Array.fromAsync(folder.files({ from: "link" })), No);
 
-  // A second name of a file outside would be changed with it.
+  // A hard link to a file outside. Writing to it would change that file, too.
   fs.linkSync(path.join(outside, "key"), path.join(cwd, "twin"));
   assert.throws(() => folder.write("twin", "x"), /several names/);
 
@@ -190,7 +190,7 @@ test("the browser's gate wants its password, and connects only where it may", as
 
 // ------------------------------------------------------- Linux machines
 
-/** A stand-in for Docker that writes down what it is asked, and answers like it. */
+/** A fake Docker that logs its commands and answers like the real one. */
 function standIn(t, { engagement } = {}) {
   const { root, cwd } = place(t);
   const log = path.join(root, "log");
@@ -473,7 +473,7 @@ test("Undo keeps what you wrote while the task was thinking", live, async (t) =>
   const host = await mockHost(async (_body, n) => {
     if (n === 0) return call("exec_command", { cmd: "echo made > made.txt" });
     if (n === 1) {
-      await wait(2300); // no command runs now
+      await wait(2300); // no command is running at this point
       fs.writeFileSync(mine, "my own notes\n");
       await wait(2300);
       return call("exec_command", { cmd: "echo more >> made.txt" }, "call_2");

@@ -1,8 +1,8 @@
-// The engine's own tools, in plain words, and what decides whether a model gets
-// them. The app's many other tools are in server/tools. No browser code in here:
-// the server uses it too, and a test compares it with what really goes out.
+// The engine's own tools in plain words, and the rules for which model gets them. The app's
+// many other tools are in server/tools. No browser code in here: the server uses it too, and
+// a test compares it with the requests that are really sent.
 
-/** What the engine calls it -> [name, what it is for]. */
+/** The engine's name -> [name, what it is for]. */
 export const TOOLS = {
   exec_command: [
     "Run commands",
@@ -17,7 +17,7 @@ export const TOOLS = {
   view_image: ["Look at pictures", "Opens screenshots and other pictures in the folder."],
 };
 
-/** GPT models on a ChatGPT plan call them from inside scripts, where waiting is not a tool of its own. */
+/** GPT models on a ChatGPT plan call tools from inside scripts, where waiting is not a separate tool. */
 export const basicTools = (model) => [
   "exec_command",
   ...(model.plan ? [] : ["write_stdin"]),

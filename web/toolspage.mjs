@@ -1,5 +1,5 @@
-// The Tools page: what models can use here, whether it really works, and a way
-// to try each tool yourself. Also the Linux machines and extra tool servers.
+// The Tools page: what models can use here, whether it really works, and a form to try each
+// tool yourself. Also the Linux machines and extra tool servers.
 import { ExtraTools } from "./extra.mjs";
 import { Arguments } from "./forms.mjs";
 import { LinuxMachines } from "./machines.mjs";
@@ -47,7 +47,7 @@ export function ToolsPage() {
     api("linux")
       .then((linux) => set({ linux }))
       .catch(() => {});
-    set({ toolQuery: undefined }); // what the palette asked for is in the field now
+    set({ toolQuery: undefined }); // the search from the palette is in the field now
   }, []);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const fits = (pack, tool) =>
@@ -67,7 +67,7 @@ export function ToolsPage() {
     let next = 0;
     let failed = 0;
     setProgress({ done: 0, total: list.length });
-    // A few side by side; the browser and the machines take one at a time anyway.
+    // Four at a time. The browser and the machines only take one at a time anyway.
     await Promise.all(
       Array.from({ length: 4 }, async () => {
         while (next < list.length) {
@@ -195,14 +195,14 @@ export function ToolsPage() {
   `;
 }
 
-/** What macOS itself lets this app do. Only you can change it, in the system's settings. */
+/** The macOS permissions of this app. Only the user can change them, in System Settings. */
 function MacPermissions() {
   const [now, setNow] = useState();
   useEffect(() => {
     if (!desktop || !isMac) return;
     const look = () => desktop.permissions().then(setNow);
     look();
-    const timer = setInterval(look, 2500); // it changes in another window
+    const timer = setInterval(look, 2500); // they change in another window
     return () => clearInterval(timer);
   }, []);
   if (!isMac)
@@ -298,7 +298,7 @@ const ToolRow = memo(
   (a, b) => a.tool === b.tool && a.status === b.status && a.own === b.own,
 );
 
-/** You use a tool yourself, with the same limits as a model. */
+/** Lets the user run a tool, with the same limits as a model. */
 export function TryTool({ tool, close }) {
   const [args, setArgs] = useState(
     tool.sample && !JSON.stringify(tool.sample).includes("PRACTICE") ? tool.sample : {},

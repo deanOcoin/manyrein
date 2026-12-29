@@ -1,6 +1,6 @@
-// The desktop app: one window around the same page and server that a browser
-// can use, plus what belongs to a real app: menus, dialogs, files that open
-// with a double-click, and a browser and hands for the models.
+// The desktop app: one window with the same page and server that a browser can use, plus
+// what a native app needs: menus, dialogs, files that open with a double-click, and a
+// browser and mouse control for the models.
 import {
   BrowserWindow,
   Menu,
@@ -28,21 +28,21 @@ const isMac = process.platform === "darwin";
 const NAME = "Manyrein";
 const dataDir = process.env.MANYREIN_HOME ?? path.join(os.homedir(), ".manyrein");
 const stateFile = path.join(dataDir, "window.json");
-const SETUP = "manyrein"; // the ending of a saved setup
+const SETUP = "manyrein"; // file extension of a saved setup
 
 app.setName(NAME);
-if (process.env.MANYREIN_HOME) app.setPath("userData", path.join(dataDir, "window")); // a second copy for tests keeps to itself
+if (process.env.MANYREIN_HOME) app.setPath("userData", path.join(dataDir, "window")); // keeps a second copy for tests separate
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let window;
-let origin; // of the page, once the server answers
+let origin; // of the page, set once the server is up
 let server; // { call, close }
-let browser; // the one that models use, see browse.mjs
+let browser; // the one for the models, see browse.mjs
 let wantsToQuit = false;
 let isLeaving = false;
 let busy = { running: 0, waiting: 0 };
 let awake;
-const toOpen = []; // files and folders that were opened before the page was ready
+const toOpen = []; // files and folders opened before the page was ready
 
 const readJson = (file, fallback) => {
   try {
@@ -54,7 +54,7 @@ const readJson = (file, fallback) => {
 
 // ---------------------------------------------------------------- window
 
-/** Where the window was the last time, if that place still exists. */
+/** The last size and position of the window. The position is left out if it is off screen now. */
 function lastPlace() {
   const { x, y, width = 1320, height = 860, full } = readJson(stateFile, {});
   const { workArea } = screen.getDisplayMatching({ x: x ?? 0, y: y ?? 0, width, height });
@@ -80,7 +80,7 @@ function openWindow() {
     minHeight: 480,
     title: NAME,
     show: false,
-    // The sidebar shows what is behind the window, as Mac apps do.
+    // Translucent sidebar, as in other Mac apps.
     ...(isMac
       ? {
           titleBarStyle: "hiddenInset",
@@ -117,13 +117,13 @@ function openWindow() {
   };
   for (const change of ["resized", "moved", "maximize", "unmaximize"]) window.on(change, remember);
   window.on("close", (event) => {
-    // On a Mac an app goes on without its window, and so does the work in it.
+    // On a Mac, closing the window only hides it. The app and its tasks keep running.
     if (!isMac || wantsToQuit) return;
     event.preventDefault();
     if (window.isFullScreen()) window.once("leave-full-screen", () => window.hide()).setFullScreen(false);
     else window.hide();
   });
-  // Links lead to your own browser; this window shows nothing but the app.
+  // Links open in the default browser. This window only ever shows the app.
   const outside = (url) => /^(?:https?|mailto):/i.test(url) && shell.openExternal(url);
   page.setWindowOpenHandler(({ url }) => (outside(url), { action: "deny" }));
   page.on("will-navigate", (event) => {
@@ -172,7 +172,7 @@ function openWindow() {
 const isOurs = (event) =>
   event.senderFrame === window?.webContents.mainFrame &&
   (event.senderFrame.url.startsWith("file:") || new URL(event.senderFrame.url).origin === origin);
-/** Only the app's own page gets an answer, whatever else may ever be shown in the window. */
+/** Only answers the app's own page, whatever else might be shown in the window. */
 const answer = (channel, work) =>
   ipcMain.handle(channel, (event, ...args) =>
     isOurs(event) ? work(...args) : Promise.reject(new Error("Not allowed.")),
@@ -195,9 +195,9 @@ function show() {
 // ---------------------------------------------------------------- server
 
 let restarts = [];
-let environment; // what your shell sets, looked up once
+let environment; // variables of the login shell, read only once
 
-/** Runs the server beside the window, and starts it again if it should ever crash. */
+/** Runs the server in its own process and restarts it if it crashes. */
 async function startServer() {
   const child = utilityProcess.fork(path.join(import.meta.dirname, "server.mjs"), [], {
     serviceName: `${NAME} server`,
@@ -255,13 +255,13 @@ function giveUp(error) {
 async function start() {
   openWindow();
   await window.loadFile(path.join(import.meta.dirname, "starting.html"));
-  if (origin) return window.loadURL(origin); // the server is still there
+  if (origin) return window.loadURL(origin); // the server is still running
   await open().catch(giveUp);
 }
 
-// -------------------------------------------- a model has the mouse
-// A panel above everything else says so, and one click or one shortcut takes it
-// back, whatever program is in front.
+// --------------------------------------------------------- mouse control
+// While a model controls the mouse, a panel on top of everything says so. One click or one
+// shortcut stops it, whatever program is in front.
 
 const STOP = isMac ? ["Command+Shift+Escape", "⌘⇧esc"] : ["Control+Shift+F12", "Ctrl+Shift+F12"];
 let hands;
@@ -297,7 +297,7 @@ async function showHands(title = "") {
     });
     hands.setAlwaysOnTop(true, "screen-saver");
     hands.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    hands.setContentProtection(true); // pictures that a model takes show what is behind it
+    hands.setContentProtection(true); // keeps the panel out of the screenshots that models take
     globalShortcut.register(STOP[0], stopHands);
     await hands.loadFile(path.join(import.meta.dirname, "hands.html"));
   }
@@ -316,7 +316,10 @@ ipcMain.on("hands-stop", (event) => event.sender === hands?.webContents && stopH
 
 // ----------------------------------------------- what the page may ask for
 
-/** What macOS lets this app do with the screen and the keyboard. `ask` opens the system's own question. */
+/**
+ * Whether macOS lets this app see the screen and control mouse and keyboard. `ask` opens the
+ * system dialog or settings page for one of them.
+ */
 function permissions(ask) {
   if (!isMac) return { screen: true, control: true };
   if (ask === "control") systemPreferences.isTrustedAccessibilityClient(true);
@@ -370,12 +373,12 @@ listen("ready", () => {
 listen("busy", (state) => {
   busy = { running: Number(state?.running) || 0, waiting: Number(state?.waiting) || 0 };
   app.setBadgeCount(busy.waiting);
-  // A computer that falls asleep would stop the work half-way.
+  // Keep the computer awake while tasks are running.
   if (busy.running && awake === undefined) awake = powerSaveBlocker.start("prevent-app-suspension");
   if (!busy.running && awake !== undefined) (powerSaveBlocker.stop(awake), (awake = undefined));
 });
 
-/** A folder starts a task in it; a setup is shown before it is imported. */
+/** Opens a path. A folder starts a new task there, a setup is shown before it is imported. */
 function openPlace(place) {
   if (!origin || !window || window.webContents.isLoading()) return toOpen.push(place);
   try {
@@ -505,7 +508,8 @@ app.on("before-quit", (event) => {
     if (choice === 0) return void (wantsToQuit = false);
   }
   isLeaving = true;
-  // The server ends its engine and commands first; if it does not answer, it ends with the app.
+  // The server stops its engine and commands first. If it does not answer in time, quit
+  // anyway, which ends it too.
   Promise.race([server?.call("stop"), new Promise((resolve) => setTimeout(resolve, 1500))])
     .catch(() => {})
     .finally(() => app.quit());
@@ -516,7 +520,7 @@ app.setAboutPanelOptions({
   applicationVersion: app.getVersion(),
   copyright: "Apache 2.0. Runs on OpenAI's open-source Codex engine. Not made or endorsed by OpenAI.",
 });
-// Not with a top-level await: Electron only gets ready once this file has been read to its end.
+// No top-level await here: Electron only becomes ready after this file has finished loading.
 app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((contents, permission, allow) =>
     allow(

@@ -304,14 +304,15 @@ export function KeyDialog() {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState();
   const close = () => set({ keyFor: undefined });
-  const isOpen = () => state.keyFor === host.id; // while a host was being asked, you can have gone on
+  const isOpen = () => state.keyFor === host.id; // the user may have closed the dialog while the host was being asked
   if (!host) return null;
   const save = async (event) => {
     event.preventDefault();
     setBusy(true);
     try {
       const saved = await api("saveKey", { host: host.id, key });
-      // Any key may pass at a host that never looks at it, so only the known ones are said to accept it.
+      // Some hosts accept any key without checking it, so the message only says "accepted" for the
+      // known hosts.
       toast(
         saved.error
           ? `The key is saved, but could not be checked: ${saved.error}.`
@@ -384,7 +385,7 @@ export function ModelsPage() {
   const ready = state.hosts.filter((host) => host.usable);
   const rest = state.hosts
     .filter((host) => !host.usable && (!host.local || host.custom))
-    .sort((a, b) => Boolean(b.custom) - Boolean(a.custom)); // NanoGPT comes first in the server's list
+    .sort((a, b) => Boolean(b.custom) - Boolean(a.custom)); // custom hosts first, then the server's order, which starts with NanoGPT
   const refresh = async () => (setBusy(true), await attempt("refreshModels"), setBusy(false));
   useEffect(() => void api("balances").catch(() => {}), []);
   return html`

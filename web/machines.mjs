@@ -1,4 +1,4 @@
-// The Linux machines: getting the engine, preparing a system, and a way in.
+// The Linux machines: setting up the engine, preparing a system, and opening a shell in it.
 import { attempt, set, state, toast } from "./store.mjs";
 import { Icon, IconButton, html, tip, useState } from "./ui.mjs";
 

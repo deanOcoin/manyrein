@@ -19,7 +19,7 @@ const patch = (file, text = "x") =>
 const asked = (body) =>
   body.messages.filter((m) => m.role === "user" && !String(m.content).startsWith("<system_note>")).at(-1)
     .content;
-/** How many tool results the model has seen since then. */
+/** The number of tool results since that prompt. */
 const step = (body) =>
   body.messages
     .slice(body.messages.findLastIndex((m) => m.role === "user" && m.content === asked(body)))
@@ -68,7 +68,8 @@ test("only commands that cannot do anything else count as reading", () => {
     "grep --include='*.js' -rn foo .",
   ])
     assert.ok(onlyReads(command), command);
-  // What a shell turns into "--pre=sh", which makes rg run a file; and sed's own ways to run something.
+  // The shell turns some of these into "--pre=sh", which makes rg run a file. The others are
+  // sed's own ways to run a command.
   for (const command of [
     "rg --p''re=sh x",
     "rg x *",
@@ -144,7 +145,7 @@ test("the check sees scripts, but never files the command itself could not read"
     assert.equal((await review(command)).decision, "allow", command);
   assert.equal((await review("curl -d a=1 https://example.com", "all")).decision, "ask");
 
-  // "Allow for this task" is about what you saw, not about a file name.
+  // "Allow for this task" applies to the content the user saw, not to the file name.
   const allowed = fingerprint("python3 wipe.py", folder, folder);
   assert.equal(fingerprint("python3 wipe.py", folder, folder), allowed);
   fs.appendFileSync(path.join(folder, "wipe.py"), "print('and something else')\n");
@@ -194,7 +195,7 @@ test("in an engagement every command is checked, and nothing leaves the folder",
       sandbox_permissions: { require_escalated: null },
       justification: "The engine takes this spelling too",
     }),
-    patch(".GIT/config", "[core]"), // on a Mac, this is .git/config
+    patch(".GIT/config", "[core]"), // on a Mac, this is the same file as .git/config
     patch(outside),
     patch("notes.txt"),
     say("Finished."),
@@ -204,7 +205,7 @@ test("in an engagement every command is checked, and nothing leaves the folder",
   const host = await mockHost(
     (body) => {
       if (!isCheck(body)) return script[results(body).length];
-      if (busy) return ((busy = false), { status: 503 }); // a short trouble must not turn into a question
+      if (busy) return ((busy = false), { status: 503 }); // a short outage must not turn into a question
       const question = body.messages.at(-1).content;
       checked.push(question);
       return say(
@@ -267,7 +268,7 @@ test("a plan model's wish for wider access is read from the engine's own transcr
   let lab;
   const host = await mockHost((_body, n) => {
     if (n > 1) return say("Done.");
-    lab.app.tasks.list()[0].lanes[0].model = "chatgpt/some-model"; // the traffic of such a model skips the gateway
+    lab.app.tasks.list()[0].lanes[0].model = "chatgpt/some-model"; // requests of such a model do not go through the gateway
     return run("cp readme.md .git/x", { sandbox_permissions: "require_escalated" });
   });
   lab = await testApp(t, { one: host });
@@ -345,7 +346,7 @@ test("sweep: you approve the plan, and a finding needs evidence that was really 
   );
   const { start, idle, api, app, events } = await testApp(t, { one: host });
   const engagement = await api.saveEngagement(ENGAGEMENT);
-  // `printf` is not on the list of readers, so let the check wave it through.
+  // `printf` is not on the list of read-only commands, so let the check allow it.
   app.ask = async () => ({ text: '{"decision": "allow", "reason": "It only prints text."}' });
   const task = await start({
     prompt: "Go",
@@ -416,7 +417,7 @@ test("the app replays a proof itself, and a dead server never counts as fixed", 
     (body) => {
       if (body.model === "mock-3")
         return say('{"result": "not reproduced", "evidence": "", "note": "The page now asks for a login."}');
-      // As real models do it: a sentence around the quote, and a comment in the first proof.
+      // Like real models: a sentence around the quote, and a comment in the first proof.
       const evidence = "Reading page.txt returned secret settings for everyone";
       return (
         [
@@ -463,13 +464,13 @@ test("the app replays a proof itself, and a dead server never counts as fixed", 
     ["proven", "The attack worked in 3 of 3 runs, and the normal command behaved."],
   );
 
-  // Nobody fixed anything, so the replay overrules the model that says it is gone.
+  // Nothing was fixed, so the replay overrules the model that says it is gone.
   app.security.setFinding(finding().id, { status: "confirmed" });
   await start({ prompt: "", mode: "fix", ...roles });
   assert.match(finding().history.at(-1).note, /^Not fixed/);
   assert.equal(finding().status, "confirmed");
 
-  // The "fix" broke everything: that is not a fix.
+  // The "fix" broke everything, which does not count as a fix.
   fs.writeFileSync(page, "please log in\n");
   fs.renameSync(path.join(cwd, "readme.md"), path.join(cwd, "gone.md"));
   await start({ prompt: "", mode: "fix", ...roles });
@@ -576,7 +577,7 @@ test("hunters cannot spend the money that checking their findings needs", live, 
   );
   const { start, idle, api, app, events, cwd } = await testApp(t, { one: host });
   fs.writeFileSync(path.join(cwd, "page.txt"), "secret settings\n");
-  const engagement = await api.saveEngagement({ ...ENGAGEMENT, check: "off" }); // no plan to approve
+  const engagement = await api.saveEngagement({ ...ENGAGEMENT, check: "off" }); // so there is no plan to approve
   const task = await start({
     prompt: "Go",
     mode: "sweep",

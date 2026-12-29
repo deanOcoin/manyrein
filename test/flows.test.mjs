@@ -19,7 +19,7 @@ const asked = (body) =>
 const isNew = (body) => body.messages.at(-1).role === "user";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A flow from steps by name and [from, to, out, max] lines. */
+/** Builds a flow from steps by name and [from, to, out, max] edges. */
 const make = (steps, lines) => ({
   name: "Test",
   nodes: [
@@ -28,7 +28,7 @@ const make = (steps, lines) => ({
   ],
   edges: lines.map(([from, to, out = "done", max]) => ({ from, to, out, max })),
 });
-/** Runs a flow and gives back what happened. */
+/** Runs a flow and returns what happened. */
 async function play(t, flow, respond, options = {}) {
   const host = await mockHost(respond, { models: MODELS });
   const lab = await testApp(t, { one: host });

@@ -1,4 +1,5 @@
-// The words for access and effort, used wherever they are chosen or shown.
+// Names and descriptions of the access and effort levels, used wherever they are chosen or
+// shown.
 export const ACCESS = {
   look: { name: "Look only", icon: "eye", text: "Reads the folder. Cannot change anything or go online." },
   edit: {

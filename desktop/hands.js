@@ -1,4 +1,4 @@
-// The small panel that floats above everything while a model uses the mouse.
+// The small panel that stays on top of everything while a model controls the mouse.
 window.hands.onTitle((title, shortcut) => {
   document.getElementById("title").textContent = title;
   document.querySelector("button").textContent = `Stop ${shortcut}`;

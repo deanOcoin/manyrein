@@ -1,5 +1,5 @@
-// The few things the page may ask of the computer. The page itself has no
-// access to files or programs.
+// The few native functions that the page can call. The page itself has no access to files or
+// programs.
 const { contextBridge, ipcRenderer } = require("electron");
 
 const hear = (channel) => (listener) => {

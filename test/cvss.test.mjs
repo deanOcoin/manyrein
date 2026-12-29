@@ -23,5 +23,5 @@ test("a vector a model made up is refused with a useful reason", () => {
   assert.throws(
     () => scoreVector("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:R/S:U/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"),
     /"UI:R" is not[^]*UI:P if the victim[^]*"S:U" is not[^]*no scope any more/,
-  ); // both at once
+  ); // both errors at once
 });

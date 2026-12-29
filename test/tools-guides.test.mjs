@@ -1,5 +1,5 @@
-// The guides, checklists and threat questions: complete, plain, and right about
-// the numbers they name.
+// The guides, checklists and threat questions: complete, readable, and with correct CWE
+// numbers.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readWeakness } from "../server/cwe.mjs";
@@ -28,7 +28,7 @@ test("every guide is complete, short and says where it comes from", () => {
       for (const part of [/\nHow to test:/, /\nWhere it hides: |\nHow to recognize it:/])
         assert.match(text, part, id);
     assert.ok(cwe.length || id === "report-writing", id);
-    for (const number of cwe) assert.ok(readWeakness(String(number)).weakness, `CWE-${number}`); // throws if there is no such number
+    for (const number of cwe) assert.ok(readWeakness(String(number)).weakness, `CWE-${number}`); // throws if the number does not exist
     for (const ref of refs)
       assert.match(
         ref,
@@ -290,5 +290,5 @@ test("each tool passes the check that the app runs by itself", async (t) => {
   const { app, cwd } = await bench(t);
   for (const { id } of guides.tools)
     assert.deepEqual([id, await app.tools.check(id, { cwd })], [id, { ok: true, why: undefined }]);
-  assert.equal(checklistOf(app.store, { cwd }).web["info-1"].result, "open"); // the check marks nothing as done
+  assert.equal(checklistOf(app.store, { cwd }).web["info-1"].result, "open"); // the check must not mark anything as done
 });

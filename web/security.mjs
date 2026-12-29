@@ -21,7 +21,7 @@ const STATUS = {
   fixed: ["Fixed", "ok", "statusFixed"],
 };
 
-/** The worst come first. What is fixed or turned out to be nothing comes last. */
+/** Findings by severity, the worst first. Fixed and rejected ones come last. */
 export const findingsOf = (engagementId) => {
   const isSettled = ({ status }) => ["rejected", "fixed"].includes(status);
   return state.findings
@@ -57,7 +57,7 @@ const by = (name) => (name?.includes("/") ? modelName(name) : name);
 
 export function SecurityPage() {
   const [editing, setEditing] = useState();
-  const [chosen, setChosen] = useState(state.engagementId); // the palette can ask for one
+  const [chosen, setChosen] = useState(state.engagementId); // can be preselected by the palette
   const engagement = state.engagements.find((entry) => entry.id === chosen) ?? state.engagements[0];
   const practice = async () => {
     const started = await attempt("practice", {});

@@ -1,5 +1,5 @@
-// What a call of a tool was about, in a few words. Used by the page and by the
-// server's activity log, so both say the same.
+// A short description of a tool call. Used by the page and by the server's activity log, so
+// that both say the same.
 import { visible } from "./command.mjs";
 
 const NAMES = [

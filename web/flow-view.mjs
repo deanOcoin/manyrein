@@ -1,5 +1,5 @@
-// A flow to look at: the steps as cards, with what is happening in each while it
-// runs. The editor draws its steps with the same cards.
+// A read-only view of a flow: the steps as cards, with their status while it runs. The
+// editor uses the same cards.
 import { WIDTH, boundsOf, heightOf, lineBetween } from "./flow-layout.mjs";
 import { KINDS, filesOf, outsOf, talkOf } from "./flow-rules.mjs";
 import { Stage } from "./flow-stage.mjs";
@@ -20,7 +20,7 @@ import {
 
 const nameOf = (slug) => state.models.find((model) => model.slug === slug)?.name ?? slug?.split("/").at(-1);
 
-/** The second line of a card: who does it, and what is special about it. */
+/** The second line of a card: who does it, and any special settings. */
 export function lineOf(node) {
   const who = nameOf(node.model) ?? "Main model";
   switch (node.kind) {
@@ -59,7 +59,10 @@ const LOOKS = {
   failed: html`<${Icon} name="alert" size=${14} />`,
 };
 
-/** `live`: { status, ms, cost, times } while and after a run. `problem`: what is wrong with it, in the editor. */
+/**
+ * `live`: { status, ms, cost, times } during and after a run. `problem`: an entry of
+ * problemsOf(), in the editor.
+ */
 export const Card = memo(
   ({ node, chosen, live, problem, attach, editable }) => {
     const outs = outsOf(node);
@@ -115,7 +118,7 @@ export const Card = memo(
     a.live?.times === b.live?.times,
 );
 
-/** What each step has done so far, from the steps of a run. */
+/** Sums up the steps of a run by node. -> Map of node id to { status, ms, cost, times } */
 export function liveOf(steps = [], running) {
   const live = new Map();
   for (const { node, status, ms = 0, cost = 0 } of steps) {
@@ -132,7 +135,7 @@ export function liveOf(steps = [], running) {
   return live;
 }
 
-/** A flow inside a conversation: it shows itself whole, and a click opens what a step said. */
+/** A flow inside a conversation. It always shows the whole graph, and a click on a step opens its output. */
 export function FlowView({ flow, steps, running, onOpen, height }) {
   const root = useRef();
   const stage = useRef();
@@ -159,7 +162,7 @@ export function FlowView({ flow, steps, running, onOpen, height }) {
     const id = event.target.closest("[data-node]")?.dataset.node;
     if (id && (event.type === "click" || event.key === "Enter")) onOpen?.(id);
   };
-  // As high as it needs to be at a readable size, within limits.
+  // As high as needed for a readable size, within limits.
   return html`
     <div
       class="flow plain small-flow"
@@ -176,7 +179,7 @@ export function FlowView({ flow, steps, running, onOpen, height }) {
   `;
 }
 
-/** A tiny picture of a flow, for lists. Drawn once; it has no parts to interact with. */
+/** A small static picture of a flow, for lists. */
 export function Miniature({ flow, width = 220, height = 92 }) {
   const box = boundsOf(flow.nodes.filter((node) => node.kind !== "note"));
   if (!box) return null;

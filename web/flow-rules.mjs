@@ -1,14 +1,15 @@
-// What a flow is made of and what makes it work. No browser code in here: the
-// editor draws with it, and the server checks and runs with it.
+// The structure of a flow and the rules for a valid one. No browser code in here: the editor
+// uses it for drawing, and the server for checking and running flows.
 //
-// A flow:  { id, name, about, nodes, edges }
-// A node:  { id, kind, name, x, y, … the fields of its kind }
-// An edge: { from, out, to, max }   `out` names one of the results of `from`;
-//          `max` lets a way back be taken only so often, then the others are used
+// A flow: { id, name, about, nodes, edges }
+// A node: { id, kind, name, x, y, … the fields of its kind }
+// An edge: { from, out, to, max }
+//   out: one of the outputs of `from`
+//   max: how often an edge that goes back can be taken, then the other edges are used
 
 export const LIMITS = { nodes: 60, edges: 150, text: 8000, rounds: 20, side: 12 };
 
-/** What a step can do. `fields` are what the editor offers, in this order. */
+/** The kinds of steps. `fields` lists what the editor offers, in this order. */
 export const KINDS = {
   start: {
     name: "Your request",
@@ -74,7 +75,10 @@ export const KINDS = {
   note: { name: "Note", icon: "file", about: "A note to yourself. It does nothing.", fields: ["prompt"] },
 };
 
-/** How a model step deals with what was said before, and with the files. */
+/**
+ * Options of a model step: what it knows of the conversation (TALK) and what it may do with
+ * the files (FILES).
+ */
 export const TALK = {
   main: [
     "Continues the conversation",
@@ -116,7 +120,7 @@ export const PICKS = {
   me: ["I choose", "Shows you the results and waits."],
 };
 
-/** The results a step can have, each a way to go on from. */
+/** The outputs of a step. Each can lead to other steps. */
 export function outsOf(node) {
   if (["end", "note"].includes(node.kind)) return [];
   if (node.kind === "check") return ["passed", "failed"];
@@ -131,8 +135,8 @@ export const answersOf = (node) => {
 };
 
 /**
- * A step in the task's main conversation unless it says otherwise. One that works in a
- * copy of the folder cannot be in it: the next step would believe in changes that are gone.
+ * Model steps run in the task's main conversation by default. One that works in a copy of
+ * the folder cannot, because the next step would rely on changes that are gone.
  */
 export const talkOf = (node) => {
   if (node.kind !== "model") return "new";
@@ -152,7 +156,7 @@ const RESERVED = {
 export const VARIABLES = RESERVED;
 export const PLACE = /\{\{\s*([^{}]{1,80}?)\s*\}\}/g;
 
-/** The names that a text refers to, in lower case. */
+/** The step names that a text refers to, in lower case. */
 export const mentions = (text = "") =>
   new Set([...String(text).matchAll(PLACE)].map(([, name]) => name.toLowerCase()));
 
@@ -161,7 +165,7 @@ export const from = (flow, id, out) =>
   flow.edges.filter((edge) => edge.from === id && (out === undefined || edge.out === out));
 export const into = (flow, id) => flow.edges.filter((edge) => edge.to === id);
 
-/** Every step that can come after `id`. `open(edge)` says whether a way can still be taken. */
+/** All steps that can come after `id`. `open(edge)` says whether an edge can still be taken. */
 export function after(flow, id, open = () => true, until) {
   const seen = new Set();
   const next = [id];
@@ -175,12 +179,12 @@ export function after(flow, id, open = () => true, until) {
   return seen;
 }
 
-/** A way that closes a loop, so the editor can suggest a limit for it. */
+/** Whether an edge closes a loop. The editor then suggests a limit for it. */
 export const closesLoop = (flow, edge) =>
   edge.from === edge.to ||
   after({ ...flow, edges: flow.edges.filter((other) => other !== edge) }, edge.to).has(edge.from);
 
-/** Steps that can run at the same moment because their branches do not wait for each other. */
+/** Whether two steps can run at the same time, because their branches do not wait for each other. */
 function sideBySide(flow, a, b) {
   return (
     a !== b &&
@@ -201,8 +205,8 @@ const branchesApart = (flow, edges, a, b) => {
 };
 
 /**
- * What is wrong with a flow, in plain words: [{ id, text, stops }]. `id` is the
- * step it is about; `stops` means the flow cannot run like this.
+ * Finds what is wrong with a flow: [{ id, text, stops }]. `id` is the step it is about,
+ * `text` is shown to the user, and `stops` means that the flow cannot run like this.
  * `world`: { model(slug), tool(id), check, engagement } as far as they are known.
  */
 export function problemsOf(flow, world = {}) {
@@ -314,7 +318,7 @@ export function problemsOf(flow, world = {}) {
   return found;
 }
 
-/** A loop is fine as long as one of its ways has a limit. */
+/** A loop is fine as long as one of its edges has a limit. */
 const closesLoopWithoutLimit = (flow, edge) => {
   const free = { ...flow, edges: flow.edges.filter((other) => !other.max) };
   return edge.from === edge.to || after(free, edge.to).has(edge.from);
@@ -329,7 +333,7 @@ const whole = (value, low, high) =>
     ? Math.min(high, Math.max(low, Math.round(+value)))
     : undefined;
 
-/** Reads one field of a step and drops what does not belong there. */
+/** Reads one field of a step and drops invalid values. */
 const READ = {
   model: (value) => text(value, 200),
   helper: (value) => text(value, 200),
@@ -367,7 +371,10 @@ const READ = {
   retest: Boolean,
 };
 
-/** A flow from a file or from the browser, with only what belongs in one. Throws in plain words. */
+/**
+ * Reads a flow from a file or from the browser and keeps only known fields. Throws errors
+ * that can be shown to the user.
+ */
 export function readFlow(given) {
   if (!Array.isArray(given?.nodes) || !Array.isArray(given?.edges)) throw new Error("This is not a flow.");
   if (given.nodes.length > LIMITS.nodes || given.edges.length > LIMITS.edges)

@@ -1,5 +1,5 @@
-// Every hover explanation in the app: [title, what it does and when to care].
-// Keep them to two or three short sentences a newcomer understands.
+// All tooltip texts: [title, what it does and when it matters]. Keep them to two or three
+// short sentences that a newcomer understands.
 export const WORDS = {
   // Frame
   newTask: [

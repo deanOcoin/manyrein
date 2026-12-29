@@ -1,7 +1,10 @@
-// Builds the app: node build.mjs [--install] [--platform win32|linux|darwin] [--arch x64|arm64] [--sign "Name"|none]
+// Builds the app.
 //
-// What it needs at run time is copied into a folder of its own first, so nothing
-// else of this repository, no test and no key, can end up in the app.
+//   node build.mjs [--install] [--platform win32|linux|darwin] [--arch x64|arm64]
+//                  [--sign "Name"|none]
+//
+// The files needed at run time are copied into a separate folder first, so that nothing else
+// from this repository, such as tests or keys, can end up in the app.
 import { packager } from "@electron/packager";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -28,7 +31,7 @@ const { values } = parseArgs({
 
 const say = (text) => console.log(text);
 
-/** Only these files belong to the app. */
+/** Copies the files that belong into the app to the staging folder. */
 function stage() {
   fs.rmSync(STAGE, { recursive: true, force: true });
   const copy = (from, to = from) =>
@@ -55,10 +58,10 @@ function stage() {
   );
 }
 
-/** The icon in every size a system asks for, drawn from one file. */
+/** Renders icon.svg as .icns and .ico, in all sizes the systems ask for. */
 async function icon() {
   const file = path.join(HERE, "icon.svg");
-  if (process.platform !== "darwin") return undefined; // the drawing needs a Mac; the app then has the usual icon
+  if (process.platform !== "darwin") return undefined; // needs macOS tools; without them the app gets the default icon
   const set = path.join(OUT, "icon.iconset");
   fs.rmSync(set, { recursive: true, force: true });
   fs.mkdirSync(set, { recursive: true });
@@ -75,7 +78,7 @@ async function icon() {
         path.join(set, `icon_${size}x${size}${scale > 1 ? "@2x" : ""}.png`),
       ]);
   await run("/usr/bin/iconutil", ["-c", "icns", set, "-o", path.join(OUT, "icon.icns")]);
-  // Windows wants its own format: a short header in front of a PNG.
+  // An .ico file is a short header in front of a PNG.
   const png = fs.readFileSync(path.join(set, "icon_256x256.png"));
   const head = Buffer.alloc(22);
   for (const [at, value] of [
@@ -88,7 +91,7 @@ async function icon() {
   head.writeUInt32LE(png.length, 14);
   head.writeUInt32LE(22, 18);
   fs.writeFileSync(path.join(OUT, "icon.ico"), Buffer.concat([head, png]));
-  return path.join(OUT, "icon"); // the packager adds the right ending
+  return path.join(OUT, "icon"); // the packager appends the extension
 }
 
 const PLIST = {
@@ -136,12 +139,12 @@ const ENTITLEMENTS = `<?xml version="1.0" encoding="UTF-8"?>
 `;
 
 /**
- * Electron keeps some switches inside its binary ("fuses"). Two of them would let
- * any program of the same user run its own code inside this app, which may see and
- * use your screen: NODE_OPTIONS, and a debugger that a signal opens.
+ * Electron has switches inside its binary ("fuses"). This turns off two that would let any
+ * program of the same user run code inside this app, which may have permission to see and
+ * control the screen: NODE_OPTIONS, and the debugger that a signal can open.
  */
 function closeDoors(binary) {
-  const mark = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX"; // then one byte for the version, one for the number of switches, one for each
+  const mark = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX"; // followed by one byte each for the version, the number of fuses, and every fuse
   const bytes = fs.readFileSync(binary);
   const at = bytes.indexOf(mark) + mark.length;
   if (at < mark.length || bytes[at] !== 1 || bytes[at + 1] < 4)
@@ -151,8 +154,8 @@ function closeDoors(binary) {
 }
 
 /**
- * macOS ties permissions such as Accessibility to the signature. With a
- * certificate of yours they survive a new build; without one, macOS asks again.
+ * Signs the app. macOS ties permissions such as Accessibility to the signature: with your
+ * own certificate they survive a new build, without one macOS asks again.
  */
 async function sign(app) {
   const entitlements = path.join(OUT, "entitlements.plist");
@@ -184,7 +187,8 @@ async function sign(app) {
     path.join(libraries, "Helpers/chrome_crashpad_handler"),
   ].filter((file) => fs.existsSync(file));
   const signAll = async (identity) => {
-    // Without the user's yes for the key, macOS shows a question; nobody may be there to answer it.
+    // macOS asks the user before it lets codesign use the key. The timeout is there in case
+    // nobody answers.
     for (const part of [...loose, ...parts])
       await run(
         "/usr/bin/codesign",
@@ -234,7 +238,7 @@ async function install(app) {
     say("The version from before is in the Trash.");
   }
   await run("/usr/bin/ditto", [app, place]);
-  // So a double-click on a saved setup finds it at once.
+  // Registers the file type now, so that double-clicking a saved setup works right away.
   await run(
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
     ["-f", place],
@@ -254,9 +258,9 @@ const [built] = await packager({
   platform: values.platform,
   arch: values.arch,
   overwrite: true,
-  prune: false, // there is nothing to leave out
-  ignore: () => false, // by itself it drops every lockfile, and the practice project has one
-  asar: false, // helpers of the app run inside a sandbox that has to be able to read these files
+  prune: false, // the staging folder has no dependencies to remove
+  ignore: () => false, // the default drops all lockfiles, and the practice project has one
+  asar: false, // helpers of the app run in a sandbox and must be able to read these files
   icon: picture,
   appBundleId: ID,
   appCategoryType: PLIST.LSApplicationCategoryType,

@@ -9,10 +9,13 @@ import { toolBench } from "./helpers.mjs";
 
 const online = { skip: process.env.ONLINE ? false : "set ONLINE=1 to ask the real services" };
 const tool = (id) => intel.tools.find((entry) => entry.id === id);
-const worked = () => process.cpuUsage().user / 1000; // a busy computer makes everything late, but not this
+const worked = () => process.cpuUsage().user / 1000; // CPU time, so that a busy computer makes no difference
 const daysAgo = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
 
-/** Runs a tool with recorded answers in place of the services: a part of the address -> answer, function or Error. Whatever is missing answers "not found". */
+/**
+ * Runs a tool with recorded responses instead of the real services: part of the address ->
+ * response, function or Error. Anything missing returns "not found".
+ */
 async function bench(t) {
   const { app, use, cwd } = await toolBench(t, {}, { packs: [intel] });
   const run = async (id, args, answers = {}) => {
@@ -31,7 +34,7 @@ async function bench(t) {
   return { app, use, cwd, run };
 }
 
-// Real answers, cut down to what matters.
+// Real responses, reduced to the relevant parts.
 const KEV = {
   vulnerabilities: [
     {
@@ -329,7 +332,7 @@ test("names that imitate others are noticed", () => {
   );
 });
 
-// Some of these wait for a second question, so they wait together.
+// Some of these wait before they repeat a request, so run them in parallel.
 describe("intel", { concurrency: true }, () => {
   // ----------------------------------------------------------- one CVE
 

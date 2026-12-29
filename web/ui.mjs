@@ -9,7 +9,7 @@ export * from "./vendor/hooks.mjs";
 export { render } from "./vendor/preact.mjs";
 export { customTip, quietTip, tip } from "./tips.mjs";
 
-/** Draws a part again only when `same(before, now)` says that something in it changed. */
+/** Renders a component again only if `same(before, now)` is false. */
 export function memo(Part, same) {
   return class extends Component {
     shouldComponentUpdate(next) {
@@ -20,7 +20,10 @@ export function memo(Part, same) {
     }
   };
 }
-/** An error in one part of the page stays there: the rest goes on, and you can try again. `onError` takes away what cannot be shown. */
+/**
+ * Error boundary: an error stays in one part of the page, and the user can try again.
+ * `onError` can remove what failed to render.
+ */
 export class Guard extends Component {
   componentDidCatch(error) {
     console.error(error);
@@ -109,14 +112,17 @@ const ICONS = {
   linux: "M4 5h16v14H4zM7.500 9.500l3 2.500-3 2.500M12.500 15h4",
 };
 
-/** A list that changes under a resting mouse also sends move events, and those choose nothing. */
+/**
+ * Whether the pointer really moved. A list that changes under a resting mouse also fires
+ * move events, and those must not select anything.
+ */
 export const isMoved = ({ movementX, movementY }) => Boolean(movementX || movementY);
 
 export const Icon = ({ name, size = 16 }) => html`
   <svg width=${size} height=${size} viewBox="0 0 24 24" aria-hidden="true"><path d=${ICONS[name]} /></svg>
 `;
 
-/** An icon-only button. Its name comes from the tip, so it is never a mystery. */
+/** A button with only an icon. Its accessible name comes from the tip. */
 export function IconButton({ icon, tipKey, onClick, class: extra = "", ...rest }) {
   const words = tip(tipKey);
   return html`
@@ -138,10 +144,10 @@ export function Menu({ label, children, class: extra = "", width = 340, ...rest 
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
-    const fit = () => button.current && place(panel.current, button.current, 6); // it can be gone with its page
+    const fit = () => button.current && place(panel.current, button.current, 6); // the button may be gone together with its page
     fit();
     panel.current.querySelector("input, [aria-checked=true], button")?.focus({ preventScroll: true });
-    const grown = new ResizeObserver(fit); // what is in it can still load
+    const grown = new ResizeObserver(fit); // the content may still be loading
     grown.observe(panel.current);
     addEventListener("resize", fit);
     return () => (grown.disconnect(), removeEventListener("resize", fit));
@@ -174,26 +180,26 @@ export function Menu({ label, children, class: extra = "", width = 340, ...rest 
   `;
 }
 
-/** Keeps what is being typed although the page is redrawn meanwhile; `onSave` gets it when you leave the field or press Enter. */
+/** Keeps the typed text while the page renders again. `onSave` is called on blur or Enter. */
 export function TextField({ value, onSave, ...rest }) {
   const [text, setText] = useState(value ?? "");
   useEffect(() => setText(value ?? ""), [value]);
   const save = (event) => {
     const given = event.target.value.trim();
-    if (onSave(given) === false) setText(value ?? ""); // it was refused
+    if (onSave(given) === false) setText(value ?? ""); // the value was rejected
   };
   return html`
     <input value=${text} onInput=${(event) => setText(event.target.value)} onChange=${save} ...${rest} />
   `;
 }
 
-/** `keeps`: there is something written in it, so a click beside it must not close it. */
+/** `keeps`: the dialog contains input, so a click outside must not close it. */
 export function Dialog({ title, onClose, children, wide, keeps }) {
   const dialog = useRef();
   useLayoutEffect(() => {
     const element = dialog.current;
     element.showModal();
-    return () => element.close(); // however it goes away, the focus returns to where it was
+    return () => element.close(); // closing it also returns the focus
   }, []);
   return html`
     <dialog

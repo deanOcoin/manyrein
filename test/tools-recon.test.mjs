@@ -28,10 +28,10 @@ import { toolBench } from "./helpers.mjs";
 const online = { skip: process.env.ONLINE ? false : "set ONLINE=1 to ask the real services" };
 const SCOPE = ["127.0.0.1", "localhost", "*.example.test", "example.test"];
 const tool = (id) => recon.tools.find((entry) => entry.id === id);
-/** Milliseconds this process has worked. A busy computer makes everything late, but not this. */
+/** CPU time of this process in ms, so that a busy computer makes no difference. */
 const worked = () => process.cpuUsage().user / 1000;
 
-/** A server that is gone after the test, with whatever hangs on it. -> its port */
+/** Starts a server that is closed after the test, with all its connections. -> its port */
 async function serve(t, server) {
   const open = new Set();
   server.on(
@@ -143,7 +143,10 @@ function answerFrom(zone, question) {
   };
 }
 
-/** A resolver whose only server answers from `zone`, or is mean if that is a function. */
+/**
+ * A resolver whose only server answers from `zone`. If that is a function, it handles the
+ * questions itself, for hostile answers.
+ */
 async function fakeDns(t, zone, timeout = 4000) {
   const asked = [];
   const server = dgram.createSocket("udp4");
@@ -164,7 +167,7 @@ async function bench(t, zone, { timeout, ...options } = {}) {
   const made = await toolBench(t, {}, { packs: [recon], scope: SCOPE, ...options });
   const dns = zone && (await fakeDns(t, zone, timeout));
   if (dns) made.app.tools.memory({ engagementId: made.engagementId }).set("resolver", dns.resolver);
-  /** Runs a tool with recorded answers in place of the public services. */
+  /** Runs a tool with recorded responses instead of the public services. */
   const withAnswers = (id, args, lookUp) =>
     tool(id).run(args, {
       target: new Target(made.app.security.engagement(made.engagementId)),
@@ -187,13 +190,13 @@ const rdn = (name) => seq(der(0x31, seq(bytes("0603550403"), der(0x0c, Buffer.fr
 const when = (days) =>
   der(0x18, new Date(Date.now() + days * 86_400_000).toISOString().replace(/[-:T]|\.\d+/g, ""));
 
-// Made once, because that takes long and would hold up tests that run at the same time.
+// Generated only once, because it is slow and would hold up tests that run at the same time.
 const KEYS = Object.fromEntries(
   [512, 1024, 2048].map((bits) => [bits, generateKeyPairSync("rsa", { modulusLength: bits })]),
 );
 KEYS.ec = generateKeyPairSync("ec", { namedCurve: "P-256" });
 
-/** -> { key, cert } in PEM. `names` go into it exactly as they are, whatever bytes they hold. */
+/** -> { key, cert } in PEM. `names` are written into it exactly as they are, whatever bytes they contain. */
 function makeCertificate({
   cn = "localhost",
   names = ["localhost"],
@@ -233,7 +236,8 @@ function makeCertificate({
   return { cert, key: privateKey.export({ type: "pkcs8", format: "pem" }), privateKey, cn };
 }
 
-// Most of the time is spent on waiting for servers that say nothing, so the tests wait together.
+// Most of the time is spent waiting for servers that do not answer, so run the tests in
+// parallel.
 describe("recon", { concurrency: true }, () => {
   // ---------------------------------------------------------------- ports
 
@@ -679,7 +683,7 @@ describe("recon", { concurrency: true }, () => {
       t,
       (server, question, port, address) => {
         const { asked, bytes: reply } = answerFrom({ "*.example.test": { A: ["192.0.2.77"] } }, question);
-        if (/^[0-9a-f]{16}\./.test(asked)) return questions++; // no answer to the check for a wildcard
+        if (/^[0-9a-f]{16}\./.test(asked)) return questions++; // leave the wildcard check unanswered
         server.send(reply, port, address);
       },
       { timeout: 300 },
@@ -785,7 +789,10 @@ describe("recon", { concurrency: true }, () => {
     assert.match(bad, /HSTS: no such header/);
   });
 
-  /** An answer such as an old server gives: a version, a cipher, a certificate and perhaps a stapled answer. */
+  /**
+   * The response of an old TLS server: a version, a cipher, a certificate and optionally a
+   * stapled OCSP response.
+   */
   const oldAnswer = (version, suite, certificate, { stapled } = {}) => {
     const message = (type, ...parts) =>
       ((body) => Buffer.concat([Buffer.from([type, 0, ...u16(body.length)]), body]))(
@@ -838,7 +845,7 @@ describe("recon", { concurrency: true }, () => {
     );
     assert.match(text, /OCSP stapling: yes/);
 
-    // A small device: one visitor at a time, and after a few it needs a rest.
+    // A small device that handles one connection at a time and stops answering after a few.
     let [visitors, busy] = [0, false];
     const device = await talk(t, (socket) => {
       if (busy || ++visitors > 4) return;
@@ -1313,7 +1320,7 @@ describe("recon", { concurrency: true }, () => {
 // ---------------------------------------------------------------- speed
 
 test("hostile input costs little work and never holds up the app", async (t) => {
-  /** Watches how much work a job is, and how much of it comes without a break. */
+  /** Measures the CPU time of a job, in total and for the longest stretch without a break. */
   const quick = async (what, job, most = 300) => {
     const before = worked();
     let [longest, last] = [0, before];

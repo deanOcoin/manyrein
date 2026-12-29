@@ -1,16 +1,16 @@
-// A program that is opened with a double-click does not know what your shell
-// sets up: where your tools are installed, and the keys of model hosts.
+// An app opened with a double-click does not get the environment of your shell, such as the
+// PATH to your tools and the API keys of model hosts.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 
-const PATIENCE = 6000; // some shells load a lot
+const PATIENCE = 6000; // ms; some shells load a lot
 
-/** -> the variables of a login shell, or {} if it does not answer in time. */
+/** -> the variables of a login shell, or {} if it does not answer in time */
 export function shellEnv() {
-  if (process.platform === "win32") return Promise.resolve({}); // Windows gives every program the same ones
+  if (process.platform === "win32") return Promise.resolve({}); // on Windows every program gets the same ones
   const shell = process.env.SHELL || os.userInfo().shell || "/bin/zsh";
-  const mark = randomUUID(); // start-up files may print things of their own
+  const mark = randomUUID(); // startup files may print things too
   return new Promise((resolve) => {
     const child = execFile(
       shell,
@@ -29,6 +29,6 @@ export function shellEnv() {
         );
       },
     );
-    child.stdin.end(); // one that asks something gets no answer
+    child.stdin.end(); // so that startup files cannot wait for input
   });
 }

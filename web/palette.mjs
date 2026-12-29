@@ -1,11 +1,14 @@
-// Find anything: tasks, pages, ways of working, tools, models and commands.
+// The command palette. Finds tasks, pages, modes, tools, models and commands.
 import { suggestions } from "./choices.mjs";
 import { openFlow } from "./flow-editor.mjs";
 import { keys } from "./native.mjs";
 import { attempt, openTask, set, state, taskNow } from "./store.mjs";
 import { Icon, html, isMoved, useEffect, useMemo, useRef, useState } from "./ui.mjs";
 
-/** How well words fit a text: whole words at its start count most. */
+/**
+ * Scores how well words match a text. Matches at the start of the text or of a word count
+ * more. 0 if a word is missing.
+ */
 export function fit(text, words) {
   const low = text.toLowerCase();
   let sum = 0;

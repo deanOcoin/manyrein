@@ -24,7 +24,7 @@ test("a new key is checked before it takes over, and a refused one changes nothi
   await start({ prompt: "Hi" });
   assert.equal(used(host), "Bearer key-for-one-0123456789");
 
-  const view = await api.saveKey({ host: "one", key: " \u200bsk-new-key-00000000abcd\ufeff\n" }); // as copied from a web page
+  const view = await api.saveKey({ host: "one", key: " \u200bsk-new-key-00000000abcd\ufeff\n" }); // with invisible characters, as if copied from a web page
   assert.deepEqual([view.keyEnd, view.error, view.count], ["abcd", undefined, 1]);
   assert.equal(saved(), "sk-new-key-00000000abcd");
   await start({ prompt: "Hi" });
@@ -132,7 +132,7 @@ test("what a host says about a key that was changed meanwhile does not count", l
   await assert.rejects(first, /changed this key again meanwhile/);
   assert.deepEqual(await shown(), ["0002", 1, undefined]);
 
-  answers = { "sk-fast-key-000000000002": [401, 500] }; // it was revoked, which a reading of the list finds out too late
+  answers = { "sk-fast-key-000000000002": [401, 500] }; // revoked, but the request for the model list only finds out after the next key was saved
   const reading = api.refreshModels();
   await api.saveKey({ host: "one", key: "sk-next-key-000000000003" });
   await reading;

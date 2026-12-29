@@ -1,6 +1,6 @@
-// A setup as a small file: the way of working or a whole flow, the models and
-// the limits. No keys, no folders, no engagements. What comes from a file is
-// shown before it is used, and it never gets more access by itself.
+// Saves and loads setups as small files: a mode or a whole flow, the models and the limits.
+// No keys, no folders, no engagements. The contents of a file are shown before they are
+// used, and a file can never raise the access level by itself.
 import { visible } from "./command.mjs";
 import { ACCESS, EFFORTS } from "./levels.mjs";
 import { FILES, KINDS, filesOf, readFlow } from "./flow-rules.mjs";
@@ -20,7 +20,7 @@ const isReady = (model) =>
   model.tools !== false &&
   (model.plan || state.hosts.find((host) => host.id === model.host)?.usable);
 
-/** The text of the file. `flow`: as it is in the editor right now */
+/** -> the text of the file. `flow`: the version that is open in the editor */
 function writeSetup(options, flow = flowOf(options.mode)) {
   const kept = Object.fromEntries(
     ["effort", "access", "cap", "private", "check", "firstWins", "packs"]
@@ -48,7 +48,7 @@ function writeSetup(options, flow = flowOf(options.mode)) {
 
 const pick = (value, table) => (Object.hasOwn(table, value) ? value : undefined);
 
-/** -> what a file asks for, with only what belongs in one. Throws in plain words. */
+/** Parses a setup file and keeps only known fields. Throws errors that can be shown to the user. */
 export function readSetup(text) {
   let given;
   try {
@@ -56,7 +56,7 @@ export function readSetup(text) {
   } catch {
     throw new Error("This file is not a setup: it cannot be read.");
   }
-  if (Array.isArray(given?.nodes)) given = { manyrein: "setup", name: given.name, flow: given }; // only a flow is fine, too
+  if (Array.isArray(given?.nodes)) given = { manyrein: "setup", name: given.name, flow: given }; // a file with only a flow works, too
   if (given?.manyrein !== "setup") throw new Error("This file is not a setup of this app.");
   if (given.version > 1)
     throw new Error("This setup comes from a newer version of the app. Update the app first.");
@@ -89,8 +89,8 @@ export function readSetup(text) {
   };
 }
 
-const textOf = (value) => (value == null || typeof value === "string" ? value : JSON.stringify(value)); // a file can hold anything
-/** What one step will do, as it stands in the file. -> [[label, text]] */
+const textOf = (value) => (value == null || typeof value === "string" ? value : JSON.stringify(value)); // a file can contain any type
+/** What a step will do, according to the file. -> [[label, text]] */
 function factsOf(node) {
   const one = (label, value) => (value ? [[label, value]] : []);
   return [
@@ -114,7 +114,7 @@ const COMMANDS = {
   run_applescript: "script",
   browser_run: "code",
 };
-/** Everything in a setup that runs something on this computer. -> [[where, command]] */
+/** All commands in a setup that would run on this computer. -> [[where, command]] */
 function commandsIn({ options, flow }) {
   const nodes = flow?.nodes ?? [];
   return [
@@ -132,7 +132,7 @@ function commandsIn({ options, flow }) {
   ];
 }
 
-/** The same model, the same model at another host, or nothing. */
+/** -> slug of the model, or of the same model at the cheapest other host, or undefined */
 function nearest(slug) {
   const same = state.models.find((model) => model.slug === slug);
   if (isReady(same)) return slug;
@@ -141,7 +141,7 @@ function nearest(slug) {
     .sort((a, b) => (a.price?.in ?? 0) - (b.price?.in ?? 0))[0]?.slug;
 }
 
-/** Puts models that work here into a setup. -> { ready, changed: [[wanted, instead]] } */
+/** Replaces the models of a setup with ones that work here. -> { ready, changed: [[wanted, instead]] } */
 function fitModels(setup) {
   const changed = new Map();
   const fit = (slug) => {
@@ -188,7 +188,6 @@ export async function importSetup(file) {
   }
 }
 
-/** The two buttons, side by side. */
 export const SetupButtons = ({ options, flow }) => html`
   <span class="pair" role="group" aria-label="Setup">
     <button type="button" class="button" onClick=${() => saveSetup(options, flow)} ...${tip("saveSetup")}>
@@ -202,10 +201,10 @@ export const SetupButtons = ({ options, flow }) => html`
   </span>
 `;
 
-/** What a file brings, before anything of it is used. */
+/** Shows what is in a setup file before anything of it is used. */
 export function SetupDialog() {
   const kept = useRef();
-  kept.current = state.setup ?? kept.current; // while this closes, it is gone already
+  kept.current = state.setup ?? kept.current; // the state is already cleared while the dialog closes
   const setup = kept.current;
   const { ready, changed } = useMemo(() => fitModels(setup), [setup, state.models]);
   const { name, flow, options } = ready;
@@ -223,7 +222,7 @@ export function SetupDialog() {
       const saved = flow && (await api("saveFlow", { ...flow, name: flow.name || name }));
       if (saved) toast(`"${saved.name}" is in your flows now.`);
       const { access, models, ...rest } = options;
-      // More access than that is always your own choice, made in the task.
+      // A file can only lower the access. Raising it is up to the user, in the task.
       const draft = {
         ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)),
         ...(access === "look" && { access }),

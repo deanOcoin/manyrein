@@ -1,5 +1,5 @@
-// What went to the targets of an engagement: every request with its answer, a
-// way to change one and send it again, and the map that comes out of it.
+// Requests to the targets of an engagement: each one with its response, a form to change it
+// and send it again, and the site map built from them.
 import { visible } from "./command.mjs";
 import { api, attempt, state, toast } from "./store.mjs";
 import { Icon, count, customTip, duration, html, memo, tip, useEffect, useRef, useState } from "./ui.mjs";
@@ -33,7 +33,7 @@ const headerText = (headers = {}) =>
   Object.entries(headers)
     .map(([name, value]) => `${name}: ${value}`)
     .join("\n");
-/** What was changed in the headers, by name. One that was taken out gets an empty value, which removes it. */
+/** The changed headers by name. A deleted header gets an empty value, which removes it. */
 function changedHeaders(before, text) {
   const linesOf = (value) => value.split("\n").filter((line) => line.trim());
   const nameOf = (line) => line.slice(0, line.indexOf(":")).trim().toLowerCase();
@@ -137,7 +137,7 @@ export function Traffic({ engagement }) {
   `;
 }
 
-/** One request with its answer, and the same one to change and send again. */
+/** One request with its response, and a form to change it and send it again. */
 function Exchange({ entry, engagement, sent }) {
   const [tab, setTab] = useState("answer");
   const [request, setRequest] = useState({
@@ -155,7 +155,8 @@ function Exchange({ entry, engagement, sent }) {
   const send = async (event) => {
     event.preventDefault();
     setBusy(true);
-    // Values that are hidden here stay hidden: only what you changed is sent along, the rest comes from the original.
+    // Values that are hidden here stay hidden: only the changed fields are sent, the server
+    // takes the rest from the original.
     const before = { method: entry.method, url: entry.url, body: entry.request.body ?? "" };
     const changed = Object.fromEntries(
       Object.entries(before)

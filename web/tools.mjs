@@ -1,5 +1,5 @@
-// The "Tools" menu: what a model can do here, whether that was ever shown to
-// work with it, and how it went in this task.
+// The "Tools" menu: what a model can do here, whether that is proven to work with it, and
+// how it went in this task.
 import { ACCESS } from "./levels.mjs";
 import { toolOf } from "./results.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
@@ -22,8 +22,8 @@ const LOOKS = {
 function toolsOf(slug, { mode, engagementId, models }, task) {
   const model = modelOf(slug);
   const { context } = state.views[task?.id]?.lanes?.main ?? {};
-  const sent = context?.model === slug && context.tools; // what its last request really had
-  const checked = model.plan ? [] : basicTools(model); // the others only show up in real work
+  const sent = context?.model === slug && context.tools; // the tools that its last request included
+  const checked = model.plan ? [] : basicTools(model); // the check does not cover the others, they are only proven in real use
   return toolsFor({ model, mode, engagementId, isMain: slug === models.main }).map(({ id, off }) => {
     const proof = state.toolbox[slug]?.[id];
     if (off) return { id, look: "off", why: off };
@@ -42,7 +42,7 @@ function toolsOf(slug, { mode, engagementId, models }, task) {
   });
 }
 
-/** Extra tool servers, as far as somebody has looked. -> [{ id, look, why, tools }] */
+/** Status of the extra tool servers, as far as it is known. -> [{ id, look, why, tools }] */
 const serversOf = ({ engagementId }) =>
   state.settings.servers.map(({ name }) => {
     if (engagementId)
@@ -59,7 +59,8 @@ const serversOf = ({ engagementId }) =>
 export async function lookAtServers() {
   const { servers } = state.settings;
   if (!servers.length) return;
-  // One silent server blocks the answer about all of them, so then none is known to be broken.
+  // One server that does not answer blocks the status of all of them, so none is reported as
+  // broken.
   const status = await api("serverStatus").catch(() =>
     servers.map(({ name }) => ({
       name,
@@ -79,7 +80,7 @@ function summary(tools) {
   return having("works") ? ["ok", "Tools work"] : ["", "Tools"];
 }
 
-/** For the model list; nothing to show before there is any proof. */
+/** For the model list. Shows nothing until there are results. */
 export function ToolChip({ slug }) {
   if (!state.toolbox[slug]) return null;
   const tools = toolsOf(slug, { models: {} });
@@ -93,7 +94,7 @@ export function ToolChip({ slug }) {
   `;
 }
 
-/** What a check costs: about 10,000 tokens to read and 1,500 to write. */
+/** Estimated cost of a check: about 10,000 input and 1,500 output tokens. */
 const costOf = ({ price }) => price && (price.in * 10_000 + price.out * 1500) / 1e6;
 
 export async function checkTools(slug) {
@@ -112,7 +113,10 @@ export async function checkTools(slug) {
   );
 }
 
-/** How often a model used each tool in this task, from the receipts of its finished steps. Two that take turns share them. */
+/**
+ * How often each tool was used in this task, from the receipts of finished steps. Models
+ * that take turns are counted together.
+ */
 function usedHere(task, slugs) {
   const sum = {};
   for (const lane of Object.values(state.views[task?.id]?.lanes ?? {})) {
@@ -256,7 +260,7 @@ function Packs({ task, options, change }) {
   `;
 }
 
-/** What does not depend on the model: the internet and extra tools. */
+/** Tools that do not depend on the model: the internet and extra tool servers. */
 function SharedTools({ task, options, access }) {
   const { servers } = state.settings;
   useEffect(() => void (options.engagementId || lookAtServers()), [servers]);
@@ -298,7 +302,7 @@ export function ToolsMenu({ task, options, roles, change }) {
   const access = ACCESS[options.access].name;
   const slugs = [...new Set(roles.map((role) => options.models[role.id]))].filter(modelOf);
   if (!slugs.length) return null;
-  // A broken extra tool shows on the button as soon as it is known.
+  // Show a broken extra tool on the button as soon as it is known.
   const [tone, words] = summary([
     ...slugs.flatMap((slug) => toolsOf(slug, options, task)),
     ...serversOf(options).filter(({ look }) => look === "fails"),

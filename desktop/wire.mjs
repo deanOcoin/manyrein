@@ -1,9 +1,9 @@
-// Calls in both directions between the window process and the server process.
-// Each side offers some functions and calls those of the other.
+// Two-way calls between the window process and the server process. Each side offers
+// functions that the other can call.
 
 /** `port`: { on(message), post(message) }. -> { call(name, ...args), close(reason) } */
 export function wire(port, offers) {
-  const open = new Map(); // id -> the call that waits for an answer
+  const open = new Map(); // id -> { resolve, reject } of a pending call
   let next = 1;
   port.on(async ({ id, name, args, result, error, isAnswer }) => {
     if (isAnswer) {
@@ -25,7 +25,7 @@ export function wire(port, offers) {
         open.set(id, { resolve, reject });
         port.post({ id, name, args });
       }),
-    /** The other side is gone, so nothing will be answered any more. */
+    /** Rejects all pending calls, because the other side is gone. */
     close(reason) {
       for (const { reject } of open.values()) reject(new Error(reason));
       open.clear();

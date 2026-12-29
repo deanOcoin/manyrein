@@ -29,7 +29,7 @@ test("a full turn on a chat-only host: thinking, a command, a patch, a receipt",
   assert.match(command.aggregatedOutput, /hello\n.*rg/s);
   assert.ok(items.some((item) => item.type === "fileChange"));
 
-  // The host sees its own thinking and its own call ids again, unchanged.
+  // The host gets its own thinking and its own call ids back unchanged.
   const { body, headers } = host.requests.at(-1);
   const [first, result] = body.messages.filter((m) => m.role !== "system" && m.role !== "user");
   assert.equal(first.reasoning_content, "Let me look.");
@@ -57,7 +57,7 @@ test("a budget cap limits the next answer and then stops the task", live, async 
     price: { in: 1, out: 10 },
   });
   const { start, events, api, app, idle } = await testApp(t, { one: host });
-  const task = await start({ prompt: "Never stop", cap: 0.05 }); // of which the last answer must be able to cost $0.04
+  const task = await start({ prompt: "Never stop", cap: 0.05 }); // the last answer must be able to use $0.04 of it
   await api.answer({ key: app.tasks.pending()[0].key, decision: "decline" });
   await new Promise((resolve) => setTimeout(resolve, 200));
   await idle(task.id);
@@ -245,7 +245,7 @@ test("a task survives closing the app in the middle and picks up where it was", 
   const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Begin" });
   for (let i = 0; i < 300 && host.requests.length < 2; i++)
     await new Promise((resolve) => setTimeout(resolve, 50));
-  await restart(); // while the second answer is on its way
+  await restart(); // while the second answer is still pending
   const [stopped] = events(task.id, "run/finished");
   assert.equal(stopped.status, "stopped");
   assert.match(stopped.error, /closed while this was running/);
@@ -365,7 +365,7 @@ test(
     await api.queue({ taskId: task.id, text: "First" });
     await api.queue({ taskId: task.id, text: "Second" });
     await api.unqueue({ taskId: task.id, id: app.tasks.get(task.id).queue[0].id });
-    let seen = false; // a page that is opened now must show the command that is running
+    let seen = false; // a page opened now must show the running command
     for (let i = 0; i < 200 && events(task.id, "run/finished").length < 2; i++) {
       seen ||= (await api.history({ taskId: task.id })).some(
         ({ method, params }) => method === "item/started" && params.item.command?.includes("beat.txt"),

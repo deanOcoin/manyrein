@@ -9,7 +9,7 @@ const bench = (t, files) => toolBench(t, files, { packs });
 
 // ------------------------------------------------------------- outline
 
-/** One short file per language: what has to be found, as "line name". */
+/** One short file per language, and the symbols that must be found, as "line name". */
 const SAMPLES = {
   "a.js": [
     "// function no() {}\nconst text = `function no2() {}`;\nexport class App extends Base {\n  #count = 0;\n  constructor({ a, b }) {\n    if (a) { b(); }\n  }\n  static async load(path) { return path; }\n  get size() { return 1; }\n  functionAt(at) { return at; }\n}\nexport const add = (a, b) => a + b;\nexport default function main() {\n  function inner() {}\n}\nmodule.exports.old = function () {};\nconst options = {\n  functions: [],\n};\n",
@@ -203,7 +203,10 @@ test("calls are followed in both directions", async (t) => {
 
 // -------------------------------------------------------------- routes
 
-/** Framework -> its files, and every route with the check that has to be seen: "-" for none, "open" for open on purpose. */
+/**
+ * Framework -> its files, and the expected routes with their check: "-" for none, "open" for
+ * open on purpose.
+ */
 const ROUTES = {
   Express: [
     {
@@ -931,7 +934,7 @@ test("files made to be slow or broken do no harm", async (t) => {
     "compose.yaml":
       "- ".repeat(9000) + "\n" + Array.from({ length: 900 }, (_, i) => `${" ".repeat(i)}a:`).join("\n"),
   });
-  const before = process.cpuUsage(); // not the clock, because other programs run as well
+  const before = process.cpuUsage(); // CPU time, because wall time would include other programs
   for (const [id, args] of [
     ["outline_code", {}],
     ["map_routes", {}],

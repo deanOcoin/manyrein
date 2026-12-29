@@ -1,5 +1,5 @@
-// Questions that wait for you, docked above the composer: may this run, may it
-// use that program, which way to go, and is there more budget.
+// Questions that wait for the user, docked above the composer: whether a command may run or
+// a program may be used, which option to take, and whether to raise the budget.
 import { plainCommand as unwrapped, visible } from "./command.mjs";
 import { Diff, Prose } from "./markdown.mjs";
 import { attempt, state, useDraft } from "./store.mjs";
@@ -16,11 +16,14 @@ export function Approvals({ task }) {
   return first && html`<${Question} key=${first.key} request=${first} task=${task} more=${rest.length} />`;
 }
 
-/** The second half of a double-click would answer the next question, which nobody has read. */
+/**
+ * Ignores the second click of a double-click. It would answer the next question before
+ * anyone has read it.
+ */
 const once = (event) => event.detail > 1 && event.stopPropagation();
 const More = ({ more }) => more > 0 && html`<span class="muted small push">${more} more waiting</span>`;
 
-/** The next step does not fit the cap. The model waits, so nothing is lost. */
+/** The next step may exceed the budget. The model waits, so nothing is lost. */
 function Budget({ request, task }) {
   const more = Math.max(task.cap * 2, 0.5);
   return html`
@@ -48,7 +51,7 @@ function Budget({ request, task }) {
   `;
 }
 
-/** Something outside the sandbox: a website, a program, a command without walls. */
+/** Access outside the sandbox: a website, a program, or a command without the sandbox. */
 function Leave({ request, more }) {
   const { title, detail, once: always } = request.params;
   const answer = (decision) => attempt("answer", { key: request.key, decision });
@@ -82,18 +85,19 @@ function Leave({ request, more }) {
   `;
 }
 
-/** A model, or a step of a flow, wants to know something only you can say. */
+/** A question from a model or a flow step that only the user can answer. */
 function Asked({ request, more }) {
   const { question, options = [], about, choose } = request.params;
   const [text, setText] = useDraft(`answer to ${request.key}`);
   const box = useRef();
-  // Only if you are not doing something else: the next key you press must not answer a question you have not read.
+  // Only take the focus if nothing else has it. Otherwise the next key press could answer a
+  // question that nobody has read.
   useEffect(() => {
     if (!document.activeElement || document.activeElement === document.body)
       box.current?.querySelector("form button")?.focus({ preventScroll: true });
   }, []);
   const send = (words) => attempt("answer", { key: request.key, decision: "accept", text: words });
-  // A flow goes the way of the first line; your own words come after it.
+  // A flow reads the choice from the first line. The user's own text comes after it.
   const pick = (option) =>
     send(
       choose && text.trim()
@@ -198,7 +202,7 @@ function Approval({ request, task, more }) {
   const folder = task.lanes.find((lane) => lane.threadId === params.threadId)?.cwd ?? task.cwd;
   if (params.cwd && params.cwd !== folder)
     risks.push({ tone: "warn", text: `Runs in another folder: ${visible(params.cwd)}` });
-  const careful = check || changes || risks.some((risk) => risk.tone === "bad"); // then no answer is suggested
+  const careful = check || changes || risks.some((risk) => risk.tone === "bad"); // then no answer is highlighted
   const answer = (decision) => attempt("answer", { key, decision });
   return html`
     <section class="approval" role="alertdialog" aria-label="Permission needed" onClickCapture=${once}>

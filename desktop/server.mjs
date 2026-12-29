@@ -1,11 +1,10 @@
-// The app's server, in a process of its own, so that heavy work here never
-// makes the window stutter.
+// The app's server, in its own process, so that heavy work never makes the window stutter.
 import { EventEmitter } from "node:events";
 import { launch, runningCopy } from "../server/launch.mjs";
 import { wire } from "./wire.mjs";
 
 const { parentPort } = process;
-const events = new EventEmitter().setMaxListeners(0); // what happens in the browser that models use
+const events = new EventEmitter().setMaxListeners(0); // events from the window process, such as those of the models' browser
 let running;
 
 const { call } = wire(
@@ -14,7 +13,10 @@ const { call } = wire(
     post: (message) => parentPort.postMessage(message),
   },
   {
-    /** `env`: what your shell sets. It arrives as a message, because other programs can read what a process is started with. */
+    /**
+     * `env`: variables of the login shell. They arrive as a message, because other programs can
+     * read the environment a process is started with.
+     */
     async start(env) {
       Object.assign(process.env, env);
       const already = await runningCopy();

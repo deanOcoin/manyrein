@@ -1,10 +1,10 @@
-// What a real app can do and a web page cannot: folders, files, windows. In a
-// browser every one of these has a stand-in, so the page works in both.
+// Native features: folders, files and windows. Each has a fallback for the browser, so the
+// page works in both.
 import { attempt, toast } from "./store.mjs";
 
 export const desktop = globalThis.desktop;
 export const isMac = /mac/i.test(desktop?.platform ?? navigator.platform);
-/** How a shortcut is written on this computer. */
+/** Formats a shortcut for this platform. */
 export const keys = (text) =>
   isMac ? text.replace("Mod+", "⌘").replace("Shift+", "⇧") : text.replace("Mod+", "Ctrl+");
 
@@ -13,7 +13,7 @@ export async function pickFolder() {
   return (await attempt("pickFolder"))?.folder;
 }
 
-/** Saves a text as a file, where you want it. */
+/** Saves a text as a file: with a save dialog in the desktop app, as a download in a browser. */
 export async function saveFile(name, text, type = "application/json") {
   if (desktop) {
     const place = await desktop.saveFile(name, text);
@@ -27,7 +27,7 @@ export async function saveFile(name, text, type = "application/json") {
   return true;
 }
 
-/** -> { name, text } of a file you choose, or undefined */
+/** Lets the user choose a file. -> { name, text } or undefined */
 export function openFile(accept) {
   if (desktop) return desktop.openSetup();
   return new Promise((resolve) => {

@@ -1,5 +1,5 @@
-// Checklists that you and the models share, and the guides that models read,
-// for people.
+// Checklists that the user and the models share, and a readable view of the guides for
+// models.
 import { Prose } from "./markdown.mjs";
 import { api, attempt, state } from "./store.mjs";
 import { ago, customTip, html, tip, useEffect, useState } from "./ui.mjs";
@@ -54,7 +54,10 @@ export function Checklist({ engagement }) {
   `;
 }
 
-/** Models get a guide as plain text. For people: a heading, bold labels, and the examples as code. */
+/**
+ * Models get a guide as plain text. For display, this adds a heading, bold labels and code
+ * blocks for the examples.
+ */
 const forPeople = (text) =>
   text
     .replace(/^.+/, "## $&")

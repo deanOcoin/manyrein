@@ -22,13 +22,13 @@ import {
 import webapp, { surface, traffic } from "../server/tools/webapp.mjs";
 import { toolBench } from "./helpers.mjs";
 
-/** The tools in an engagement of their own, with the practice target. */
+/** Starts the practice target and sets up the tools with an engagement for it. */
 async function bench(t, options) {
   const lab = await startPractice();
   t.after(() => lab.close());
   const kit = await toolBench(t, options?.files, { packs: [webapp], ...options });
   const log = () => traffic(kit.app.store, kit.engagementId);
-  /** Like a model in a conversation, so every risky request is put to the check. */
+  /** Calls a tool like a model in a conversation, so that every risky request goes to the check. */
   const asModel = (id, args) => {
     const lane = { key: "main", model: "one/mock-1", cwd: kit.cwd };
     return kit.app.tools
@@ -50,7 +50,7 @@ async function bench(t, options) {
   return { ...kit, lab, log, asModel, url: lab.url };
 }
 
-// For "localhost", signed by itself. It opens nothing.
+// A self-signed certificate for "localhost". The key does not give access to anything.
 const pem = (kind, text) => `-----BEGIN ${kind}-----\n${text}\n-----END ${kind}-----\n`;
 const TLS = {
   key: pem(
@@ -63,7 +63,10 @@ const TLS = {
   ),
 };
 
-/** A small server: `answer({ path, q, body, req, res })` gives back text, { json }, { status, headers, body }, or undefined if it did the work itself. */
+/**
+ * A small server. `answer({ path, q, body, req, res })` returns text, { json }, { status,
+ * headers, body }, or undefined if it has responded itself.
+ */
 async function serve(t, answer, { tls } = {}) {
   const hits = [];
   const server = (tls ? https : http).createServer(tls ?? {}, async (req, res) => {
@@ -194,7 +197,7 @@ test("risky requests are put to the check, and a no is a no", async (t) => {
   await asModel("race_requests", { url: `${url}/api/me`, count: 3 });
   assert.match(asked.pop(), /^3 times at the same moment, then once more: curl /);
 
-  // With only a number, the whole request is shown from inside the tool.
+  // If only a number is given, the tool shows the whole request to the check.
   const n = log().findLast(({ url: address }) => address.endsWith("/api/login")).n;
   asked.length = 0;
   await asModel("http_request", { from: n });
@@ -325,7 +328,8 @@ test("requests can be sent, repeated and changed, and every one is kept", async 
     ["application/json", '{"id":1,"name":"alice","role":"user","email":"alice@practice.example"}'],
   );
 
-  // After a restart nothing is in memory: the numbers go on, and the log still knows the login.
+  // After a restart nothing is in memory: the numbers continue, and the login is still known
+  // from the log.
   const again = new app.tools.constructor(app, [webapp]);
   const later = (id, args) => again.tryOut(id, args, { cwd, engagementId }).then(({ text }) => text);
   assert.match(await later("http_request", { from: 2 }), /^#11 GET[^]*"name":"alice"/);
@@ -354,7 +358,7 @@ test("earlier requests can be found by words and read completely", async (t) => 
   await use("http_request", { url: `${url}/x`, method: "PUT", body: "needle in the request" });
   await use("http_request", { url: `${url}/picture` });
 
-  // The parts fit together without a gap.
+  // The parts must fit together without a gap.
   let whole = first.slice(first.indexOf("\n") + 1, first.lastIndexOf("\n\n("));
   for (let at = start; at;) {
     const part = await use("http_history", { n: 1, part: "response", start: Number(at) });
@@ -950,7 +954,7 @@ test("headers: what is missing, what is told, and who may read along", async (t)
 
 test("well-known paths are found, and pages for everything do not fool it", async (t) => {
   const { use, url: practice, log } = await bench(t);
-  const some = (list, wanted) => [...wanted, ...PATHS[list].filter((_, i) => i % 5 === 0)]; // the sample goes through a whole list
+  const some = (list, wanted) => [...wanted, ...PATHS[list].filter((_, i) => i % 5 === 0)]; // only every fifth path, because the tool's own sample covers a whole list
   const found = await use("find_paths", {
     url: practice,
     words: some("files", [".env", ".git/HEAD", "backup.sql"]),
@@ -961,7 +965,8 @@ test("well-known paths are found, and pages for everything do not fool it", asyn
   );
   assert.ok(!found.includes("Practice0Password1"), "it says where secrets are, not what they are");
 
-  // Everything exists, a bit different each time; dot files are always refused; one path is real.
+  // Every path exists, with a slightly different page each time. Dot files are always refused,
+  // and one path is real.
   const page = (title, text) =>
     `<title>${title}</title><nav>Home Products Prices Contact About Support</nav><p>${text}</p><i>${randomBytes(16).toString("hex")}</i>`;
   const soft = await serve(t, ({ path }) => {
@@ -983,7 +988,8 @@ test("well-known paths are found, and pages for everything do not fool it", asyn
   );
   assert.ok(soft.hits.length <= 400 && !soft.hits.some((hit) => hit.includes("logout")));
 
-  // An application that answers everything with its start page has nothing to show, and one that redirects neither.
+  // There is nothing to report for an app that answers every path with its start page, or one
+  // that redirects every path.
   const words = ["login", ...PATHS.admin.slice(0, 39)];
   const single = await serve(t, () => "<title>App</title><div id=root></div>");
   assert.match(await use("find_paths", { url: single.url, words }), /: 0 of 40 paths are there/);
@@ -1010,7 +1016,7 @@ test("well-known paths are found, and pages for everything do not fool it", asyn
   );
   for (const args of [{ list: "x" }, { words: ["delete"] }])
     await assert.rejects(use("find_paths", { url: practice, ...args }), No);
-  // Every answer is new and every folder another one, and still it stops at 400 requests.
+  // Every response is new and so is every folder, but it still stops at 400 requests.
   const wild = await serve(t, () => randomBytes(300).toString("base64"));
   await use("find_paths", { url: wild.url, words: Array.from({ length: 900 }, (_, i) => `folder${i}/x`) });
   assert.equal(wild.hits.length, 400);
@@ -1074,7 +1080,7 @@ test("many values: odd answers stand out, and the log stays small", async (t) =>
     ['{"a":"7","n":7}', '{"a":"FUZZ","n":FUZZ}'],
     "an example, and what was asked for",
   );
-  // Each place has its own rules for special characters.
+  // Each position needs its own escaping.
   const echo = async (args) => (
     await use("fuzz_request", { payloads: ['a"b\\&=é/..'], ...args }),
     JSON.parse(log().at(-2).response.body)
@@ -1147,7 +1153,7 @@ test("it does not guess passwords", async (t) => {
     looksLikePasswords(["Summer2024!", "Winter2025"]) && !looksLikePasswords(["alice", "bob", "carol"]),
   );
   assert.equal(log().length, 0);
-  // Which names exist is a fair question, as long as the password cannot be right.
+  // Testing which names exist is allowed, as long as the password cannot be right.
   const names = await use("fuzz_request", {
     url: login,
     body: '{"name":"FUZZ","password":"q8Zk2LmP0xTr5VnB7wYs"}',
@@ -1205,7 +1211,7 @@ test("the mistakes of the practice target are found by probing its inputs", asyn
   assert.ok([search, hello, file, go].every((text) => text.length < 6000));
 });
 
-/** What an app without mistakes looks like. The same tools must find nothing here. */
+/** An app without vulnerabilities. The same tools must find nothing here. */
 const cleanApp = (t) => {
   const HEADERS = {
     "content-security-policy":
@@ -1349,8 +1355,8 @@ test("where a value ends up decides whether it can break out", async (t) => {
   const { use } = await bench(t);
   const entities = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   const pages = {
-    attribute: (v) => `<input value="${entities(v)}">`, // quotes forgotten
-    single: (v) => `<input value='${entities(v).replaceAll('"', "&quot;")}'>`, // only the double ones thought of
+    attribute: (v) => `<input value="${entities(v)}">`, // does not escape quotes
+    single: (v) => `<input value='${entities(v).replaceAll('"', "&quot;")}'>`, // only escapes double quotes
     bare: (v) => `<input value=${escape(v)}>`,
     link: (v) => `<a href="${escape(v)}">x</a>`,
     script: (v) => `<script>var v = "${v.replaceAll("<", "\\u003c")}";</script>`,
@@ -1391,7 +1397,8 @@ test("where a value ends up decides whether it can break out", async (t) => {
 
 test("a query behind the page shows by what comes back, not only by its errors", async (t) => {
   const { use } = await bench(t);
-  // Just enough of a database: conditions joined by AND, on texts and numbers. A lone quote breaks it.
+  // A minimal database: conditions joined by AND, on texts and numbers. An unmatched quote is
+  // a syntax error.
   const holds = (where) =>
     where.split(" AND ").every((part) => {
       const sides = part.split("=").map((side) => side.trim().replace(/^'(.*)'$/s, "$1"));
@@ -1403,9 +1410,9 @@ test("a query behind the page shows by what comes back, not only by its errors",
   let [calls, turns] = [0, 0];
   const { url } = await serve(t, async ({ path, q, body }) => {
     const v = body ? JSON.parse(body).user.id : q("v");
-    const token = `<i>${randomBytes(16).toString("hex")} ${++calls}</i>`; // it changes with every answer
+    const token = `<i>${randomBytes(16).toString("hex")} ${++calls}</i>`; // changes with every response
     if (path === "/slow" && /SLEEP\(2\)/.test(v)) await sleep(2000);
-    if (path === "/fuzzy") return ++turns % 2 ? "one page" : "another page"; // differs by itself
+    if (path === "/fuzzy") return ++turns % 2 ? "one page" : "another page"; // alternates, whatever the input is
     if (path === "/slow" || path === "/pair")
       return (v.match(/'/g)?.length ?? 0) % 2 ? { status: 500, body: "Oops" } : `<p>All fine</p>${token}`;
     if (path === "/always") return `<p>Tutorial: You have an error in your SQL syntax</p>`;
@@ -1489,7 +1496,7 @@ test("objects in JSON, headers with line breaks, and other ways to example.com",
   );
   const [xml] = numbersIn(await use("http_request", { url: `${url}/x`, body: "<a>1</a>" }));
   await assert.rejects(use("probe_input", { from: xml, param: "a" }), /use fuzz_request/);
-  // One that dies half-way is reported, not blamed on the tool.
+  // A target that dies half-way is reported, and not treated as a fault of the tool.
   let left = 6;
   const weak = await serve(t, () => (left-- > 0 ? "<p>fine" : void weak.server.closeAllConnections()));
   assert.match(
@@ -1539,7 +1546,7 @@ test("somebody else's notes show when accounts are compared", async (t) => {
     "signed out goes without the cookies of the request it repeats",
   );
 
-  // A login that was only in a header is the owner, too.
+  // A login that was only sent in a header also counts as the owner.
   const token = JSON.parse(log()[0].response.body).token;
   await use("http_request", { url: `${url}/api/notes/2`, headers: { authorization: `Bearer ${token}` } });
   const byHand = await use("compare_access", { requests: [log().at(-1).n], sessions: ["bob"] });
@@ -1589,7 +1596,7 @@ test("a voucher that works once is used ten times at the same moment", async (t)
 
 // ----------------------------------------------------------- websocket
 
-/** A server that switches to WebSocket and gives the plain connection to `talk(socket)`. */
+/** A server that switches to WebSocket and passes the raw socket to `talk(socket)`. */
 async function serveSocket(
   t,
   talk,

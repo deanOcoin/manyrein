@@ -1,12 +1,12 @@
-// How the app's own tools show up in a conversation: what was done in a few
-// words, and the result in the form that fits it.
+// Shows calls of the app's own tools in a conversation: a short description, and the result
+// in a suitable format.
 import { visible } from "./command.mjs";
 import { gist } from "./gist.mjs";
 import { Diff } from "./markdown.mjs";
 import { state } from "./store.mjs";
 import { Icon, customTip, duration, html } from "./ui.mjs";
 
-/** The tool and its pack, from what the server says about them. */
+/** -> the tool with its pack, or undefined */
 export function toolOf(id) {
   for (const pack of state.packs) {
     const tool = pack.tools.find((entry) => entry.id === id);
@@ -41,7 +41,7 @@ function changeOf({ tool, arguments: args = {} }) {
   ]);
 }
 
-/** Tools that only look: several in a row are folded into one line. */
+/** Tools that only read. Several in a row are folded into one line. */
 export const isLooking = (item) => {
   if (item.type !== "dynamicToolCall" || item.success !== true) return false;
   const tool = toolOf(item.tool);

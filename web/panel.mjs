@@ -43,7 +43,7 @@ export function Panel({ task, close }) {
     ["cost", "Cost"],
     ...(task.engagementId ? [["findings", "Findings"]] : []),
   ];
-  // What is going on right now comes first, until you choose something else.
+  // Default to what is active right now, until the user picks a tab.
   const lively = page && task.status !== "idle" ? "browser" : run?.status === "running" ? "flow" : "changes";
   const tab = tabs.some(([id]) => id === picked) ? picked : lively;
   return html`
@@ -75,7 +75,10 @@ export function Panel({ task, close }) {
   `;
 }
 
-/** The flow of the last request: the graph, and below it what each step has done. A click opens what it said. */
+/**
+ * The flow of the last request: the graph, and below it the status of each step. A click on
+ * a step opens its output.
+ */
 const LiveFlow = ({ run }) => html`
   <p class="clip muted small">${run.text}</p>
   <${FlowView}
@@ -102,7 +105,10 @@ const LiveFlow = ({ run }) => html`
 
 const PICTURE_EVERY = 1200;
 
-/** The browser that the model uses. In the desktop app it is the real page, which you can use too; elsewhere a picture of it. */
+/**
+ * The browser that the model uses. The desktop app shows the real page, which the user can
+ * use too. Elsewhere it is a screenshot.
+ */
 function LiveBrowser({ task, page }) {
   const box = useRef();
   const [picture, setPicture] = useState();
@@ -110,7 +116,7 @@ function LiveBrowser({ task, page }) {
     if (!desktop) return;
     const place = () => {
       const { x, y, width, height } = box.current.getBoundingClientRect();
-      // Menus and dialogs of this page would lie behind the real page, so it steps aside for them.
+      // The browser view is always on top of this page, so hide it while a menu or dialog is open.
       const isCovered = document.querySelector("dialog[open], .menu:popover-open");
       const next = isCovered ? null : { id: page.id, x, y, width, height };
       if (JSON.stringify(next) !== last) (desktop.placeBrowser(next), (last = JSON.stringify(next)));
@@ -186,7 +192,7 @@ function Changes({ task, view }) {
 function Context({ view, task }) {
   const context = view?.lanes?.[state.laneKey]?.context;
   const price = modelOf(task.lanes.find((lane) => lane.key === state.laneKey)?.model)?.price;
-  /** An item is read in full once and from the cache at every later step. */
+  /** Cost of an item so far: full price once, then the cache price for every later step. */
   const rent = ({ tokens, sent }) => (tokens * (price.in + (sent - 1) * (price.cached ?? price.in))) / 1e6;
   if (!context)
     return html`
@@ -276,7 +282,10 @@ function Context({ view, task }) {
   `;
 }
 
-/** What earlier tasks in this folder wrote down for later ones. Models can read it, so you should be able to, too. */
+/**
+ * Notes that earlier tasks in this folder left for later ones. Models can read them, so the
+ * user should be able to as well.
+ */
 function Notes({ task }) {
   const [notes, setNotes] = useState([]);
   const load = () =>

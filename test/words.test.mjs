@@ -23,7 +23,7 @@ test("every explanation a control asks for exists", () => {
 });
 
 test("every explanation is used, short and plain", () => {
-  const isBuilt = (key) => key.startsWith("flow_"); // put together from the name of a field
+  const isBuilt = (key) => key.startsWith("flow_"); // the key is built from a field name
   const unused = Object.keys(WORDS).filter((key) => !code.includes(`"${key}"`) && !isBuilt(key));
   assert.deepEqual(unused, []);
   for (const [key, [title, text]] of Object.entries(WORDS)) {

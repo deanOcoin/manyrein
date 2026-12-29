@@ -57,11 +57,11 @@ const SECURITY_STARTERS = [
   ],
 ];
 
-/** What the start page is set to right now, for the menu's "Save setup". */
+/** The current options of the start page, for "Save setup" in the menu. */
 let latest;
 export const startOptions = () => latest ?? defaultOptions();
 
-/** Choices that come from elsewhere, such as a flow or a file, on top of what is there. */
+/** Applies options from elsewhere, such as a flow or a file, on top of the current ones. */
 const merged = (options, draft) => {
   const next = { ...options, ...draft, models: { ...options.models, ...draft?.models } };
   return { ...next, models: fillRoles(next.mode, next.models) };
@@ -82,7 +82,7 @@ export function StartPage() {
     set({ draft: undefined });
   }, [state.draft]);
   useEffect(() => {
-    // The first key was just added, so there is something to choose from now.
+    // After the first key was added, there is a model to choose.
     const { main } = defaultOptions().models;
     if (main && !options.models.main)
       change({ models: fillRoles(options.mode, { ...options.models, main }) });
@@ -95,7 +95,7 @@ export function StartPage() {
         if (!current) return;
         setInfo(result);
         change({ trusted: false, ...(!isGiven.current && { check: result.check }) });
-        isGiven.current = false; // the next folder has a check of its own
+        isGiven.current = false; // the next folder has its own check
       },
       () => {},
     );
@@ -466,7 +466,7 @@ export function SettingsPage() {
   `;
 }
 
-/** Examples for training a model of your own. Off until you switch it on. */
+/** Examples for training your own model. Off by default. */
 function TrainingCard() {
   const { training } = state.settings;
   const [data, setData] = useState();

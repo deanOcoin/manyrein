@@ -302,7 +302,7 @@ test("undo rewinds the files and the conversation together", live, async (t) => 
   const lab = await testApp(t, { one: host });
   const { start, api, events, cwd } = lab;
   const task = await start({ prompt: "Hello KEEP-ME" });
-  // A model that cannot start must not take the conversation with it.
+  // A model that cannot start must not break the conversation.
   await follow(lab, task, "With my plan", { models: { main: "chatgpt/gpt-6.2-sol" } });
   assert.match(events(task.id, "run/finished").at(-1).error, /Sign in with your ChatGPT plan/);
   await follow(lab, task, "FORGET-ME: add a file", { models: { main: model(1) } });
@@ -416,7 +416,7 @@ test("undo leaves your own edits alone, and waits for other tasks in the folder"
     { models: MODELS },
   );
   const { start, api, events, root, idle } = await testApp(t, { one: host });
-  const cwd = path.join(root, "it's [new] * (1)"); // characters that mean something elsewhere
+  const cwd = path.join(root, "it's [new] * (1)"); // characters that are special in shells and patterns
   const quoted = path.join(root, 'a "b"');
   for (const folder of [cwd, quoted]) fs.mkdirSync(folder);
   await assert.rejects(api.newTask({ cwd: quoted, prompt: "x" }), /double quote/);
@@ -523,7 +523,8 @@ test("closing the app in the middle unlocks tests and keeps an undo", live, asyn
   const host = await mockHost(
     async (body) => {
       if (body.model === "mock-2") return isNew(body) ? add("check.sh", "test -f app.txt") : say("One test.");
-      // The app closes while this command still runs, and nothing but the time tells whose file it is.
+      // The app closes while this command is still running. Only the time shows who created the
+      // file.
       return isNew(body)
         ? call("exec_command", { cmd: 'echo x > ha""lf.txt; sleep 20', yield_time_ms: 30_000 })
         : say("Done.");

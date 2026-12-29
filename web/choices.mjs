@@ -1,11 +1,11 @@
-// Which model for what, worked out from today's prices and scores rather than
-// from a list of names that would be out of date next month.
+// Suggests models based on current prices and scores. A fixed list of names would be out of
+// date within a month.
 import { state } from "./store.mjs";
 
 export const isUsable = (model) => model.plan || state.hosts.find((host) => host.id === model.host)?.usable;
 export const readyModels = () => state.models.filter((model) => model.tools !== false && isUsable(model));
 
-/** What a typical stretch of agent work costs: mostly text that was read before, some new, a little written. */
+/** Estimated cost of a typical agent step: mostly cached input, some new input, little output. */
 export const load = ({ price, plan }) =>
   plan ? 0 : price ? (price.cached ?? price.in) * 8 + price.in * 2 + price.out : Infinity;
 const maker = ({ id }) => (id.includes("/") ? id.split("/")[0] : id.split("-")[0]).toLowerCase();
@@ -14,7 +14,7 @@ const cyber = (model) => model.scores?.cyber ?? (model.security ? 55 : 0);
 const isKnownGood = ({ slug }) => state.toolbox[slug]?.exec_command?.ok;
 const isKnownBad = ({ slug }) => state.toolbox[slug]?.exec_command?.ok === false;
 
-/** Strength first, but every doubling of the price has to earn its place. */
+/** Score minus a penalty for the price: 1.5 points for every doubling. */
 export const worth = (model, { security } = {}) =>
   (security ? cyber(model) + coding(model) / 4 : coding(model)) -
   1.5 * Math.log2(Math.max(0.2, Math.min(load(model), 1000))) +
@@ -23,7 +23,7 @@ export const worth = (model, { security } = {}) =>
 const best = (list, value) =>
   list.filter((model) => !isKnownBad(model)).toSorted((a, b) => value(b) - value(a) || load(a) - load(b))[0];
 
-/** -> [{ id, name, about, model }], for one click instead of a search through hundreds */
+/** -> [{ id, name, about, model }], a short list to pick from instead of searching through hundreds */
 export function suggestions() {
   const ready = readyModels();
   const rated = ready.filter((model) => model.scores?.coding || model.plan);
@@ -62,7 +62,7 @@ export function suggestions() {
     .map(([id, name, about, model]) => ({ id, name, about, model }));
 }
 
-/** A sensible first pick among models you can already pay for. */
+/** Picks a default from the models that are ready to use. */
 export function suggestModel() {
   const ready = readyModels();
   return (
@@ -74,9 +74,9 @@ export function suggestModel() {
 }
 
 /**
- * Gives every empty role a model, so a mode works with one click. Prefers
- * another maker, because a second model from elsewhere has other blind spots,
- * and never costs far more than your own choice. `fresh`: also replaces chosen ones.
+ * Fills every empty role with a model, so that a mode works with one click. Prefers another
+ * maker, because models from the same maker share blind spots, and never picks one that
+ * costs far more than the main model. `fresh`: also replaces roles that are already set.
  */
 export function fillRoles(modeId, models, { fresh = false } = {}) {
   const mode = state.modes.find((entry) => entry.id === modeId);
@@ -92,7 +92,7 @@ export function fillRoles(modeId, models, { fresh = false } = {}) {
   const fair = readyModels().filter((model) => load(model) <= limit || model.slug === main?.slug);
   for (const role of roles) {
     if (filled[role.id] || role.optional || role.id === "stronger") continue;
-    const used = roles.map((other) => fair.find((model) => model.slug === filled[other.id])).filter(Boolean); // other modes' roles don't count
+    const used = roles.map((other) => fair.find((model) => model.slug === filled[other.id])).filter(Boolean); // ignores roles of other modes
     const value = (model) =>
       (role.id === "helper"
         ? coding(model) - load(model) * 3

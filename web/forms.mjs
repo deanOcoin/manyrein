@@ -1,4 +1,4 @@
-// Fields for the arguments of a tool, made from its own description of them.
+// Form fields for the arguments of a tool, generated from its schema.
 import { customTip, html, useEffect, useRef, useState } from "./ui.mjs";
 
 const LONG =
@@ -8,7 +8,10 @@ const nameOf = (name) => (name[0].toUpperCase() + name.slice(1)).replaceAll("_",
 const shown = (value) =>
   value == null ? "" : typeof value === "string" ? value : JSON.stringify(value, null, 2);
 
-/** What you typed as the value the tool wants. Text with {{…}} stays text, a flow fills it in later. */
+/**
+ * Converts the text of a field to the type the tool expects. Text with {{…}} stays as it is,
+ * a flow fills it in later.
+ */
 function read(text, { type, items }) {
   if (text === "") return undefined;
   if (isPlace(text)) return text;
@@ -33,7 +36,8 @@ function Field({ name, schema, required, value, onChange, places }) {
   const isList = type === "array" && items?.type === "string";
   const given = isList && Array.isArray(value) ? value.join("\n") : shown(value);
   const [text, setText] = useState(given);
-  // What you type comes back as `value`. If something else does, such as an undo, the field has to show that.
+  // Typed text comes back as `value`. If something else does, for example after an undo, the
+  // field has to be updated.
   const own = useRef(value);
   useEffect(() => {
     if (JSON.stringify(own.current) !== JSON.stringify(value)) setText(given);
@@ -95,7 +99,7 @@ function Field({ name, schema, required, value, onChange, places }) {
   `;
 }
 
-/** `places`: whether {{…}} may stand in for a value, as in a flow. */
+/** `places`: allows {{…}} in place of a value, as in a flow. */
 export function Arguments({ tool, args, onChange, places }) {
   const names = Object.keys(tool.input ?? {});
   if (!names.length) return html`<p class="muted small">This tool needs nothing else.</p>`;

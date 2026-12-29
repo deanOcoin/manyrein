@@ -1,4 +1,4 @@
-// All flows: yours and those that come with the app.
+// The Flows page: the user's own flows and the built-in ones.
 import { FlowEditor, openFlow } from "./flow-editor.mjs";
 import { Miniature } from "./flow-view.mjs";
 import { importSetup, saveSetup } from "./setups.mjs";
@@ -17,7 +17,8 @@ export function FlowsPage() {
     `;
   const groups = [...Map.groupBy(state.flows, (flow) => flow.group)];
   const use = (flow) => {
-    // The basics are there as ways of working already, which do a little more than their graph can say.
+    // The basic flows also exist as modes, which do a little more than their graph can show.
+    // Prefer the mode.
     const mode = state.modes.some((entry) => entry.id === flow.id) ? flow.id : `flow:${flow.id}`;
     set({ page: "task", taskId: null, draft: { mode } });
     if (state.modes.find((entry) => entry.id === mode)?.security && !state.engagements.length)

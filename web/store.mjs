@@ -1,43 +1,43 @@
-// Everything the screens know, and the only code that talks to the server.
+// The state behind all screens, and the only code that talks to the server.
 import { useLayoutEffect, useState } from "./ui.mjs";
 
 export const state = {
   ready: false,
   connected: false,
   locked: false,
-  page: "task", // task | models | security | insights | settings
+  page: "task", // task | flows | tools | models | security | activity | insights | settings
   taskId: null, // null means the "new task" screen
   laneKey: "main",
   tasks: [],
   views: {}, // taskId -> what the transcript shows
   requests: [], // approvals waiting for an answer
   models: [],
-  toolbox: {}, // slug -> which tools were shown to work with that model
+  toolbox: {}, // slug -> which tools are proven to work with that model
   checking: [], // models whose tools are being checked right now
-  servers: undefined, // how the extra tool servers are doing, once somebody looked
+  servers: undefined, // status of the extra tool servers, once it was requested
   hosts: [],
   modes: [],
-  runs: [], // how earlier requests ended
+  runs: [], // results of earlier requests
   engagements: [],
   findings: [],
   settings: {},
   account: null,
   toasts: [],
-  said: "", // the latest news about a task, for screen readers
-  world: 0, // goes up whenever models, settings and other shared things change
+  said: "", // the latest status change of a task, for screen readers
+  world: 0, // counter, goes up when models, settings or other shared data change
   packs: [], // the app's own tools
-  toolStatus: {}, // how each of them went the last time
-  browsing: {}, // task id -> the page its browser shows
+  toolStatus: {}, // tool id -> result of its last use
+  browsing: {}, // task id -> the page that is open in its browser
   flows: [],
-  linux: undefined, // the machines, once somebody looked
-  setup: undefined, // a setup from a file that waits for your yes
+  linux: undefined, // the Linux machines, once they were requested
+  setup: undefined, // a setup from a file that waits for confirmation
   palette: false,
 };
 
 const listeners = new Set();
 let scheduled = false;
 
-/** Redraws once per frame at most, however fast tokens arrive. */
+/** Renders at most once per frame, however fast tokens arrive. */
 export function changed() {
   if (scheduled) return;
   scheduled = true;
@@ -49,8 +49,8 @@ export function changed() {
 
 export function useStore() {
   const [, redraw] = useState(0);
-  // Before the first paint: the data can arrive within that frame, and a change
-  // that nobody hears leaves the page blank.
+  // Subscribe before the first paint: data can arrive within that frame, and a change that no
+  // listener gets leaves the page blank.
   useLayoutEffect(() => {
     const listener = () => redraw((n) => n + 1);
     listeners.add(listener);
@@ -71,7 +71,7 @@ const drafts = (() => {
     return {};
   }
 })();
-/** What is half written stays when you look at something else and come back, and when the page loads again. */
+/** useState for unsent input. The value survives navigation and a reload of the page. */
 export function useDraft(key, empty = "") {
   const [value, setValue] = useState(drafts[key] ?? empty);
   const change = (next) => {
@@ -82,7 +82,7 @@ export function useDraft(key, empty = "") {
     try {
       sessionStorage.setItem("drafts", JSON.stringify(drafts));
     } catch {
-      // Pictures can be too large for that. Then they stay until the page is loaded again.
+      // Images can be too large for sessionStorage. Then they are only kept until the next reload.
     }
   };
   return [value, change];
@@ -101,13 +101,17 @@ if (location.hash.length > 20) {
   if (response.ok) localStorage.setItem("key", (await response.json()).key);
   history.replaceState(null, "", "/");
 }
-// Every start makes a new key. Tabs that are still open pick it up from the new one.
+// Every start creates a new key. Tabs that are still open reload once a new tab has stored
+// it.
 addEventListener("storage", (event) => event.key === "key" && location.reload());
 const authorization = `Bearer ${localStorage.getItem("key")}`;
 // Pasting the address into an open tab only changes the fragment.
 addEventListener("hashchange", () => location.reload());
 
-/** `keepalive`: it still arrives if the window is closed right now. Browsers do that for small requests only. */
+/**
+ * `keepalive`: the request is still sent if the window closes right now. Browsers only allow
+ * this for small requests.
+ */
 export async function api(name, params = {}, { keepalive } = {}) {
   const body = JSON.stringify(params);
   const response = await fetch(`/api/${name}`, {
@@ -122,7 +126,7 @@ export async function api(name, params = {}, { keepalive } = {}) {
 }
 
 const going = new Set();
-/** For clicks: shows the problem instead of failing silently, and ignores the second half of a double-click. */
+/** For click handlers: shows errors as a toast, and ignores the second half of a double-click. */
 export async function attempt(name, params) {
   const same = JSON.stringify([name, params]);
   if (going.has(same)) return;
@@ -168,7 +172,7 @@ export async function connect() {
   }
 }
 
-/** Runs after every reconnect too, so nothing missed stays missing. */
+/** Also runs after every reconnect, to catch up on missed events. */
 async function load() {
   Object.assign(state, await api("state"), {
     ready: true,
@@ -189,13 +193,13 @@ function receive(data) {
 }
 
 const NAME = document.title;
-/** Not part of drawing: browsers stop drawing background tabs, which is when this matters. */
+/** Not part of rendering: browsers stop rendering background tabs, which is when this matters. */
 function announce() {
   const waiting = state.tasks.filter((task) => task.status === "waiting").length;
   document.title = waiting ? `(${waiting}) ${NAME}` : NAME;
 }
 
-/** Says once what changed: to screen readers, and as a notification if you are elsewhere. */
+/** Announces a status change once: to screen readers, and as a notification if the page is not focused. */
 function tell(task) {
   const news = {
     waiting: "needs an answer from you",
@@ -208,7 +212,7 @@ function tell(task) {
   card.onclick = () => (window.focus(), openTask(task.id), card.close());
 }
 
-/** What finished parts of a conversation show, too: names, prices, what is allowed. */
+/** Data that finished parts of a conversation show as well: names, prices, permissions. */
 const WORLD = ["models", "hosts", "modes", "settings", "engagements", "account", "packs"];
 
 const HANDLERS = {
@@ -229,7 +233,8 @@ const HANDLERS = {
     state.requests = state.requests.filter((request) => request.key !== key);
   },
   patch({ patch }) {
-    // Tools report after every use. If each time a long conversation were drawn again, it would stutter.
+    // Tools report after every use. Rendering a long conversation again each time would make it
+    // stutter.
     if (WORLD.some((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(state[key])))
       state.world++;
     Object.assign(state, patch);
@@ -243,7 +248,7 @@ const HANDLERS = {
 };
 
 const watching = new Set();
-/** For the page that shows what happens. -> stops listening */
+/** For the Activity page. Returns a function that removes the listener. */
 export function watchActivity(listener) {
   watching.add(listener);
   return () => watching.delete(listener);
@@ -267,14 +272,14 @@ export async function openTask(taskId, laneKey = "main") {
 
 const laneOf = (view, key) => (view.lanes[key] ??= { turns: [] });
 
-/** Folds one event into a task's view. Live and saved events look the same. */
+/** Applies an event to the view of a task. Live and stored events have the same format. */
 function apply(view, event) {
   if (view.loading) return view.early.push(event);
   const { lane: key, method, params, at } = event;
   const lane = laneOf(view, key);
   const last = lane.turns.at(-1);
   const turn = lane.turns.findLast((t) => t.id === params.turnId) ?? lane.turns.findLast((t) => !t.kind);
-  if (turn) turn.v = (turn.v ?? 0) + 1; // so a turn that nothing happened to is not drawn again
+  if (turn) turn.v = (turn.v ?? 0) + 1; // version number, so that unchanged turns are not rendered again
   if (last && last !== turn) last.v = (last.v ?? 0) + 1;
   switch (method) {
     case "turn/started":
@@ -331,7 +336,7 @@ function apply(view, event) {
     case "run/finished": {
       const known = lane.turns.some((t) => t.id === `${params.runId}-end`);
       view.runs[params.runId] = { ...view.runs[params.runId], ...params };
-      // The request and its result sit around the turns it caused.
+      // The request and its result are shown before and after the turns it caused.
       if (method === "run/started")
         lane.turns.push({ id: params.runId, kind: "run", runId: params.runId, items: [] });
       if (method === "run/finished" && !known)

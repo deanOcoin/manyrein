@@ -1,4 +1,4 @@
-// The frame around everything: sidebar, task view, pages and dialogs.
+// The app shell: sidebar, task view, pages and dialogs.
 import { ActivityPage } from "./activitypage.mjs";
 import { Approvals } from "./approvals.mjs";
 import { Composer } from "./composer.mjs";
@@ -56,7 +56,7 @@ const PAGES = {
 
 const go = (page, more) => set({ page, taskId: null, ...more });
 
-/** Everything that the menu bar, the palette and the shortcuts can ask for. */
+/** Runs a command from the menu bar, the palette or a shortcut. */
 function run(name, data) {
   const task = taskNow(state.taskId);
   const step = (by) => {
@@ -91,7 +91,7 @@ function run(name, data) {
   act?.();
 }
 
-/** In a browser only those that it leaves to pages; the desktop app has a menu bar with all of them. */
+/** Only shortcuts that browsers leave to pages. The desktop app has all of them in its menu bar. */
 const SHORTCUTS = { k: "palette", b: "sidebar", ".": "stop" };
 addEventListener("keydown", (event) => {
   if (desktop || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || !SHORTCUTS[event.key])
@@ -105,11 +105,11 @@ addEventListener("keydown", (event) => {
 function App() {
   useStore();
   const [panel, setPanel] = useState(innerWidth > 1240);
-  const [narrowMenu, setNarrowMenu] = useState(false); // over the page, where there is no room beside it
+  const [narrowMenu, setNarrowMenu] = useState(false); // sidebar on top of the page, on narrow screens
   const [sidebar, setSidebar] = useState(localStorage.getItem("sidebar") !== "off");
-  const [wide, setWide] = useState(false); // more room for the panel, such as for a page in it
+  const [wide, setWide] = useState(false); // a wider panel, for example to show the browser
   useEffect(() => {
-    // Beside the conversation when there is room, never on top of it uninvited.
+    // Open the panel by default only if there is room for it beside the conversation.
     const roomy = matchMedia("(min-width: 1101px)");
     const adapt = () => setPanel(roomy.matches);
     const flipSidebar = () =>
@@ -143,7 +143,7 @@ function App() {
   const toasts = useRef();
   useEffect(() => {
     if (!state.toasts.length) return;
-    toasts.current?.hidePopover(); // shown again, it lies above a dialog that opened meanwhile
+    toasts.current?.hidePopover(); // reopen it, so that it is above a dialog that opened in the meantime
     toasts.current?.showPopover();
   }, [state.toasts]);
   if (state.locked) {
@@ -231,7 +231,10 @@ function ExplainBanner() {
   );
 }
 
-/** One line of the list. There can be hundreds, and while a model writes, everything else would be drawn again with every word. */
+/**
+ * An entry of the task list. Memoized, because there can be hundreds, and otherwise all of
+ * them would render again with every token.
+ */
 const TaskItem = memo(
   ({ task, isCurrent, onOpen }) => html`
     <button
@@ -252,7 +255,7 @@ const TaskItem = memo(
 );
 
 function Sidebar({ close }) {
-  const minute = Math.floor(Date.now() / 60_000); // how long ago something was
+  const minute = Math.floor(Date.now() / 60_000); // forces a re-render every minute, for the relative times
   const openIt = (id) => (openTask(id), close());
   const open = (page, more) => (go(page, more), close());
   const link = (page, icon, name, words, more) =>
@@ -311,7 +314,7 @@ const Logo = () =>
     </svg>
   `;
 
-/** The flow that a task worked with can be deleted, or be the graph of a way of working. */
+/** -> the mode to select. The flow of a task may have been deleted, or be the graph of a built-in mode. */
 function modeNow(id) {
   const isThere = (mode) => state.modes.some((entry) => entry.id === mode);
   return isThere(id) ? id : isThere(id.slice(5)) ? id.slice(5) : "solo";
@@ -323,7 +326,7 @@ function TaskView({ task, panel, togglePanel }) {
   const lane = task.lanes.find((entry) => entry.key === state.laneKey);
   const [title, setTitle] = useState(task.title);
   useEffect(() => {
-    // After an undo, the request comes back to be changed and sent again.
+    // After an undo, put the request back into the input so it can be edited and sent again.
     if (state.refill?.taskId !== task.id) return;
     if (!text) setText(state.refill.text ?? "");
     set({ refill: undefined });
@@ -396,7 +399,8 @@ function TaskView({ task, panel, togglePanel }) {
   `;
 }
 
-// A file that misses the field for requests must not replace the page. A setup is meant to be imported, wherever it lands.
+// A file dropped outside the input must not replace the page. Setup files are imported
+// wherever they are dropped.
 addEventListener("dragover", (event) => event.preventDefault());
 addEventListener("drop", async (event) => {
   if (event.defaultPrevented) return;

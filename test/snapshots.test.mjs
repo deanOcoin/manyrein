@@ -56,7 +56,7 @@ test("a repository inside the folder is recorded, and its settings never run", a
   git("init", "--quiet");
   git("add", ".");
   git("commit", "--quiet", "-m", "x");
-  // What a sandboxed command could plant, as in CVE-2026-19592 and CVE-2026-19593.
+  // Traps that a sandboxed command could set, as in CVE-2026-19592 and CVE-2026-19593.
   fs.writeFileSync(path.join(root, "helper"), `#!/bin/sh\ntouch ${ran}\n`, { mode: 0o755 });
   git("config", "core.fsmonitor", path.join(root, "helper"));
   git("config", "filter.x.clean", `touch ${ran}; cat`);
@@ -124,7 +124,7 @@ test("what the project ignored stays untouched and unseen, also when a new .giti
   const before = await snapshots.take(cwd);
   for (const [name, text] of Object.entries({ ".gitignore": "", "a.js": "two\n", "new.js": "x\n" }))
     write(name, text);
-  await snapshots.take(cwd); // another task in the same folder, for which these files are ordinary ones
+  await snapshots.take(cwd); // another task in the same folder, which sees these files as ordinary ones
   const after = await snapshots.take(cwd, before);
   assert.equal(
     await snapshots.diff(cwd, before, after, "--name-only"),

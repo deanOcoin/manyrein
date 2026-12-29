@@ -14,9 +14,12 @@ import { toolBench } from "./helpers.mjs";
 
 const bench = (t, files) => toolBench(t, files, { packs: [codesec] });
 const still = async () => {};
-/** Code of another language, written as it is; only \` and \$ need the backslash. */
+/** Source code in another language, written as it is. Only \` and \$ need a backslash. */
 const text = (strings) => strings.raw[0].replace(/\\([`$])/g, "$1");
-/** What an example says about itself: "12 js-exec" for a line 12 with "BAD js-exec". `extra` is for files that cannot hold a comment. */
+/**
+ * Reads the marks in an example: "12 js-exec" for a line 12 with "BAD js-exec". `extra` is
+ * for files that cannot contain comments.
+ */
 const marked = (code, extra = {}) =>
   new Set([
     ...code
@@ -31,7 +34,8 @@ const marked = (code, extra = {}) =>
 
 // --------------------------------------------------------- code rules
 
-// Every line that a rule has to find says so: "BAD rule". All other lines are the safe way to do the same.
+// Every line that a rule must find is marked with "BAD rule". All other lines show the safe
+// way to do the same.
 const WEAK = {
   "A.java": text`package shop;
 import javax.servlet.http.*;
@@ -747,7 +751,7 @@ window.addEventListener("message", (event) => { if (event.origin !== ORIGIN) ret
 <select id="b">SELECT * FROM t WHERE a = #{name}</select></mapper>
 `,
 };
-// JSON and the like have no comments, so their marks stand here: line -> rules
+// JSON and similar formats have no comments, so their marks are listed here: line -> rules
 const WEAK_MARKS = {
   "AndroidManifest.xml": {
     2: ["android-debuggable", "android-backup"],
@@ -1221,7 +1225,7 @@ securityContext:
   "vite.config.ts": text`export default { server: { allowedHosts: true } }; // BAD dev-server-open
 `,
 };
-// JSON and the like have no comments, so their marks stand here: line -> rules
+// JSON and similar formats have no comments, so their marks are listed here: line -> rules
 const SETTINGS_MARKS = {
   "daemon.json": { 1: ["docker-daemon-open"], 2: ["docker-plain-registry"] },
   "database.rules.json": { 2: ["firebase-json-open"], 3: ["firebase-json-any-user"] },
@@ -1327,7 +1331,7 @@ test("no text made for it can slow a pattern down", () => {
       ...words.flatMap((word) => [word, `${word} `, `${word}(`, `${word}="`, `${word}(${"a".repeat(90)}`]),
     ]) {
       const made = unit.repeat(Math.ceil(20_000 / unit.length));
-      let best = Infinity; // of several tries, in time of the processor, because other programs run as well
+      let best = Infinity; // of several tries, in CPU time, because wall time would include other programs
       for (let i = 0; i < 5 && best > 25; i++) {
         const before = process.cpuUsage();
         made.search(shape);
@@ -1395,7 +1399,8 @@ test("a key in the code is shown by its beginning only", async (t) => {
 
 // -------------------------------------------------------------- flows
 
-// A line that user input reaches names the line where the input comes in: "FROM 5". What is a number by then says "NUMBER".
+// A line that user input reaches is marked with the line where the input comes in: "FROM 5".
+// If it is a number by then, the mark is "NUMBER".
 const FLOWS = {
   "nest.ts": text`@Controller("files")
 export class FilesController {
@@ -1556,7 +1561,7 @@ async def other(
 def helper(host):
     subprocess.run(host, shell=True)
 `,
-  // Other ways in which input arrives.
+  // Other ways for input to arrive.
   "more.ts": text`import { exec } from "node:child_process";
 export const serve = ({ params, query: { file } }, res, next) => {
   res.sendFile(path.resolve("ftp/", params.file)); // FROM 2
@@ -1648,7 +1653,8 @@ class A(View):
   }
 }
 `,
-  // A program that asks others: no answer of theirs is a visitor's input, and neither is the address it asked itself.
+  // Code of an HTTP client: neither the responses it gets nor the address it requested are
+  // user input.
   "client.js": text`const request = new Request(options);
 req.on("response", (res) => {
   const location = res.headers.get("Location");
@@ -1662,7 +1668,7 @@ export async function GET(request) {
   await fetch(new URL(request.url).pathname); // FROM 11
 }
 `,
-  // What one branch replaces is still there after it.
+  // A value that is replaced in one branch only is still user input afterwards.
   "branches.py": text`from flask import request
 def a():
     name = request.args.get("name")
@@ -1805,8 +1811,9 @@ app.get("/b", (req, res) => {
 
 // ------------------------------------------------------------ secrets
 
-// {w36} is 36 letters and digits, {h} hex, {d} digits, {l} small letters and digits, {L} capitals and digits, {U} base32.
-// Invented at run time, so that no scanner takes this file for a leak.
+// {w36} is 36 letters and digits, {h} hex, {d} digits, {l} small letters and digits, {L}
+// capitals and digits, {U} base32.
+// Generated at run time, so that no secret scanner reports this file.
 const ID = "{h8}-{h4}-4{h3}-a{h3}-{h12}";
 const FAKES = {
   "AWS access key id": "key AKIA{U16}",
@@ -1959,7 +1966,7 @@ const FAKES = {
   "Ansible login": "ansible_ssh_pass: {w16}",
 };
 let seed = 42;
-/** The same "random" numbers at every run (mulberry32), so that a test cannot fail by chance. */
+/** Pseudorandom numbers with a fixed seed (mulberry32), so that a test cannot fail by chance. */
 function next(n) {
   let t = (seed = (seed + 0x6d2b79f5) | 0);
   t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -2086,7 +2093,10 @@ test("odd file names never reach the shell", async (t) => {
 
 // ----------------------------------------------------------- packages
 
-/** Lockfile -> its files, and every package: "name version", then direct or through what, and whether only development needs it. */
+/**
+ * Lockfile -> its files, and the expected packages: "name version", then direct or through
+ * what, and whether only development needs it.
+ */
 const LOCKS = {
   "npm 3": [
     {
@@ -2373,7 +2383,7 @@ test("the small readers understand their formats and survive nonsense", async ()
   );
 });
 
-/** The service with fixed answers, so that the test needs no internet. */
+/** A fake OSV service with fixed responses, so that the test needs no internet. */
 const osv =
   (vulns) =>
   async (url, { json } = {}) => {
@@ -2546,7 +2556,7 @@ test("files made to be slow, broken or endless do no harm", async (t) => {
     "Cargo.lock": '[[package]]\nname = "a"\n'.repeat(9000),
     "pom.xml": "<dependency>".repeat(20_000),
   });
-  const before = process.cpuUsage(); // not the clock, because other programs run as well
+  const before = process.cpuUsage(); // CPU time, because wall time would include other programs
   for (const id of ["scan_code", "find_risky_flows", "check_config", "scan_secrets", "make_sbom"])
     assert.ok((await use(id)).length > 20, id);
   const seconds = process.cpuUsage(before).user / 1e6;

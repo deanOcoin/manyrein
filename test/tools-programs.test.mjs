@@ -7,7 +7,7 @@ import test from "node:test";
 import { decodeBytes } from "../server/tools/charset.mjs";
 import { toolBench } from "./helpers.mjs";
 
-/** Kali without Kali: `answer(command)` -> { code, output }; the commands are kept. */
+/** A fake Kali machine. `answer(command)` returns { code, output }, and the commands are recorded. */
 const kali = (app, answer) => {
   const commands = [];
   app.linux = {
@@ -28,7 +28,7 @@ test("a scanner runs on the project without an engagement", async (t) => {
   });
   const commands = kali(app, () => ({ output: "a ./src/a.py" }));
   const before = process.env.PATH;
-  process.env.PATH = "/nowhere"; // whatever is installed here
+  process.env.PATH = "/nowhere"; // so that programs installed here are not found
   t.after(() => (process.env.PATH = before));
   const { text } = await app.tools.tryOut(
     "run_scanner",
@@ -106,7 +106,7 @@ test("ciphers, keys and large files do not hold up the app", async (t) => {
   const tick = () => ((longest = Math.max(longest, performance.now() - last)), (last = performance.now()));
   const timer = setInterval(tick, 5);
   t.after(() => clearInterval(timer));
-  /** How long nothing else could run while a tool worked. */
+  /** Runs a tool and checks that it never blocks the event loop for a second. */
   const stall = async (id, args) => {
     [last, longest] = [performance.now(), 0];
     const text = await use(id, args);

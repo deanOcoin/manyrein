@@ -99,7 +99,7 @@ test("the list shows exactly the tools that the engine sends", live, async (t) =
   const { start, api, app, events } = await testApp(t, { one: host });
   app.hosts.model("one/blind").vision = false;
   const last = () => names(host.requests.at(-1)).sort();
-  /** What the Tools menu says a task's main conversation has. */
+  /** The tools that the Tools menu lists for the main conversation of a task. */
   const listed = (model, id) => {
     const task = app.tasks.get(id);
     return [
@@ -293,7 +293,7 @@ test("a host that refuses the security question can still pass the tool check", 
 
 test("a host in trouble fails the check, not the tools", live, async (t) => {
   const host = await mockHost(() => ({ status: 402, body: { error: { message: "no credit left" } } }));
-  const spare = await mockHost(examinee()); // the same model elsewhere must not pass the test for it
+  const spare = await mockHost(examinee()); // the same model at another host must not take the check instead
   const { api } = await testApp(t, { one: host, two: spare });
   await assert.rejects(
     api.testModel({ slug: "one/mock-1" }),

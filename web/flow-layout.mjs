@@ -1,6 +1,6 @@
-// Where the parts of a flow lie. Sizes are worked out and never measured, so
-// drawing needs no layout from the browser. No browser code in here: the server
-// arranges the built-in flows with it.
+// The layout of a flow. Sizes are calculated and never measured, so drawing does not depend
+// on the browser's layout. No browser code in here: the server arranges the built-in flows
+// with it.
 import { from, into, outsOf } from "./flow-rules.mjs";
 
 export const WIDTH = 236;
@@ -9,7 +9,7 @@ const TITLE = 62; // the name and the line below it
 const ROW = 24; // one result, when there are several
 const GAP_X = 72;
 const GAP_Y = 36;
-const GAP_ROW = 92; // between two rows, with room for a line on its way back to the left
+const GAP_ROW = 92; // between two rows, with room for an edge that goes back to the left
 const PER_ROW = 4;
 
 export const heightOf = (node) =>
@@ -24,7 +24,7 @@ export function outPort(node, out) {
 }
 export const snap = (value) => Math.round(value / GRID) * GRID;
 
-/** The box around some steps, or undefined without any. */
+/** Bounding box of some steps, or undefined if there are none. */
 export function boundsOf(nodes) {
   if (!nodes.length) return undefined;
   const left = Math.min(...nodes.map((node) => node.x));
@@ -38,8 +38,8 @@ export function boundsOf(nodes) {
 }
 
 /**
- * The line of a connection as Bézier points: [start, control, control, end] or
- * two such pieces. A way to the left runs at the height `y`.
+ * The curve of an edge as Bézier points: [start, control, control, end], or two such pieces.
+ * An edge that goes back to the left runs at the height `y`.
  */
 export function curveOf(a, b, y = Math.max(a.y, b.y) + 88) {
   if (b.x >= a.x + 24) {
@@ -54,7 +54,10 @@ export function curveOf(a, b, y = Math.max(a.y, b.y) + 88) {
   ];
 }
 
-/** The line between two steps. On its way to the left it goes between them, or below both, so it never hides one. */
+/**
+ * The curve between two steps. If it goes back to the left, it runs between them or below
+ * both, so it never covers a step.
+ */
 export function lineBetween(start, out, end) {
   const [startEnds, endEnds] = [start, end].map((node) => node.y + heightOf(node));
   const y =
@@ -73,7 +76,7 @@ export function pointOn([a, b, c, d], t) {
   return { x: mix("x"), y: mix("y") };
 }
 
-/** How far a point is from a line, at most a few pixels off; enough to click on it. */
+/** Distance from a point to a curve, up to a few pixels off. Good enough for clicks. */
 export function distanceTo(curve, point) {
   let best = Infinity;
   for (const piece of curve)
@@ -84,7 +87,7 @@ export function distanceTo(curve, point) {
   return best;
 }
 
-/** The ways that go forward: without them the steps have an order. */
+/** The edges that go forward. Without the ones that go back, the steps have an order. */
 function forward(flow) {
   const start = flow.nodes.find((node) => node.kind === "start") ?? flow.nodes[0];
   const state = new Map(); // id -> "open" while its followers are visited, then "done"
@@ -102,7 +105,10 @@ function forward(flow) {
   return flow.edges.filter((edge) => !back.has(edge));
 }
 
-/** Cuts a long flow into rows, like text, where the fewest lines cross. -> the first column of each row */
+/**
+ * Splits a long flow into rows, like lines of text, at the places where the fewest edges
+ * cross. -> the first column of each row
+ */
 function rowsOf(count, edges, column) {
   const starts = [0];
   while (count - starts.at(-1) > PER_ROW + 1) {
@@ -128,9 +134,9 @@ export function tidy(flow) {
   }
   const columns = [];
   for (const node of steps) (columns[column.get(node.id)] ??= []).push(node);
-  const place = new Map(); // id -> the middle of the step
+  const place = new Map(); // id -> vertical center of the step's title
   const spread = (list, wanted) => {
-    // As close to where they would like to be as their heights allow, in that order.
+    // Put them as close to their preferred position as their heights allow, in that order.
     const order = list
       .map((node, i) => ({ node, at: wanted(node) ?? 0, i }))
       .sort((a, b) => a.at - b.at || a.i - b.i);
