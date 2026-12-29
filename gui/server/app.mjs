@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { Activity } from "./activity.mjs";
@@ -27,7 +28,7 @@ import { Tasks } from "./tasks.mjs";
 import { Toolbox } from "./toolcheck.mjs";
 import { Training } from "./training.mjs";
 import { Tools } from "./tools/index.mjs";
-import { surface, traffic } from "./tools/webapp.mjs";
+import { surface, traffic as requestsTo } from "./tools/webapp.mjs";
 import { parse, parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
 
@@ -230,6 +231,15 @@ export async function startApp({ dataDir, bin, port, shell }) {
   // -------------------------------------------------------------- actions
 
   let practice; // { url, engagementId, close } while the practice target runs
+  let samples; // a folder with a few files, for checks before there is a project
+  const practiceFolder = () => {
+    if (!samples) {
+      samples = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "manyrein-practice-"));
+      fs.writeFileSync(path.join(samples, "README.md"), "# Practice\n\nA few files for checking the tools.\n");
+      fs.writeFileSync(path.join(samples, "hello.js"), "export function hello(name) {\n  return `Hello ${name}`;\n}\n");
+    }
+    return samples;
+  };
   const newest = new Map(); // host id -> the key that was entered last, while hosts are still being asked about it
   const api = {
     state: async () => ({
@@ -288,7 +298,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
     checkTool: async ({ id, cwd }) => {
       const needsTarget = app.tools.needsEngagement(id) || JSON.stringify(app.tools.get(id).sample).includes("PRACTICE");
       const practice = needsTarget ? await api.practice({}) : undefined;
-      return app.tools.check(id, { cwd, practice: practice?.url, engagementId: practice?.engagementId });
+      return app.tools.check(id, { cwd: cwd ?? practiceFolder(), practice: practice?.url, engagementId: practice?.engagementId });
     },
     /** The target with deliberate mistakes, and an engagement that allows nothing else. */
     practice: async ({ stop }) => {
@@ -420,13 +430,13 @@ export async function startApp({ dataDir, bin, port, shell }) {
     coverage: async ({ id }) => app.security.coverage(id),
     /** The requests of an engagement without their contents, newest first. */
     traffic: async ({ id, query = "" }) => {
-      const all = traffic(store, app.security.engagement(id).id);
+      const all = requestsTo(store, app.security.engagement(id).id);
       const words = query.toLowerCase().split(/\s+/).filter(Boolean);
       const found = all.filter((entry) => words.every((word) => `${entry.method} ${entry.url} ${entry.status} ${entry.session ?? ""} ${entry.tool}`.toLowerCase().includes(word)));
       return { total: all.length, found: found.length, entries: found.slice(-500).reverse().map(({ request, response, ...entry }) => entry) };
     },
     trafficEntry: async ({ id, n }) => {
-      const found = traffic(store, app.security.engagement(id).id).find((entry) => entry.n === n);
+      const found = requestsTo(store, app.security.engagement(id).id).find((entry) => entry.n === n);
       if (!found) throw new Error("That request is not in the log any more.");
       return found;
     },
@@ -492,6 +502,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
     close() {
       app.closing = true;
       practice?.close();
+      if (samples) fs.rmSync(samples, { recursive: true, force: true });
       engine.stop();
       app.browsers.stop();
       app.computer.close();

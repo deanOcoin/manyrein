@@ -73,16 +73,19 @@ function App() {
   const [panel, setPanel] = useState(innerWidth > 1240);
   const [narrowMenu, setNarrowMenu] = useState(false); // over the page, where there is no room beside it
   const [sidebar, setSidebar] = useState(localStorage.getItem("sidebar") !== "off");
+  const [wide, setWide] = useState(false); // more room for the panel, such as for a page in it
   useEffect(() => {
     // Beside the conversation when there is room, never on top of it uninvited.
     const roomy = matchMedia("(min-width: 1101px)");
     const adapt = () => setPanel(roomy.matches);
     const flipSidebar = () => (innerWidth <= 720 ? setNarrowMenu((on) => !on) : setSidebar((on) => (localStorage.setItem("sidebar", on ? "off" : "on"), !on)));
     const flipPanel = () => setPanel((on) => !on);
+    const flipWidth = () => setWide((on) => !on);
     roomy.addEventListener("change", adapt);
     document.addEventListener("flip-sidebar", flipSidebar);
     document.addEventListener("flip-panel", flipPanel);
-    return () => (roomy.removeEventListener("change", adapt), document.removeEventListener("flip-sidebar", flipSidebar), document.removeEventListener("flip-panel", flipPanel));
+    document.addEventListener("widen-panel", flipWidth);
+    return () => (roomy.removeEventListener("change", adapt), document.removeEventListener("flip-sidebar", flipSidebar), document.removeEventListener("flip-panel", flipPanel), document.removeEventListener("widen-panel", flipWidth));
   }, []);
   const task = state.page === "task" && state.tasks.find((entry) => entry.id === state.taskId);
   useEffect(() => {
@@ -108,7 +111,7 @@ function App() {
   const Page = PAGES[state.page];
   const isEditor = state.page === "flows" && state.flowId;
   return html`
-    <div class=${`app ${task && panel ? "with-panel" : ""} ${narrowMenu ? "show-sidebar" : ""} ${sidebar ? "" : "no-sidebar"}`}>
+    <div class=${`app ${task && panel ? "with-panel" : ""} ${wide ? "wide-panel" : ""} ${narrowMenu ? "show-sidebar" : ""} ${sidebar ? "" : "no-sidebar"}`}>
       <${Sidebar} close=${() => setNarrowMenu(false)} />
       <main class="main">
         ${!state.connected && html`<div class="offline" role="status">${desktop ? "The app's engine room is starting again. This takes a moment." : "The app's server is not running. Start it again and this page reconnects by itself."}</div>`}

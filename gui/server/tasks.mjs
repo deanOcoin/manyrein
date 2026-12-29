@@ -530,6 +530,7 @@ export class Tasks {
       .finally(() => {
         this.#runs.delete(id);
         this.#app.computer.release(task);
+        this.#app.browsers.rest(task);
         this.#setStatus(task);
         this.#findBackground(task);
         if (!run.signal.aborted) this.sendNext(task);
@@ -882,7 +883,12 @@ export class Tasks {
       this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(this.#fingerprint(lane, view.params)));
       decision = "accept";
     }
-    if (view.method === "app/leave" && decision === "acceptForSession" && !view.params.once) this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(view.params.key));
+    if (view.method === "app/leave" && decision === "acceptForSession" && !view.params.once) {
+      const { key: what } = view.params;
+      this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(what));
+      // Steps side by side ask the same thing at the same moment; one answer is enough.
+      for (const [other, waiting] of [...this.#requests]) if (waiting.view.method === "app/leave" && waiting.view.taskId === task.id && waiting.view.params.key === what) this.answer(other, "accept");
+    }
     this.#log(task, lane, view, allow);
     if (request.decide) {
       request.decide(allow && view.method === "app/question" ? String(text ?? "").trim() || "Yes" : allow);

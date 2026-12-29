@@ -728,6 +728,9 @@ dialog::backdrop {
 .app.with-panel {
   --panel: clamp(300px, 27vw, 380px);
 }
+.app.with-panel.wide-panel {
+  --panel: 56vw;
+}
 .app.no-sidebar {
   --side: 0px;
 }
@@ -840,6 +843,7 @@ dialog::backdrop {
 }
 .main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
   background: var(--surface);
@@ -1654,7 +1658,7 @@ button.run-step:hover {
 }
 .activity li {
   display: grid;
-  grid-template-columns: 62px 18px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(66px, max-content) 18px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: start;
   padding: 8px 0;

@@ -1,6 +1,7 @@
 // How the app's own tools show up in a conversation: what was done in a few
 // words, and the result in the form that fits it.
 import { visible } from "./command.mjs";
+import { gist } from "./gist.mjs";
 import { Diff } from "./markdown.mjs";
 import { state } from "./store.mjs";
 import { Icon, customTip, duration, html } from "./ui.mjs";
@@ -11,17 +12,6 @@ export function toolOf(id) {
     const tool = pack.tools.find((entry) => entry.id === id);
     if (tool) return { ...tool, pack };
   }
-}
-
-const NAMES = ["title", "question", "need", "command", "query", "pattern", "url", "files", "file", "name", "symbol", "what", "path", "keys", "text", "host", "target", "scanner", "repo", "topic", "brief", "words", "menu", "app"];
-const flat = (value) => visible(Array.isArray(value) ? value.map((entry) => (typeof entry === "object" ? JSON.stringify(entry) : entry)).join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value)).replace(/\s+/g, " ").trim();
-
-/** What a call was about, in a few words. */
-export function gist({ tool, arguments: args = {} }) {
-  if (tool === "run_scanner") return `${args.scanner ?? ""} ${args.target ?? ""}`.trim();
-  if (args.element != null) return [`number ${args.element}`, args.text && `"${flat(args.text)}"`].filter(Boolean).join(": ");
-  const name = NAMES.find((key) => args[key] != null && args[key] !== "") ?? Object.keys(args).find((key) => typeof args[key] === "string");
-  return name ? flat(args[name]).slice(0, 300) : "";
 }
 
 const partsOf = (item) => item.contentItems ?? [];
@@ -54,7 +44,7 @@ export function ToolCall({ item }) {
     <details class="step" open=${pictures.length > 0 && item.tool !== "browser_picture" && item.tool !== "computer_picture"}>
       <summary ...${customTip(tool?.name ?? item.tool, tool?.about ?? "A tool of this app.")}>
         <${Icon} name=${tool?.pack.icon ?? "gear"} />
-        <span class="what">${tool?.name ?? item.tool}</span><code class="clip about">${gist(item)}</code>
+        <span class="what">${tool?.name ?? item.tool}</span><code class="clip about">${gist(item.tool, item.arguments)}</code>
         <span class="push row small muted num">
           ${running && html`<span class="dot running"></span>`}
           ${failed && html`<span class="chip warn">Did not work</span>`}

@@ -1,5 +1,5 @@
 // The model list, used both to pick a model and to manage hosts and prices.
-import { load, suggestions } from "./choices.mjs";
+import { load, suggestions, worth } from "./choices.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
 import { ToolChip, checkTools } from "./tools.mjs";
 import { hostName } from "./transcript.mjs";
@@ -8,10 +8,8 @@ import { Dialog, Icon, IconButton, ago, count, customTip, html, money, tip, useM
 const SHOWN = 120;
 const perMillion = (value) => (value == null ? "" : value === 0 ? "free" : `$${value < 0.1 ? value.toFixed(3) : value.toFixed(2)}`);
 const isUsable = (model) => model.plan || state.hosts.find((host) => host.id === model.host)?.usable;
-const rank = ({ scores }) => (scores?.coding ?? 0) + (scores?.cyber ?? 0) / 2;
-
 const SORTS = {
-  best: ["Suggested", (a, b) => rank(b) - rank(a) || (b.created ?? 0) - (a.created ?? 0)],
+  best: ["Suggested", (a, b, on) => worth(b, on) - worth(a, on) || (b.created ?? 0) - (a.created ?? 0)],
   price: ["Cheapest", (a, b) => load(a) - load(b)],
   newest: ["Newest", (a, b) => (b.created ?? 0) - (a.created ?? 0)],
   context: ["Most context", (a, b) => (b.context ?? 0) - (a.context ?? 0)],
@@ -36,7 +34,7 @@ export function ModelTable({ onPick, current, startReady, security }) {
       .filter((model) => model.tools !== false || model.slug === current)
       .filter((model) => FILTERS.every(([id, , , test]) => !on[id] || test(model)))
       .filter((model) => words.every((word) => `${model.name} ${model.id} ${hostName(model.host)} ${model.basis ?? ""}`.toLowerCase().includes(word)))
-      .sort((a, b) => favorites.includes(b.slug) - favorites.includes(a.slug) || SORTS[sort][1](a, b) || a.name.localeCompare(b.name));
+      .sort((a, b) => favorites.includes(b.slug) - favorites.includes(a.slug) || SORTS[sort][1](a, b, on) || a.name.localeCompare(b.name));
   }, [query, on, sort, state.models, state.hosts, favorites]);
   const star = (slug) => attempt("saveSettings", { favorites: favorites.includes(slug) ? favorites.filter((other) => other !== slug) : [...favorites, slug] });
 

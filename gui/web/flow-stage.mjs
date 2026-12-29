@@ -31,6 +31,7 @@ export class Stage {
   #colors;
   #quiet;
   #isFar = false;
+  #isYours = false; // you chose what is in view
   #onDraw;
   #ends = [];
 
@@ -42,11 +43,10 @@ export class Stage {
     this.#onDraw = onDraw;
     const resized = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
-      const isFirst = !this.#size.width;
       this.#size = { width, height };
       this.#canvas.width = Math.round(width * devicePixelRatio);
       this.#canvas.height = Math.round(height * devicePixelRatio);
-      if (isFirst && width) this.fit(false);
+      if (!this.#isYours && width) this.fit(false); // until you move it, it shows everything
       this.draw();
     });
     resized.observe(root);
@@ -173,6 +173,7 @@ export class Stage {
     if (glide && !calm.matches) this.#goal = next;
     else (this.#goal = undefined), (this.view = next);
     this.#moving();
+    this.#isYours = nodes !== this.#flow.nodes;
   }
 
   /** Brings a step into view if it is not. */
@@ -196,6 +197,7 @@ export class Stage {
   }
 
   #moving() {
+    this.#isYours = true;
     this.#hold();
     this.draw();
   }

@@ -35,6 +35,7 @@
 //   expect        a pattern that the answer to the sample has to match
 //   run(args, ctx) -> text, or { text, images: ["data:…"] }; throw `No` if the call was wrong
 import { randomBytes } from "node:crypto";
+import { gist } from "../../web/gist.mjs";
 import { ACCESS, checkpointsOf } from "../policy.mjs";
 import { Folder, No, Target, lookUp, openWeb } from "../reach.mjs";
 import { fitArguments } from "./arguments.mjs";
@@ -332,7 +333,7 @@ export class Tools {
       // What only works on its arguments leaves no trace on this computer, so it is not worth a line.
       if (by === "check" || (tool.reach === "none" && !tool.writes)) return;
       const kind = tool.writes ? "edit" : ["browser", "computer"].includes(tool.reach) ? "outside" : "tool";
-      this.#app.activity.add(task, lane, { kind, what: `${tool.name}: ${said}`, ok: !exitCode, ms: Date.now() - started, by: by === "you" ? "you" : lane.model, where: tool.reach, ...(exitCode && { why: output }), ...(check && { allowedBy: check.by === "rule" ? "a fixed rule" : check.by }) });
+      this.#app.activity.add(task, lane, { kind, what: `${tool.name}: ${tool.shown?.(args) ?? gist(id, args)}`, ok: !exitCode, ms: Date.now() - started, by: by === "you" ? "you" : lane.model, where: tool.reach, ...(exitCode && { why: output }), ...(check && { allowedBy: check.by === "rule" ? "a fixed rule" : check.by }) });
     };
     try {
       const answer = await tool.run(args, context);
@@ -370,7 +371,9 @@ export class Tools {
 
   /** You use a tool yourself: in a folder, or in an engagement for tools that touch a target. */
   async tryOut(id, args, { cwd, engagementId, by = "you", signal = AbortSignal.timeout(120_000) }) {
-    if (this.#tools.get(id)?.talk) throw new No("This tool only makes sense inside a conversation.");
+    const { talk, reach, writes } = this.#tools.get(id) ?? {};
+    if (talk) throw new No("This tool only makes sense inside a conversation.");
+    if (!cwd && (["folder", "linux"].includes(reach) || writes)) throw new No("Choose a folder first.");
     const task = { id: `by-hand-${engagementId ?? "none"}`, suffix: randomBytes(6).toString("hex"), cwd, access: "internet", mode: "solo", engagementId, spent: 0, cap: null, models: {}, lanes: [], title: "By hand" };
     const lane = { key: "main", label: "You", model: "you", cwd, threadId: undefined };
     try {

@@ -102,7 +102,7 @@ export class Browsers {
   /** The browser that shows up for a task the first time it is needed. */
   async page(task) {
     const known = this.#pages.get(task.id);
-    if (known) return known;
+    if (known) return known.wake().then(() => known);
     const { security, shell, store } = this.#app;
     const engagement = security.engagementOf(task);
     // Tests keep to themselves; other tasks share your sign-ins in this browser.
@@ -125,6 +125,11 @@ export class Browsers {
   }
 
   /** What the panel shows: which tasks have a page open, and where it is. */
+  /** The work is done, so its page need not go on drawing. */
+  rest(task) {
+    this.#pages.get(task.id)?.wake(false).catch(() => {});
+  }
+
   view() {
     return Object.fromEntries([...this.#pages].map(([id, page]) => [id, { url: page.url, title: page.title }]));
   }
@@ -167,6 +172,18 @@ class Page {
     this.#driver = driver;
     await Promise.all(["Page.enable", "Runtime.enable", "Network.enable", "DOM.enable", "Accessibility.enable"].map((method) => this.send(method)));
     if (driver.guarded) await this.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+    await this.wake();
+  }
+
+  #isAwake = false;
+  /**
+   * A page that nobody looks at draws nothing, and then clicks never reach it. So
+   * it is told that it has the focus, for as long as somebody works with it.
+   */
+  async wake(isAwake = true) {
+    if (this.#isAwake === isAwake) return;
+    this.#isAwake = isAwake;
+    await this.send("Emulation.setFocusEmulationEnabled", { enabled: isAwake });
   }
 
   send = (method, params) => this.#driver.send(method, params);
@@ -468,7 +485,7 @@ class Page {
   }
 
   async run(code) {
-    const { result, exceptionDetails } = await this.send("Runtime.evaluate", { expression: code, awaitPromise: true, returnByValue: true, userGesture: true, timeout: 15_000 });
+    const { result, exceptionDetails } = await this.send("Runtime.evaluate", { expression: code, awaitPromise: true, replMode: true, returnByValue: true, userGesture: true, timeout: 15_000 });
     if (exceptionDetails) throw new No(`The page's JavaScript failed: ${exceptionDetails.exception?.description?.split("\n").slice(0, 3).join("\n") ?? exceptionDetails.text}`);
     return result.type === "undefined" ? "(no value)" : typeof result.value === "string" ? result.value : JSON.stringify(result.value ?? result.description, null, 1);
   }

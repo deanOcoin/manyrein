@@ -123,13 +123,12 @@ const RunStart = memo(({ task, run, undone }) => {
       html`<div class="from-you">${run.text}${run.images?.map((url) => html`<img src=${url} alt="Attached picture" />`)}</div>`}
       ${run.noUndo && !run.before && html`<${Notice} icon="back">Undo is not available for this request, because the folder could not be saved first: ${run.noUndo}<//>`}
       ${run.since && html`<p class="muted small" ...${tip("since")}>Changed since the last request: ${run.since.slice(0, 5).join(", ")}${run.since.length > 5 ? ` and ${run.since.length - 5} more` : ""}</p>`}
-      ${run.mode !== "solo" && run.steps && html`<${Steps} task=${task} run=${run} mode=${mode} />`}
+      ${run.mode !== "solo" && run.steps && html`<${Steps} run=${run} mode=${mode} />`}
     </div>
   `;
 }, sameRun);
 
-function Steps({ task, run, mode }) {
-  const open = (step) => step.lane && set({ laneKey: step.lane });
+function Steps({ run, mode }) {
   return html`
     <section class="run">
       <header ...${mode ? customTip(mode.name, mode.tip) : {}}>
@@ -138,7 +137,16 @@ function Steps({ task, run, mode }) {
         <span class=${`muted small ${run.flow ? "" : "push"}`}>${run.status === "running" ? "Working" : { done: "Finished", failed: "Failed", stopped: "Stopped", choosing: "Your turn to choose", planning: "Your turn to check the plan" }[run.status]}</span>
       </header>
       ${run.flow && html`<${FlowView} flow=${run.flow} steps=${run.steps} running=${run.status === "running"} onOpen=${(id) => open(run.steps.findLast((step) => step.node === id) ?? {})} />`}
-      ${run.steps.map((step, n) => {
+      <${StepRows} run=${run} withOutput />
+    </section>
+  `;
+}
+
+const open = (step) => step.lane && set({ laneKey: step.lane });
+
+/** One line per step of a run: who, how long, how much, and how it went. */
+export function StepRows({ run, withOutput }) {
+  return (run.steps ?? []).map((step, n) => {
         const own = step.lane && step.lane !== "main"; // a conversation of its own to open
         return html`
           <${own ? "button" : "div"} key=${n} class="run-step" ...${own ? { type: "button", onClick: () => open(step), ...tip("runStep") } : {}}>
@@ -147,11 +155,9 @@ function Steps({ task, run, mode }) {
             <span class="muted small num">${step.ms ? duration(step.ms) : ""}${step.cost ? ` · ${money(step.cost)}` : ""}</span>
             <small class="clip">${step.model ? modelName(step.model) : ""}${step.note ? `${step.model ? " · " : ""}${step.note}` : ""}</small>
           <//>
-          ${step.output && step.status === "failed" && html`<details class="step check-output"><summary ...${tip("checkOutput")}><${Icon} name="terminal" />What the check printed</summary><div class="step-body"><pre class="output">${step.output}</pre></div></details>`}
+          ${withOutput && step.output && step.status === "failed" && html`<details class="step check-output"><summary ...${tip("checkOutput")}><${Icon} name="terminal" />What the check printed</summary><div class="step-body"><pre class="output">${step.output}</pre></div></details>`}
         `;
-      })}
-    </section>
-  `;
+  });
 }
 
 const RunEnd = memo(({ task, run }) => {
@@ -350,7 +356,7 @@ function Looked({ items }) {
   const actions = items.flatMap((item) => item.commandActions ?? (item.tool === "read_files" ? [item.arguments?.files].flat().map(() => ({ type: "read" })) : [{ type: "look" }]));
   const read = actions.filter((action) => action.type === "read").length;
   const other = actions.length - read;
-  const words = [read && `Read ${read} ${read === 1 ? "file" : "files"}`, other && `looked around ${other} ${other === 1 ? "time" : "times"}`].filter(Boolean).join(", ");
+  const words = [read && `read ${read} ${read === 1 ? "file" : "files"}`, other && `looked around ${other === 1 ? "once" : other === 2 ? "twice" : `${other} times`}`].filter(Boolean).join(", ");
   return html`
     <details class="step">
       <summary ...${tip("command")}><${Icon} name="eye" /><span class="muted">${words[0].toUpperCase()}${words.slice(1)}</span></summary>

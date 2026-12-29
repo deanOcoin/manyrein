@@ -1,7 +1,7 @@
 // The desktop app: one window around the same page and server that a browser
 // can use, plus what belongs to a real app: menus, dialogs, files that open
 // with a double-click, and a browser and hands for the models.
-import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, powerSaveBlocker, screen, session, shell, systemPreferences, utilityProcess } from "electron";
+import { BrowserWindow, Menu, app, dialog, globalShortcut, ipcMain, nativeTheme, powerSaveBlocker, screen, session, shell, systemPreferences, utilityProcess } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -131,11 +131,13 @@ async function startServer() {
     progress: async (text, share) => tell("progress", text, share),
     permissions: async (ask) => permissions(ask),
     hideWindow: async (hidden) => (hidden ? window?.hide() : window?.showInactive()),
+    hands: async ({ on, title }) => (on ? showHands(title) : hideHands()),
     ...browser.offers,
   });
   child.on("exit", (code) => {
     server.close("The server stopped.");
     browser.close();
+    hideHands();
     if (isLeaving) return;
     restarts = [...restarts.filter((at) => Date.now() - at < 60_000), Date.now()];
     if (restarts.length < 4) return void open().catch(giveUp);
@@ -165,6 +167,38 @@ async function start() {
   if (origin) return window.loadURL(origin); // the server is still there
   await open().catch(giveUp);
 }
+
+// -------------------------------------------- a model has the mouse
+// A panel above everything else says so, and one click or one shortcut takes it
+// back, whatever program is in front.
+
+const STOP = isMac ? ["Command+Shift+Escape", "⌘⇧esc"] : ["Control+Shift+F12", "Ctrl+Shift+F12"];
+let hands;
+const stopHands = () => server?.call("event", "hands").catch(() => {});
+
+async function showHands(title = "") {
+  if (!hands) {
+    const { workArea } = screen.getPrimaryDisplay();
+    const width = Math.min(560, workArea.width - 40);
+    hands = new BrowserWindow({ width, height: 68, x: Math.round(workArea.x + (workArea.width - width) / 2), y: workArea.y + 6, frame: false, transparent: true, hasShadow: false, resizable: false, movable: true, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, focusable: false, show: false, ...(isMac && { type: "panel" }), webPreferences: { preload: path.join(import.meta.dirname, "hands.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    hands.setAlwaysOnTop(true, "screen-saver");
+    hands.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    hands.setContentProtection(true); // pictures that a model takes show what is behind it
+    globalShortcut.register(STOP[0], stopHands);
+    await hands.loadFile(path.join(import.meta.dirname, "hands.html"));
+  }
+  if (!hands || hands.isDestroyed()) return;
+  hands.webContents.send("title", title, STOP[1]);
+  hands.showInactive();
+}
+
+function hideHands() {
+  globalShortcut.unregister(STOP[0]);
+  hands?.destroy();
+  hands = undefined;
+}
+
+ipcMain.on("hands-stop", (event) => event.sender === hands?.webContents && stopHands());
 
 // ----------------------------------------------- what the page may ask for
 

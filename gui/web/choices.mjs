@@ -13,6 +13,9 @@ const cyber = (model) => model.scores?.cyber ?? (model.security ? 55 : 0);
 const isKnownGood = ({ slug }) => state.toolbox[slug]?.exec_command?.ok;
 const isKnownBad = ({ slug }) => state.toolbox[slug]?.exec_command?.ok === false;
 
+/** Strength first, but every doubling of the price has to earn its place. */
+export const worth = (model, { security } = {}) => (security ? cyber(model) + coding(model) / 4 : coding(model)) - 1.5 * Math.log2(Math.max(0.2, Math.min(load(model), 1000))) + (isKnownGood(model) ? 1.5 : isKnownBad(model) ? -20 : 0);
+
 const best = (list, value) => list.filter((model) => !isKnownBad(model)).toSorted((a, b) => value(b) - value(a) || load(a) - load(b))[0];
 
 /** -> [{ id, name, about, model }], for one click instead of a search through hundreds */

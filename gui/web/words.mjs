@@ -117,6 +117,7 @@ export const WORDS = {
   bringBack: ["Bring back", "Puts that state of the files in your folder. The current state is saved first."],
   taskFlow: ["Flow", "The flow of the last request, with what each step is doing. Click a step to read what it said."],
   taskBrowser: ["Browser", "The page that the model has open right now."],
+  widenPanel: ["Larger or smaller", "Gives the page more than half of the window, or puts it back to the side."],
   closeBrowser: ["Close the browser", "Closes the page. The model can open a new one when it needs it."],
   folded: ["Shortened results", "Old tool results are cut to their start and end, because the whole conversation is paid for again at every step. The model can call any of them back."],
   context: ["Context", "What the model was sent with its last step. When it fills up, older parts are summarized automatically."],

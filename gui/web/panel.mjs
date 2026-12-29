@@ -3,7 +3,7 @@ import { FlowView } from "./flow-view.mjs";
 import { desktop } from "./native.mjs";
 import { api, attempt, set, state } from "./store.mjs";
 import { FindingCard } from "./security.mjs";
-import { Changed, modelName, modelOf } from "./transcript.mjs";
+import { Changed, StepRows, modelName, modelOf } from "./transcript.mjs";
 import { Icon, IconButton, count, customTip, html, money, tip, useEffect, useLayoutEffect, useRef, useState } from "./ui.mjs";
 
 const PARTS = {
@@ -51,13 +51,14 @@ export function Panel({ task, close }) {
   `;
 }
 
-/** The flow of the last request, as large as the panel allows. A click opens what a step said. */
+/** The flow of the last request: the graph, and below it what each step has done. A click opens what it said. */
 const LiveFlow = ({ run }) => html`
   <p class="clip muted small">${run.text}</p>
-  <${FlowView} flow=${run.flow} steps=${run.steps ?? []} running=${run.status === "running"} height=${420} onOpen=${(id) => {
+  <${FlowView} flow=${run.flow} steps=${run.steps ?? []} running=${run.status === "running"} height=${170} onOpen=${(id) => {
     const lane = run.steps?.findLast((step) => step.node === id)?.lane;
     if (lane) set({ laneKey: lane });
   }} />
+  <section class="run"><${StepRows} run=${run} /></section>
   <button type="button" class="button" style=${{ justifySelf: "start" }} onClick=${() => set({ page: "flows", taskId: null, flowId: run.mode.slice(5) })} ...${tip("openFlow")}><${Icon} name="graph" />Open the flow</button>
 `;
 
@@ -93,7 +94,7 @@ function LiveBrowser({ task, page }) {
     return () => clearTimeout(timer);
   }, [task.id]);
   return html`
-    <div class="row"><div class="stack" style=${{ gap: 0, flex: 1, minWidth: 0 }}><b class="clip">${page.title || "Page"}</b><span class="muted small clip" ...${customTip("Address", page.url)}>${page.url}</span></div><button type="button" class="button" onClick=${() => attempt("closeBrowser", { taskId: task.id })} ...${tip("closeBrowser")}>Close</button></div>
+    <div class="row"><div class="stack" style=${{ gap: 0, flex: 1, minWidth: 0 }}><b class="clip">${page.title || "Page"}</b><span class="muted small clip" ...${customTip("Address", page.url)}>${page.url}</span></div><button type="button" class="button" onClick=${() => document.dispatchEvent(new Event("widen-panel"))} ...${tip("widenPanel")}>Size</button><button type="button" class="button" onClick=${() => attempt("closeBrowser", { taskId: task.id })} ...${tip("closeBrowser")}>Close</button></div>
     <div class="browser-pane" ref=${box}>${picture && html`<img src=${picture} alt=${`What the browser shows: ${page.title}`} />`}</div>
     <p class="muted small">${desktop ? "This is the real page. Click and type in it yourself whenever you want, for example to sign in." : "A picture of the page, renewed every second. The desktop app shows the page itself, and you can use it there."}</p>
   `;
