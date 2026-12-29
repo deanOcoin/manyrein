@@ -1,0 +1,70 @@
+# How it is built
+
+```mermaid
+flowchart LR
+    UI["Mac app or browser<br/>desktop/, web/"] <--> Server["Local server<br/>server/"]
+    Server <--> Engine["codex-app-server<br/>(Rust, unmodified)"]
+    Engine -- Responses API --> Gateway["Gateway<br/>server/gateway.mjs"]
+    Gateway --> Hosts["Model hosts"]
+    Server --- Gateway
+    Server --> Tools["Tools, browser,<br/>Linux machines"]
+```
+
+The engine is OpenAI's open-source `codex-app-server`. It runs the agent loop, applies patches and
+sandboxes commands. Manyrein downloads the released binary, checks it against the checksum in
+[`engine.json`](../engine.json) and talks to it over JSON-RPC.
+
+Codex speaks only OpenAI's Responses API, while most hosts speak Chat Completions. The gateway
+translates. Because all model traffic passes through it, it is also where keys, budgets, secret
+masking, loop detection and cost tracking live.
+
+| File | Job |
+|---|---|
+| `desktop/main.mjs`, `browse.mjs`, `build.mjs` | The Mac app: window, menus, the models' browser, packaging. The server runs in its own process |
+| `server/app.mjs` | Wires everything together, and defines every action the page may call |
+| `server/web.mjs` | Local web server and its defences |
+| `server/engine.mjs`, `engine-home.mjs`, `engine-binary.mjs` | Run, configure and find the engine |
+| `server/gateway.mjs`, `translate.mjs`, `recall.mjs` | Route, translate and meter model requests, shorten old results |
+| `server/tuning.mjs` | What each model family needs to work well, with sources |
+| `server/guards.mjs` | Secrets, planted instructions, loops, the context view |
+| `server/hosts.mjs`, `toolcheck.mjs` | Hosts, keys, live catalogs, prices, fallbacks, and which basic tools really work with a model |
+| `server/policy.mjs`, `reach.mjs` | What commands and the app's own tools may read, write and reach |
+| `server/tasks.mjs`, `modes.mjs`, `snapshots.mjs` | Tasks and their conversations, the ways of working, checkpoints |
+| `server/flows.mjs`, `flow-library.mjs`, `web/flow-*.mjs` | Flows: running, built-in ones, rules, layout, editor |
+| `server/tools/` | The tools, roughly one file per pack |
+| `server/browser.mjs`, `gate.mjs`, `computer.mjs`, `linux.mjs`, `lsp.mjs` | The models' browser and its network gate, computer use, Linux machines, language servers |
+| `server/security.mjs`, `checks.mjs`, `cvss.mjs`, `cwe.mjs`, `practice.mjs` | Engagements, findings, evidence and reports, the command check, the practice target |
+| `server/activity.mjs`, `chain.mjs`, `training.mjs`, `claims.mjs` | Activity log, tamper-evident logs, training examples, proof check |
+| `web/words.mjs` | Every hover explanation, in one place |
+
+The server and the page have no npm dependencies and no build step. `web/vendor` holds Preact and
+htm. Only the Mac app needs Electron.
+
+Your data is in `~/.manyrein`, with checkpoints and race copies in folders of the same name next to
+it. Set `MANYREIN_HOME` to move them. An existing Codex install and its `~/.codex` folder are never
+touched.
+
+## What protects you
+
+- **Files.** Commands run in the operating system's sandbox. By default they can change only the
+  project folder and have no internet. The folder's `.git` is read-only, so a commit asks first.
+  Folders with keys and passwords, such as `~/.ssh`, are blocked. Two access levels switch the
+  sandbox off: "Everything, ask me" asks before every step, "Bypass permissions" does not.
+- **The app itself.** The local server accepts only its own page: a fixed address, no cookies, and a
+  new key at every start. Its own git and copy commands run in the sandbox too.
+- **The web.** Tools that open pages never reach this computer or your network, wherever a name or a
+  redirect leads. Text in pages that reads like instructions is marked as such for the model.
+- **Privacy.** No telemetry. Keys are in one file that only you can read, and each goes only to its
+  own host. "Private routing" uses only hosts that promise to keep nothing.
+
+## Updating the engine
+
+Change the version, addresses and checksums in `engine.json`, and replace
+`server/vendor/codex/models.json` with the one from the same Codex release. GitHub shows the checksum
+next to each release file.
+
+To run your own build of the engine:
+
+```bash
+CODEX_ENGINE=/path/to/codex-app-server node start.mjs
+```
