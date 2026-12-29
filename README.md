@@ -82,8 +82,16 @@ For Macs with an Apple chip:
 1. Download `Manyrein-1.0.0-mac-arm64.zip` from the
    [latest release](https://github.com/deanOcoin/manyrein/releases/latest), unpack it, and move
    Manyrein to your Applications folder.
-2. Open it. The app is not notarized by Apple yet, so macOS blocks it the first time. Go to
+2. Open it. The app is not notarized by Apple, so macOS blocks it the first time. Go to
    **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
+
+To check the download first, compare this with the SHA-256 in the release notes:
+
+```bash
+shasum -a 256 ~/Downloads/Manyrein-1.0.0-mac-arm64.zip
+```
+
+If you would rather not run a prebuilt app, use it in a browser or build it yourself, both below.
 
 You also need git (`xcode-select --install`). On the first start, the app downloads the Codex engine
 (140 MB) from OpenAI's GitHub release and checks its checksum.

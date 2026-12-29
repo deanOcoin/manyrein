@@ -10,7 +10,7 @@
   "scripts": {
     "start": "electron .",
     "build": "node build.mjs",
-    "release": "node build.mjs --sign \"Developer ID Application\" --notarize manyrein --zip"
+    "release": "node build.mjs --sign none --zip"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",

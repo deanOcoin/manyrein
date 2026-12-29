@@ -1,11 +1,9 @@
 // Builds the app.
 //
 //   node build.mjs [--install] [--zip] [--platform win32|linux|darwin] [--arch x64|arm64]
-//                  [--sign "Name"|none] [--notarize profile]
+//                  [--sign "Name"|none]
 //
 // --install puts it into /Applications, --zip makes a file to share.
-// --notarize sends it to Apple, with the credentials that `xcrun notarytool store-credentials`
-// saved under that name in the keychain. It needs --sign "Developer ID Application".
 //
 // The files needed at run time are copied into a separate folder first, so that nothing else
 // from this repository, such as tests or keys, can end up in the app.
@@ -28,7 +26,6 @@ const { values } = parseArgs({
   options: {
     install: { type: "boolean" },
     zip: { type: "boolean" },
-    notarize: { type: "string" },
     platform: { type: "string", default: process.platform },
     arch: { type: "string", default: process.arch },
     sign: { type: "string" },
@@ -36,16 +33,6 @@ const { values } = parseArgs({
 });
 
 const say = (text) => console.log(text);
-
-if (values.notarize)
-  await run("/usr/bin/xcrun", ["notarytool", "history", "--keychain-profile", values.notarize]).catch(
-    (error) => {
-      say(
-        `Apple cannot be asked: ${(error.stderr || error.message).trim()}\nSave the credentials first: xcrun notarytool store-credentials ${values.notarize}`,
-      );
-      process.exit(1);
-    },
-  );
 
 /** Copies the files that belong into the app to the staging folder. */
 function stage() {
@@ -219,7 +206,7 @@ async function sign(app) {
           "--sign",
           identity,
           ...(identity === "-" ? [] : ["--options", "runtime"]),
-          isRelease ? "--timestamp" : "--timestamp=none", // Apple only notarizes timestamped code
+          isRelease ? "--timestamp" : "--timestamp=none", // keeps it valid after the certificate expires
           "--entitlements",
           entitlements,
           part,
@@ -324,43 +311,10 @@ for (const name of ["LICENSE", "LICENSES.chromium.html"])
   fs.copyFileSync(path.join(built, name), path.join(app, "Contents/Resources", `electron-${name}`));
 say("Signing…");
 say(`Signed ${await sign(app)}.`);
-const zipFile = path.join(OUT, `${NAME}-${version}-mac-${values.arch}.zip`);
-async function zip() {
-  fs.rmSync(zipFile, { force: true });
-  await run("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, zipFile]);
-}
-if (values.notarize) {
-  await notarize();
-  say("Notarized by Apple.");
-}
 say(`Ready: ${values.install ? await install(app) : app}`);
 if (values.zip) {
-  await zip();
-  say(`To share: ${zipFile}`);
-}
-
-/** Has Apple check the app, and attaches the ticket so that it also opens offline. */
-async function notarize() {
-  const notarytool = async (...args) => {
-    const { stdout } = await run("/usr/bin/xcrun", [
-      "notarytool",
-      ...args,
-      "--keychain-profile",
-      values.notarize,
-      "--output-format",
-      "json",
-    ]).catch((error) => {
-      throw new Error((error.stderr || error.stdout || error.message).trim());
-    });
-    return JSON.parse(stdout);
-  };
-  await zip();
-  say("Waiting for Apple, usually a few minutes…");
-  const { id, status } = await notarytool("submit", zipFile, "--wait");
-  if (status !== "Accepted") {
-    const { issues } = await notarytool("log", id);
-    const list = (issues ?? []).map(({ path: file, message }) => `${file}: ${message}`).join("\n");
-    throw new Error(`Apple did not accept it (${status}).\n${list}`);
-  }
-  await run("/usr/bin/xcrun", ["stapler", "staple", app]);
+  const file = path.join(OUT, `${NAME}-${version}-mac-${values.arch}.zip`);
+  fs.rmSync(file, { force: true });
+  await run("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, file]);
+  say(`To share: ${file}`);
 }
