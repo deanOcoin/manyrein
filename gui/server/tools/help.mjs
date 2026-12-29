@@ -75,7 +75,7 @@ export default {
       required: ["brief"],
       reach: "none",
       only: ({ task, lane, app }) => app.modes.hasHelper(task, lane),
-      run: ({ brief }, { app, task }) => app.modes.askHelper(task, brief),
+      run: ({ brief }, { app, task, lane }) => app.modes.askHelper(task, lane, brief),
     },
     {
       id: "save_note",

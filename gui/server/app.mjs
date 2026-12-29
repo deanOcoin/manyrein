@@ -9,6 +9,7 @@ import { Engine, cleanEnv } from "./engine.mjs";
 import { toolServer, writeConfig, writeModelList } from "./engine-home.mjs";
 import { askOnce, createGateway } from "./gateway.mjs";
 import { SecretShield } from "./guards.mjs";
+import { Flows } from "./flow-library.mjs";
 import { Hosts, cleanKey } from "./hosts.mjs";
 import { Modes } from "./modes.mjs";
 import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
@@ -54,6 +55,7 @@ export async function startApp({ dataDir, bin, port }) {
   app.toolbox = new Toolbox(app);
   app.security = new Security(app);
   app.tools = new Tools(app);
+  app.flows = new Flows(app);
   app.modes = new Modes(app);
   app.engine = new Engine();
   app.tasks = new Tasks(app);
@@ -87,7 +89,7 @@ export async function startApp({ dataDir, bin, port }) {
       const kept = app.modes.kept(task);
       const rest = task.cap - kept - task.spent - promised;
       const isPrivate = task.private || app.security.engagementOf(task)?.private;
-      return { id: task.id, cap: task.cap, spent: task.spent, kept, rest: task.cap == null ? null : rest, left: task.cap == null ? null : rest / Math.max(1, active - running), private: isPrivate, exact: task.exact, mix: [task.models.main, task.models.second] };
+      return { id: task.id, cap: task.cap, spent: task.spent, kept, rest: task.cap == null ? null : rest, left: task.cap == null ? null : rest / Math.max(1, active - running), private: isPrivate, exact: task.exact, mix: app.tasks.laneFor(threadId).mix ?? [task.models.main, task.models.second] };
     },
     pickTools: (threadId, specs) => app.tools.pick(app.tasks.taskFor(threadId), app.tasks.laneFor(threadId), specs),
     askForBudget: (...args) => tasks.askForBudget(...args),
@@ -214,6 +216,7 @@ export async function startApp({ dataDir, bin, port }) {
       toolStatus: app.tools.status(),
       hosts: app.hosts.view(),
       modes: app.modes.list(),
+      flows: app.flows.list(),
       runs: app.modes.history(),
       engagements: app.security.engagements(),
       findings: app.security.findings(),
@@ -248,6 +251,8 @@ export async function startApp({ dataDir, bin, port }) {
     updateTask: async ({ taskId, patch }) => tasks.update(taskId, patch),
     answer: async ({ key, decision, text }) => tasks.answer(key, decision, text),
     choose: async ({ taskId, runId, letter }) => app.modes.choose(taskId, runId, letter),
+    saveFlow: async (flow) => app.flows.save(flow),
+    removeFlow: async ({ id }) => app.flows.remove(id),
 
     // Files
     changes: async ({ taskId, before, after, dir }) => {

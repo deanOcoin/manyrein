@@ -1,0 +1,120 @@
+// Where the parts of a flow lie. Sizes are worked out and never measured, so
+// drawing needs no layout from the browser. No browser code in here: the server
+// arranges the built-in flows with it.
+import { from, into, outsOf } from "./flow-rules.mjs";
+
+export const WIDTH = 236;
+export const GRID = 12;
+const TITLE = 62; // the name and the line below it
+const ROW = 24; // one result, when there are several
+const GAP_X = 84;
+const GAP_Y = 36;
+
+export const heightOf = (node) => (node.kind === "note" ? 96 : TITLE + (outsOf(node).length > 1 ? outsOf(node).length * ROW + 6 : 0));
+export const inPort = (node) => ({ x: node.x, y: node.y + TITLE / 2 });
+export function outPort(node, out) {
+  const outs = outsOf(node);
+  return { x: node.x + WIDTH, y: outs.length > 1 ? node.y + TITLE + (Math.max(0, outs.indexOf(out)) + 0.5) * ROW : node.y + TITLE / 2 };
+}
+export const snap = (value) => Math.round(value / GRID) * GRID;
+
+/** The box around some steps, or undefined without any. */
+export function boundsOf(nodes) {
+  if (!nodes.length) return undefined;
+  const left = Math.min(...nodes.map((node) => node.x));
+  const top = Math.min(...nodes.map((node) => node.y));
+  return { left, top, width: Math.max(...nodes.map((node) => node.x + WIDTH)) - left, height: Math.max(...nodes.map((node) => node.y + heightOf(node))) - top };
+}
+
+/**
+ * The line of a connection as Bézier points: [start, control, control, end] or
+ * two such pieces. A way back runs below both steps, so it never hides one.
+ */
+export function curveOf(a, b, low = Math.max(a.y, b.y)) {
+  if (b.x >= a.x + 24) {
+    const pull = Math.min(130, Math.max(36, (b.x - a.x) / 2));
+    return [[a, { x: a.x + pull, y: a.y }, { x: b.x - pull, y: b.y }, b]];
+  }
+  const y = low + 58;
+  const middle = { x: (a.x + b.x) / 2, y };
+  const reach = Math.max(60, Math.min(120, (a.x - b.x) / 4 + 50));
+  return [
+    [a, { x: a.x + reach, y: a.y }, { x: a.x + reach, y }, middle],
+    [middle, { x: b.x - reach, y }, { x: b.x - reach, y: b.y }, b],
+  ];
+}
+
+export function pointOn([a, b, c, d], t) {
+  const u = 1 - t;
+  const mix = (key) => u * u * u * a[key] + 3 * u * u * t * b[key] + 3 * u * t * t * c[key] + t * t * t * d[key];
+  return { x: mix("x"), y: mix("y") };
+}
+
+/** How far a point is from a line, at most a few pixels off; enough to click on it. */
+export function distanceTo(curve, point) {
+  let best = Infinity;
+  for (const piece of curve) for (let i = 0; i <= 24; i++) {
+    const { x, y } = pointOn(piece, i / 24);
+    best = Math.min(best, Math.hypot(x - point.x, y - point.y));
+  }
+  return best;
+}
+
+/** The ways that go forward: without them the steps have an order. */
+function forward(flow) {
+  const start = flow.nodes.find((node) => node.kind === "start") ?? flow.nodes[0];
+  const state = new Map(); // id -> "open" while its followers are visited, then "done"
+  const back = new Set();
+  const visit = (id) => {
+    state.set(id, "open");
+    for (const edge of from(flow, id)) {
+      if (state.get(edge.to) === "open") back.add(edge);
+      else if (!state.has(edge.to)) visit(edge.to);
+    }
+    state.set(id, "done");
+  };
+  if (start) visit(start.id);
+  for (const node of flow.nodes) if (!state.has(node.id)) visit(node.id);
+  return flow.edges.filter((edge) => !back.has(edge));
+}
+
+/** Arranges the steps from left to right in columns, with few crossings. Notes stay where they are. */
+export function tidy(flow) {
+  const steps = flow.nodes.filter((node) => node.kind !== "note");
+  if (!steps.length) return flow;
+  const plain = { nodes: steps, edges: forward(flow) };
+  const column = new Map(steps.map((node) => [node.id, 0]));
+  for (let round = 0; round < steps.length; round++) {
+    let moved = false;
+    for (const { from: a, to: b } of plain.edges) if (column.get(b) < column.get(a) + 1) column.set(b, column.get(a) + 1), (moved = true);
+    if (!moved) break;
+  }
+  const columns = [];
+  for (const node of steps) (columns[column.get(node.id)] ??= []).push(node);
+  const place = new Map(); // id -> the middle of the step
+  const spread = (list, wanted) => {
+    // As close to where they would like to be as their heights allow, in that order.
+    const order = list.map((node, i) => ({ node, at: wanted(node) ?? 0, i })).sort((a, b) => a.at - b.at || a.i - b.i);
+    const total = order.reduce((sum, { node }) => sum + heightOf(node), 0) + GAP_Y * (order.length - 1);
+    let y = order.reduce((sum, { at }) => sum + at, 0) / order.length - total / 2;
+    for (const { node } of order) {
+      place.set(node.id, y + TITLE / 2);
+      y += heightOf(node) + GAP_Y;
+    }
+  };
+  const average = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : undefined);
+  const portOf = ({ from: id, out }) => {
+    const node = steps.find((entry) => entry.id === id);
+    return place.get(id) + outPort({ ...node, y: 0 }, out).y - TITLE / 2;
+  };
+  for (const list of columns) spread(list, (node) => average(into(plain, node.id).filter((edge) => place.has(edge.from)).map(portOf)));
+  for (let round = 0; round < 3; round++) {
+    for (const list of columns.toReversed()) spread(list, (node) => average(from(plain, node.id).map((edge) => place.get(edge.to))) ?? place.get(node.id));
+    for (const list of columns) spread(list, (node) => average(into(plain, node.id).map(portOf)) ?? place.get(node.id));
+  }
+  const top = Math.min(...steps.map((node) => place.get(node.id)));
+  return {
+    ...flow,
+    nodes: flow.nodes.map((node) => (node.kind === "note" ? node : { ...node, x: snap(column.get(node.id) * (WIDTH + GAP_X)), y: snap(place.get(node.id) - top) })),
+  };
+}

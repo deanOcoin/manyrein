@@ -93,7 +93,7 @@ test("tests in a folder like [slug] cannot be locked, so they are compared after
 test("lead and helper: briefs go one by one to a helper that remembers them", live, async (t) => {
   const host = await mockHost((body) => {
     if (body.model === "mock-2") return say(`Report on ${asked(body).slice(0, 7)}`);
-    if (outputs(body).length) return say("All good.");
+    if (!isNew(body)) return say("All good.");
     const brief = (i) => ({ choices: [{ delta: { tool_calls: [{ index: i, id: `h:${i}`, type: "function", function: { name: "ask_helper", arguments: JSON.stringify({ brief: `BRIEF-${i + 1}: look around` }) } }] } }] });
     return [brief(0), brief(1), { choices: [{ delta: {}, finish_reason: "tool_calls" }] }];
   }, { models: MODELS });

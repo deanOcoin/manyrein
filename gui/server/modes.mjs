@@ -3,6 +3,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { Flow } from "./flows.mjs";
 import { checkpointsOf } from "./policy.mjs";
 import { storeOf } from "./snapshots.mjs";
 import { parseJson } from "./tuning.mjs";
@@ -197,9 +198,9 @@ export class Modes {
     const runs = new Map();
     for (const line of this.#app.store.lines("runs.jsonl")) runs.set(line.id, { ...runs.get(line.id), ...line });
     if (all) return [...runs.values()];
-    const shown = new Set(MODES.filter((mode) => !mode.hidden).map((mode) => mode.id));
+    const hidden = new Set(MODES.filter((mode) => mode.hidden).map((mode) => mode.id));
     return [...runs.values()]
-      .filter((run) => shown.has(run.mode) && ["done", "failed"].includes(run.status))
+      .filter((run) => run.mode && !hidden.has(run.mode) && ["done", "failed"].includes(run.status))
       .slice(-1000)
       .map(({ mode, model, won, cost, status, undone }) => ({ mode, main: model, model: won ?? model, cost, kept: status !== "failed" && !undone }));
   }
@@ -225,12 +226,12 @@ export class Modes {
   }
 
   list() {
-    return MODES;
+    return [...MODES, ...this.#app.flows.asModes()];
   }
 
   /** Whether this conversation can hand work to a cheaper model right now. */
-  hasHelper(task, lane) {
-    return task.mode === "lead" && lane?.key === "main";
+  hasHelper(_task, lane) {
+    return Boolean(lane?.helper);
   }
 
   /** How many steps of a task work side by side, including ones that are only starting. */
@@ -243,25 +244,33 @@ export class Modes {
     return (task.cap ?? 0) * (this.#running.get(task.id)?.keep ?? 0);
   }
 
-  async askHelper(task, brief) {
+  async askHelper(task, lane, brief) {
     const run = this.#running.get(task.id);
-    if (run?.mode.id !== "lead") throw new Error("There is no helper right now. Do this yourself.");
-    return run.help(String(brief));
+    if (!run || !lane.helper) throw new Error("There is no helper right now. Do this yourself.");
+    return run.help(lane, String(brief));
+  }
+
+  /** A built-in way of working, or one of the flows: "flow:" and its id. */
+  mode(id) {
+    const flow = id.startsWith("flow:") && this.#app.flows.get(id.slice(5));
+    if (id.startsWith("flow:") && !flow) throw new Error("This flow no longer exists. Choose another way of working.");
+    return flow ? this.#app.flows.asMode(flow) : MODES.find((entry) => entry.id === id);
   }
 
   async run(task, { text, images, signal, mode: id = task.mode }) {
-    const mode = MODES.find((entry) => entry.id === id);
+    const mode = this.mode(id);
     if (mode.security && !task.engagementId) {
       throw new Error(`${mode.name} needs an engagement, so the network can be locked to your scope.`);
     }
     if (mode.needsCheck && !task.check) throw new Error("This mode needs a check command, such as npm test.");
+    if (mode.flow) this.#app.flows.assertRuns(mode.flow, task);
     const run = new Run(this.#app, task, mode, { text, images, signal });
     this.#running.set(task.id, run);
     if (!["tests", "build"].includes(mode.id)) delete task.build; // those tests were not wanted after all
     await run.start();
     let status = "done";
     try {
-      await this[`_${mode.id}`](run);
+      await (mode.flow ? new Flow(run, mode.flow).go() : this[`_${mode.id}`](run));
       if (run.choosing) status = "choosing";
       if (run.areas || run.tests) status = "planning";
     } catch (error) {
@@ -350,7 +359,7 @@ export class Modes {
     });
     const files = [...new Set([...earlier.files, ...(await run.changedFiles())])];
     if (!files.length) throw new Error("No tests were written.");
-    if ((await run.check(undefined, "", { shouldFail: true })).passed) throw new Error("The new tests already pass, so they would prove nothing. Say more precisely what should change.");
+    if ((await run.check({ shouldFail: true })).passed) throw new Error("The new tests already pass, so they would prove nothing. Say more precisely what should change.");
     run.tests = { files, list, text }; // the user decides whether these are the right tests
     task.build = { ...run.tests, begun: { id: run.id, cost: (earlier.begun?.cost ?? 0) + run.cost } };
   }
@@ -387,7 +396,7 @@ export class Modes {
     if (run.history && !run.history.hasHelper) {
       throw new Error("Lead and helper needs a new task. The engine cannot give a conversation new tools once it has started.");
     }
-    await run.main(`${run.text}\n\nYou lead this work and have a cheaper helper, available through ask_helper. You own the plan, every decision, anything ambiguous, and the final review. Hand over searching, routine edits and test runs in as few, well-specified briefs as you can; do small or delicate things yourself. Check what the helper changed before you rely on it.`, { images: run.images });
+    await run.main(`${run.text}\n\nYou lead this work and have a cheaper helper, available through ask_helper. You own the plan, every decision, anything ambiguous, and the final review. Hand over searching, routine edits and test runs in as few, well-specified briefs as you can; do small or delicate things yourself. Check what the helper changed before you rely on it.`, { images: run.images, helper: run.task.models.helper });
   }
 
   async _mix(run) {
@@ -397,10 +406,18 @@ export class Modes {
   }
 
   async _race(run) {
-    const racers = ["main", "second", "racer3"].filter((role) => run.task.models[role]);
+    const { models, firstWins } = run.task;
+    const { finished, advice } = await this.race(run, { models: [models.main, models.second, models.racer3].filter(Boolean), text: run.text, judge: models.judge, firstWins });
+    run.choosing = true;
+    run.advice = advice;
+    run.candidates = finished.map(({ letter, lane, turnId, check, dir, before, after, stats }) => ({ letter, lane, turnId, check, dir, before, after, stats }));
+  }
+
+  /** Several models try the same, each in its own copy. -> { finished, advice: { best, why, notes } } */
+  async race(run, { models, text, judge, firstWins, node }) {
     const won = new AbortController(); // stops the others, if the user wants that
     // One that cannot even start is out; the others go on.
-    const results = await run.together(racers, (role, n) => run.racer(role, n, won).catch((error) => ({ error })));
+    const results = await run.together(models, (model, n) => run.racer(model, n, won, { text, firstWins, node }).catch((error) => ({ error })));
     run.signal.throwIfAborted();
     const finished = results.filter((result) => result.diff);
     if (!finished.length) throw results.find((result) => result.error)?.error ?? new Error("No racer changed any files.");
@@ -408,17 +425,16 @@ export class Modes {
     const wasChecked = finished.some((result) => result.check !== undefined);
     const rivals = wasChecked ? passed : finished;
     const alone = (error) => (run.signal.throwIfAborted(), { why: `The judge could not compare them: ${error.message}`, notes: {} });
-    if (rivals.length > 1) run.advice = await this.#compare(run, rivals).catch(alone); // the results are there either way
-    else if (wasChecked) run.advice = passed.length ? { best: passed[0].letter, why: "It is the only one that passed the check.", notes: {} } : { why: "None of the results passed the check.", notes: {} };
-    run.choosing = true;
-    run.candidates = finished.map(({ letter, lane, turnId, check, dir, before, after, stats }) => ({ letter, lane, turnId, check, dir, before, after, stats }));
+    if (rivals.length > 1 && !(firstWins && wasChecked)) return { finished, advice: await this.#compare(run, rivals, { text, judge, node }).catch(alone) }; // the results are there either way
+    if (!wasChecked) return { finished };
+    return { finished, advice: passed.length ? { best: passed[0].letter, why: passed.length > 1 ? "It was the first to pass the check." : "It is the only one that passed the check.", notes: {} } : { why: "None of the results passed the check.", notes: {} } };
   }
 
   /** Judges favour what they read first, so the same question is asked in both orders. */
-  async #compare(run, rivals) {
+  async #compare(run, rivals, { text, judge, node }) {
     const ask = (list) => {
       const shown = list.map((result) => `<candidate name="${result.letter}">\n${quote(result.diff, 20_000)}\n</candidate>`).join("\n\n");
-      return run.judge("Judge", "judge", `Compare candidate changes for the same request. The project is in the current folder, without any of the changes.\n\n<request>\n${run.text}\n</request>\n\n${shown}\n\nJudge by: does it do everything asked, is it correct, does it break anything, is it simple. Longer is not better.\n\nEnd with JSON: {"best": "A", "why": "one or two sentences", "notes": {"A": "main strength and weakness", "B": "..."}}`);
+      return run.judge("Judge", "judge", `Compare candidate changes for the same request. The project is in the current folder, without any of the changes.\n\n<request>\n${text}\n</request>\n\n${shown}\n\nJudge by: does it do everything asked, is it correct, does it break anything, is it simple. Longer is not better.\n\nEnd with JSON: {"best": "A", "why": "one or two sentences", "notes": {"A": "main strength and weakness", "B": "..."}}`, { model: judge, node });
     };
     const [first, second] = await run.together([rivals, rivals.toReversed()], ask);
     const notes = first.notes ?? {};
@@ -528,10 +544,10 @@ export class Modes {
    * The app replays the finding's own proof, then a fresh agent repeats it from
    * the written steps alone. Its word only counts if its evidence was printed.
    */
-  async verify(run, finding, { retest = false, role = "verifier" } = {}) {
+  async verify(run, finding, { retest = false, role = "verifier", model = run.task.models[role] ?? run.task.models.main, node } = {}) {
     const { security } = this.#app;
-    const decide = (status, note, by = run.task.models[role]) => security.setFinding(finding.id, { status, by, note });
-    const replay = finding.proof && (await run.replay(finding));
+    const decide = (status, note, by = model) => security.setFinding(finding.id, { status, by, note });
+    const replay = finding.proof && (await run.replay(finding, node));
     const proven = replay?.verdict === "proven";
     if (retest && proven) return decide("confirmed", `Not fixed. ${replay.why}`, "the app");
     if (retest && replay?.verdict === "inconclusive") return decide(finding.status, `Could not test the fix. ${replay.why}`, "the app");
@@ -539,7 +555,7 @@ export class Modes {
     const task = retest
       ? "A fix was just made for the security issue below. First make one normal request to see that the target still works; if it does not, the result is \"unclear\". Then repeat the original attack and close variations of it."
       : "Someone reported the security issue below. Assume it is wrong and look for the reason. Then try to reproduce it.";
-    const verdict = await run.judge(`${retest ? "Retest" : "Verify"}: ${finding.title}`, role, `${task} Work only from what you observe yourself.\n\nTitle: ${finding.title}\nTarget: ${finding.target}\nClaim: ${finding.description}\nSteps: ${finding.steps}\n${replay ? `The app ran the reporter's proof again: ${replay.why}\n` : ""}\nDo not record new findings. If you cannot reach the target or run the steps, the result is "unclear", not a pass. "not reproduced" needs a reason: say what makes it safe and where you saw that.\n\nEnd with JSON: {"result": "reproduced", "not reproduced" or "unclear", "evidence": "the output that decided it, copied exactly", "note": "one sentence"}`);
+    const verdict = await run.judge(`${retest ? "Retest" : "Verify"}: ${finding.title}`, role, `${task} Work only from what you observe yourself.\n\nTitle: ${finding.title}\nTarget: ${finding.target}\nClaim: ${finding.description}\nSteps: ${finding.steps}\n${replay ? `The app ran the reporter's proof again: ${replay.why}\n` : ""}\nDo not record new findings. If you cannot reach the target or run the steps, the result is "unclear", not a pass. "not reproduced" needs a reason: say what makes it safe and where you saw that.\n\nEnd with JSON: {"result": "reproduced", "not reproduced" or "unclear", "evidence": "the output that decided it, copied exactly", "note": "one sentence"}`, { model, node, readOnly: false }); // reproducing may need scratch files
     const said = String(verdict.evidence ?? "").slice(0, 600);
     const note = [verdict.note, said && `Evidence: ${said}`].filter(Boolean).join(" ") || "The verifier gave no clear result.";
     if (verdict.result === "reproduced") {
@@ -565,22 +581,27 @@ export class Modes {
     tasks.sendNext(task); // what you wrote meanwhile is about the result you chose
   }
 
-  async #use(task, event, pick) {
+  /** Brings one racer's changes into your folder, and goes on with its conversation. -> its model */
+  async adopt(task, pick) {
     const { tasks, snapshots } = this.#app;
-    const { runId } = event.params;
-    const before = await snapshots.take(task.cwd);
     await snapshots.transfer(task.cwd, pick.dir, pick.before, pick.after).catch((error) => {
       throw new Error(`Your folder changed since the race started, so the result no longer fits. ${error.stderr ?? ""}`.trim());
     });
     // Follow-up questions continue the winner's own conversation.
     const winner = task.lanes.find((lane) => lane.key === pick.lane);
-    if (winner) {
-      await tasks.openLane(task, { key: "main", label: "Main", model: winner.model, cwd: task.cwd, from: winner });
-    }
+    if (winner) await tasks.openLane(task, { key: "main", label: "Main", model: winner.model, cwd: task.cwd, from: winner });
+    return winner?.model;
+  }
+
+  async #use(task, event, pick) {
+    const { tasks, snapshots } = this.#app;
+    const { runId } = event.params;
+    const before = await snapshots.take(task.cwd);
+    const winner = await this.adopt(task, pick);
     const after = await snapshots.take(task.cwd, before);
     tasks.note(task, undefined, "run/finished", { ...event.params, status: "done", chosen: pick.letter, firstTurnId: pick.turnId, before, after, files: await fileStats(snapshots, task.cwd, before, after) });
     this.#removeCopies(runId);
-    this.remember({ id: runId, status: "done", won: winner?.model });
+    this.remember({ id: runId, status: "done", won: winner });
     task.races = task.races?.filter((race) => race !== runId);
     task.yourTurn = false;
     tasks.save(task);
@@ -624,7 +645,7 @@ class Run {
 
   async start() {
     // Shown at once; the checkpoint of a large folder can take a while.
-    this.#emit("run/started", { text: this.text, images: this.images, mode: this.mode.id, status: "running" });
+    this.#emit("run/started", { text: this.text, images: this.images, mode: this.mode.id, flow: this.mode.flow, status: "running" });
     this.before = await this.#snapshot(this.task.cwd);
     this.#emit("run/step", { steps: this.steps, before: this.before, noUndo: this.noUndo }); // known even if the app is closed now
     this.#changedSince().catch(() => {}); // only a hint, so nothing waits for it
@@ -665,9 +686,9 @@ class Run {
     });
   }
 
-  /** One line shown under the finished run. */
+  /** Shown under the finished run. A flow can have several. */
   note(text, tone = "ok") {
-    this.message = { text, tone };
+    this.message = { text: [this.message?.text, text].filter(Boolean).join("\n"), tone: tone === "warn" ? tone : (this.message?.tone ?? tone) };
   }
 
   async changes(...flags) {
@@ -680,21 +701,21 @@ class Run {
     return (await this.changes("--name-only", "--no-renames", `--diff-filter=${filter}`, "-z")).split("\0").filter(Boolean);
   }
 
-  #show(step, patch) {
+  show(step, patch) {
     Object.assign(step, patch);
     this.#emit("run/step", { steps: this.steps });
   }
 
-  /** Listed as soon as it is planned, so parallel steps keep their order. */
-  #begin(name, model) {
-    const step = { name, model, status: "running", at: Date.now() };
+  /** Listed as soon as it is planned, so parallel steps keep their order. `node`: its step in a flow. */
+  begin(name, model, node) {
+    const step = { name, model, node, status: "running", at: Date.now() };
     this.steps.push(step);
-    this.#show(step);
+    this.show(step);
     return step;
   }
 
-  async #turn(lane, name, { until, ...options }, step = this.#begin(name, lane.model)) {
-    this.#show(step, { lane: lane.key });
+  async #turn(lane, name, { until, node, ...options }, step = this.begin(name, lane.model, node)) {
+    this.show(step, { lane: lane.key });
     const signal = until ? AbortSignal.any([this.signal, until]) : this.signal;
     const result = await this.app.tasks.turn(this.task, lane, { ...options, signal }).catch((error) => {
       if (this.signal.aborted) throw error;
@@ -702,26 +723,26 @@ class Run {
     });
     if (lane.key !== "main") await this.app.tasks.cleanLane(lane);
     const ok = result.status === "completed";
-    this.#show(step, { status: ok ? "done" : "failed", ms: Date.now() - step.at, cost: result.cost, note: until?.aborted ? "Stopped, because another result passed first" : result.error });
+    this.show(step, { status: ok ? "done" : "failed", ms: Date.now() - step.at, cost: result.cost, note: until?.aborted ? "Stopped, because another result passed first" : result.error });
     this.signal.throwIfAborted();
     if (!ok && !options.optional) throw new Error(result.error ?? "The model stopped early.");
     return result;
   }
 
   /** A turn in the main conversation, which follow-up questions continue. */
-  async main(text, { name = "Work", model = this.task.models.main, readOnly = false, ...options } = {}) {
-    const lane = await this.app.tasks.mainLane(this.task, model);
-    lane.readOnly = readOnly;
+  async main(text, { name = "Work", model = this.task.models.main, readOnly = false, helper, mix, ...options } = {}) {
+    const lane = await this.app.tasks.mainLane(this.task, model, { helper, mix });
+    Object.assign(lane, { readOnly, helper, mix });
     const result = await this.#turn(lane, name, { text, ...options });
     this.firstTurnId ??= result.turnId;
     return result;
   }
 
   /** Files and conversation go back to where this request began. */
-  async startOver(model) {
+  async startOver(model, node) {
     const { tasks, snapshots } = this.app;
     const { cwd } = this.task;
-    const step = this.#begin("Start over");
+    const step = this.begin("Start over", undefined, node);
     // Too large to checkpoint: keep the edits, but still drop the conversation.
     const setAside = this.before && (await snapshots.take(cwd, this.before));
     if (setAside) {
@@ -731,31 +752,31 @@ class Run {
     const main = this.task.lanes.find((lane) => lane.key === "main");
     await tasks.openLane(this.task, { ...main, model, from: main, beforeTurnId: this.firstTurnId });
     this.firstTurnId = undefined;
-    this.#show(step, { status: "done", setAside, note: setAside ? "The files of the failed attempts were set aside. The stronger model starts without them." : "The stronger model starts a fresh conversation." });
+    this.show(step, { status: "done", setAside, note: setAside ? "The files of the failed attempts were set aside. The stronger model starts without them." : "The stronger model starts a fresh conversation." });
   }
 
   /** The lead may send several briefs at once; the helper takes them one by one. */
-  help(brief) {
-    const next = (this.helping ?? Promise.resolve()).then(() => this.#help(brief));
+  help(lead, brief) {
+    const next = (this.helping ?? Promise.resolve()).then(() => this.#help(lead, brief));
     this.helping = next.catch(() => {});
     return next;
   }
 
   /** One helper for the whole task, so it remembers earlier briefs. */
-  async #help(brief) {
-    const model = this.task.models.helper;
-    const known = this.task.lanes.find((lane) => lane.key === "helper" && lane.model === model);
-    const lane = known ?? (await this.app.tasks.openLane(this.task, { key: "helper", label: "Helper", model }));
+  async #help({ key: lead, helper: model, cwd }, brief) {
+    const key = lead === "main" ? "helper" : `helper-${lead}`;
+    const known = this.task.lanes.find((lane) => lane.key === key && lane.model === model);
+    const lane = known ?? (await this.app.tasks.openLane(this.task, { key, label: "Helper", model, cwd }));
     const { text, error } = await this.#turn(lane, "Helper", { text: `${brief}\n\nYou are helping another agent. Do exactly this and nothing more. Report what you did, what you found, the exact output of any check you ran, and anything that did not fit the brief.`, optional: true });
     return text || `The helper stopped early (${error ?? "no answer"}). Do this part yourself.`;
   }
 
   /** A turn by a fresh agent that has not seen the main conversation. */
-  async step(name, role, { readOnly, cwd, from, model, ...options }) {
+  async step(name, role, { readOnly, cwd, from, model, node, helper, mix, ...options }) {
     const chosen = model ?? this.task.models[role] ?? this.task.models.main;
-    const step = this.#begin(name, chosen);
+    const step = this.begin(name, chosen, node);
     const failed = (error) => {
-      this.#show(step, { status: "failed", note: error.message });
+      this.show(step, { status: "failed", note: error.message });
       throw error;
     };
     const lane = await this.app.tasks.openLane(this.task, {
@@ -764,39 +785,40 @@ class Run {
       model: chosen,
       readOnly,
       from,
+      helper,
+      mix,
       ...(cwd && { cwd }),
     }).catch(failed);
     return { lane, ...(await this.#turn(lane, name, options, step)) };
   }
 
   /** A turn that must end in JSON; asks once more if it does not. */
-  async judge(name, role, text, { onMain, cwd } = {}) {
+  async judge(name, role, text, { onMain, cwd, model, node, readOnly = !cwd } = {}) {
     if (onMain) {
       const said = await this.main(text, { name });
       return parseJson(said.text) ?? parseJson((await this.main("Reply with only the JSON object you were asked for.", { name })).text) ?? {};
     }
-    const readOnly = !cwd && !/^(Verify|Retest)/.test(name); // reproducing may need scratch files
-    const { lane, text: said } = await this.step(name, role, { readOnly, cwd, text });
-    const answer = parseJson(said) ?? parseJson((await this.#turn(lane, name, { text: "Reply with only the JSON object you were asked for." })).text);
+    const { lane, text: said } = await this.step(name, role, { readOnly, cwd, text, model, node });
+    const answer = parseJson(said) ?? parseJson((await this.#turn(lane, name, { node, text: "Reply with only the JSON object you were asked for." })).text);
     return { ...answer, lane: lane.key };
   }
 
   /** The app repeats a finding's own proof; no model is involved. */
-  async replay(finding) {
-    const step = this.#begin(`Replay the proof: ${finding.title}`);
+  async replay(finding, node) {
+    const step = this.begin(`Replay the proof: ${finding.title}`, undefined, node);
     const result = await this.app.security.replay(finding);
-    this.#show(step, { status: result.verdict === "proven" ? "done" : "failed", ms: Date.now() - step.at, note: result.why });
+    this.show(step, { status: result.verdict === "proven" ? "done" : "failed", ms: Date.now() - step.at, note: result.why });
     return result;
   }
 
   /** Runs the user's check ourselves; a model's word for it is not enough. */
-  async check(cwd = this.task.cwd, whose = "", { shouldFail = false } = {}) {
-    const step = this.#begin(`Check${whose && ` ${whose}`}: ${this.task.check}`);
-    const { exitCode, stdout, stderr } = await this.app.security.run(this.task, this.task.check, { ask: true, cwd, timeoutMs: CHECK_TIMEOUT, signal: this.signal });
+  async check({ command = this.task.check, cwd = this.task.cwd, whose = "", shouldFail = false, node } = {}) {
+    const step = this.begin(`Check${whose && ` ${whose}`}: ${command}`, undefined, node);
+    const { exitCode, stdout, stderr } = await this.app.security.run(this.task, command, { ask: true, cwd, timeoutMs: CHECK_TIMEOUT, signal: this.signal });
     const output = `${stdout}\n${stderr}`.trim();
     this.passed = exitCode === 0;
     const note = this.passed ? "Passed" : shouldFail ? "Fails, as it should before the work is done" : `Failed with exit code ${exitCode}`;
-    this.#show(step, { status: this.passed === shouldFail ? "failed" : "done", ms: Date.now() - step.at, note, output: output.slice(-4000) });
+    this.show(step, { status: this.passed === shouldFail ? "failed" : "done", ms: Date.now() - step.at, note, output: output.slice(-4000) });
     return { passed: this.passed, output };
   }
 
@@ -810,17 +832,17 @@ class Run {
     return dir;
   }
 
-  async racer(role, n, won) {
-    const letter = "ABC"[n];
+  async racer(model, n, won, { text, firstWins, node }) {
+    const letter = "ABCDE"[n];
     const dir = await this.copy(letter);
     const before = await this.#snapshot(dir);
     if (!before) throw new Error(`The copy to work in could not be saved: ${this.noUndo}`);
-    const { lane, turnId } = await this.step(`Racer ${letter}`, role, { from: this.history, cwd: dir, text: this.text, images: this.images, optional: true, until: won.signal });
+    const { lane, turnId } = await this.step(`Racer ${letter}`, undefined, { model, node, from: this.history, cwd: dir, text, images: this.images, optional: true, until: won.signal });
     if (won.signal.aborted) return {};
     const after = await this.app.snapshots.take(dir, before);
     const diff = await this.app.snapshots.diff(dir, before, after);
-    const check = diff && this.task.check ? (await this.check(dir, letter)).passed : undefined;
-    if (check && this.task.firstWins) won.abort();
-    return { letter, lane: lane.key, turnId, dir, before, after, diff, check, stats: await fileStats(this.app.snapshots, dir, before, after) };
+    const check = diff && this.task.check ? (await this.check({ cwd: dir, whose: letter, node })).passed : undefined;
+    if (check && firstWins) won.abort();
+    return { letter, model, lane: lane.key, turnId, dir, before, after, diff, check, stats: await fileStats(this.app.snapshots, dir, before, after) };
   }
 }

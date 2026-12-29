@@ -270,9 +270,9 @@ export class Tasks {
    * conversation, which also works across different model hosts.
    * `beforeTurnId` leaves out that turn and everything after it.
    */
-  async openLane(task, { key, label, model, cwd = task.cwd, from, beforeTurnId, readOnly }) {
+  async openLane(task, { key, label, model, cwd = task.cwd, from, beforeTurnId, readOnly, helper, mix }) {
     await this.#app.engineUp();
-    const lane = { key, label, model, cwd, readOnly };
+    const lane = { key, label, model, cwd, readOnly, helper, mix };
     // OpenAI refuses sealed thinking and summaries that it did not write.
     const cannotFork = from && model.startsWith(NATIVE) && !from.model.startsWith(NATIVE);
     if (cannotFork) {
@@ -598,10 +598,10 @@ export class Tasks {
   }
 
   /** The lane follow-up questions go to, created or moved to `model` if needed. */
-  async mainLane(task, model) {
+  async mainLane(task, model, more) {
     const main = task.lanes.find((lane) => lane.key === "main");
     if (main) return this.#switchModel(task, main, model);
-    return this.openLane(task, { key: "main", label: "Main", model });
+    return this.openLane(task, { key: "main", label: "Main", model, ...more });
   }
 
   stop(id) {
@@ -821,9 +821,9 @@ export class Tasks {
   }
 
   /** A model asks you something, with answers to click or words of your own. -> your answer, or false */
-  askYou(task, lane, question, signal) {
+  askYou(task, lane, question, signal, options) {
     if (task.archived) return false; // nobody would see it
-    return this.#askUser(task, lane, { method: "app/question", params: question }, signal);
+    return this.#askUser(task, lane, { method: "app/question", params: question }, signal, options);
   }
 
   #settle(task, lane, id, params, check) {
