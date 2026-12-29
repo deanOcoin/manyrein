@@ -13,7 +13,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 test("every tool says what it is for, and what it says fits", async (t) => {
   const { app } = await toolBench(t);
   const ids = new Set();
-  const engine = /^(?:exec_command|write_stdin|apply_patch|update_plan|view_image|web_search|tool_search|exec|wait|shell|sleep|spawn_agent|mcp)/;
+  const engine = /^(?:exec_command|write_stdin|apply_patch|update_plan|view_image|web_search|tool_search|exec|wait|shell|sleep|spawn_agent)$|^mcp/;
   for (const pack of app.tools.view()) {
     assert.ok(pack.name && pack.about && pack.icon, pack.id);
     for (const { id, input, required } of pack.tools) {
@@ -23,7 +23,7 @@ test("every tool says what it is for, and what it says fits", async (t) => {
       ids.add(id);
       assert.ok(tool.about.length > 20 && /[.]$/.test(tool.about), `${id} needs a sentence for people`);
       assert.ok(tool.description.length > 20 && tool.description.length < 900, `${id}: ${tool.description.length} characters go out with every step`);
-      assert.ok(["none", "folder", "lookup", "web", "target"].includes(tool.reach), id);
+      assert.ok(["none", "folder", "lookup", "web", "target", "browser", "computer"].includes(tool.reach), id);
       assert.ok(tool.reach !== "lookup" || tool.asks?.length, `${id} does not say whom it asks`);
       assert.ok(required.every((name) => input[name]), id);
       assert.ok(!tool.sample || Object.keys(tool.sample).every((name) => input[name]), `${id}: its sample does not fit`);

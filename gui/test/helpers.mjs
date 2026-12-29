@@ -161,7 +161,7 @@ export async function toolBench(t, files = {}, { packs, scope = ["127.0.0.1", "l
     settings: { ...settings },
     shield: new SecretShield("test"),
     emit() {},
-    hosts: { key() {}, model() {}, host: (id) => ({ id, name: id }) },
+    hosts: { key() {}, model() {}, eyes() {}, host: (id) => ({ id, name: id }) },
     tasks: { signalOf() {}, addCost() {}, log: () => [], list: () => [], exec: run, mayRun: async () => ({ decision: "allow", by: "rule", reason: "a test" }) },
   };
   app.modes = { hasHelper: () => false };
