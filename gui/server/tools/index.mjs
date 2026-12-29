@@ -18,6 +18,7 @@
 //                 "target"  goes to hosts in the scope of an engagement
 //                 "browser" uses the app's browser; in an engagement, only for its scope
 //                 "computer" uses your screen, mouse, keyboard and programs
+//                 "linux"   runs in a Linux machine that has only the project folder
 //   asks          the services of a "lookup" tool: ["api.osv.dev"]
 //   sends         what leaves the computer, in plain words
 //   costs         what one use costs, for people: "about $0.006 each"
@@ -39,11 +40,12 @@ import browser from "./browser.mjs";
 import computer from "./computer.mjs";
 import decode from "./decode.mjs";
 import help from "./help.mjs";
+import linux from "./linux.mjs";
 import recon from "./recon.mjs";
 import report from "./report.mjs";
 import web from "./web.mjs";
 
-const PACKS = [help, web, browser, computer, decode, recon, report];
+const PACKS = [help, web, browser, computer, linux, decode, recon, report];
 
 const LONGEST = 30_000; // characters of one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;
@@ -107,7 +109,7 @@ export class Tools {
     const engagement = this.#app.security.engagementOf(task);
     if (tool.reach === "target" && !engagement) return "It needs a security engagement, which says what may be tested.";
     if (tool.reach === "computer" && engagement) return "It would get around the scope of the engagement.";
-    if (["target", "browser"].includes(tool.reach) && engagement?.passive && !tool.passive) return "This engagement is look-only.";
+    if (["target", "browser", "linux"].includes(tool.reach) && engagement?.passive && !tool.passive) return "This engagement is look-only.";
     if (["lookup", "web"].includes(tool.reach) && engagement?.private) return "This engagement keeps its data away from other services.";
     if (tool.needs && !this.#app.hosts.key(this.#app.hosts.host(tool.needs))) return `It needs a key for ${this.#app.hosts.host(tool.needs).name}.`;
     if (tool.writes && (lane?.readOnly || task.access === "look")) return "This step may not change files.";
@@ -272,7 +274,7 @@ export class Tools {
     const missing = (tool.required ?? []).find((name) => args?.[name] == null || args[name] === "");
     if (missing) throw new No(`"${missing}" is missing.`);
 
-    const isTarget = tool.reach === "target" || (tool.reach === "browser" && Boolean(task.engagementId));
+    const isTarget = tool.reach === "target" || (["browser", "linux"].includes(tool.reach) && Boolean(task.engagementId));
     let check;
     if (isTarget) {
       const engagement = security.engagementOf(task);

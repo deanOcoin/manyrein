@@ -1,0 +1,441 @@
+// Linux machines inside the app, for tools that only exist there. On a Mac this is
+// Apple's own open-source engine, kept in the app's folder: nothing is installed
+// on the system and no other app is needed. Docker and Podman work as well.
+//
+// A machine is prepared once and becomes an image. Every task then gets its own
+// copy of it, with nothing of your computer in it but the project folder.
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import dns from "node:dns/promises";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { cleanEnv } from "./engine.mjs";
+import { inScope, parseScope } from "./policy.mjs";
+import { No, isPrivate } from "./reach.mjs";
+
+const run = promisify(execFile);
+const APPLE = {
+  version: "1.8.0",
+  url: "https://github.com/apple/container/releases/download/1.8.0/container-1.8.0-installer-signed.pkg",
+  sha256: "bfa054108ad09e93d338d5a1c3e78eb36b7520893e38650aad47ffefa984fe45",
+  size: 170_667_213,
+};
+const LONGEST = 400_000; // characters of output that are read at all
+const USER = "worker"; // commands of models run as this one, who cannot change the network lock
+
+/**
+ * `sets` are groups of programs that can be added; the first ones are there from
+ * the start. `check` names a program that shows a set is there.
+ */
+export const MACHINES = [
+  {
+    id: "kali",
+    name: "Kali Linux",
+    about: "The usual tools for security tests, ready to run.",
+    image: "docker.io/kalilinux/kali-rolling:latest",
+    manager: "apt",
+    size: "about 1.5 GB",
+    sets: [
+      { id: "network", name: "Networks", start: true, packages: "nmap ncat netcat-openbsd dnsutils whois tcpdump masscan sslscan testssl.sh snmp smbclient ldap-utils" },
+      { id: "web", name: "Web", start: true, packages: "sqlmap ffuf gobuster feroxbuster nikto whatweb wafw00f nuclei httpx-toolkit subfinder dirb wordlists seclists" },
+      { id: "code", name: "Code and secrets", start: true, packages: "git python3 python3-pip python3-venv pipx jq ripgrep file binutils xxd gitleaks trivy" },
+      { id: "passwords", name: "Password hashes", packages: "john hashcat hashid" },
+      { id: "reversing", name: "Reverse engineering", packages: "gdb radare2 binwalk checksec strace ltrace upx-ucl python3-pwntools" },
+      { id: "forensics", name: "Forensics", packages: "foremost sleuthkit yara libimage-exiftool-perl steghide tshark pdf-parser oletools" },
+      { id: "directory", name: "Active Directory", packages: "impacket-scripts netexec bloodhound.py certipy-ad enum4linux-ng" },
+    ],
+  },
+  {
+    id: "ubuntu",
+    name: "Ubuntu for building",
+    about: "Compilers and languages, to build and test on Linux without touching your Mac.",
+    image: "docker.io/library/ubuntu:24.04",
+    manager: "apt",
+    size: "about 900 MB",
+    sets: [
+      { id: "build", name: "Compilers", start: true, packages: "build-essential cmake ninja-build pkg-config git curl ca-certificates jq ripgrep file unzip zip" },
+      { id: "languages", name: "Python, Node.js, Go", start: true, packages: "python3 python3-pip python3-venv nodejs npm golang-go" },
+      { id: "more", name: "Java, Ruby, PHP, Rust", packages: "default-jdk-headless maven ruby-full php-cli composer rustc cargo" },
+      { id: "debugging", name: "Debugging", packages: "gdb valgrind strace ltrace linux-tools-generic" },
+      { id: "databases", name: "Databases", packages: "postgresql sqlite3 redis-server mariadb-server" },
+    ],
+  },
+  { id: "debian", name: "Debian", about: "A plain, stable system.", image: "docker.io/library/debian:stable-slim", manager: "apt", size: "about 200 MB", sets: [{ id: "basics", name: "Basics", start: true, packages: "git curl ca-certificates python3 jq ripgrep file procps" }] },
+  { id: "alpine", name: "Alpine", about: "Tiny and ready within a second.", image: "docker.io/library/alpine:3.22", manager: "apk", size: "about 60 MB", sets: [{ id: "basics", name: "Basics", start: true, packages: "bash git curl python3 jq ripgrep file" }] },
+  { id: "fedora", name: "Fedora", about: "Recent versions of everything.", image: "docker.io/library/fedora:latest", manager: "dnf", size: "about 500 MB", sets: [{ id: "basics", name: "Basics", start: true, packages: "git curl python3 jq ripgrep file gcc make procps-ng" }] },
+  { id: "parrot", name: "Parrot Security", about: "Another system made for security work.", image: "docker.io/parrotsec/core:latest", manager: "apt", size: "about 900 MB", sets: [{ id: "basics", name: "Basics", start: true, packages: "nmap ncat dnsutils whois sqlmap nikto whatweb git python3 jq ripgrep file" }] },
+  { id: "remnux", name: "REMnux", about: "Everything for taking malware apart. Large.", image: "docker.io/remnux/remnux-distro:noble", manager: "apt", size: "about 14 GB", sets: [] },
+];
+
+const INSTALL = {
+  apt: (names) => `export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ${names}`,
+  apk: (names) => `apk add --no-cache ${names}`,
+  dnf: (names) => `dnf install -y -q ${names}`,
+};
+/** What every machine needs for the lock and for running commands. */
+const BASE = { apt: "iptables ca-certificates procps coreutils", apk: "iptables ip6tables ca-certificates procps coreutils shadow", dnf: "iptables-nft ca-certificates procps-ng coreutils shadow-utils" };
+
+const quote = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
+/** Named outright, because engines disagree about what an image starts by itself. */
+const WAITS = (image) => ["--entrypoint", "/bin/sh", image, "-c", "sleep infinity"];
+const PACKAGE = /^[a-z0-9][a-z0-9+._-]{0,80}$/i;
+
+/** Hosts and addresses that a command mentions. */
+const hostsIn = (command) => [...new Set(command.match(/(?:\d{1,3}\.){3}\d{1,3}|(?:[a-z0-9](?:[a-z0-9-]{0,62})\.)+[a-z][a-z0-9-]{1,62}/gi) ?? [])];
+
+export class Linux {
+  #app;
+  #found; // the engine in use
+  #starting;
+  #machines = new Map(); // container name -> what its network is set to
+  #jobs = new Map(); // job id -> { name, task, command, at }
+  #work; // { id, text, share } while something is being downloaded or prepared
+
+  constructor(app) {
+    this.#app = app;
+    this.dir = app.store.path("linux");
+  }
+
+  // --------------------------------------------------------------- engine
+
+  get #program() {
+    return path.join(this.dir, `container-${APPLE.version}`, "Payload/bin/container");
+  }
+
+  /** Whether Apple's engine can run here at all: an Apple chip and macOS 26. */
+  get #hasApple() {
+    return process.platform === "darwin" && process.arch === "arm64" && Number(os.release().split(".")[0]) >= 25;
+  }
+
+  #quick = (program, args) => run(program, args, { timeout: 5000, env: cleanEnv(process.env) }).then(({ stdout }) => stdout.trim(), () => undefined);
+
+  /** -> { kind, name, program } of an engine that is ready, or undefined. `choice`: "auto", "apple" or "docker" */
+  async #look(choice = this.#app.settings.linuxEngine ?? "auto") {
+    if (choice !== "docker" && this.#hasApple && fs.existsSync(this.#program)) return { kind: "apple", name: "Built in (Apple)", program: this.#program };
+    if (choice === "apple") return undefined;
+    for (const program of ["docker", "podman"]) {
+      const version = await this.#quick(program, ["version", "--format", "{{.Server.Version}}"]);
+      if (version) return { kind: program, name: program === "docker" ? "Docker" : "Podman", program };
+    }
+  }
+
+  async engine() {
+    this.#found ??= await this.#look();
+    if (!this.#found) return undefined;
+    if (this.#found.kind === "apple") await (this.#starting ??= this.#startApple().catch((error) => ((this.#starting = undefined), Promise.reject(error))));
+    return this.#found;
+  }
+
+  async #startApple() {
+    const state = await this.#quick(this.#program, ["system", "status"]);
+    if (/^status\s+running/m.test(state ?? "")) return;
+    fs.mkdirSync(path.join(this.dir, "data"), { recursive: true, mode: 0o700 });
+    await run(this.#program, ["system", "start", "--app-root", path.join(this.dir, "data"), "--install-root", path.join(this.dir, `container-${APPLE.version}`, "Payload"), "--enable-kernel-install", "--timeout", "60"], { timeout: 180_000, env: cleanEnv(process.env) }).catch((error) => {
+      throw new Error(`Linux could not be started: ${(error.stderr || error.message).trim().split("\n").at(-1)}`);
+    });
+    this.#ours = true;
+  }
+  #ours = false; // we started it, so we end it
+
+  /** One call of the engine. -> { code, stdout, stderr } */
+  async #call(args, { timeout = 60_000, signal, input } = {}) {
+    const engine = await this.engine();
+    if (!engine) throw new No("There is no Linux here yet. It can be set up on the Tools page.");
+    return new Promise((resolve, reject) => {
+      const child = spawn(engine.program, args, { env: cleanEnv(process.env), stdio: ["pipe", "pipe", "pipe"] });
+      const out = { stdout: "", stderr: "" };
+      for (const name of ["stdout", "stderr"]) child[name].setEncoding("utf8").on("data", (chunk) => out[name].length < LONGEST && (out[name] += chunk));
+      const timer = setTimeout(() => child.kill("SIGKILL"), timeout);
+      const stop = () => child.kill("SIGKILL");
+      signal?.addEventListener("abort", stop, { once: true });
+      child.stdin.on("error", () => {});
+      child.stdin.end(input);
+      child.on("error", reject);
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", stop);
+        signal?.aborted ? reject(signal.reason) : resolve({ code: code ?? 124, ...out });
+      });
+    });
+  }
+
+  async #must(args, what, options) {
+    const { code, stdout, stderr } = await this.#call(args, options);
+    if (code) throw new Error(`${what}: ${(stderr || stdout).trim().split("\n").slice(-3).join(" ").slice(0, 400)}`);
+    return stdout;
+  }
+
+  #tell(work) {
+    this.#work = work;
+    this.#app.emit("patch", { patch: { linux: { ...this.#last, work } } });
+  }
+  #last = {};
+
+  /** What the Tools page shows. */
+  async status() {
+    const engine = await this.engine().catch((error) => ({ name: "", problem: error.message }));
+    const others = engine?.kind === "apple" || this.#hasApple ? await this.#look("docker") : undefined;
+    const list = engine && !engine.problem ? (await this.#call(["image", "ls"], { timeout: 15_000 }).catch(() => ({ stdout: "" }))).stdout : "";
+    const ready = (id) => new RegExp(`manyrein/${id}\\s`).test(list);
+    this.#last = {
+      engine: engine && { name: engine.name, kind: engine.kind, problem: engine.problem },
+      builtIn: this.#hasApple ? (fs.existsSync(this.#program) ? "installed" : "available") : "unavailable",
+      docker: others?.name,
+      size: APPLE.size,
+      machines: MACHINES.map(({ id, name, about, size, sets }) => ({ id, name, about, size, sets: sets.map(({ id: set, name: title, start, packages }) => ({ id: set, name: title, start, packages })), ready: ready(id) })),
+    };
+    return { ...this.#last, work: this.#work };
+  }
+
+  /** Downloads Apple's engine into the app's folder, and checks that it is really Apple's. */
+  async install() {
+    if (!this.#hasApple) throw new No("The built-in Linux needs a Mac with an Apple chip and macOS 26. Docker or Podman work too.");
+    if (fs.existsSync(this.#program)) return;
+    const partial = path.join(this.dir, "partial");
+    fs.rmSync(partial, { recursive: true, force: true });
+    fs.mkdirSync(partial, { recursive: true, mode: 0o700 });
+    const file = path.join(partial, "container.pkg");
+    try {
+      this.#tell({ id: "engine", text: "Downloading Apple's Linux engine", share: 0 });
+      const response = await fetch(APPLE.url);
+      if (!response.ok) throw new Error(`The download failed: ${response.status}`);
+      const hash = createHash("sha256");
+      const out = fs.createWriteStream(file, { mode: 0o600 });
+      let got = 0;
+      let told = 0;
+      for await (const chunk of response.body) {
+        hash.update(chunk);
+        if (!out.write(chunk)) await new Promise((resolve) => out.once("drain", resolve));
+        got += chunk.length;
+        if (Date.now() - told > 250) (told = Date.now()), this.#tell({ id: "engine", text: "Downloading Apple's Linux engine", share: got / APPLE.size });
+      }
+      await new Promise((resolve, reject) => out.end((error) => (error ? reject(error) : resolve())));
+      if (hash.digest("hex") !== APPLE.sha256) throw new Error("The downloaded engine does not match its checksum, so it was not used.");
+      this.#tell({ id: "engine", text: "Unpacking" });
+      const { stdout } = await run("/usr/sbin/pkgutil", ["--check-signature", file]);
+      if (!/Developer ID Installer: Apple Inc\./.test(stdout)) throw new Error("The downloaded engine is not signed by Apple, so it was not used.");
+      await run("/usr/sbin/pkgutil", ["--expand-full", file, path.join(partial, "unpacked")], { timeout: 120_000 });
+      fs.renameSync(path.join(partial, "unpacked"), path.join(this.dir, `container-${APPLE.version}`));
+      this.#found = undefined;
+      this.#tell({ id: "engine", text: "Starting it for the first time" });
+      await this.engine();
+    } finally {
+      fs.rmSync(partial, { recursive: true, force: true });
+      this.#tell(undefined);
+      this.#app.emit("patch", { patch: { linux: await this.status() } });
+    }
+  }
+
+  // ------------------------------------------------------------- machines
+
+  #definition(id) {
+    const found = MACHINES.find((machine) => machine.id === id);
+    if (!found) throw new No(`There is no machine "${id}". There are: ${MACHINES.map((machine) => machine.id).join(", ")}.`);
+    return found;
+  }
+
+  #preparing = new Map(); // machine id -> its promise, so two tasks do not do it twice
+
+  /** Gets a system, installs its programs, and keeps the result as an image. */
+  prepare(id, wanted) {
+    const machine = this.#definition(id);
+    if (!this.#preparing.has(id)) this.#preparing.set(id, this.#prepare(machine, wanted).finally(() => this.#preparing.delete(id)));
+    return this.#preparing.get(id);
+  }
+
+  async #prepare({ id, name, image, manager, sets }, wanted) {
+    const chosen = sets.filter((set) => (wanted ? wanted.includes(set.id) : set.start));
+    const from = (await this.#isReady(id)) ? `manyrein/${id}` : image;
+    const box = `manyrein-prepare-${id}`;
+    const say = (text) => this.#tell({ id, text: `${name}: ${text}` });
+    try {
+      if (!(await this.engine())) await this.install();
+      await this.#call(["rm", "-f", box]);
+      say("getting the system");
+      await this.#must(["run", "-d", "--name", box, ...WAITS(from)], `${name} could not be downloaded`, { timeout: 1_800_000 });
+      const exec = (command, what) => this.#must(["exec", box, "sh", "-c", command], what, { timeout: 1_800_000 });
+      say("installing the basics");
+      await exec(`${INSTALL[manager](BASE[manager])}; id ${USER} >/dev/null 2>&1 || useradd -m -s /bin/sh ${USER}`, `${name} could not be prepared`);
+      for (const [n, set] of chosen.entries()) {
+        this.#tell({ id, text: `${name}: installing ${set.name}`, share: n / chosen.length });
+        // One name that a new release dropped must not cost all the others.
+        const { code } = await this.#call(["exec", box, "sh", "-c", INSTALL[manager](set.packages)], { timeout: 1_800_000 });
+        if (code) await this.#call(["exec", box, "sh", "-c", `for p in ${set.packages}; do ${INSTALL[manager]("$p").replace("apt-get update -qq && ", "")} || echo "missing: $p"; done`], { timeout: 1_800_000 });
+      }
+      if (manager === "apt") await this.#call(["exec", box, "sh", "-c", "apt-get clean; rm -rf /var/lib/apt/lists/*"]);
+      say("saving it");
+      await this.#must(["commit", box, `manyrein/${id}:latest`], `${name} could not be saved`, { timeout: 900_000 });
+    } finally {
+      await this.#call(["rm", "-f", box]).catch(() => {});
+      this.#tell(undefined);
+      this.#app.emit("patch", { patch: { linux: await this.status() } });
+    }
+  }
+
+  async #isReady(id) {
+    if (!(await this.engine())) return false;
+    const { stdout } = await this.#call(["image", "ls"], { timeout: 15_000 });
+    return new RegExp(`manyrein/${id}\\s`).test(stdout);
+  }
+
+  async remove(id) {
+    this.#definition(id);
+    for (const box of await this.#boxes()) if (box.endsWith(`-${id}`)) await this.#call(["rm", "-f", box]);
+    await this.#must(["image", "rm", `manyrein/${id}:latest`], "It could not be removed");
+    this.#app.emit("patch", { patch: { linux: await this.status() } });
+  }
+
+  async #boxes() {
+    const { stdout } = await this.#call(["ps", "-a"], { timeout: 15_000 }).then((result) => (result.code ? this.#call(["ls", "-a"], { timeout: 15_000 }) : result));
+    return [...new Set(stdout.match(/manyrein-[\w-]+/g) ?? [])];
+  }
+
+  /** The copy of a machine that belongs to one task and one folder. It is started when it is first needed. */
+  async #box(task, lane, id) {
+    const isLook = task.access === "look" || lane.readOnly;
+    const key = createHash("sha256").update(`${task.id} ${lane.cwd} ${isLook}`).digest("hex").slice(0, 12);
+    const name = `manyrein-${key}-${id}`;
+    if (this.#machines.has(name)) return name;
+    if ((await this.#boxes()).includes(name)) await this.#call(["rm", "-f", name]); // from before the app was closed
+    const share = this.#found.kind === "apple" ? ["--mount", `type=bind,source=${lane.cwd},target=/work${isLook ? ",readonly" : ""}`] : ["-v", `${lane.cwd}:/work${isLook ? ":ro" : ""}`];
+    await this.#must(["run", "-d", "--name", name, "--cap-add", "NET_ADMIN", ...share, "-w", "/work", ...WAITS(`manyrein/${id}:latest`)], "The machine did not start", { timeout: 120_000 });
+    this.#machines.set(name, undefined);
+    return name;
+  }
+
+  /**
+   * What a command may reach: nothing, the public internet, or the hosts of an
+   * engagement that it names. Rules and names are set as root; the command runs
+   * as somebody who cannot change them.
+   */
+  async #lock(name, task, command) {
+    const engagement = this.#app.security.engagementOf(task);
+    const rules = ["iptables -P OUTPUT DROP", "iptables -F OUTPUT", "iptables -A OUTPUT -o lo -j ACCEPT", "iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"];
+    const names = [];
+    const refused = [];
+    if (engagement) {
+      const domains = parseScope(engagement.scope, engagement.exclude);
+      const named = [...hostsIn(command), ...Object.keys(domains).filter((host) => domains[host] === "allow" && !host.startsWith("*") && !net.isIP(host))];
+      const allowed = new Set();
+      for (const host of new Set(named.map((host) => host.toLowerCase()))) {
+        if (!inScope(domains, host)) {
+          if (hostsIn(command).includes(host) && /\.\d|\.[a-z]{2,}$/i.test(host) && !/\.(?:txt|json|xml|py|sh|js|html|php|csv|log|md|nse|conf|ya?ml|lst|out|gz|zip)$/i.test(host)) refused.push(host);
+          continue;
+        }
+        const list = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true, family: 4 }).catch(() => []);
+        for (const { address } of list) {
+          if (domains[address] === "deny" || (isPrivate(address) && domains[address] !== "allow")) continue;
+          allowed.add(address);
+          if (!net.isIP(host)) names.push(`${address} ${host}`);
+        }
+      }
+      for (const line of engagement.scope) if (/^\d+\.\d+\.\d+\.\d+(?:\/\d+)?$/.test(line.trim())) allowed.add(line.trim());
+      for (const [host, rule] of Object.entries(domains)) if (rule === "deny" && net.isIP(host) === 4) rules.push(`iptables -A OUTPUT -d ${host} -j REJECT`);
+      for (const address of allowed) if (!address.startsWith("127.")) rules.push(`iptables -A OUTPUT -d ${address} -j ACCEPT`);
+    } else if (["internet", "full", "bypass"].includes(task.access)) {
+      // The machine's own name server first; then everything but your computer and your network.
+      rules.push("for s in $(sed -n 's/^nameserver //p' /etc/resolv.conf); do iptables -A OUTPUT -d $s -p udp --dport 53 -j ACCEPT; iptables -A OUTPUT -d $s -p tcp --dport 53 -j ACCEPT; done");
+      for (const range of ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "224.0.0.0/3"]) rules.push(`iptables -A OUTPUT -d ${range} -j REJECT`);
+      rules.push("iptables -A OUTPUT -j ACCEPT");
+    }
+    rules.push("iptables -A OUTPUT -j REJECT", "ip6tables -P OUTPUT DROP 2>/dev/null; true");
+    const script = `set -e\n${rules.join("\n")}\nsed -i '/# scope$/d' /etc/hosts 2>/dev/null || { grep -v '# scope$' /etc/hosts > /tmp/hosts; cat /tmp/hosts > /etc/hosts; }\n${names.map((line) => `echo ${quote(`${line} # scope`)} >> /etc/hosts`).join("\n")}`;
+    if (this.#machines.get(name) === script) return refused;
+    await this.#must(["exec", name, "sh", "-c", script], "The network lock could not be set, so nothing was run");
+    this.#machines.set(name, script);
+    return refused;
+  }
+
+  /** What is there to use, with a first start if you agree. */
+  async assertReady(id, leave) {
+    const machine = this.#definition(id);
+    if (this.#preparing.has(id)) return this.#preparing.get(id);
+    if (await this.#isReady(id)) return;
+    const engine = await this.engine();
+    const parts = [!engine && `Apple's Linux engine (${Math.round(APPLE.size / 1e6)} MB, kept in this app's folder)`, `${machine.name} (${machine.size})`].filter(Boolean);
+    if (!(await leave({ title: `May I set up ${machine.name}?`, detail: `This downloads ${parts.join(" and ")}. It happens once and takes a few minutes. You can remove it on the Tools page.`, once: true }))) throw new No("The user does not want that. Use the tools that are there.");
+    await this.prepare(id);
+  }
+
+  /** Runs one command. -> { code, output, refused }; `refused` are hosts it named that the scope does not cover */
+  async exec(task, lane, id, command, { timeout = 120_000, signal, input } = {}) {
+    await this.engine();
+    const name = await this.#box(task, lane, id);
+    const refused = await this.#lock(name, task, command);
+    const mark = randomBytes(5).toString("hex");
+    const seconds = Math.ceil(timeout / 1000);
+    // Ending the engine's client would leave the command running in the machine, so it can be found by its mark.
+    const stop = () => this.#call(["exec", name, "pkill", "-KILL", "-f", mark]).catch(() => {});
+    signal?.addEventListener("abort", stop, { once: true });
+    try {
+      const { code, stdout, stderr } = await this.#call(["exec", ...(input == null ? [] : ["-i"]), "-u", USER, "-w", "/work", "-e", `HOME=/home/${USER}`, "-e", "TERM=dumb", name, "timeout", "-k", "3", String(seconds), "sh", "-c", `: ${mark}; ${command}`], { timeout: timeout + 15_000, signal, input });
+      return { code, output: [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join("\n"), refused };
+    } finally {
+      signal?.removeEventListener("abort", stop);
+    }
+  }
+
+  /** Something that takes long goes on by itself; its output waits in a file. -> job id */
+  async begin(task, lane, id, command) {
+    const job = randomBytes(3).toString("hex");
+    const { code, output, refused } = await this.exec(task, lane, id, `mkdir -p /tmp/jobs; (setsid sh -c ${quote(`${command}; echo "(exit code $?)"`)} > /tmp/jobs/${job}.log 2>&1 & echo $! > /tmp/jobs/${job}.pid)`, { timeout: 20_000 });
+    if (code) throw new Error(`It did not start: ${output}`);
+    this.#jobs.set(job, { task: task.id, lane, id, command, at: Date.now() });
+    return { job, refused };
+  }
+
+  async job(task, job, { start = 0, stop, signal } = {}) {
+    const known = this.#jobs.get(job);
+    if (!known || known.task !== task.id) throw new No(`There is no job "${job}". Running: ${[...this.#jobs].filter(([, entry]) => entry.task === task.id).map(([id]) => id).join(", ") || "none"}.`);
+    const { output } = await this.exec(task, known.lane, known.id, `${stop ? `kill -- -$(cat /tmp/jobs/${job}.pid) 2>/dev/null; sleep 0.3; ` : ""}kill -0 $(cat /tmp/jobs/${job}.pid) 2>/dev/null && echo RUNNING || echo DONE; wc -c < /tmp/jobs/${job}.log; tail -c +${Math.max(0, Number(start) || 0) + 1} /tmp/jobs/${job}.log | tail -c 20000`, { signal });
+    const [state, size, ...rest] = output.split("\n");
+    return { running: state === "RUNNING", size: Number(size), text: rest.join("\n"), command: known.command, seconds: Math.round((Date.now() - known.at) / 1000) };
+  }
+
+  /** Adds programs to a task's machine. The app does it as root, with the package servers open for that moment. */
+  async add(task, lane, id, packages, signal) {
+    const wrong = packages.find((name) => !PACKAGE.test(name));
+    if (!packages.length || wrong !== undefined) throw new No(wrong === undefined ? "Say which packages." : `"${wrong}" is not a package name.`);
+    await this.engine();
+    const name = await this.#box(task, lane, id);
+    this.#machines.set(name, undefined); // the lock is set again before the next command
+    await this.#must(["exec", name, "sh", "-c", "iptables -P OUTPUT ACCEPT; iptables -F OUTPUT"], "The machine did not answer");
+    try {
+      return await this.#must(["exec", name, "sh", "-c", `${INSTALL[this.#definition(id).manager](packages.map(quote).join(" "))} 2>&1 | tail -5`], "They could not be installed", { timeout: 900_000, signal });
+    } finally {
+      await this.#lock(name, task, "");
+    }
+  }
+
+  /** What to type in a terminal to look around in a machine yourself. */
+  async shellCommand(id, cwd) {
+    const engine = await this.engine();
+    if (!engine || !(await this.#isReady(id))) throw new No("Set this machine up first.");
+    return `${quote(engine.program)} run --rm -it -v ${quote(cwd)}:/work -w /work --entrypoint ${id === "alpine" ? "/bin/sh" : "/bin/bash"} ${quote(`manyrein/${id}:latest`)}`;
+  }
+
+  /** A task that is gone needs its machines no more. */
+  async forget(task) {
+    for (const [job, entry] of this.#jobs) if (entry.task === task.id) this.#jobs.delete(job);
+    if (!this.#machines.size) return;
+    const lanes = [task.cwd, ...task.lanes.map((lane) => lane.cwd)];
+    for (const cwd of new Set(lanes)) for (const isLook of [true, false]) {
+      const key = createHash("sha256").update(`${task.id} ${cwd} ${isLook}`).digest("hex").slice(0, 12);
+      for (const name of [...this.#machines.keys()].filter((box) => box.startsWith(`manyrein-${key}-`))) {
+        this.#machines.delete(name);
+        await this.#call(["rm", "-f", name]).catch(() => {});
+      }
+    }
+  }
+
+  /** The app ends: so do its machines, and the engine if we started it. */
+  close() {
+    if (!this.#found) return;
+    const end = (args) => spawn(this.#found.program, args, { detached: true, stdio: "ignore", env: cleanEnv(process.env) }).on("error", () => {}).unref();
+    if (this.#machines.size) end(["rm", "-f", ...this.#machines.keys()]);
+    if (this.#ours) setTimeout(() => end(["system", "stop"]), 0);
+  }
+}

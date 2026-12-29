@@ -176,7 +176,7 @@ export class Tasks {
     const allowed = ["title", "models", "effort", "mode", "access", "cap", "check", "private", "archived", "findingId", "hunt", "firstWins"];
     for (const key of allowed) if (key in patch) task[key] = patch[key];
     this.save(task);
-    if (patch.archived) this.stop(id), this.#app.browsers.close(task); // out of sight must not mean still spending
+    if (patch.archived) this.stop(id), this.#app.browsers.close(task), this.#app.linux.forget(task).catch(() => {}); // out of sight must not mean still spending
     else if ("access" in patch && task.status !== "idle") this.#app.emit("toast", { tone: "warn", text: "This applies from the next step on. What is running now keeps its old access; press Stop to end it." });
     // Raising the cap answers the question whether to go on.
     const asked = "cap" in patch && this.pending().find((view) => view.taskId === id && view.method === "app/budget");

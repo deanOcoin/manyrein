@@ -13,6 +13,7 @@ import { Browsers } from "./browser.mjs";
 import { Computer } from "./computer.mjs";
 import { Flows } from "./flow-library.mjs";
 import { Hosts, cleanKey } from "./hosts.mjs";
+import { Linux } from "./linux.mjs";
 import { Modes } from "./modes.mjs";
 import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
 import { Security } from "./security.mjs";
@@ -62,6 +63,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
   app.tools = new Tools(app);
   app.browsers = new Browsers(app);
   app.computer = new Computer(app);
+  app.linux = new Linux(app);
   app.flows = new Flows(app);
   app.modes = new Modes(app);
   app.engine = new Engine();
@@ -266,6 +268,11 @@ export async function startApp({ dataDir, bin, port, shell }) {
     // The app's own tools
     tryTool: async ({ id, args, cwd, engagementId }) => app.tools.tryOut(id, args, { cwd, engagementId }),
     checkTool: async ({ id, cwd }) => app.tools.check(id, { cwd }),
+    linux: async () => app.linux.status(),
+    installLinux: async () => app.linux.install(),
+    prepareLinux: async ({ id, sets }) => app.linux.prepare(id, sets),
+    removeLinux: async ({ id }) => app.linux.remove(id),
+    linuxShell: async ({ id, cwd }) => ({ command: await app.linux.shellCommand(id, cwd) }),
 
     // Files
     changes: async ({ taskId, before, after, dir }) => {
@@ -426,6 +433,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
       engine.stop();
       app.browsers.stop();
       app.computer.close();
+      app.linux.close();
       web.server.closeAllConnections();
       web.server.close();
     },
