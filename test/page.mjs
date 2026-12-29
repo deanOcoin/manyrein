@@ -1,0 +1,130 @@
+// Opens the app's page in an invisible Chrome and uses it like a person would. The browser
+// speaks the DevTools protocol over a pipe, so it ends together with the test.
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { until } from "./helpers.mjs";
+
+export const CHROME = [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/google-chrome",
+].find((file) => existsSync(file));
+
+export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const KEYS = { Escape: 27, Enter: 13, Tab: 9, Backspace: 8 };
+
+/** Opens the page of a running test app. */
+export async function openPage(t, { url }) {
+  const profile = mkdtempSync(path.join(os.tmpdir(), "gui-page-"));
+  const child = spawn(
+    CHROME,
+    [
+      "--headless=new",
+      "--remote-debugging-pipe",
+      `--user-data-dir=${profile}`,
+      "--no-first-run",
+      "--disable-extensions",
+      "--disable-background-networking",
+      "about:blank",
+    ],
+    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
+  );
+  const gone = new Promise((resolve) => child.once("exit", resolve));
+  t.after(async () => {
+    child.kill("SIGKILL");
+    await gone;
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  const waiting = new Map();
+  const errors = [];
+  let count = 0;
+  let rest = "";
+  let session;
+  child.stdio[4].setEncoding("utf8").on("data", (chunk) => {
+    const parts = (rest + chunk).split("\0");
+    rest = parts.pop();
+    for (const { id, result, error, method, params } of parts.map((part) => JSON.parse(part))) {
+      if (method === "Runtime.exceptionThrown") errors.push(params.exceptionDetails.exception?.description);
+      const [resolve, reject] = waiting.get(id) ?? [];
+      waiting.delete(id);
+      error ? reject?.(new Error(error.message)) : resolve?.(result);
+    }
+  });
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      waiting.set(++count, [resolve, reject]);
+      child.stdio[3].write(`${JSON.stringify({ id: count, method, params, sessionId: session })}\0`);
+    });
+  const { targetInfos } = await send("Target.getTargets");
+  const { targetId } = targetInfos.find(({ type }) => type === "page");
+  session = (await send("Target.attachToTarget", { targetId, flatten: true })).sessionId;
+  await send("Runtime.enable");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1360,
+    height: 880,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
+  /** Runs code in the page and returns its value. */
+  const run = async (code) => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", {
+      expression: code,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description);
+    return result.value;
+  };
+  /** The box of the first visible element that fits and contains the text. */
+  const box = (selector, text = "") =>
+    run(`(() => {
+      const fits = (e) => e.checkVisibility() && e.textContent.includes(${JSON.stringify(text)});
+      const found = [...document.querySelectorAll(${JSON.stringify(selector)})].find(fits);
+      if (!found) return null;
+      found.scrollIntoView({ block: "nearest" });
+      const { left, top, right, bottom } = found.getBoundingClientRect();
+      return { left, top, right, bottom, x: (left + right) / 2, y: (top + bottom) / 2 };
+    })()`);
+  await send("Page.navigate", { url });
+  await until(() => run(`document.querySelectorAll(".choice").length > 8`).catch(() => false));
+
+  let at = { x: 0, y: 0 };
+  const mouse = (type, more) => send("Input.dispatchMouseEvent", { type, ...at, ...more });
+  const move = async (x, y, steps = 4) => {
+    const from = at;
+    for (let n = 1; n <= steps; n++) {
+      at = { x: from.x + ((x - from.x) * n) / steps, y: from.y + ((y - from.y) * n) / steps };
+      await mouse("mouseMoved");
+    }
+  };
+  const point = async (selector, text) => {
+    const place = await box(selector, text);
+    if (!place) throw new Error(`The page has no ${selector} with "${text ?? ""}".`);
+    await move(place.x, place.y);
+    return place;
+  };
+  const press = { button: "left", clickCount: 1 };
+  return {
+    errors,
+    run,
+    box,
+    move,
+    point,
+    async click(selector, text) {
+      await point(selector, text);
+      await mouse("mousePressed", { ...press, buttons: 1 });
+      await mouse("mouseReleased", press);
+      await pause(60);
+    },
+    /** `with`: 4 for Cmd, 8 for Shift */
+    async key(key, modifiers = 0) {
+      const code = KEYS[key] ?? key.toUpperCase().charCodeAt(0);
+      for (const type of ["rawKeyDown", "keyUp"])
+        await send("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode: code, modifiers });
+      await pause(60);
+    },
+    type: (text) => send("Input.insertText", { text }),
+  };
+}

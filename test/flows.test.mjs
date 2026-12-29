@@ -4,7 +4,18 @@ import path from "node:path";
 import test from "node:test";
 import { BUILT_IN } from "../server/flow-library.mjs";
 import { listIn } from "../server/flows.mjs";
-import { curveOf, distanceTo, heightOf, outPort, tidy } from "../web/flow-layout.mjs";
+import {
+  WIDTH,
+  distanceTo,
+  heightOf,
+  inPort,
+  middleOf,
+  outPort,
+  routesOf,
+  tidy,
+  untouched,
+} from "../web/flow-layout.mjs";
+import { GRAPHED, graphOf } from "../web/flow-presets.mjs";
 import { KINDS, closesLoop, problemsOf, readFlow, talkOf } from "../web/flow-rules.mjs";
 import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
 
@@ -56,22 +67,89 @@ async function play(t, flow, respond, options = {}) {
   };
 }
 
-test("flows that come with the app are complete and drawn without overlaps", () => {
-  for (const flow of BUILT_IN) {
-    const stops = problemsOf(flow, { check: "npm test", engagement: "x" }).filter(
-      ({ stops, text }) => stops && !/at least two models/.test(text),
-    );
-    assert.deepEqual([flow.name, stops], [flow.name, []]);
+/** Every graph that comes with the app: the bigger flows, and the modes with few and with many models. */
+const EVERYONE = Object.fromEntries(
+  ["planner", "checker", "second", "third", "fourth", "stronger", "racer3", "judge", "tester", "helper"].map(
+    (role) => [role, `one/${role}`],
+  ),
+);
+const COMES_WITH_IT = [
+  ...BUILT_IN,
+  ...GRAPHED.flatMap((id) =>
+    [
+      { main: "one/main", second: "one/second" },
+      { main: "one/main", ...EVERYONE },
+    ].map((models) => ({
+      ...graphOf(id, models),
+      name: id,
+    })),
+  ),
+];
+
+test("graphs that come with the app are complete, and nothing in them overlaps", () => {
+  for (const flow of COMES_WITH_IT) {
+    const problems = problemsOf(flow, { check: "npm test", engagement: "x" });
+    assert.deepEqual([flow.name, problems], [flow.name, []]);
     for (const node of flow.nodes) assert.ok(node.name && KINDS[node.kind], flow.name);
     for (const [i, a] of flow.nodes.entries())
-      for (const b of flow.nodes.slice(i + 1)) {
+      for (const b of flow.nodes.slice(i + 1))
         assert.ok(
-          a.x !== b.x || a.y + heightOf(a) <= b.y || b.y + heightOf(b) <= a.y,
+          a.x + WIDTH <= b.x || b.x + WIDTH <= a.x || a.y + heightOf(a) <= b.y || b.y + heightOf(b) <= a.y,
           `${flow.name}: ${a.name} covers ${b.name}`,
         );
-      }
   }
-  assert.equal(new Set(BUILT_IN.map(({ id }) => id)).size, BUILT_IN.length);
+  assert.equal(new Set([...BUILT_IN.map(({ id }) => id), ...GRAPHED]).size, BUILT_IN.length + GRAPHED.length);
+});
+
+test("lines go from the right result to the right step, and around the others", () => {
+  const scattered = {
+    ...BUILT_IN[0],
+    name: "moved by hand",
+    nodes: BUILT_IN[0].nodes.map((node, n) => ({ ...node, x: ((n * 5) % 7) * 290, y: ((n * 3) % 5) * 190 })),
+  };
+  for (const flow of [...COMES_WITH_IT, scattered]) {
+    const routes = routesOf(flow);
+    assert.equal(routes.size, flow.edges.length);
+    for (const [edge, points] of routes) {
+      const [start, end] = [edge.from, edge.to].map((id) => flow.nodes.find((node) => node.id === id));
+      const about = `${flow.name}: ${start.name} to ${end.name}`;
+      assert.deepEqual(points[0], outPort(start, edge.out), about);
+      const { x, y } = points.at(-1);
+      const isOnTop = y === end.y && Math.abs(x - inPort(end).x) < 1;
+      const isAtSide = (x === end.x || x === end.x + WIDTH) && y > end.y && y < end.y + heightOf(end);
+      assert.ok(isOnTop || isAtSide, `${about} ends at ${x},${y}`);
+      for (const [n, b] of points.slice(1).entries()) {
+        const a = points[n];
+        assert.ok(a.x === b.x || a.y === b.y, `${about} is not straight`);
+        for (const node of flow.nodes)
+          assert.ok(
+            Math.max(a.x, b.x) <= node.x ||
+              Math.min(a.x, b.x) >= node.x + WIDTH ||
+              Math.max(a.y, b.y) <= node.y ||
+              Math.min(a.y, b.y) >= node.y + heightOf(node),
+            `${about} runs behind ${node.name}`,
+          );
+      }
+    }
+  }
+});
+
+test("moving a step only works out the lines that it touches", () => {
+  const flow = BUILT_IN.find(({ id }) => id === "careful");
+  const routes = routesOf(flow);
+  const at = (by) => (id) => {
+    const node = flow.nodes.find((entry) => entry.id === id);
+    return { ...node, x: node.x + by };
+  };
+  const kept = untouched(routes, new Set(["finish"]), at(0), at(40));
+  assert.equal(kept.size, flow.edges.length - 2, "only the two lines that end there");
+  const moved = {
+    ...flow,
+    nodes: flow.nodes.map((node) => (node.id === "finish" ? at(40)("finish") : node)),
+  };
+  const now = routesOf(moved, kept);
+  assert.equal(now.size, flow.edges.length);
+  for (const [edge, points] of kept) assert.equal(now.get(edge), points);
 });
 
 test("what cannot work is said before it runs", () => {
@@ -217,7 +295,7 @@ test("a flow from a file keeps only what belongs in one", () => {
     },
     { nodes: Array(100).fill({}), edges: [] },
   ])
-    assert.throws(() => readFlow(bad), /flow|step/);
+    assert.throws(() => readFlow(bad), /graph|step/);
 });
 
 test("lists are found in JSON and in bullet points", () => {
@@ -228,7 +306,7 @@ test("lists are found in JSON and in bullet points", () => {
   assert.deepEqual(listIn('{"items": ["a"], "false_alarms": ["x", "y", "z"]}'), ["a"]);
 });
 
-test("arranging a flow puts later steps to the right, and lines can be hit", () => {
+test("arranging a flow puts later steps below, and lines can be hit", () => {
   const flow = tidy(
     readFlow(
       make({ A: {}, B: { talk: "new", files: "read" }, C: {} }, [
@@ -240,10 +318,12 @@ test("arranging a flow puts later steps to the right, and lines can be hit", () 
       ]),
     ),
   );
-  const x = Object.fromEntries(flow.nodes.map((node) => [node.name, node.x]));
-  assert.ok(x.A === x.B && x.C > x.A && x["Your request"] < x.A);
-  const curve = curveOf(outPort(flow.nodes[0], "done"), { x: 400, y: 200 });
-  assert.ok(distanceTo(curve, { x: 400, y: 200 }) < 1 && distanceTo(curve, { x: 0, y: 900 }) > 100);
+  const y = Object.fromEntries(flow.nodes.map((node) => [node.name, node.y]));
+  assert.ok(y.A === y.B && y.C > y.A && y["Your request"] < y.A);
+  const [[edge, line]] = routesOf(flow);
+  const start = outPort(flow.nodes[0], edge.out);
+  assert.ok(distanceTo(line, start) < 1 && distanceTo(line, middleOf(line)) < 1);
+  assert.ok(distanceTo(line, { x: start.x + 900, y: start.y }) > 100);
 });
 
 test(
@@ -298,7 +378,7 @@ test(
       ["Your request", "Left", "Right", "Join"],
     );
     assert.ok(
-      (await api.state()).modes.some((mode) => mode.id === `flow:${saved.id}` && mode.group === "Your flows"),
+      (await api.state()).modes.some((mode) => mode.id === `flow:${saved.id}` && mode.group === "Yours"),
     );
   },
 );

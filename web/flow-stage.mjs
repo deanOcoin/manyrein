@@ -1,47 +1,78 @@
 // Draws a flow and handles panning and zooming. The steps are DOM elements, so their text
-// stays sharp and works with screen readers. The edges and the grid share one canvas.
+// stays sharp and works with screen readers. The lines and the grid share one canvas.
 // Positions are never measured, a frame is drawn in one go, and nothing is drawn while
-// nothing moves.
+// nothing moves. What shows that a step is running is animated by the compositor alone.
 import {
   GRID,
   WIDTH,
   boundsOf,
-  curveOf,
   distanceTo,
   heightOf,
-  lineBetween,
+  lengthOf,
+  middleOf,
   outPort,
-  pointOn,
+  routesOf,
+  untouched,
 } from "./flow-layout.mjs";
 import { calm } from "./ui.mjs";
 
-const [CLOSEST, FARTHEST] = [2.2, 0.18];
+const [CLOSEST, FARTHEST] = [2, 0.18];
+const READABLE = 0.62; // smaller than this, the text of a step is hard to read
+const FAR = [0.48, 0.54]; // below the first zoom, cards only show their names, until above the second
 const FRICTION = 0.93;
-const FAR = 0.62; // below this zoom, cards only show their names, in large type
+const ROUND = 10; // radius of the corners of a line
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+
+/** The line through some corner points, with round corners, a little short of its arrowhead. */
+function pathOf(points) {
+  const path = new Path2D();
+  const [first] = points;
+  const [before, end] = points.slice(-2);
+  const size = Math.hypot(end.x - before.x, end.y - before.y) || 1;
+  const last = {
+    x: end.x - ((end.x - before.x) / size) * Math.min(6, size),
+    y: end.y - ((end.y - before.y) / size) * Math.min(6, size),
+  };
+  path.moveTo(first.x, first.y);
+  for (let n = 1; n < points.length - 1; n++) {
+    const [a, b, c] = [points[n - 1], points[n], points[n + 1]];
+    const room = Math.min(Math.hypot(a.x - b.x, a.y - b.y), Math.hypot(b.x - c.x, b.y - c.y)) / 2;
+    path.arcTo(b.x, b.y, c.x, c.y, Math.min(ROUND, room));
+  }
+  path.lineTo(last.x, last.y);
+  return path;
+}
 
 export class Stage {
   view = { x: 0, y: 0, k: 1 };
   places = new Map(); // step id -> current position, which differs from the flow during a movement
-  states = new Map(); // step id -> "running", "done" or "failed", during a run
   chosenLine; // an edge
   hoverLine;
   loose; // the edge being dragged: { from, out, x, y }
   guides = [];
   #root;
   #canvas;
+  #pull; // the line that is being pulled out of a step, on top of everything
   #world;
   #flow = { nodes: [], edges: [] };
+  #byId = new Map();
+  #states = new Map(); // step id -> "running", "waiting", "done" or "failed", during and after a run
+  #trail = { used: new Set(), now: new Set() }; // the lines that the run has taken, see trailOf()
+  #routes = new Map(); // edge -> its corner points
+  #paths = new Map(); // edge -> Path2D
+  #sparks = new Map(); // edge -> the dot that runs along it
   #elements = new Map(); // step id -> DOM element
   #size = { width: 0, height: 0 };
   #frame = 0;
   #goal; // the view to animate to
   #speed; // of the view after the background was dragged and released
-  #travel; // steps moving to new positions: { from, to, at }
+  #travel; // steps moving to new positions: { from, to, at, routes }
   #colors;
+  #dots; // the pattern of the background
   #quiet;
   #isFar = false;
   #isYours = false; // the user has moved the view
+  #held = new Set(); // steps that the user is dragging
   #onDraw;
   #ends = [];
   #isSeen = true;
@@ -52,20 +83,25 @@ export class Stage {
     this.#root = root;
     this.#canvas = root.querySelector("canvas");
     this.#world = root.querySelector(".flow-world");
+    this.#pull = root.querySelector(".flow-pull path");
     this.#onDraw = onDraw;
+    const { width, height } = root.getBoundingClientRect();
+    this.#size = { width, height };
     const resized = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
+      const isFirst = !this.#size.width;
+      if (width === this.#size.width && height === this.#size.height) return;
       this.#size = { width, height };
-      if (!this.#isYours && width) this.fit(false); // show the whole flow until the user moves the view
+      if (!this.#isYours && width) this.home(!isFirst); // show the flow until the user moves the view
       this.draw();
     });
     resized.observe(root);
     const colors = matchMedia("(prefers-color-scheme: dark)");
-    const recolor = () => ((this.#colors = undefined), this.draw());
+    const recolor = () => ((this.#colors = this.#dots = undefined), this.draw());
     colors.addEventListener("change", recolor);
     const themed = new MutationObserver(recolor);
     themed.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    // Do not draw a running flow while it is off screen.
+    // Do not draw while it is off screen.
     const seen = new IntersectionObserver(([entry]) => {
       this.#isSeen = entry.isIntersecting;
       if (this.#isSeen) this.draw();
@@ -74,7 +110,7 @@ export class Stage {
     // Moving the window to another screen can change the pixel ratio without changing the size.
     const denser = () => {
       const screen = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
-      const redraw = () => (this.draw(), denser());
+      const redraw = () => ((this.#dots = undefined), this.draw(), denser());
       screen.addEventListener("change", redraw, { once: true });
       this.#forget = () => screen.removeEventListener("change", redraw);
     };
@@ -90,6 +126,7 @@ export class Stage {
 
   close() {
     for (const end of this.#ends) end();
+    for (const edge of this.#sparks.keys()) this.#putOut(edge);
     cancelAnimationFrame(this.#frame);
     clearTimeout(this.#quiet);
   }
@@ -108,19 +145,29 @@ export class Stage {
   setFlow(flow, { glide = false } = {}) {
     const before = this.places;
     this.#flow = flow;
-    const goals = new Map(flow.nodes.map(({ id, x, y }) => [id, { x, y }]));
+    this.#byId = new Map(flow.nodes.map((node) => [node.id, node]));
+    const goals = new Map(
+      flow.nodes.map(({ id, x, y }) => [id, (this.#held.has(id) && before.get(id)) || { x, y }]),
+    );
+    this.#travel = undefined;
+    this.places = goals;
+    this.#route();
+    if (!this.#isYours) this.home(true); // of where everything will be, not of where it is now
     if (glide && !calm.matches) {
-      this.#travel = {
-        from: new Map([...goals].map(([id, goal]) => [id, before.get(id) ?? goal])),
-        to: goals,
-        at: performance.now(),
-      };
-      this.places = new Map(this.#travel.from);
-    } else {
-      this.#travel = undefined;
-      this.places = goals;
+      const from = new Map([...goals].map(([id, goal]) => [id, before.get(id) ?? goal]));
+      this.#travel = { from, to: goals, at: performance.now(), routes: this.#routes };
+      this.places = new Map(from);
+      this.#route();
     }
     this.#place();
+    this.draw();
+  }
+
+  /** What each step is doing, during and after a run, and which lines led there. */
+  setStates(states, trail) {
+    this.#states = states;
+    this.#trail = trail;
+    this.#spark();
     this.draw();
   }
 
@@ -131,12 +178,10 @@ export class Stage {
     element.style.transform = `translate(${x}px, ${y}px)`;
   }
 
-  element(id) {
-    return this.#elements.get(id);
-  }
-
   /** Gives steps that are about to be moved their own layer, so that nothing else has to be repainted. */
   lift(ids, isUp) {
+    this.#isYours ||= isUp; // nothing else may move while somebody drags a step
+    this.#held = new Set(isUp ? ids : []);
     for (const id of ids) {
       const element = this.#elements.get(id);
       if (element) element.style.willChange = isUp ? "transform" : "";
@@ -145,8 +190,11 @@ export class Stage {
 
   /** Moves steps temporarily, without changing the flow. */
   move(places) {
+    const before = new Map([...places.keys()].map((id) => [id, this.places.get(id)]));
     for (const [id, place] of places) this.places.set(id, place);
+    const at = (from) => (id) => ({ ...this.#byId.get(id), ...from.get(id) });
     this.#place(places.keys());
+    this.#route(untouched(this.#routes, new Set(places.keys()), at(before), at(places)));
     this.draw();
   }
 
@@ -156,6 +204,16 @@ export class Stage {
       const element = this.#elements.get(id);
       if (element) element.style.transform = `translate(${x}px, ${y}px)`;
     }
+  }
+
+  #route(kept) {
+    const before = this.#routes;
+    this.#routes = routesOf({ nodes: this.#flow.nodes.map(this.at), edges: this.#flow.edges }, kept);
+    const paths = new Map();
+    for (const [edge, points] of this.#routes)
+      paths.set(edge, before.get(edge) === points ? this.#paths.get(edge) : pathOf(points));
+    this.#paths = paths;
+    this.#spark();
   }
 
   /** The step at its current position. */
@@ -188,55 +246,93 @@ export class Stage {
     this.#moving();
   }
 
+  #show(next, glide) {
+    this.#speed = undefined;
+    if (glide && !calm.matches) this.#goal = next;
+    else ((this.#goal = undefined), (this.view = next));
+    this.#moving();
+  }
+
   /** Zooms around the point `at`, which stays in place. */
   zoom(factor, at = { x: this.#size.width / 2, y: this.#size.height / 2 }, { glide = false } = {}) {
     const start = this.#goal ?? this.view;
     const k = clamp(start.k * factor, FARTHEST, CLOSEST);
-    const next = {
-      k,
-      x: at.x - ((at.x - start.x) * k) / start.k,
-      y: at.y - ((at.y - start.y) * k) / start.k,
-    };
-    this.#speed = undefined;
-    if (glide && !calm.matches) this.#goal = next;
-    else ((this.#goal = undefined), (this.view = next));
-    this.#moving();
+    this.#show(
+      { k, x: at.x - ((at.x - start.x) * k) / start.k, y: at.y - ((at.y - start.y) * k) / start.k },
+      glide,
+    );
   }
 
-  /** Fits the whole flow, or some of its steps, into the view. */
-  fit(glide = true, nodes = this.#flow.nodes, { margin = 48, closest = 1 } = {}) {
-    const box = boundsOf(nodes.map(this.at));
+  /** The steps and everything their lines need. */
+  #bounds() {
+    const { to, routes } = this.#travel ?? { to: this.places, routes: this.#routes };
+    const box = boundsOf(this.#flow.nodes.map((node) => ({ ...node, ...to.get(node.id) })));
+    if (!box) return undefined;
+    const corners = [...routes.values()].flat();
+    const left = Math.min(box.left, ...corners.map(({ x }) => x));
+    const right = Math.max(box.left + box.width, ...corners.map(({ x }) => x));
+    const bottom = Math.max(box.top + box.height, ...corners.map(({ y }) => y));
+    return { left, top: box.top, width: right - left, height: bottom - box.top };
+  }
+
+  /** Fits the whole flow into the view. `least`: rather leaves out the end than gets smaller. */
+  fit(glide = true, { least = FARTHEST } = {}) {
+    const box = this.#bounds();
     const { width, height } = this.#size;
     if (!box || !width) return;
-    const k = clamp(
-      Math.min((width - margin * 2) / box.width, (height - margin * 2) / box.height),
-      FARTHEST,
-      closest,
+    const [wide, high] = [width - 64, height - 56 - 58]; // below is the bar with the buttons
+    const k = clamp(Math.min(wide / box.width, high / box.height), least, 1);
+    const isWhole = box.height * k <= high + 1;
+    this.#show(
+      {
+        k,
+        x: (width - box.width * k) / 2 - box.left * k,
+        y: (isWhole ? 28 + (high - box.height * k) / 2 : 28) - box.top * k,
+      },
+      glide,
     );
-    const next = {
-      k,
-      x: (width - box.width * k) / 2 - box.left * k,
-      y: (height - box.height * k) / 2 - box.top * k,
-    };
-    this.#speed = undefined;
-    if (glide && !calm.matches) this.#goal = next;
-    else ((this.#goal = undefined), (this.view = next));
-    this.#moving();
-    this.#isYours = nodes !== this.#flow.nodes;
   }
 
-  /** Moves a step into view if it is not visible. */
+  /** The view to start with: the whole flow, or as much of it as can be read. */
+  home(glide = false) {
+    this.fit(glide, { least: READABLE });
+    this.#isYours = false;
+  }
+
+  /** The view as the user has set it, or undefined. Setting it brings that view back. */
+  get kept() {
+    return this.#isYours ? (this.#goal ?? this.view) : undefined;
+  }
+  set kept(view) {
+    this.#show(view, false);
+  }
+
+  /** Whether some of the flow is outside the view. */
+  get hides() {
+    const box = this.#bounds();
+    if (!box) return false;
+    const [a, b] = [
+      this.toScreen({ x: box.left, y: box.top }),
+      this.toScreen({ x: box.left + box.width, y: box.top + box.height }),
+    ];
+    return a.x < -12 || a.y < -12 || b.x > this.#size.width + 12 || b.y > this.#size.height + 12;
+  }
+
+  /** Moves a step into view if it is not visible, and no further than that. */
   reveal(node) {
-    const { x, y } = this.toScreen(this.at(node));
+    if (!node) return;
+    const isYours = this.#isYours;
+    const view = this.#goal ?? this.view;
+    const { x, y } = (this.#travel?.to ?? this.places).get(node.id) ?? node;
     const { width, height } = this.#size;
-    const [w, h] = [WIDTH * this.view.k, heightOf(node) * this.view.k];
-    if (x > 20 && y > 20 && x + w < width - 20 && y + h < height - 20) return;
-    this.#goal = {
-      ...this.view,
-      x: this.view.x + (width - w) / 2 - x,
-      y: this.view.y + (height - h) / 2 - y,
-    };
-    this.#moving();
+    const push = (from, to, low, high) =>
+      from < low || to - from > high - low ? low - from : Math.min(0, high - to);
+    const [left, top] = [x * view.k + view.x, y * view.k + view.y];
+    const dx = push(left, left + WIDTH * view.k, 24, width - 24);
+    const dy = push(top, top + heightOf(node) * view.k, 24, height - 78);
+    if (!dx && !dy) return;
+    this.#show({ ...view, x: view.x + dx, y: view.y + dy }, true);
+    this.#isYours = isYours;
   }
 
   /** Moves the text as a bitmap during a movement, and renders it sharp again right after. */
@@ -283,9 +379,10 @@ export class Stage {
       if (near) this.#goal = undefined;
       again = true;
     }
+    if (again) this.#hold(); // still animating
     if (this.#travel) {
       const { from, to, at } = this.#travel;
-      const t = Math.min(1, (now - at) / 340);
+      const t = Math.min(1, (now - at) / 300);
       const eased = 1 - (1 - t) ** 3;
       for (const [id, goal] of to) {
         const start = from.get(id);
@@ -294,17 +391,19 @@ export class Stage {
           y: start.y + (goal.y - start.y) * eased,
         });
       }
+      if (t === 1) ((this.#travel = undefined), (this.places = new Map(to)));
       this.#place();
-      if (t === 1) this.#travel = undefined;
+      this.#route();
       again = true;
     }
-    if (again && !this.#travel) this.#hold(); // still animating
     const { x, y, k } = this.view;
     this.#world.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
-    if (this.#isFar !== k < FAR) this.#root.classList.toggle("far", (this.#isFar = k < FAR));
-    const isAlive = this.#paint(now);
+    const isFar = k < FAR[this.#isFar ? 1 : 0];
+    if (this.#isFar !== isFar) this.#root.classList.toggle("far", (this.#isFar = isFar));
+    this.#paint();
+    this.#drawPull();
     this.#onDraw?.();
-    if (again || (isAlive && !calm.matches)) this.draw();
+    if (again) this.draw();
   }
 
   #read() {
@@ -320,32 +419,78 @@ export class Stage {
     return this.#colors;
   }
 
-  /** The curve of an edge, from the current positions of its steps. */
-  curve(edge) {
-    const a = this.#flow.nodes.find((node) => node.id === edge.from);
-    const b = this.#flow.nodes.find((node) => node.id === edge.to);
-    return a && b ? lineBetween(this.at(a), edge.out, this.at(b)) : undefined;
+  /** Dots that run along the lines into the steps that are working now. */
+  #spark() {
+    const wanted = calm.matches
+      ? []
+      : this.#flow.edges.filter((edge) => this.#trail.now.has(`${edge.from} ${edge.to}`));
+    for (const [edge, spark] of this.#sparks)
+      if (!wanted.includes(edge) || spark.route !== this.#routes.get(edge)) this.#putOut(edge);
+    for (const edge of wanted) {
+      const route = this.#routes.get(edge);
+      if (!route || this.#sparks.has(edge)) continue;
+      const spark = Object.assign(document.createElement("i"), { className: "spark", route });
+      const length = lengthOf(route) || 1;
+      let gone = 0;
+      const frames = route.map((point, n) => {
+        if (n) gone += lengthOf([route[n - 1], point]);
+        return { transform: `translate(${point.x}px, ${point.y}px)`, offset: Math.min(1, gone / length) };
+      });
+      this.#world.append(spark);
+      spark.motion = spark.animate(frames, { duration: Math.max(900, length * 7), iterations: Infinity });
+      this.#sparks.set(edge, spark);
+    }
+  }
+
+  /** The animation has to be ended as well. It would go on without its element and keep the page busy. */
+  #putOut(edge) {
+    const spark = this.#sparks.get(edge);
+    spark.motion.cancel();
+    spark.remove();
+    this.#sparks.delete(edge);
   }
 
   /** The middle of an edge, where its label goes. */
   middle(edge) {
-    const curve = this.curve(edge);
-    return curve && (curve.length > 1 ? curve[0][3] : pointOn(curve[0], 0.5));
+    const points = this.#routes.get(edge);
+    return points && middleOf(points);
   }
 
   /** The closest edge to a point in the flow, or undefined if none is within reach. */
   lineAt(point, reach = 9) {
     let best;
     let near = reach / this.view.k;
-    for (const edge of this.#flow.edges) {
-      const curve = this.curve(edge);
-      const distance = curve ? distanceTo(curve, point) : Infinity;
+    for (const [edge, points] of this.#routes) {
+      const distance = distanceTo(points, point);
       if (distance < near) [best, near] = [edge, distance];
     }
     return best;
   }
 
-  #paint(now) {
+  /** The background as one pattern, so that it costs the same however many dots there are. */
+  #grid(context, colors, ratio) {
+    const SIZE = 48;
+    if (!this.#dots) {
+      const tile = new OffscreenCanvas(SIZE, SIZE);
+      const pen = tile.getContext("2d");
+      pen.fillStyle = colors["line-strong"];
+      pen.globalAlpha = 0.34;
+      pen.beginPath();
+      pen.arc(SIZE / 2, SIZE / 2, 1.9, 0, Math.PI * 2);
+      pen.fill();
+      this.#dots = context.createPattern(tile, "repeat");
+    }
+    const { x, y, k } = this.view;
+    let gap = GRID * 2 * k;
+    while (gap < 17) gap *= 2;
+    const scale = (gap * ratio) / SIZE;
+    const from = (at) => ((at * ratio) % (gap * ratio)) - (gap * ratio) / 2;
+    this.#dots.setTransform(new DOMMatrix([scale, 0, 0, scale, from(x), from(y)]));
+    context.fillStyle = this.#dots;
+    context.fillRect(0, 0, context.canvas.width, context.canvas.height);
+  }
+
+  #paint() {
     const context = this.#canvas.getContext("2d");
     const { width, height } = this.#size;
     const colors = this.#colors ?? this.#read();
@@ -354,28 +499,17 @@ export class Stage {
     const [wide, high] = [width * ratio, height * ratio].map(Math.round);
     if (this.#canvas.width !== wide || this.#canvas.height !== high)
       [this.#canvas.width, this.#canvas.height] = [wide, high];
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.clearRect(0, 0, width, height);
-    if (!this.#root.classList.contains("plain")) {
-      let gap = GRID * 2 * k;
-      while (gap < 18) gap *= 2;
-      context.fillStyle = colors.line;
-      const dot = clamp(k * 1.6, 1, 2);
-      for (let left = ((x % gap) + gap) % gap; left < width; left += gap)
-        for (let top = ((y % gap) + gap) % gap; top < height; top += gap)
-          context.fillRect(left - dot / 2, top - dot / 2, dot, dot);
-    }
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, wide, high);
+    this.#grid(context, colors, ratio);
     context.setTransform(ratio * k, 0, 0, ratio * k, ratio * x, ratio * y);
     context.lineCap = "round";
     context.lineJoin = "round";
-    let isAlive = false;
-    for (const edge of this.#flow.edges) {
-      const curve = this.curve(edge);
-      if (!curve) continue;
-      const [start, end] = [this.states.get(edge.from), this.states.get(edge.to)];
+    const isOnTop = (edge) => edge === this.chosenLine || edge === this.hoverLine;
+    const edges = [...this.#paths.keys()].sort((a, b) => isOnTop(a) - isOnTop(b));
+    for (const edge of edges) {
       const isChosen = edge === this.chosenLine;
-      const isUsed = start === "done" && ["done", "running", "failed"].includes(end);
-      const isFlowing = start === "done" && end === "running";
+      const isUsed = this.#trail.used.has(`${edge.from} ${edge.to}`);
       const color =
         isChosen || isUsed
           ? colors.accent
@@ -384,22 +518,20 @@ export class Stage {
             : edge.out === "failed"
               ? colors.bad
               : colors["line-strong"];
-      this.#line(context, curve, color, isChosen ? 2.6 : isUsed ? 2.2 : 1.7, isFlowing ? now : undefined);
-      isAlive ||= isFlowing;
+      context.strokeStyle = context.fillStyle = color;
+      context.lineWidth = isChosen ? 2.6 : isUsed ? 2.2 : 1.6;
+      context.stroke(this.#paths.get(edge));
+      this.#head(context, this.#routes.get(edge));
+    }
+    for (const edge of edges)
       if (edge.max)
         this.#badge(
           context,
-          curve.length > 1 ? curve[0][3] : pointOn(curve[0], 0.5),
+          middleOf(this.#routes.get(edge)),
           `${edge.max}×`,
-          isChosen ? colors.accent : colors.muted,
+          edge === this.chosenLine ? colors.accent : colors.muted,
           colors,
         );
-    }
-    if (this.loose) {
-      const from = this.#flow.nodes.find((node) => node.id === this.loose.from);
-      if (from)
-        this.#line(context, curveOf(outPort(this.at(from), this.loose.out), this.loose), colors.accent, 2.2);
-    }
     if (this.guides.length) {
       context.strokeStyle = colors.accent;
       context.lineWidth = 1 / k;
@@ -409,24 +541,32 @@ export class Stage {
       context.stroke();
       context.setLineDash([]);
     }
-    return isAlive;
   }
 
-  #line(context, curve, color, width, now) {
-    context.strokeStyle = context.fillStyle = color;
-    context.lineWidth = width;
+  /** The line that is being pulled out of a step follows the pointer freely. */
+  #drawPull() {
+    const from = this.loose && this.#byId.get(this.loose.from);
+    if (!this.#pull) return;
+    if (!from) return void (this.#pull.getAttribute("d") && this.#pull.setAttribute("d", ""));
+    const { k } = this.view;
+    const a = this.toScreen(outPort(this.at(from), this.loose.out));
+    const b = this.toScreen(this.loose);
+    const pull = clamp(Math.abs(b.y - a.y) / 2, 26 * k, 110 * k);
+    this.#pull.setAttribute(
+      "d",
+      `M${a.x} ${a.y}C${a.x} ${a.y + pull} ${b.x} ${b.y - pull} ${b.x} ${b.y - 3}` +
+        `M${b.x - 5} ${b.y - 8}L${b.x} ${b.y - 1}L${b.x + 5} ${b.y - 8}`,
+    );
+  }
+
+  #head(context, points) {
+    const [before, { x, y }] = points.slice(-2);
+    const size = Math.hypot(x - before.x, y - before.y) || 1;
+    const [dx, dy] = [(x - before.x) / size, (y - before.y) / size];
     context.beginPath();
-    context.moveTo(curve[0][0].x, curve[0][0].y);
-    for (const [, b, c, d] of curve)
-      context.bezierCurveTo(b.x, b.y, c.x, c.y, d.x - (d === curve.at(-1)[3] ? 6 : 0), d.y);
-    if (now !== undefined) (context.setLineDash([7, 7]), (context.lineDashOffset = -(now / 26) % 14));
-    context.stroke();
-    context.setLineDash([]);
-    const { x, y } = curve.at(-1)[3];
-    context.beginPath();
-    context.moveTo(x - 9, y - 4.6);
-    context.lineTo(x - 1, y);
-    context.lineTo(x - 9, y + 4.6);
+    context.moveTo(x - dx, y - dy);
+    context.lineTo(x - dx * 9 - dy * 4.6, y - dy * 9 + dx * 4.6);
+    context.lineTo(x - dx * 9 + dy * 4.6, y - dy * 9 - dx * 4.6);
     context.closePath();
     context.fill();
   }
@@ -449,7 +589,7 @@ export class Stage {
 
   /** Draws the minimap: the whole flow, with a frame around the visible part. */
   map(canvas) {
-    const box = boundsOf(this.#flow.nodes.map(this.at));
+    const box = this.#bounds();
     const { clientWidth: width, clientHeight: height } = canvas;
     if (!box || !width) return;
     const ratio = devicePixelRatio;
@@ -467,8 +607,9 @@ export class Stage {
     for (const node of this.#flow.nodes) {
       const { x, y } = this.at(node);
       context.fillStyle =
-        { running: colors.accent, done: colors.ok, failed: colors.bad }[this.states.get(node.id)] ??
-        colors["line-strong"];
+        { running: colors.accent, waiting: colors.warn, done: colors.ok, failed: colors.bad }[
+          this.#states.get(node.id)
+        ] ?? colors["line-strong"];
       context.beginPath();
       context.roundRect(
         left + x * k,
@@ -479,20 +620,21 @@ export class Stage {
       );
       context.fill();
     }
-    const seen = {
-      x: -this.view.x / this.view.k,
-      y: -this.view.y / this.view.k,
-      width: this.#size.width / this.view.k,
-      height: this.#size.height / this.view.k,
-    };
+    const [x1, y1, x2, y2] = [
+      left + (-this.view.x / this.view.k) * k,
+      top + (-this.view.y / this.view.k) * k,
+      left + ((this.#size.width - this.view.x) / this.view.k) * k,
+      top + ((this.#size.height - this.view.y) / this.view.k) * k,
+    ];
+    const [a, b, c, d] = [
+      clamp(x1, 1, width - 4),
+      clamp(y1, 1, height - 4),
+      clamp(x2, 4, width - 1),
+      clamp(y2, 4, height - 1),
+    ];
     context.strokeStyle = colors.accent;
     context.lineWidth = 1.5;
-    context.strokeRect(
-      clamp(left + seen.x * k, 1, width - 4),
-      clamp(top + seen.y * k, 1, height - 4),
-      clamp(seen.width * k, 3, width - 2),
-      clamp(seen.height * k, 3, height - 2),
-    );
+    context.strokeRect(a, b, Math.max(3, c - a), Math.max(3, d - b));
   }
 
   /** Centers the view on a point of the minimap. */

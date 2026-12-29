@@ -321,7 +321,7 @@ test("sweep: you approve the plan, and a finding needs evidence that was really 
       const text = asked(body);
       if (body.model === "mock-1")
         return say(
-          text.startsWith("Map")
+          text.includes("Map what is worth testing")
             ? '{"areas": [{"name": "Web", "where": "/debug", "why": "x", "how": "y"}, {"name": "Login", "where": "/login", "why": "x", "how": "y"}]}'
             : "Summary.",
         );
@@ -355,7 +355,7 @@ test("sweep: you approve the plan, and a finding needs evidence that was really 
     models: { main: model(1), hunter: model(2), verifier: model(3) },
   });
   const plan = events(task.id, "run/finished")[0];
-  assert.equal(plan.status, "planning");
+  assert.deepEqual([plan.status, plan.waits], ["planning", "which-areas"]);
   assert.equal(app.security.findings().length, 0, "nothing is tested before the plan is approved");
 
   await api.startHunt({
@@ -368,6 +368,20 @@ test("sweep: you approve the plan, and a finding needs evidence that was really 
   await assert.rejects(
     api.startHunt({ taskId: task.id, runId: plan.runId, areas: plan.areas }),
     /no longer waiting/,
+  );
+
+  // Both halves belong to the same graph, and each step to a box in it.
+  const [, second] = events(task.id, "run/started");
+  assert.deepEqual(second.done, ["scout", "which-areas"]);
+  assert.deepEqual(
+    [
+      ...new Set(
+        events(task.id, "run/step")
+          .at(-1)
+          .steps.map((step) => step.node),
+      ),
+    ],
+    second.flow.nodes.map((node) => node.id).filter((id) => !["start", ...second.done].includes(id)),
   );
 
   const hunter = host.requests.findLast(({ body }) => body.model === "mock-2").body;
@@ -443,7 +457,7 @@ test("the app replays a proof itself, and a dead server never counts as fixed", 
     },
     { models: MODELS },
   );
-  const { start, api, app, cwd } = await testApp(t, { one: host });
+  const { start, api, app, cwd, events } = await testApp(t, { one: host });
   const page = path.join(cwd, "page.txt");
   fs.writeFileSync(page, "secret settings\n");
   const engagement = await api.saveEngagement(ENGAGEMENT);
@@ -478,7 +492,13 @@ test("the app replays a proof itself, and a dead server never counts as fixed", 
   assert.equal(finding().status, "confirmed");
 
   fs.renameSync(path.join(cwd, "gone.md"), path.join(cwd, "readme.md"));
-  await start({ prompt: "", mode: "fix", ...roles });
+  const task = await start({ prompt: "", mode: "fix", ...roles });
+  const { steps } = events(task.id, "run/step").at(-1);
+  assert.deepEqual(
+    ["start", ...new Set(steps.map((step) => step.node))],
+    events(task.id, "run/started")[0].flow.nodes.map((node) => node.id),
+    "it does everything that its graph shows",
+  );
   assert.equal(finding().status, "fixed");
   assert.equal(finding().proof.result.verdict, "failed");
 });
@@ -560,7 +580,7 @@ test("hunters cannot spend the money that checking their findings needs", live, 
     (body) => {
       if (body.model === "mock-1")
         return say(
-          asked(body).startsWith("Map")
+          asked(body).includes("Map what is worth testing")
             ? '{"areas": [{"name": "Web", "where": "/", "why": "x", "how": "y"}]}'
             : "Summary.",
         );

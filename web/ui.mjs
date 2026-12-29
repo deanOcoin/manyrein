@@ -137,6 +137,33 @@ export function IconButton({ icon, tipKey, onClick, class: extra = "", ...rest }
   `;
 }
 
+/** Two views of the same thing, of which one is shown. `views` is [[id, icon, name, tip key]]. */
+export const Switch = ({ views, value, onPick, label }) => html`
+  <span class="segments switch-view" role="radiogroup" aria-label=${label}>
+    ${views.map(([id, icon, name, words]) => html`
+      <button
+        type="button"
+        key=${id}
+        role="radio"
+        aria-checked=${value === id}
+        onClick=${() => value !== id && onPick(id)}
+        ...${tip(words)}
+      ><${Icon} name=${icon} size=${15} />${name}</button>
+    `)}
+  </span>
+`;
+
+/** Brings the sidebar back. Only visible while that is hidden. */
+export const SidebarButton = () => html`
+  <span class="sidebar-button">
+    <${IconButton}
+      icon="sidebar"
+      tipKey="sidebar"
+      onClick=${() => document.dispatchEvent(new Event("flip-sidebar"))}
+    />
+  </span>
+`;
+
 /** A button that opens a panel next to itself. Esc or a click outside closes it. */
 export function Menu({ label, children, class: extra = "", width = 340, ...rest }) {
   const button = useRef();

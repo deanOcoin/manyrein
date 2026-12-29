@@ -446,7 +446,7 @@ function buildMenu() {
         item("Sidebar", "sidebar", "CmdOrCtrl+B"),
         item("Details", "panel", "CmdOrCtrl+Shift+B"),
         { type: "separator" },
-        item("Flows", "flows", "CmdOrCtrl+Shift+F"),
+        item("Graph", "graph", "CmdOrCtrl+G"),
         item("Tools", "tools", "CmdOrCtrl+Shift+T"),
         { type: "separator" },
         { role: "resetZoom" },

@@ -1,27 +1,27 @@
-// Saves and loads setups as small files: a mode or a whole flow, the models and the limits.
+// Saves and loads setups as small files: a preset or a whole graph, the models and the limits.
 // No keys, no folders, no engagements. The contents of a file are shown before they are
 // used, and a file can never raise the access level by itself.
 import { visible } from "./command.mjs";
 import { ACCESS, EFFORTS } from "./levels.mjs";
+import { upright } from "./flow-layout.mjs";
 import { FILES, KINDS, filesOf, readFlow } from "./flow-rules.mjs";
-import { Miniature } from "./flow-view.mjs";
+import { Miniature, nameOf } from "./flow-view.mjs";
 import { fileName, openFile, saveFile } from "./native.mjs";
 import { toolOf } from "./results.mjs";
 import { SETTINGS } from "./segments.mjs";
-import { api, set, state, toast } from "./store.mjs";
+import { keepFlow, saveFlows, set, state, toast } from "./store.mjs";
 import { Dialog, Icon, customTip, html, tip, useMemo, useRef, useState } from "./ui.mjs";
+import { flowOf, modeOf, newId } from "./work.mjs";
 
-const modeOf = (id) => state.modes.find((mode) => mode.id === id);
-const flowOf = (mode = "") =>
-  mode.startsWith("flow:") ? state.flows.find((flow) => flow.id === mode.slice(5)) : undefined;
 const last = (slug) => slug.split("/").at(-1).toLowerCase();
 const isReady = (model) =>
   model &&
   model.tools !== false &&
   (model.plan || state.hosts.find((host) => host.id === model.host)?.usable);
 
-/** -> the text of the file. `flow`: the version that is open in the editor */
-function writeSetup(options, flow = flowOf(options.mode)) {
+/** -> the text of the file. A preset is saved by its name, a graph of the user's own completely. */
+function writeSetup(options) {
+  const flow = modeOf(options.mode)?.own && flowOf(options.mode, options.models);
   const kept = Object.fromEntries(
     ["effort", "access", "cap", "private", "check", "firstWins", "packs"]
       .filter((name) => options[name] != null && options[name] !== "" && options[name] !== false)
@@ -39,7 +39,16 @@ function writeSetup(options, flow = flowOf(options.mode)) {
         ...kept,
         ...(Object.keys(models).length && { models }),
       },
-      ...(flow && { flow: { name: flow.name, about: flow.about, nodes: flow.nodes, edges: flow.edges } }),
+      ...(flow && {
+        flow: {
+          name: flow.name,
+          about: flow.about,
+          base: flow.base,
+          down: true,
+          nodes: flow.nodes,
+          edges: flow.edges,
+        },
+      }),
     },
     null,
     1,
@@ -69,7 +78,7 @@ export function readSetup(text) {
   );
   return {
     name: String(given.name ?? "Setup").slice(0, 60),
-    flow: flow && { ...readFlow(flow), id: undefined },
+    flow: flow && upright({ ...readFlow(flow), id: undefined, down: flow.down === true }),
     options: {
       mode: typeof options.mode === "string" ? options.mode.slice(0, 60) : undefined,
       effort: pick(options.effort, EFFORTS),
@@ -174,8 +183,8 @@ function fitModels(setup) {
   };
 }
 
-export const saveSetup = (options, flow) => {
-  const text = writeSetup(options, flow);
+export const saveSetup = (options) => {
+  const text = writeSetup(options);
   return saveFile(`${fileName(JSON.parse(text).name)}.manyrein`, text);
 };
 export async function importSetup(file) {
@@ -188,9 +197,9 @@ export async function importSetup(file) {
   }
 }
 
-export const SetupButtons = ({ options, flow }) => html`
+export const SetupButtons = ({ options }) => html`
   <span class="pair" role="group" aria-label="Setup">
-    <button type="button" class="button" onClick=${() => saveSetup(options, flow)} ...${tip("saveSetup")}>
+    <button type="button" class="button" onClick=${() => saveSetup(options)} ...${tip("saveSetup")}>
       <${Icon} name="export" size=${15} />
       Save
     </button>
@@ -215,12 +224,15 @@ export function SetupDialog() {
   const wants =
     options.access && !["look", "edit"].includes(options.access) ? ACCESS[options.access] : undefined;
   const hostOf = (slug) => state.hosts.find((host) => host.id === slug.split("/")[0])?.name ?? "another host";
-  const nameOf = (slug) => state.models.find((model) => model.slug === slug)?.name ?? slug.split("/").at(-1);
   const use = async (alsoStart) => {
     setBusy(true);
     try {
-      const saved = flow && (await api("saveFlow", { ...flow, name: flow.name || name }));
-      if (saved) toast(`"${saved.name}" is in your flows now.`);
+      const saved = flow && { ...flow, id: newId() + newId(), name: flow.name || name };
+      if (saved) {
+        keepFlow(saved);
+        if (!(await saveFlows())) return setBusy(false);
+        if (!alsoStart) toast(`"${saved.name}" is under "Yours" on the start page now.`);
+      }
       const { access, models, ...rest } = options;
       // A file can only lower the access. Raising it is up to the user, in the task.
       const draft = {
@@ -245,7 +257,7 @@ export function SetupDialog() {
               <div style=${{ flex: 1 }}>
                 <b>${flow.name}</b>
                 <p class="muted small">
-                  ${flow.about || "A flow without a description."} ${flow.nodes.filter((node) => !["start", "note"].includes(node.kind)).length} steps.
+                  ${flow.about || "A graph without a description."} ${flow.nodes.filter((node) => !["start", "note"].includes(node.kind)).length} steps.
                 </p>
               </div>
               <${Miniature} flow=${flow} width=${190} height=${84} />
@@ -349,7 +361,7 @@ export function SetupDialog() {
             disabled=${busy}
             onClick=${() => use(false)}
             ...${tip("setupKeep")}
-          >Only keep the flow</button>
+          >Only keep the graph</button>
         `}
         <button type="button" class="button push" onClick=${close}>Cancel</button>
       </div>

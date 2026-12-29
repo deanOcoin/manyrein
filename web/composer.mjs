@@ -1,9 +1,9 @@
 // The input for requests, with all the options that control how they run.
 import { fillRoles, readyModels, suggestModel, suggestions } from "./choices.mjs";
 import { visible } from "./command.mjs";
-import { openFlow } from "./flow-editor.mjs";
+import { OWN, inWords } from "./flow-presets.mjs";
 import { ACCESS, EFFORTS } from "./levels.mjs";
-import { api, attempt, openTask, set, state, toast, useDraft } from "./store.mjs";
+import { api, attempt, openTask, saveFlows, set, state, toast, useDraft } from "./store.mjs";
 import { ToolsMenu } from "./tools.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
 import {
@@ -20,20 +20,29 @@ import {
   useRef,
   useState,
 } from "./ui.mjs";
+import { flowOf, modeOf, problemsIn } from "./work.mjs";
 
 const CAPS = [null, 0.25, 1, 5, 20];
 const NONE = [];
 const LAST = "last-choices";
 
-/** Options for a new task: the ones used last. */
-export function defaultOptions() {
+let unsent; // options of a new task that was not started yet
+export const keepOptions = (options) => (unsent = options);
+
+/** The version that was chosen may have been deleted since. */
+export const withMode = (options) => (modeOf(options.mode) ? options : { ...options, mode: "solo" });
+
+/** Options for a new task: the ones that are set already, or else the ones used last. */
+export function startOptions() {
+  if (unsent) return withMode(unsent);
   const last = JSON.parse(localStorage.getItem(LAST) ?? "{}");
   const ready = readyModels();
   const models = Object.fromEntries(
     Object.entries(last.models ?? {}).filter(([, slug]) => ready.some((model) => model.slug === slug)),
   );
   models.main ??= suggestModel()?.slug;
-  const mode = modesFor().some((entry) => entry.id === last.mode) ? last.mode : "solo"; // security modes need an engagement
+  const known = modeOf(last.mode);
+  const mode = known && !known.hidden && !known.security ? last.mode : "solo"; // security modes need an engagement
   return {
     effort: "high",
     access: "edit",
@@ -67,24 +76,30 @@ export const remember = ({ mode, effort, access, cap, private: isPrivate, models
     }),
   );
 
-/** `task` is undefined on the start screen. */
-export function Composer({ task, options, change, text, setText }) {
+/** What is missing before a request can start with these options, or undefined */
+function missingFor(options, mode, task) {
+  if (!options.models.main) return "Choose a model first.";
+  const role = mode?.roles.find(({ id, optional }) => !optional && id !== "stronger" && !options.models[id]);
+  if (role) return `Choose a model for "${role.name}".`;
+  if (mode?.security && !options.engagementId) return `${mode.name} needs an engagement first`;
+  if (mode?.needsCheck && !options.check) return "Add a check command first.";
+  if (!task && !options.cwd) return "Choose a folder first.";
+  if (!mode?.flow) return undefined;
+  const flow = flowOf(options.mode, options.models);
+  const problem = problemsIn(flow, options).find(({ stops }) => stops);
+  const step = flow.nodes.find((node) => node.id === problem?.id);
+  return problem && `${step ? `"${step.name}": ` : ""}${problem.text}`;
+}
+
+/** `task` is undefined on the start screen. `runs`: the button starts work and says so. */
+export function Composer({ task, options, change, text, setText, runs = !task }) {
   const [images, setImages] = useDraft(`pictures of ${task?.id ?? "a new task"}`, NONE);
   const [busy, setBusy] = useState(false);
+  const [isEmpty, setEmpty] = useState(false); // somebody pressed Run without a request
   const input = useRef();
-  const mode = state.modes.find((entry) => entry.id === options.mode);
+  const mode = modeOf(options.mode);
   const running = task && task.status !== "idle";
-  const fits = (role) => role.optional || options.models[role.id];
-  const missing = mode?.roles.find((role) => !fits(role) && role.id !== "stronger");
-  const blocked = !options.models.main
-    ? "Choose a model first."
-    : missing
-      ? `Choose a model for "${missing.name}".`
-      : mode?.needsCheck && !options.check
-        ? "Add a check command first."
-        : !task && !options.cwd
-          ? "Choose a folder first."
-          : undefined;
+  const blocked = missingFor(options, mode, task);
 
   useEffect(() => input.current.focus(), [task?.id]);
   useEffect(() => {
@@ -102,17 +117,21 @@ export function Composer({ task, options, change, text, setText }) {
   };
   const send = async () => {
     const optionalText = mode?.security; // the instructions come from the engagement or the finding
-    if (busy || (!text.trim() && !images.length && !optionalText)) return;
+    if (busy) return;
+    if (!text.trim() && !images.length && !optionalText) return (setEmpty(true), input.current.focus());
     if (blocked && !running) return toast(blocked, "warn");
     setBusy(true);
     setText(""); // sending can take seconds, and the user may keep typing
     setImages(NONE);
     try {
+      if (mode?.own && !(await saveFlows())) throw new Error("The graph could not be saved, so nothing was started.");
       if (task) await api("send", { taskId: task.id, text, images, options: running ? undefined : options });
       else {
         remember(options);
-        const created = await api("newTask", { ...options, prompt: text || mode.name, images });
-        openTask(created.id);
+        const { lent, settledFor, ...given } = options; // only of use to this page
+        const created = await api("newTask", { ...given, prompt: text || mode.name, images });
+        unsent = undefined;
+        openTask(created.id, "main", { graph: state.view === "graph" });
       }
     } catch (error) {
       setText([text, input.current?.value].filter(Boolean).join("\n"));
@@ -217,7 +236,7 @@ export function Composer({ task, options, change, text, setText }) {
         aria-label="Your request"
         placeholder=${running ? "Steer the running task…" : task ? "Ask for the next thing…" : "What should be done?"}
         value=${text}
-        onInput=${(event) => setText(event.target.value)}
+        onInput=${(event) => (setText(event.target.value), setEmpty(false))}
         onKeyDown=${onKey}
         onPaste=${(event) => event.clipboardData.files.length && (event.preventDefault(), addImages(event.clipboardData.files))}
       ></textarea>
@@ -244,24 +263,24 @@ export function Composer({ task, options, change, text, setText }) {
         </label>
       `}
       <div class="composer-tools">
-        <${ModeMenu} task=${task} options=${options} change=${change} />
+        ${task && html`<${ModeMenu} task=${task} options=${options} change=${change} />`}
         <${ModelsMenu} mode=${mode} options=${options} change=${change} />
         <${ToolsMenu} task=${task} options=${options} change=${change} roles=${mode?.roles ?? []} />
         <${EffortMenu} options=${options} change=${change} />
         <${AccessMenu} options=${options} change=${change} />
         <${CapMenu} options=${options} change=${change} spent=${task?.spent} />
-        <label class="icon-button" ...${tip("attach")}>
-          <${Icon} name="image" />
-          <input
-            type="file"
-            class="sr"
-            accept="image/*"
-            multiple
-            aria-label="Add an image"
-            onChange=${(event) => (addImages(event.target.files), (event.target.value = ""))}
-          />
-        </label>
         <span class="push row">
+          <label class="icon-button" ...${tip("attach")}>
+            <${Icon} name="image" />
+            <input
+              type="file"
+              class="sr"
+              accept="image/*"
+              multiple
+              aria-label="Add an image"
+              onChange=${(event) => (addImages(event.target.files), (event.target.value = ""))}
+            />
+          </label>
           ${running && html`
             <button
               type="button"
@@ -281,18 +300,31 @@ export function Composer({ task, options, change, text, setText }) {
               ...${tip("stop")}
             ><${Icon} name="stop" /></button>
           `}
-          <button
-            type="button"
-            class="send"
-            aria-label="Send"
-            disabled=${busy}
-            onClick=${send}
-            ...${tip(running ? "steer" : "send")}
-          ><${Icon} name="send" /></button>
+          ${runs && !running ? html`
+            <button type="button" class="send runs" disabled=${busy} onClick=${send} ...${tip("run")}>
+              <${Icon} name="play" />
+              Run
+            </button>
+          ` : html`
+            <button
+              type="button"
+              class="send"
+              aria-label="Send"
+              disabled=${busy}
+              onClick=${send}
+              ...${tip(running ? "steer" : "send")}
+            ><${Icon} name="send" /></button>
+          `}
         </span>
       </div>
     </div>
-    <${Hint} task=${task} options=${options} blocked=${running ? undefined : blocked} />
+    <${Hint}
+      task=${task}
+      options=${options}
+      blocked=${running ? undefined : isEmpty ? "Say what should be done, then press Run." : blocked}
+      runs=${runs && !running}
+      change=${change}
+    />
   `;
 }
 
@@ -307,7 +339,7 @@ function usualCost({ mode, models }) {
     : undefined;
 }
 
-function Hint({ task, options, blocked }) {
+function Hint({ task, options, blocked, runs, change }) {
   const model = modelOf(options.models.main);
   const main = task && state.views[task.id]?.lanes?.main;
   const context = main?.context;
@@ -317,7 +349,7 @@ function Hint({ task, options, blocked }) {
   const price = model?.price;
   const step = price && (tokens * (isNew ? price.in : (price.cached ?? price.in)) + 800 * price.out) / 1e6;
   const usual = !task && usualCost(options);
-  const roles = state.modes.find((mode) => mode.id === options.mode)?.roles ?? [];
+  const roles = modeOf(options.mode)?.roles ?? [];
   const unpriced =
     options.cap != null &&
     roles
@@ -336,9 +368,26 @@ function Hint({ task, options, blocked }) {
       `;
     return html`<span ...${tip("nextStep")}>About ${money(step)} for the next step</span>`;
   };
+  const isUnbound = !task && modeOf(options.mode)?.security && !options.engagementId;
+  const practice = async () => {
+    const started = await attempt("practice", {});
+    if (started) change({ engagementId: started.engagementId, lent: true });
+  };
   return html`
     <p class="composer-hint">
-      ${blocked ? html`<span style=${{ color: "var(--warn)" }}>${blocked}</span>` : unpriced ? html`
+      ${blocked ? html`
+        <span style=${{ color: "var(--warn)" }}>${blocked}</span>
+        ${isUnbound && html`
+          <span>
+            <button
+              type="button"
+              class="link"
+              onClick=${() => set({ page: "security" })}
+              ...${tip("engagement")}
+            >Create one</button> or <button type="button" class="link" onClick=${practice} ...${tip("practice")}>use the practice target</button>
+          </span>
+        `}
+      ` : unpriced ? html`
         <span style=${{ color: "var(--warn)" }} ...${tip("cap")}>
           ${unpriced.name} has no listed price, so a cap cannot work. Remove the cap or choose another model.
         </span>
@@ -349,7 +398,7 @@ function Hint({ task, options, blocked }) {
           Private routing
         </span>
       `}
-      <span class="push">Enter to send, Shift+Enter for a new line</span>
+      <span class="push">Enter to ${runs ? "run" : "send"}, Shift+Enter for a new line</span>
     </p>
   `;
 }
@@ -373,65 +422,80 @@ const Option = ({ on, icon, name, text, note, onClick, disabled, words }) => htm
   </button>
 `;
 
-/** Security modes only appear once an engagement sets the scope. */
-export const modesFor = (engagementId) =>
-  state.modes.filter((mode) => !mode.hidden && (!mode.security || engagementId));
+const ORDER = ["Just do it", "Spend less", "Find out", "Be sure", "Get more ideas", "Build", OWN, "Security"];
 
-/** The modes by group: [["Spend less", [mode, …]], …] */
-export const groupsFor = (engagementId) => [...Map.groupBy(modesFor(engagementId), (mode) => mode.group)];
+/** The ways of working by group: [["Spend less", [mode, …]], …]. Verifying needs a finding to verify. */
+export function groupsFor({ findingId }) {
+  const shown = state.modes.filter((mode) => !mode.hidden && (mode.id !== "verify" || findingId));
+  return [...Map.groupBy(shown, (mode) => mode.group)].sort(
+    ([a], [b]) => ORDER.indexOf(a) - ORDER.indexOf(b),
+  );
+}
 
-function ModeMenu({ task, options, change }) {
-  const mode = state.modes.find((entry) => entry.id === options.mode);
+/**
+ * Chooses a way of working, with models for its roles. One that needs an engagement brings the
+ * latest one along, and `lent` remembers that: it goes away again with the next choice, or
+ * ordinary work would be locked to that scope.
+ */
+export function chooseMode(id, options, change) {
+  const { security } = modeOf(id);
+  const [engagement] = security && !options.engagementId ? state.engagements : [];
+  change({
+    mode: id,
+    models: fillRoles(id, options.models),
+    ...(engagement && { engagementId: engagement.id, lent: true }),
+    ...(!security && options.lent && { engagementId: undefined, lent: undefined }),
+    ...(options.findingId && !["fix", "verify"].includes(id) && { findingId: undefined }),
+  });
+}
+
+/** What a way of working is about, for resting the pointer on it. */
+export function modeTip(mode, options) {
+  const flow = flowOf(mode.id, options.models);
+  const facts = [
+    mode.cost && `Costs ${mode.cost}.`,
+    flow && flow.nodes.length > 2 && inWords(flow),
+    mode.needsCheck && "Needs a check command.",
+    mode.security && !options.engagementId && "Needs an engagement.",
+  ];
+  return customTip(mode.name, mode.tip, facts.filter(Boolean).join("\n"));
+}
+
+/** The menu with all ways of working. In a task, some of them are not possible any more. */
+export function ModeMenu({ task, options, change }) {
+  const mode = modeOf(options.mode);
   const main = task?.lanes.find((lane) => lane.key === "main");
+  const reasonFor = ({ id, security }) =>
+    id === "lead" && main && !main.hasHelper
+      ? "new tasks only" // tools are fixed once a conversation starts
+      : security && task && !task.engagementId
+        ? "needs an engagement"
+        : undefined;
   return html`
-    <${Menu} width=${420} label=${html`<${Icon} name="steps" />${mode?.name}`} ...${tip("mode")}>
+    <${Menu} width=${360} label=${html`<${Icon} name="steps" /><span class="clip">${mode?.name}</span>`} ...${tip("mode")}>
       ${(close) =>
-        html`
-          ${groupsFor(options.engagementId).map(
-            ([group, modes]) => html`
-              <div key=${group} role="group" aria-label=${group}>
-                <div class="nav-heading">${group}</div>
-                ${modes.map((entry) => {
-                  const tooLate = entry.id === "lead" && main && !main.hasHelper; // tools are fixed once a conversation starts
-                  return html`
-                    <${Option}
-                      key=${entry.id}
-                      on=${entry.id === options.mode}
-                      disabled=${tooLate}
-                      name=${entry.name}
-                      text=${entry.tagline}
-                      words=${customTip(entry.name, entry.tip)}
-                      note=${tooLate ? "new tasks only" : entry.flow ? `${entry.flow.nodes.length - 1} steps` : entry.cost}
-                      onClick=${() => (change({ mode: entry.id, models: fillRoles(entry.id, options.models) }), close())}
-                    />
-                  `;
-                })}
-              </div>
-            `,
-          )}
-          <button
-            type="button"
-            class="option"
-            onClick=${() => (close(), openFlow(flowIdOf(options.mode)))}
-            ...${tip("openAsFlow")}
-          >
-            <${Icon} name="graph" />
-            <b>Open as a graph</b>
-            <span></span>
-            <small>See every step, change it, and keep it as your own.</small>
-          </button>
-        `}
+        groupsFor(options).map(
+          ([group, modes]) => html`
+            <div key=${group} role="group" aria-label=${group}>
+              <div class="nav-heading">${group}</div>
+              ${modes.map((entry) => html`
+                <${Option}
+                  key=${entry.id}
+                  on=${entry.id === options.mode}
+                  disabled=${Boolean(reasonFor(entry))}
+                  name=${entry.name}
+                  text=${entry.tagline}
+                  words=${modeTip(entry, options)}
+                  note=${reasonFor(entry)}
+                  onClick=${() => (chooseMode(entry.id, options, change), close())}
+                />
+              `)}
+            </div>
+          `,
+        )}
     </ />
   `;
 }
-
-/** -> id of the flow that shows how a mode works */
-const flowIdOf = (mode) =>
-  mode.startsWith("flow:")
-    ? mode.slice(5)
-    : state.flows.some((flow) => flow.id === mode)
-      ? mode
-      : { sweep: "webtest", verify: "webtest", fix: "hardening" }[mode];
 
 function ModelsMenu({ mode, options, change }) {
   const roles = mode?.roles ?? [];

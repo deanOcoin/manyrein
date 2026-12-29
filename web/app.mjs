@@ -1,16 +1,17 @@
 // The app shell: sidebar, task view, pages and dialogs.
 import { ActivityPage } from "./activitypage.mjs";
 import { Approvals } from "./approvals.mjs";
-import { Composer } from "./composer.mjs";
-import { FlowsPage } from "./flowspage.mjs";
+import { Composer, startOptions } from "./composer.mjs";
+import { GraphView } from "./flow-editor.mjs";
 import { KeyDialog, ModelPicker, ModelsPage } from "./models.mjs";
 import { desktop, pickFolder } from "./native.mjs";
-import { SettingsPage, SpendingPage, StartPage, startOptions } from "./pages.mjs";
+import { SettingsPage, SpendingPage, StartPage } from "./pages.mjs";
 import { Palette } from "./palette.mjs";
 import { Panel } from "./panel.mjs";
 import { SecurityPage } from "./security.mjs";
 import { SetupDialog, importSetup, saveSetup } from "./setups.mjs";
 import {
+  api,
   attempt,
   connect,
   dismissToast,
@@ -29,6 +30,8 @@ import {
   Guard,
   Icon,
   IconButton,
+  SidebarButton,
+  Switch,
   ago,
   customTip,
   html,
@@ -40,6 +43,7 @@ import {
   useRef,
   useState,
 } from "./ui.mjs";
+import { showView, useWork } from "./work.mjs";
 
 const NAME = document.title;
 const PAGES = {
@@ -47,7 +51,6 @@ const PAGES = {
   security: SecurityPage,
   insights: SpendingPage,
   settings: SettingsPage,
-  flows: FlowsPage,
   tools: ToolsPage,
   activity: ActivityPage,
 };
@@ -67,7 +70,16 @@ function run(name, data) {
   const act = {
     "new-task": () => go("task"),
     settings: () => go("settings"),
-    flows: () => go("flows", { flowId: undefined }),
+    graph: () => {
+      if (task)
+        return set({
+          graphOf: state.graphOf === task.id ? undefined : task.id,
+          graphRun: undefined,
+          laneKey: "main",
+        });
+      showView(state.page === "task" && state.view === "graph" ? "simple" : "graph");
+      go("task");
+    },
     tools: () => go("tools"),
     palette: () => set({ palette: !state.palette }),
     sidebar: () => document.dispatchEvent(new Event("flip-sidebar")),
@@ -76,10 +88,7 @@ function run(name, data) {
     "previous-task": () => step(-1),
     "next-task": () => step(1),
     explain: () => setExplaining(!document.documentElement.classList.contains("explaining")),
-    "save-setup": () => {
-      const flow = state.page === "flows" && state.flows.find((entry) => entry.id === state.flowId);
-      saveSetup(flow ? { mode: `flow:${flow.id}` } : (task ?? startOptions()), flow || undefined);
-    },
+    "save-setup": () => saveSetup(task ?? startOptions()),
     "import-setup": () => importSetup(),
     setup: () => importSetup(data),
     folder: () => go("task", { draft: { cwd: data } }),
@@ -92,7 +101,7 @@ function run(name, data) {
 }
 
 /** Only shortcuts that browsers leave to pages. The desktop app has all of them in its menu bar. */
-const SHORTCUTS = { k: "palette", b: "sidebar", ".": "stop" };
+const SHORTCUTS = { k: "palette", b: "sidebar", g: "graph", ".": "stop" };
 addEventListener("keydown", (event) => {
   if (desktop || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || !SHORTCUTS[event.key])
     return;
@@ -156,10 +165,11 @@ function App() {
   }
   if (!state.ready) return null;
   const Page = PAGES[state.page];
-  const isEditor = state.page === "flows" && state.flowId;
+  const isGraph = task && state.graphOf === task.id && state.laneKey === "main";
+  const hasPanel = task && panel && !isGraph; // the graph has a side panel of its own
   return html`
     <div
-      class=${`app ${task && panel ? "with-panel" : ""} ${wide ? "wide-panel" : ""} ${narrowMenu ? "show-sidebar" : ""} ${sidebar ? "" : "no-sidebar"}`}
+      class=${`app ${hasPanel ? "with-panel" : ""} ${wide ? "wide-panel" : ""} ${narrowMenu ? "show-sidebar" : ""} ${sidebar ? "" : "no-sidebar"}`}
     >
       <${Sidebar} close=${() => setNarrowMenu(false)} />
       <main class="main">
@@ -173,11 +183,11 @@ function App() {
             <${TaskView} key=${task.id} task=${task} panel=${panel} togglePanel=${() => setPanel(!panel)} />
           `
           : html`
-            ${!isEditor && html`<div class="topbar bare"><${SidebarButton} /></div>`}
+            ${Page && html`<div class="topbar bare"><${SidebarButton} /></div>`}
             <${Guard} key=${state.page}>${Page ? html`<${Page} />` : html`<${StartPage} />`}</ />
           `}
       </main>
-      ${task && panel && html`<${Guard} key=${task.id}><${Panel} task=${task} close=${() => setPanel(false)} /></ />`}
+      ${hasPanel && html`<${Guard} key=${task.id}><${Panel} task=${task} close=${() => setPanel(false)} /></ />`}
     </div>
     ${[
       ["picking", ModelPicker],
@@ -206,13 +216,6 @@ function App() {
     <${ExplainBanner} />
   `;
 }
-
-const SidebarButton = () =>
-  html`
-    <span class="sidebar-button">
-      <${IconButton} icon="sidebar" tipKey="sidebar" onClick=${() => run("sidebar")} />
-    </span>
-  `;
 
 function ExplainBanner() {
   const [on, setOn] = useState(false);
@@ -298,7 +301,7 @@ function Sidebar({ close }) {
         ${!state.tasks.length && html`<p class="muted small" style=${{ padding: "8px" }}>Your tasks will be listed here.</p>`}
       </div>
       <div class="nav-links">
-        ${link("flows", "graph", "Flows", "navFlows", { flowId: undefined })} ${link("tools", "wrench", "Tools", "navTools")}
+        ${link("tools", "wrench", "Tools", "navTools")}
         ${link("security", "shield", "Security work", "navSecurity")} ${link("activity", "clock", "Activity", "navActivity")}
         ${link("models", "layers", "Models and keys", "navModels")} ${link("insights", "chart", "Spending", "navSpending")}
         ${link("settings", "gear", "Settings", "navSettings")}
@@ -314,15 +317,37 @@ const Logo = () =>
     </svg>
   `;
 
-/** -> the mode to select. The flow of a task may have been deleted, or be the graph of a built-in mode. */
+/** -> the mode to select. The graph that a task was started with may have been deleted since. */
 function modeNow(id) {
+  if (id === "flow:hardening") return "fix"; // until version 1.0 there were two of the same
   const isThere = (mode) => state.modes.some((entry) => entry.id === mode);
   return isThere(id) ? id : isThere(id.slice(5)) ? id.slice(5) : "solo";
 }
 
+/** Changes options of a task. The page shows them at once, and takes them back if that fails. */
+async function changeTask({ id }, patch) {
+  const put = (values) =>
+    set({ tasks: state.tasks.map((task) => (task.id === id ? { ...task, ...values } : task)) });
+  const task = taskNow(id);
+  const before = Object.fromEntries(Object.keys(patch).map((key) => [key, task[key]]));
+  put(patch);
+  try {
+    await api("updateTask", { taskId: id, patch });
+  } catch (error) {
+    put(before);
+    toast(error.message, "bad");
+  }
+}
+
 function TaskView({ task, panel, togglePanel }) {
   const [text, setText] = useDraft(task.id);
-  const change = (patch) => attempt("updateTask", { taskId: task.id, patch });
+  const change = (patch) => changeTask(task, patch);
+  const options = { ...task, mode: modeNow(task.mode) };
+  const work = useWork(options, change);
+  const isGraph = state.graphOf === task.id && state.laneKey === "main";
+  const { runs = {} } = state.views[task.id] ?? {};
+  const lastRun = Object.values(runs).findLast((run) => run.flow && !run.undone);
+  const run = runs[state.graphRun] ?? lastRun;
   const lane = task.lanes.find((entry) => entry.key === state.laneKey);
   const [title, setTitle] = useState(task.title);
   useEffect(() => {
@@ -354,6 +379,17 @@ function TaskView({ task, panel, togglePanel }) {
         <h1 class="clip">${lane?.label}</h1>
       `}
       ${state.laneKey === "main" && html`
+        <${Switch}
+          label="What to show of this task"
+          value=${isGraph ? "graph" : "talk"}
+          onPick=${(view) => set({ graphOf: view === "graph" ? task.id : undefined, graphRun: undefined })}
+          views=${[
+            ["talk", "file", "Chat", "viewTalk"],
+            ["graph", "graph", "Graph", "viewTaskGraph"],
+          ]}
+        />
+      `}
+      ${state.laneKey === "main" && html`
         <input
           class="title-field"
           aria-label="Task name"
@@ -378,20 +414,32 @@ function TaskView({ task, panel, togglePanel }) {
           </span>
         `}
         <${IconButton} icon="trash" tipKey="archive" onClick=${archive} />
-        <${IconButton} icon="chart" tipKey="panelToggle" aria-pressed=${panel} onClick=${togglePanel} />
+        ${!isGraph && html`<${IconButton} icon="chart" tipKey="panelToggle" aria-pressed=${panel} onClick=${togglePanel} />`}
       </span>
     </header>
-    <${Guard}><${Transcript} key=${`${task.id} ${state.laneKey}`} task=${task} /></ />
+    ${isGraph ? html`
+      <${Guard}>
+        <${GraphView}
+          work=${work}
+          options=${options}
+          change=${change}
+          run=${run?.status === "running" && task.status === "idle" ? { ...run, status: "stopped" } : run}
+          isPast=${Boolean(runs[state.graphRun])}
+          toChat=${() => set({ graphOf: undefined })}
+        />
+      </ />
+    ` : html`<${Guard}><${Transcript} key=${`${task.id} ${state.laneKey}`} task=${task} /></ />`}
     <div class="composer-area">
       <${Approvals} task=${task} />
       ${state.laneKey === "main"
         ? html`
           <${Composer}
             task=${task}
-            options=${{ ...task, mode: modeNow(task.mode) }}
+            options=${options}
             change=${change}
             text=${text}
             setText=${setText}
+            runs=${isGraph}
           />
         `
         : html`<p class="composer-hint">This is one step's own conversation. Go back to ask for more.</p>`}

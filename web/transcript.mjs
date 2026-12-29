@@ -1,15 +1,13 @@
 // The conversation: what was asked, what the models did, and what it cost.
 import { diffLines } from "./approvals.mjs";
 import { plainCommand as unwrapped, visible } from "./command.mjs";
-import { openFlow } from "./flow-editor.mjs";
-import { FlowView } from "./flow-view.mjs";
 import { Diff, Prose, markdown, parseDiff } from "./markdown.mjs";
 import { ToolCall, isLooking as isLookingTool, toolOf } from "./results.mjs";
+import { isAsking } from "./flow-run.mjs";
 import { api, attempt, set, state, taskNow, toast } from "./store.mjs";
 import { TOOLS } from "./toolbox.mjs";
 import {
   Icon,
-  IconButton,
   calm,
   count,
   customTip,
@@ -212,39 +210,48 @@ const RunStart = memo(({ task, run, undone }) => {
           ${run.since.length > 5 ? ` and ${run.since.length - 5} more` : ""}
         </p>
       `}
-      ${run.mode !== "solo" && run.steps && html`<${Steps} run=${run} mode=${mode} />`}
+      ${run.mode !== "solo" && run.steps && html`<${Steps} task=${task} run=${run} mode=${mode} />`}
     </div>
   `;
 }, sameRun);
 
-function Steps({ run, mode }) {
+const STATES = {
+  done: "Finished",
+  failed: "Failed",
+  stopped: "Stopped",
+  choosing: "Your turn to choose",
+  planning: "Your turn to check the plan",
+};
+
+/** One line about a run with several steps. The list opens on a click; the panel shows it as well. */
+function Steps({ task, run, mode }) {
+  const now = run.steps.filter((step) => step.status === "running");
+  const sum = (key) => run.steps.reduce((total, step) => total + (step[key] ?? 0), 0);
+  const line =
+    run.status === "running"
+      ? now.length
+        ? now.map((step) => step.name).slice(0, 3).join(", ") + (now.length > 3 ? ` and ${now.length - 3} more` : "")
+        : "Working"
+      : [STATES[run.status], `${run.steps.length} ${run.steps.length === 1 ? "step" : "steps"}`, sum("cost") > 0 && money(sum("cost"))]
+          .filter(Boolean)
+          .join(" · ");
   return html`
-    <section class="run">
-      <header ...${mode ? customTip(mode.name, mode.tip) : {}}>
-        <${Icon} name="steps" />
+    <details class="step run-steps" open=${run.status === "failed"}>
+      <summary ...${tip("runSteps")}>
+        ${run.status === "running" ? html`<span class="dot running"></span>` : html`<${Icon} name="steps" />`}
         <b>${mode?.name ?? run.flow?.name ?? "This request"}</b>
+        <span class="muted small clip">${line}</span>
         ${run.flow && html`
           <button
             type="button"
             class="quiet push"
-            onClick=${() => openFlow(run.mode.slice(5))}
-            ...${tip("openFlow")}
-          >Open the flow</button>
+            onClick=${(event) => (event.preventDefault(), set({ graphOf: task.id, graphRun: run.runId }))}
+            ...${tip("viewTaskGraph")}
+          >Graph</button>
         `}
-        <span class=${`muted small ${run.flow ? "" : "push"}`}>
-          ${run.status === "running" ? "Working" : { done: "Finished", failed: "Failed", stopped: "Stopped", choosing: "Your turn to choose", planning: "Your turn to check the plan" }[run.status]}
-        </span>
-      </header>
-      ${run.flow && html`
-        <${FlowView}
-          flow=${run.flow}
-          steps=${run.steps}
-          running=${run.status === "running"}
-          onOpen=${(id) => open(run.steps.findLast((step) => step.node === id) ?? {})}
-        />
-      `}
+      </summary>
       <${StepRows} run=${run} withOutput />
-    </section>
+    </details>
   `;
 }
 
@@ -260,7 +267,7 @@ export function StepRows({ run, withOutput }) {
         class="run-step"
         ...${own ? { type: "button", onClick: () => open(step), ...tip("runStep") } : {}}
       >
-        ${{ running: html`<span class=${`dot ${run.status === "running" ? "running" : ""}`}></span>`, done: html`<${Icon} name="check" />`, failed: html`<${Icon} name="alert" />` }[step.status]}
+        ${{ running: html`<span class=${`dot ${isAsking(run.flow, step) ? "waiting" : run.status === "running" ? "running" : ""}`}></span>`, done: html`<${Icon} name="check" />`, failed: html`<${Icon} name="alert" />` }[step.status]}
         <span class="clip">${step.name}</span>
         <span class="muted small num">
           ${step.ms ? duration(step.ms) : ""}

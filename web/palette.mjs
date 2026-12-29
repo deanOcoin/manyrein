@@ -1,9 +1,9 @@
 // The command palette. Finds tasks, pages, modes, tools, models and commands.
 import { suggestions } from "./choices.mjs";
-import { openFlow } from "./flow-editor.mjs";
 import { keys } from "./native.mjs";
 import { attempt, openTask, set, state, taskNow } from "./store.mjs";
 import { Icon, html, isMoved, useEffect, useMemo, useRef, useState } from "./ui.mjs";
+import { showView } from "./work.mjs";
 
 /**
  * Scores how well words match a text. Matches at the start of the text or of a word count
@@ -48,12 +48,18 @@ function entries(run) {
     {
       kind: "Do",
       icon: "graph",
-      title: "New flow",
-      words: "graph editor orchestration",
-      act: () => openFlow(),
+      title: "Draw a graph of your own",
+      words: "flow editor orchestration nodes",
+      act: () => (showView("graph"), start({ mode: "solo" })()),
     },
+    command(
+      "graph",
+      "graph",
+      task ? "Switch between chat and graph" : "Switch between simple and graph",
+      keys("Mod+G"),
+      "flow view nodes orchestration",
+    ),
     ...[
-      ["flows", "graph", "Flows", "graph orchestration editor"],
       ["tools", "wrench", "Tools", "linux kali mcp scanners"],
       ["activity", "clock", "Activity", "log audit history"],
       ["models", "layers", "Models and keys", "api key host nanogpt"],
@@ -70,23 +76,15 @@ function entries(run) {
       act: () => openTask(entry.id),
     })),
     ...state.modes
-      .filter((mode) => !mode.hidden && !mode.security)
+      .filter((mode) => !mode.hidden && mode.id !== "verify")
       .map((mode) => ({
         kind: "Work like this",
         icon: mode.flow ? "graph" : "steps",
         title: mode.name,
-        words: mode.tagline,
-        note: mode.tagline,
+        words: `${mode.tagline} ${mode.group} flow graph`,
+        note: mode.tagline || mode.group,
         act: start({ mode: mode.id }),
       })),
-    ...state.flows.map((flow) => ({
-      kind: "Flows",
-      icon: "graph",
-      title: flow.name,
-      words: flow.about,
-      note: flow.group,
-      act: () => openFlow(flow.id),
-    })),
     ...suggestions().map(({ name, about, model }) => ({
       kind: "Models",
       icon: "layers",

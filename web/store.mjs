@@ -1,12 +1,16 @@
 // The state behind all screens, and the only code that talks to the server.
+import { OWN, asMode } from "./flow-presets.mjs";
 import { useLayoutEffect, useState } from "./ui.mjs";
 
 export const state = {
   ready: false,
   connected: false,
   locked: false,
-  page: "task", // task | flows | tools | models | security | activity | insights | settings
+  page: "task", // task | tools | models | security | activity | insights | settings
   taskId: null, // null means the "new task" screen
+  view: localStorage.getItem("view") === "graph" ? "graph" : "simple", // of the "new task" screen
+  graphOf: undefined, // id of the task whose graph is shown instead of its conversation
+  graphRun: undefined, // id of an earlier run whose graph it is, to look back at
   laneKey: "main",
   tasks: [],
   views: {}, // taskId -> what the transcript shows
@@ -172,6 +176,65 @@ export async function connect() {
   }
 }
 
+// ---------------------------------------------------------- own versions
+
+const unsaved = new Map(); // id -> the newest version of a flow, while the server does not have it
+let saving;
+let saveTimer;
+
+/** Puts a flow of the user into the lists right away. The server gets it a little later. */
+export function keepFlow(flow) {
+  unsaved.set(flow.id, flow);
+  placeFlows();
+  set({ saving: "Saving…" });
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveFlows, 700);
+}
+
+function placeFlows() {
+  for (const flow of unsaved.values()) {
+    const entry = { ...flow, own: true, group: OWN };
+    const replace = (list, one) =>
+      list.some(({ id }) => id === one.id) ? list.map((old) => (old.id === one.id ? one : old)) : undefined;
+    state.flows = replace(state.flows, entry) ?? [entry, ...state.flows];
+    const first = state.modes.findIndex((mode) => mode.id.startsWith("flow:"));
+    const mode = asMode(entry);
+    state.modes = replace(state.modes, mode) ?? state.modes.toSpliced(first < 0 ? Infinity : first, 0, mode);
+  }
+}
+
+/** Saves what is not saved yet, one request at a time. -> whether the server has everything now */
+export async function saveFlows() {
+  if (!unsaved.size && !saving) return true;
+  clearTimeout(saveTimer);
+  const work = async () => {
+    try {
+      while (unsaved.size) {
+        const [[id, flow]] = unsaved;
+        await api("saveFlow", flow, { keepalive: true });
+        if (unsaved.get(id) === flow) unsaved.delete(id);
+      }
+      set({ saving: "Saved" });
+      return true;
+    } catch (error) {
+      set({ saving: "Not saved" });
+      toast(error.message, "bad");
+      return false;
+    }
+  };
+  return (saving ??= work().finally(() => (saving = undefined)));
+}
+addEventListener("pagehide", () => unsaved.size && saveFlows());
+
+export async function removeFlow(id) {
+  unsaved.delete(id);
+  state.flows = state.flows.filter((flow) => flow.id !== id);
+  state.modes = state.modes.filter((mode) => mode.id !== `flow:${id}`);
+  changed();
+  await saving; // it may be on its way to the server right now
+  if (!unsaved.has(id)) await attempt("removeFlow", { id }); // or a redo has brought it back
+}
+
 /** Also runs after every reconnect, to catch up on missed events. */
 async function load() {
   Object.assign(state, await api("state"), {
@@ -180,6 +243,7 @@ async function load() {
     views: {},
     world: state.world + 1,
   });
+  placeFlows();
   if (!state.tasks.some((task) => task.id === state.taskId)) state.taskId = null;
   changed();
   if (state.taskId) openTask(state.taskId, state.laneKey);
@@ -238,6 +302,7 @@ const HANDLERS = {
     if (WORLD.some((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(state[key])))
       state.world++;
     Object.assign(state, patch);
+    if ("flows" in patch) placeFlows();
   },
   activity({ entry }) {
     for (const listener of watching) listener(entry);
@@ -258,8 +323,9 @@ export const taskNow = (id) => state.tasks.find((task) => task.id === id);
 
 // -------------------------------------------------------------- transcript
 
-export async function openTask(taskId, laneKey = "main") {
-  set({ page: "task", taskId, laneKey });
+/** `graph`: shows its graph first, for a task that was started from one. */
+export async function openTask(taskId, laneKey = "main", { graph } = {}) {
+  set({ page: "task", taskId, laneKey, graphOf: graph ? taskId : undefined, graphRun: undefined });
   if (state.views[taskId]) return;
   const view = { lanes: {}, runs: {}, context: {} };
   const early = []; // events that arrive while the history loads

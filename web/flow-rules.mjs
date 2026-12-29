@@ -1,7 +1,8 @@
 // The structure of a flow and the rules for a valid one. No browser code in here: the editor
 // uses it for drawing, and the server for checking and running flows.
 //
-// A flow: { id, name, about, nodes, edges }
+// A flow: { id, name, about, base, nodes, edges }
+//   base: the preset it was made from
 // A node: { id, kind, name, x, y, … the fields of its kind }
 // An edge: { from, out, to, max }
 //   out: one of the outputs of `from`
@@ -44,8 +45,8 @@ export const KINDS = {
   decide: {
     name: "Decide",
     icon: "help",
-    about: "A model answers one question, and the answer picks the way.",
-    fields: ["model", "prompt", "answers"],
+    about: "A model looks into one question, and its answer picks the way.",
+    fields: ["model", "prompt", "answers", "files"],
   },
   ask: {
     name: "Ask me",
@@ -144,12 +145,16 @@ export const talkOf = (node) => {
   return talk === "main" && node.files === "copy" ? "copy" : talk;
 };
 export const filesOf = (node) => node.files ?? (node.kind === "model" ? "change" : "read");
+/** What a step may do with the files, as offered in the editor. Only looking into a question changes nothing. */
+export const filesFor = ({ kind }) =>
+  Object.fromEntries(Object.entries(FILES).filter(([id]) => kind !== "decide" || id !== "change"));
 
 const RESERVED = {
   request: "What you asked for",
   last: "What the steps before this one said",
   changes: "Everything that was changed in the folder since the request, as a diff",
   check: "What the last check printed",
+  command: "The command of the next check",
   item: 'The item a "For each" step works on',
   comment: 'What you wrote at the last "Ask me"',
 };
@@ -161,9 +166,22 @@ export const mentions = (text = "") =>
   new Set([...String(text).matchAll(PLACE)].map(([, name]) => name.toLowerCase()));
 
 export const nodeOf = (flow, id) => flow.nodes.find((node) => node.id === id);
-export const from = (flow, id, out) =>
-  flow.edges.filter((edge) => edge.from === id && (out === undefined || edge.out === out));
-export const into = (flow, id) => flow.edges.filter((edge) => edge.to === id);
+
+// Every change of a flow makes new lists, so what was worked out for a list stays right.
+const indexes = new WeakMap(); // the edges of a flow -> { from, to }, both Maps of step id to edges
+function indexOf({ edges }) {
+  if (!indexes.has(edges))
+    indexes.set(edges, {
+      from: Map.groupBy(edges, (edge) => edge.from),
+      to: Map.groupBy(edges, (edge) => edge.to),
+    });
+  return indexes.get(edges);
+}
+export const from = (flow, id, out) => {
+  const edges = indexOf(flow).from.get(id) ?? [];
+  return out === undefined ? edges : edges.filter((edge) => edge.out === out);
+};
+export const into = (flow, id) => indexOf(flow).to.get(id) ?? [];
 
 /** All steps that can come after `id`. `open(edge)` says whether an edge can still be taken. */
 export function after(flow, id, open = () => true, until) {
@@ -184,25 +202,26 @@ export const closesLoop = (flow, edge) =>
   edge.from === edge.to ||
   after({ ...flow, edges: flow.edges.filter((other) => other !== edge) }, edge.to).has(edge.from);
 
-/** Whether two steps can run at the same time, because their branches do not wait for each other. */
-function sideBySide(flow, a, b) {
-  return (
-    a !== b &&
-    !after(flow, a.id).has(b.id) &&
-    !after(flow, b.id).has(a.id) &&
-    flow.nodes.some((node) =>
-      outsOf(node).some(
-        (out) =>
-          from(flow, node.id, out).filter((edge) => !edge.max).length > 1 &&
-          branchesApart(flow, from(flow, node.id, out), a.id, b.id),
-      ),
-    )
+/**
+ * Pairs of steps that can run at the same time, because their branches do not wait for each
+ * other. -> (a, b) => boolean
+ */
+function sideBySide(flow) {
+  const later = new Map(flow.nodes.map(({ id }) => [id, after(flow, id)]));
+  const reaches = (edge, id) => edge.to === id || later.get(edge.to)?.has(id);
+  const forks = flow.nodes.flatMap((node) =>
+    outsOf(node)
+      .map((out) => from(flow, node.id, out))
+      .filter((edges) => edges.filter((edge) => !edge.max).length > 1),
   );
+  return (a, b) =>
+    a !== b &&
+    !later.get(a.id).has(b.id) &&
+    !later.get(b.id).has(a.id) &&
+    forks.some((edges) =>
+      edges.some((one) => reaches(one, a.id) && edges.some((other) => other !== one && reaches(other, b.id))),
+    );
 }
-const branchesApart = (flow, edges, a, b) => {
-  const reach = (edge, id) => edge.to === id || after(flow, edge.to).has(id);
-  return edges.some((one) => reach(one, a) && edges.some((other) => other !== one && reach(other, b)));
-};
 
 /**
  * Finds what is wrong with a flow: [{ id, text, stops }]. `id` is the step it is about,
@@ -213,7 +232,7 @@ export function problemsOf(flow, world = {}) {
   const found = [];
   const say = (node, text, stops = true) => found.push({ id: node?.id, text, stops });
   const starts = flow.nodes.filter((node) => node.kind === "start");
-  if (starts.length !== 1) say(starts[1], 'A flow needs exactly one "Your request".');
+  if (starts.length !== 1) say(starts[1], 'A graph needs exactly one "Your request".');
   if (!starts.length) return found;
   if (!from(flow, starts[0].id).length) say(starts[0], "Connect your request to a first step.");
   const reached = after(flow, starts[0].id);
@@ -276,7 +295,7 @@ export function problemsOf(flow, world = {}) {
         if (
           !from(flow, node.id, out).length &&
           !(node.kind === "check" && out === "passed") &&
-          !/^(?:stop|no)$/i.test(out)
+          !/^(?:stop|no|fine|ok|done)$/i.test(out)
         )
           say(node, `Nothing comes after "${out}", so the flow ends there.`, false);
     }
@@ -288,17 +307,20 @@ export function problemsOf(flow, world = {}) {
       for (const word of mentions(text))
         if (!known.has(word)) say(node, `{{${word}}} stands for nothing. Use the name of a step.`, false);
   }
-  for (const edge of flow.edges)
-    if (!edge.max && closesLoopWithoutLimit(flow, edge)) {
+  // A loop is fine as long as one of its edges has a limit.
+  const free = { ...flow, edges: flow.edges.filter((edge) => !edge.max) };
+  for (const edge of free.edges)
+    if (edge.from === edge.to || after(free, edge.to).has(edge.from)) {
       say(nodeOf(flow, edge.from), "This loop could go on forever. Set how often the way back may be taken.");
       break;
     }
+  const atOnce = sideBySide(flow);
   const writers = flow.nodes.filter(
     (node) => reached.has(node.id) && ["model", "each"].includes(node.kind) && filesOf(node) === "change",
   );
   for (const [i, a] of writers.entries())
     for (const b of writers.slice(i + 1))
-      if (sideBySide(flow, a, b))
+      if (atOnce(a, b))
         say(
           b,
           `"${a.name}" and "${b.name}" can change the same files at the same time. Let one of them only read, or put one after the other.`,
@@ -310,19 +332,13 @@ export function problemsOf(flow, world = {}) {
   );
   for (const [i, a] of talkers.entries())
     for (const b of talkers.slice(i + 1))
-      if (sideBySide(flow, a, b))
+      if (atOnce(a, b))
         say(
           b,
           `"${a.name}" and "${b.name}" cannot both use the main conversation at the same time. Let one of them start fresh.`,
         );
   return found;
 }
-
-/** A loop is fine as long as one of its edges has a limit. */
-const closesLoopWithoutLimit = (flow, edge) => {
-  const free = { ...flow, edges: flow.edges.filter((other) => !other.max) };
-  return edge.from === edge.to || after(free, edge.to).has(edge.from);
-};
 
 // ---------------------------------------------------------------- reading
 
@@ -376,9 +392,10 @@ const READ = {
  * that can be shown to the user.
  */
 export function readFlow(given) {
-  if (!Array.isArray(given?.nodes) || !Array.isArray(given?.edges)) throw new Error("This is not a flow.");
+  if (!Array.isArray(given?.nodes) || !Array.isArray(given?.edges))
+    throw new Error("This is not a graph of this app.");
   if (given.nodes.length > LIMITS.nodes || given.edges.length > LIMITS.edges)
-    throw new Error(`A flow can have at most ${LIMITS.nodes} steps.`);
+    throw new Error(`A graph can have at most ${LIMITS.nodes} steps.`);
   const ids = new Set();
   const nodes = given.nodes.map((node) => {
     if (!Object.hasOwn(KINDS, node?.kind))
@@ -388,7 +405,8 @@ export function readFlow(given) {
     ids.add(id);
     const fields = KINDS[node.kind].fields
       .map((name) => [name, READ[name](node[name])])
-      .filter(([, value]) => value !== undefined && value !== false && value !== "");
+      .filter(([, value]) => value !== undefined && value !== false && value !== "")
+      .filter(([name, value]) => name !== "files" || Object.hasOwn(filesFor(node), value));
     return {
       id,
       kind: node.kind,
@@ -414,6 +432,7 @@ export function readFlow(given) {
     id: text(given.id, 40),
     name: text(given.name, 60)?.trim() || "My flow",
     about: text(given.about, 300) ?? "",
+    ...(typeof given.base === "string" && { base: text(given.base, 40) }),
     nodes,
     edges,
   };

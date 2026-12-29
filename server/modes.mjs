@@ -3,6 +3,8 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { GRAPHED, TOLD, asMode, graphOf } from "../web/flow-presets.mjs";
+import { PLACE } from "../web/flow-rules.mjs";
 import { Flow } from "./flows.mjs";
 import { checkpointsOf } from "./policy.mjs";
 import { VERIFY_AT_ONCE } from "./security.mjs";
@@ -32,7 +34,7 @@ const MODES = [
     id: "lead",
     group: "Spend less",
     name: "Lead and helper",
-    tagline: "A strong model decides and reviews. A cheaper one does the legwork.",
+    tagline: "A strong model leads, a cheap one helps.",
     tip: "The lead plans, decides and checks. It hands reading, routine edits and test runs to a cheaper helper that remembers earlier tasks. Often cheaper than the strong model alone. Not for work where the wording or the design itself is the point.",
     cost: "often less than the lead alone",
     roles: [
@@ -65,7 +67,7 @@ const MODES = [
     id: "relay",
     group: "Be sure",
     name: "Plan, build, check",
-    tagline: "One model plans, one builds, a third checks the result.",
+    tagline: "One model plans, one builds, one checks.",
     tip: "A strong model writes the plan, a cheaper one can do the typing, and a model that has not seen the work compares the result with your request. Problems go back to the builder once. Good for changes across several files.",
     cost: "about 1.5x",
     roles: [
@@ -86,7 +88,7 @@ const MODES = [
     id: "tests",
     group: "Be sure",
     name: "Tests first",
-    tagline: "One model writes failing tests, another makes them pass. The tests are locked.",
+    tagline: "Failing tests first, then code that passes.",
     tip: "The tests come before the code and have to fail at first. You see what they check and approve them. Then the sandbox makes the test files read-only, so the only way to pass is to do the work.",
     cost: "about 1.5x to 3x",
     needsCheck: true,
@@ -109,7 +111,7 @@ const MODES = [
     id: "race",
     group: "Be sure",
     name: "Race",
-    tagline: "Several models try it separately. You pick the best result.",
+    tagline: "Several models try it. You pick the best.",
     tip: "Every model works in its own copy of the folder, so nothing touches your files until you choose. The app runs your check on each copy. If several pass, a judge compares them twice, in both orders, without knowing who made them. Good for hard or open-ended work.",
     cost: "1x per model, plus a judge",
     takesCheck: true,
@@ -124,7 +126,7 @@ const MODES = [
     id: "council",
     group: "Get more ideas",
     name: "Council",
-    tagline: "Several models answer. One combines them and shows where they disagree.",
+    tagline: "Several models answer, one combines them.",
     tip: "Nobody can change files. Each model answers alone, then the chair writes one answer and lists the disagreements, which are usually the parts worth your attention. Good for decisions, reviews and explanations.",
     cost: "1x per model, plus the chair",
     roles: [
@@ -138,7 +140,7 @@ const MODES = [
     id: "mix",
     group: "Get more ideas",
     name: "Take turns",
-    tagline: "Two models share one conversation and alternate every step.",
+    tagline: "Two models alternate in one conversation.",
     tip: "Both see the same history, and each step goes to the other one. Good for hunting bugs and puzzles, where different models have different ideas. Pick two strong models from different makers. Not worth it for routine work.",
     cost: "the average of the two, plus about a quarter",
     roles: [
@@ -154,7 +156,7 @@ const MODES = [
     id: "sweep",
     group: "Security",
     name: "Security sweep",
-    tagline: "Maps the target, hunts in parallel, then reproduces every finding.",
+    tagline: "Maps the target, hunts, reproduces findings.",
     tip: "A scout lists what is worth testing and you approve the list. Hunters then take one area each, and every finding has to be reproduced by a different model before it counts as confirmed. Needs an engagement, which locks the network to your scope.",
     cost: "about 4x to 8x",
     security: true,
@@ -172,8 +174,8 @@ const MODES = [
     id: "fix",
     group: "Security",
     name: "Fix and retest",
-    tagline: "Repairs confirmed findings, then attacks them again.",
-    tip: "The defender patches each confirmed finding in your code. The app then replays the original proof, and a verifier tries variations. A finding counts as fixed only if the attack fails while normal use still works.",
+    tagline: "Repairs findings, then attacks them again.",
+    tip: "The defender patches every confirmed finding in your code. Then the app replays each original proof, and a verifier tries variations. A finding counts as fixed only if the attack fails while normal use still works.",
     cost: "about 2x per finding",
     security: true,
     roles: [
@@ -214,6 +216,11 @@ const MODES = [
     roles: [],
   },
 ];
+
+/** The instructions of a step, as its graph shows them, with the {{places}} filled in. */
+const told = (step, values = {}) => TOLD[step].replace(PLACE, (_all, place) => values[place] ?? "");
+/** The second half of a mode, after the user has agreed to something, belongs to the same graph. */
+const HALVES = { hunt: "sweep", build: "tests" };
 
 const quote = (text, limit = 24_000) =>
   text.length <= limit
@@ -313,8 +320,8 @@ export class Modes {
   mode(id) {
     const flow = id.startsWith("flow:") && this.#app.flows.get(id.slice(5));
     if (id.startsWith("flow:") && !flow)
-      throw new Error("This flow no longer exists. Choose another way of working.");
-    return flow ? this.#app.flows.asMode(flow) : MODES.find((entry) => entry.id === id);
+      throw new Error("This graph no longer exists. Choose another way of working.");
+    return flow ? asMode(flow) : MODES.find((entry) => entry.id === id);
   }
 
   /**
@@ -342,6 +349,8 @@ export class Modes {
       await (mode.flow ? new Flow(run, mode.flow).go() : this[`_${mode.id}`](run));
       if (run.choosing) status = "choosing";
       if (run.areas || run.tests) status = "planning";
+      if (status !== "done")
+        run.waits = { race: "race", tests: "right-tests", sweep: "which-areas" }[mode.id];
     } catch (error) {
       status = signal.aborted ? "stopped" : "failed";
       if (!signal.aborted) run.error = error.message;
@@ -369,20 +378,22 @@ export class Modes {
   // --------------------------------------------------------------- modes
 
   async _solo(run) {
-    await run.main(run.text, { images: run.images });
+    await run.main(run.text, { images: run.images, node: "work" });
   }
 
   async _relay(run) {
     const plan = await run.step("Plan", "planner", {
       from: run.history,
       readOnly: true,
-      text: `Plan this request; someone else will carry it out. Read the project first.\n\n<request>\n${run.text}\n</request>\n\nReply with: the goal in one sentence; numbered steps naming the exact files to change and what changes in each; how to check the result with the project's own commands; anything unclear, and the assumption you made. Do not write the code.`,
+      text: `<request>\n${run.text}\n</request>\n\n${told("plan")}`,
       images: run.images,
+      node: "plan",
     });
-    await run.main(
-      `${run.text}\n\nA planner has read the project and suggests this plan. Follow it, but trust the code over the plan where they disagree, and say so.\n\n<plan>\n${plan.text}\n</plan>`,
-      { name: "Build", images: run.images },
-    );
+    await run.main(`${run.text}\n\n${told("build")}\n\n<plan>\n${plan.text}\n</plan>`, {
+      name: "Build",
+      images: run.images,
+      node: "build",
+    });
     for (let round = 0; ; round++) {
       // A checker with its own copy can run tests and write a small proof of a bug.
       const cwd = await run.copy(`check-${round}`).catch(() => undefined);
@@ -390,8 +401,8 @@ export class Modes {
         .judge(
           "Check",
           "checker",
-          `Try to prove this finished work wrong. You did not write it, and this is a throwaway copy, so you may run anything and write files. Read the code around the changes, run the project's checks, and write a small reproducer for anything you suspect.\n\n<request>\n${run.text}\n</request>\n\n<changes>\n${quote(await run.changes())}\n</changes>\n\nLook for: parts of the request that are missing, bugs, broken callers, and things changed that nobody asked for. Ignore style. Only report problems you have shown or can point to in the code.\n\nEnd with JSON: {"ok": true or false, "problems": ["file: what is wrong, how you know, and what to do"]}`,
-          { cwd },
+          `<request>\n${run.text}\n</request>\n\n${told("check", { changes: quote(await run.changes()) })}\n\nEnd with JSON: {"ok": true or false, "problems": ["file: what is wrong, how you know, and what to do"]}`,
+          { cwd, node: "check" },
         )
         .catch((error) => (run.signal.throwIfAborted(), { error }));
       if (verdict.error instanceof Error)
@@ -407,15 +418,16 @@ export class Modes {
         );
       if (round === 1)
         return run.note(`Still open after one round of fixes: ${problems.join(" · ")}`, "warn");
-      await run.main(
-        `A reviewer checked the result and found these problems. Fix the ones that are real; if one is wrong, explain why.\n\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
-        { name: "Fix" },
-      );
+      await run.main(`${told("fix")}\n\n${problems.map((problem) => `- ${problem}`).join("\n")}`, {
+        name: "Fix",
+        node: "fix",
+      });
     }
   }
 
-  async _loop(run) {
-    const goal = `${run.text}\n\nThe work counts as done when this command succeeds: \`${run.task.check}\`. The app runs it after each of your turns. Never weaken, skip or delete the check to make it pass.`;
+  async _loop(run, first = "attempt") {
+    const { check: command } = run.task;
+    const goal = `${run.text}\n\n${told("attempt", { command })}`;
     const { stronger } = run.task.models;
     let text = goal;
     let check;
@@ -424,15 +436,17 @@ export class Modes {
       if (fresh) {
         // Inheriting a weaker model's failed attempt costs more and solves less
         // than starting clean: "The Handoff Tax", arXiv 2608.24358.
-        await run.startOver(stronger);
-        text = `${goal}\n\nAnother model tried and failed; its changes were removed. The last output of the check, as a hint:\n\n<output>\n${quote(check.output, 4000)}\n</output>`;
+        await run.startOver(stronger, "fresh-start");
+        text = `${goal}\n\n${told("fresh", { check: quote(check.output, 4000) })}`;
       }
+      const isSecond = round > 2 && stronger;
       await run.main(text, {
         name: `Attempt ${round}`,
         images: round === 1 || fresh ? run.images : [],
-        model: (round > 2 && stronger) || undefined,
+        model: isSecond || undefined,
+        node: round === 1 ? first : fresh ? "fresh-start" : isSecond ? "repair-again" : "repair",
       });
-      check = await run.check();
+      check = await run.check({ node: isSecond ? "check-again" : "check" });
       if (check.passed) {
         const passed = `The check passed after ${round} ${round === 1 ? "attempt" : "attempts"}.`;
         const bent = run.before ? (await run.changedFiles("MDT")).filter((file) => DECIDES.test(file)) : [];
@@ -443,7 +457,7 @@ export class Modes {
             )
           : run.note(passed);
       }
-      text = `The check still fails. Output of \`${run.task.check}\`:\n\n<output>\n${quote(check.output, 8000)}\n</output>\n\nFind the cause before changing anything, then fix it.`;
+      text = told("repair", { command, check: quote(check.output, 8000) });
     }
     run.note(`Stopped after ${MAX_ROUNDS} attempts. The check still fails.`, "warn");
   }
@@ -461,12 +475,13 @@ export class Modes {
     const text = [earlier.text, run.text].filter(Boolean).join("\n\n");
     const { text: list } = await run.step("Write the tests", "tester", {
       from: run.history,
-      text: `Write tests for this request before anyone builds it. Read the project first and use its own test setup, so that \`${task.check}\` runs them.${earlier.files.length ? ` These exist already; add what is missing: ${earlier.files.join(", ")}.` : ""}\n\n<request>\n${text}\n</request>\n\nTest behavior a user could notice, including edge cases and errors, not how it is built. Create or change test files only. Do not build the feature: the tests must fail now because the feature is missing, not because of a typo. Finish with one line for every test, old and new, in plain language for someone who will not read the code.`,
+      text: `<request>\n${text}\n</request>\n\n${told("tests", { command: task.check })}${earlier.files.length ? ` These tests exist already; add what is missing: ${earlier.files.join(", ")}.` : ""}`,
       images: run.images,
+      node: "write-tests",
     });
     const files = [...new Set([...earlier.files, ...(await run.changedFiles())])];
     if (!files.length) throw new Error("No tests were written.");
-    if ((await run.check({ shouldFail: true })).passed)
+    if ((await run.check({ shouldFail: true, node: "do-they-fail" })).passed)
       throw new Error(
         "The new tests already pass, so they would prove nothing. Say more precisely what should change.",
       );
@@ -493,8 +508,8 @@ export class Modes {
     const files = task.build.files.filter((file) => fs.existsSync(path.join(cwd, file)));
     await tasks.lock(task, files);
     try {
-      run.text = `${task.build.text}\n\nTests for this already exist and currently fail: ${files.join(", ")}. They are read-only for you. If a test contradicts the request, stop and say so instead of working around it.`;
-      await this._loop(run);
+      run.text = `${task.build.text}\n\n${told("locked")} The tests: ${files.join(", ")}.`;
+      await this._loop(run, "build");
       const touched =
         run.before &&
         (await snapshots.diff(
@@ -519,17 +534,18 @@ export class Modes {
         "Lead and helper needs a new task. The engine cannot give a conversation new tools once it has started.",
       );
     }
-    await run.main(
-      `${run.text}\n\nYou lead this work and have a cheaper helper, available through ask_helper. You own the plan, every decision, anything ambiguous, and the final review. Hand over searching, routine edits and test runs in as few, well-specified briefs as you can; do small or delicate things yourself. Check what the helper changed before you rely on it.`,
-      { images: run.images, helper: run.task.models.helper },
-    );
+    await run.main(`${run.text}\n\n${told("lead")}`, {
+      images: run.images,
+      helper: run.task.models.helper,
+      node: "lead",
+    });
   }
 
   async _mix(run) {
     const { main, second } = run.task.models;
     if ([main, second].some((slug) => slug.startsWith("chatgpt/")))
       throw new Error("Take turns only works with models from hosts, not with a ChatGPT plan.");
-    await run.main(run.text, { images: run.images, model: "mix" });
+    await run.main(run.text, { images: run.images, model: "mix", node: "work" });
   }
 
   async _race(run) {
@@ -539,6 +555,7 @@ export class Modes {
       text: run.text,
       judge: models.judge,
       firstWins,
+      node: "race",
     });
     run.choosing = true;
     run.advice = advice;
@@ -618,16 +635,17 @@ export class Modes {
       run.step(`Member ${n + 1}`, role, {
         from: run.history,
         readOnly: true,
-        text: `${run.text}\n\nAnswer on your own; you can read the project but not change it. Give your answer first, then your reasons, then how sure you are and what would change your mind.`,
+        text: `${run.text}\n\n${told("member")}`,
         images: run.images,
         optional: true,
+        node: `member-${n + 1}`,
       }),
     );
     const heard = answers.filter((answer) => answer.text);
     if (!heard.length) throw new Error("No member gave an answer.");
     await run.main(
-      `${run.text}\n\nOther models answered this independently. Check what they say against the project where you can; a majority can be wrong.\n\n${heard.map((answer, n) => `<answer number="${n + 1}">\n${quote(answer.text, 16_000)}\n</answer>`).join("\n\n")}\n\nWrite one answer for the user. Then add a section "Where they disagreed" with each real disagreement, who has the better argument and why. If they agreed, say so in one line.`,
-      { name: "Chair", images: run.images, readOnly: true },
+      `${run.text}\n\n${heard.map((answer, n) => `<answer number="${n + 1}">\n${quote(answer.text, 16_000)}\n</answer>`).join("\n\n")}\n\n${told("chair")}`,
+      { name: "Chair", images: run.images, readOnly: true, node: "chair" },
     );
   }
 
@@ -635,8 +653,8 @@ export class Modes {
     const map = await run.judge(
       "Scout",
       "main",
-      `Map what is worth testing in this engagement. Look at the project folder and, lightly, at the in-scope targets. Do not try to exploit anything yet.\n\n<request>\n${run.text || "Assess everything in scope."}\n</request>\n\nPick up to 4 areas where a real weakness is most likely, for example access control, injection, session handling, secrets, unsafe deserialization, dependencies or configuration.\n\nEnd with JSON: {"areas": [{"name": "short name", "where": "files, hosts or endpoints", "why": "what makes it worth testing", "how": "how to test it safely"}]}`,
-      { onMain: true },
+      `<request>\n${run.text || "Assess everything in scope."}\n</request>\n\n${told("scout")}\n\nEnd with JSON: {"areas": [{"name": "short name", "where": "files, hosts or endpoints", "why": "what makes it worth testing", "how": "how to test it safely"}]}`,
+      { onMain: true, node: "scout" },
     );
     const areas = [map.areas ?? []]
       .flat()
@@ -662,15 +680,13 @@ export class Modes {
       String(text ?? "")
         .trim()
         .slice(0, 1000);
-    const hunt = areas
-      .slice(0, MAX_AREAS)
-      .map(({ name, where, why, how, skipped }) => ({
-        name: short(name),
-        where: short(where),
-        why: short(why),
-        how: short(how),
-        skipped: Boolean(skipped),
-      }));
+    const hunt = areas.slice(0, MAX_AREAS).map(({ name, where, why, how, skipped }) => ({
+      name: short(name),
+      where: short(where),
+      why: short(why),
+      how: short(how),
+      skipped: Boolean(skipped),
+    }));
     if (!hunt.some((area) => area.name && !area.skipped)) throw new Error("Keep at least one area to test.");
     const { cost } = this.history(true).find((run) => run.id === runId) ?? {};
     tasks.update(taskId, { hunt: { areas: hunt.filter((area) => area.name), begun: { id: runId, cost } } });
@@ -694,9 +710,10 @@ export class Modes {
     const tested = await run.together(
       areas.filter((area) => !area.skipped),
       async (area) => {
-        const text = `Test one area of this engagement and nothing else.\n\nArea: ${area.name}\nWhere: ${area.where}\nWhy: ${area.why}\nApproach: ${area.how}\n\nRecord every issue you can demonstrate with report_finding.${recorded ? ` These are recorded already, so do not report them again:\n${recorded}\n\n` : " "}Finish with what you tested, what you found, and what you checked and found clean.`;
+        const item = `Area: ${area.name}\nWhere: ${area.where}\nWhy: ${area.why}\nApproach: ${area.how}`;
+        const text = `${told("hunt", { item })}${recorded ? `\n\nThese are recorded already, so do not report them again:\n${recorded}` : ""}`;
         const result = await run
-          .step(`Hunt: ${area.name}`, "hunter", { text, optional: true })
+          .step(`Hunt: ${area.name}`, "hunter", { text, optional: true, node: "hunt" })
           .catch(() => ({}));
         return { area, ...result };
       },
@@ -707,27 +724,19 @@ export class Modes {
     run.signal.throwIfAborted();
     // Includes unchecked findings from the scout or an earlier task.
     const mine = () => known().filter((finding) => !settled.has(finding.id));
-    const check = (finding) =>
-      this.verify(run, finding).catch((error) => {
-        run.signal.throwIfAborted();
-        security.setFinding(finding.id, {
-          status: finding.status,
-          by: "the app",
-          note: `Could not be checked: ${error.message}`,
-        });
-      });
+    const check = (finding) => this.#attack(run, finding, { node: "reproduce" });
     await run.together(mine(), check, VERIFY_AT_ONCE);
     run.signal.throwIfAborted();
     await run.main(
-      `The hunt is over. These are the recorded findings and their status after an independent agent tried to reproduce them:\n\n${
+      `These are the recorded findings and their status after an independent agent tried to reproduce them:\n\n${
         mine()
           .map(
             (finding) =>
               `- [${finding.status}] ${finding.severity}: ${finding.title} (${finding.target}). ${finding.history.at(-1).note}`,
           )
           .join("\n") || "- none"
-      }\n\nWhat each hunter reported:\n\n${hunted.map(({ area, text }) => `## ${area.name}\n${area.skipped ? "Skipped by the user." : quote(text || "Did not finish.", 4000)}`).join("\n\n")}\n\nWrite a short summary for the user: what was tested, what is confirmed and how bad it is, what was rejected and why, and what was not covered.`,
-      { name: "Summary" },
+      }\n\nWhat each hunter reported:\n\n${hunted.map(({ area, text }) => `## ${area.name}\n${area.skipped ? "Skipped by the user." : quote(text || "Did not finish.", 4000)}`).join("\n\n")}\n\n${told("hunted")}`,
+      { name: "Summary", node: "summary" },
     );
   }
 
@@ -741,18 +750,48 @@ export class Modes {
           (!run.task.findingId || finding.id === run.task.findingId),
       );
     if (!open.length) throw new Error("There are no confirmed findings to fix. Verify one first.");
+    // All repairs come first, because a later one can break an earlier one. Money for the attacks
+    // is set aside, and if a repair fails, those before it are still tested.
+    const repaired = [];
+    let failure;
+    run.keep = KEPT_FOR_CHECKING;
     for (const finding of open) {
-      await run.main(
-        `Fix this confirmed security finding in the project.\n\nTitle: ${finding.title}\nTarget: ${finding.target}\nWhat is wrong: ${finding.description}\nHow it is reproduced: ${finding.steps}\nSuggested fix: ${finding.remediation}\n\nFix the root cause, not just this one input, and look for the same mistake elsewhere. Add or update a test that fails without the fix. ${run.text}`,
-        { name: `Fix: ${finding.title}` },
-      );
-      await this.verify(run, finding, { retest: true });
+      const item = `Title: ${finding.title}\nTarget: ${finding.target}\nWhat is wrong: ${finding.description}\nHow it is reproduced: ${finding.steps}\nSuggested fix: ${finding.remediation}`;
+      try {
+        await run.main(`${told("repairFinding", { item })} ${run.text}`.trim(), {
+          name: `Fix: ${finding.title}`,
+          node: "fix",
+        });
+        repaired.push(finding);
+      } catch (error) {
+        run.signal.throwIfAborted();
+        failure = error;
+        break;
+      }
     }
+    run.keep = 0;
+    const attack = (finding) => this.#attack(run, finding, { retest: true, node: "attack-again" });
+    await run.together(repaired, attack, VERIFY_AT_ONCE);
+    run.signal.throwIfAborted();
+    if (failure) throw failure;
+  }
+
+  /** verify(), but an error is noted on the finding instead of ending the whole run. */
+  #attack(run, finding, options) {
+    return this.verify(run, finding, options).catch((error) => {
+      run.signal.throwIfAborted();
+      this.#app.security.setFinding(finding.id, {
+        status: finding.status,
+        by: "the app",
+        note: `Could not be checked: ${error.message}`,
+      });
+    });
   }
 
   async _verify(run) {
     if (!run.task.findingId) throw new Error("Choose a finding on the Security page first.");
-    await this.verify(run, this.#app.security.finding(run.task.findingId), { role: "main" });
+    const finding = this.#app.security.finding(run.task.findingId);
+    await this.verify(run, finding, { role: "main", node: "reproduce" });
   }
 
   async _opinion(run) {
@@ -903,6 +942,13 @@ class Run {
     Object.assign(this, { app, task, mode, text, images, signal });
     // The conversation before this request. Helpers that need it start from a copy.
     this.history = task.lanes.find((lane) => lane.key === "main");
+    // What the page shows while it runs. The first half of a mode is done when the second starts.
+    const id = HALVES[mode.id] ?? mode.id;
+    this.graph =
+      mode.flow ?? (GRAPHED.includes(id) ? { ...graphOf(id, task.models), name: mode.name } : undefined);
+    this.done = { hunt: ["scout", "which-areas"], build: ["write-tests", "do-they-fail", "right-tests"] }[
+      mode.id
+    ];
   }
 
   /**
@@ -930,7 +976,8 @@ class Run {
       text: this.text,
       images: this.images,
       mode: this.mode.id,
-      flow: this.mode.flow,
+      flow: this.graph,
+      done: this.done,
       status: "running",
     });
     this.before = await this.#snapshot(this.task.cwd);
@@ -978,6 +1025,7 @@ class Run {
       advice: this.advice,
       areas: this.areas,
       tests: this.tests,
+      waits: this.waits,
       before: this.before,
       firstTurnId: this.firstTurnId,
     });
@@ -1053,8 +1101,11 @@ class Run {
     return result;
   }
 
-  /** Resets the files and the conversation to the start of this request. */
-  async startOver(model, node) {
+  /**
+   * Resets the files and the conversation to the start of this request. `keep` are files that
+   * stay as they are now.
+   */
+  async startOver(model, node, keep = []) {
     const { tasks, snapshots } = this.app;
     const { cwd } = this.task;
     const step = this.begin("Start over", undefined, node);
@@ -1066,7 +1117,11 @@ class Run {
       await snapshots.restore(
         cwd,
         this.before,
-        tasks.touched(this.task, this.id, await this.changedFiles("")),
+        tasks.touched(
+          this.task,
+          this.id,
+          (await this.changedFiles("")).filter((file) => !keep.includes(file)),
+        ),
       );
     }
     // The main conversation only needs a reset if this request had a turn in it.
@@ -1096,6 +1151,7 @@ class Run {
     const known = this.task.lanes.find((lane) => lane.key === key && lane.model === model);
     const lane = known ?? (await this.app.tasks.openLane(this.task, { key, label: "Helper", model, cwd }));
     const { text, error } = await this.#turn(lane, "Helper", {
+      node: this.steps.findLast((step) => step.lane === lead)?.node,
       text: `${brief}\n\nYou are helping another agent. Do exactly this and nothing more. Report what you did, what you found, the exact output of any check you ran, and anything that did not fit the brief.`,
       optional: true,
     });
@@ -1128,10 +1184,12 @@ class Run {
   /** Runs a turn that must end in JSON, and asks once more if it does not. */
   async judge(name, role, text, { onMain, cwd, model, node, readOnly = !cwd } = {}) {
     if (onMain) {
-      const said = await this.main(text, { name });
+      const said = await this.main(text, { name, node });
       return (
         parseJson(said.text) ??
-        parseJson((await this.main("Reply with only the JSON object you were asked for.", { name })).text) ??
+        parseJson(
+          (await this.main("Reply with only the JSON object you were asked for.", { name, node })).text,
+        ) ??
         {}
       );
     }
@@ -1142,7 +1200,7 @@ class Run {
         (await this.#turn(lane, name, { node, text: "Reply with only the JSON object you were asked for." }))
           .text,
       );
-    return { ...answer, lane: lane.key };
+    return { ...answer, said, lane: lane.key };
   }
 
   /** Replays the proof of a finding without a model. */

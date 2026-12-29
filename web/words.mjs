@@ -20,10 +20,6 @@ export const WORDS = {
   ],
   navSpending: ["Spending", "What each model has cost you, how fast it is, and how you rated its work."],
   navSettings: ["Settings", "Theme, privacy protections, automatic host switching and ChatGPT sign-in."],
-  navFlows: [
-    "Flows",
-    "Ways of working as a graph: who does what, in which order, and what happens when something fails. Change them or draw your own.",
-  ],
   navTools: [
     "Tools",
     "Everything models can use here, whether it was shown to work, the Linux machines, and extra tool servers.",
@@ -65,7 +61,32 @@ export const WORDS = {
   ],
   mode: [
     "Way of working",
-    "How the request is handled: by one model, by a team that plans and checks, or by several models competing.",
+    "How the request is handled: by one model, by a team that plans and checks, or by several models competing. The graph view shows its steps.",
+  ],
+  viewSimple: [
+    "Simple view",
+    "Pick a way of working by what matters most. A graph of your own shows up as the preset it comes closest to, with your changes listed.",
+  ],
+  viewGraph: [
+    "Graph view",
+    "The same way of working, step by step: who does what, in which order, and what happens when something fails. You can change all of it.",
+  ],
+  viewTalk: ["Chat", "The conversation, with everything the models say and do."],
+  viewTaskGraph: [
+    "Graph",
+    "The steps of this request. While it runs, each one lights up with its time and cost. Afterwards you can change the steps for the next request.",
+  ],
+  drawOwn: [
+    "Draw your own",
+    "Opens the graph with your request and one step. Add models, checks, questions to you or any tool, and connect them.",
+  ],
+  ownVersion: [
+    "Your version",
+    "It is saved by itself and listed under Yours. The preset it came from stays as it was.",
+  ],
+  ownSteps: [
+    "Steps",
+    "Every step in order, with the model that does it. Change the model of any step right here.",
   ],
   models: [
     "Models",
@@ -87,13 +108,9 @@ export const WORDS = {
     "Bypass is on",
     "There is no sandbox and no question before anything runs. Stop ends the work at once, and the Activity page lists all that was done. A new task starts with normal access again.",
   ],
-  openAsFlow: [
-    "Open as a graph",
-    "Shows this way of working as steps and lines. If you change it, you get a copy of your own.",
-  ],
   saveSetup: [
     "Save setup",
-    "Puts the way of working, the models and the limits into a small file, with the whole flow if it is one. No keys, no folders and nothing from your tasks.",
+    "Puts the way of working, the models and the limits into a small file, with the whole graph if it is your own. No keys, no folders and nothing from your tasks.",
   ],
   importSetup: [
     "Import setup",
@@ -104,7 +121,7 @@ export const WORDS = {
     "The instructions, models and choices of every step, exactly as they stand in the file. Read them if the file is not from you.",
   ],
   setupUse: ["Import and use", "Puts this setup into a new task. Nothing starts until you send a request."],
-  setupKeep: ["Only keep the flow", "Adds the flow to your own ones and changes nothing else."],
+  setupKeep: ["Only keep the graph", "Adds the graph to your own ones and changes nothing else."],
   nanogpt: [
     "NanoGPT",
     "A service that offers models of nearly every maker for one prepaid balance, without a subscription. The app also uses it for web search and pictures.",
@@ -124,6 +141,10 @@ export const WORDS = {
   attach: [
     "Add an image",
     "Attach a screenshot or picture. You can also paste one. Only models that can see images use it.",
+  ],
+  run: [
+    "Run",
+    "Starts the work on your request, the way the graph or the chosen card shows it. Enter does the same.",
   ],
   send: [
     "Send",
@@ -312,9 +333,10 @@ export const WORDS = {
   ],
   undone: ["Undone", "This request and its changes were taken back. The model does not remember it."],
   bringBack: ["Bring back", "Puts that state of the files in your folder. The current state is saved first."],
+  runSteps: ["Steps", "Who did what for this request, how long it took and what it cost. Click to open or close."],
   taskFlow: [
-    "Flow",
-    "The flow of the last request, with what each step is doing. Click a step to read what it said.",
+    "Steps",
+    "How far the last request is, step by step. Click a step to read what it said, or the picture to see it large.",
   ],
   taskBrowser: ["Browser", "The page that the model has open right now."],
   widenPanel: [
@@ -615,16 +637,15 @@ export const WORDS = {
   ],
 
   // Flows
-  allFlows: ["All flows", "Back to the list. Your changes are saved already."],
-  newFlow: ["New flow", "Starts with your request and one step. Everything else is up to you."],
-  openFlow: ["Open the flow", "Shows its steps and lines, to look at or to change."],
-  useFlow: ["Use it", "Starts a new task that works like this. You still choose the folder and the models."],
-  removeFlow: ["Delete flow", "Removes your own flow. The flows that come with the app cannot be deleted."],
-  flowName: ["Name", "How this flow is called in the list of ways of working."],
-  flowSaved: ["Your own", "Changes are saved by themselves. Undo goes back up to 200 steps."],
-  flowBuiltIn: [
-    "Comes with the app",
-    "It stays as it is. As soon as you change something, you work on your own copy.",
+  removeFlow: ["Delete", "Removes this version of yours. The presets cannot be deleted."],
+  flowName: ["Name", "How it is called in the list of ways of working."],
+  flowOrigin: [
+    "Closest preset",
+    "Worked out by comparing your graph with all presets. The list says what is different, in plain words.",
+  ],
+  takePlain: [
+    "Use the preset",
+    "Goes back to the preset without your changes. Your own version stays in the list under Yours.",
   ],
   flowAbout: [
     "What it is good for",
@@ -632,9 +653,9 @@ export const WORDS = {
   ],
   flowProblems: [
     "Problems",
-    "Worked out from the graph while you draw. Red ones keep the flow from running.",
+    "Worked out from the graph while you draw. Red ones keep the graph from running.",
   ],
-  undoEdit: ["Undo", "Takes back the last change to this flow."],
+  undoEdit: ["Undo", "Takes back the last change to this graph, up to 200 of them."],
   redoEdit: ["Redo", "Does again what you took back."],
   addStep: [
     "Add step",
@@ -642,20 +663,20 @@ export const WORDS = {
   ],
   tidyFlow: [
     "Tidy up",
-    "Arranges all steps from left to right with few crossing lines. Undo brings your own arrangement back.",
+    "Arranges all steps from top to bottom with few crossing lines. Undo brings your own arrangement back.",
   ],
-  fitFlow: ["Show all", "Zooms so that the whole flow is in view. The key 1 does the same."],
+  fitFlow: ["Show all", "Zooms so that the whole graph is in view. The key 1 does the same."],
   zoomIn: ["Closer", "You can also pinch, or hold Cmd or Ctrl and scroll."],
   zoomOut: ["Farther", "You can also pinch, or hold Cmd or Ctrl and scroll."],
   zoomReset: ["Normal size", "Goes back to 100%."],
-  smallMap: ["Small map", "The whole flow. Click or drag in it to move around."],
+  smallMap: ["Small map", "The whole graph. Click or drag in it to move around."],
   loopLimit: [
     "How often",
-    "A way back can be taken this many times. After that, the flow goes on along the other lines, or ends with a note.",
+    "A way back can be taken this many times. After that, it goes on along the other lines, or ends with a note.",
   ],
-  insertStep: ["Insert a step", "Puts a new step between these two."],
+  insertStep: ["Insert a step", "Puts a new step between these two. Everything below moves down."],
   removeLine: ["Remove line", "Takes the connection away. The steps stay."],
-  copyStep: ["Duplicate", "Makes a copy next to it. Cmd or Ctrl with C and V works too, also between flows."],
+  copyStep: ["Duplicate", "Makes a copy next to it. Cmd or Ctrl with C and V works too, also between graphs."],
   removeStep: [
     "Remove step",
     "Takes the step out. If it had one step before and one after it, those are connected.",

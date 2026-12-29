@@ -244,7 +244,7 @@ export async function testApp(t, hosts, settings = {}) {
       .log(id)
       .filter((event) => !method || event.method === method)
       .map((event) => event.params);
-  return { api, app, cwd, dataDir, root, start, send, idle, events, restart };
+  return { api, app, url: running.url, cwd, dataDir, root, start, send, idle, events, restart };
 }
 
 /**

@@ -1,23 +1,42 @@
 // The start screen, spending and settings.
-import { fillRoles } from "./choices.mjs";
-import { Composer, defaultOptions, groupsFor } from "./composer.mjs";
+import { fillRoles, suggestModel } from "./choices.mjs";
+import {
+  Composer,
+  ModeMenu,
+  chooseMode,
+  groupsFor,
+  keepOptions,
+  modeTip,
+  startOptions,
+  withMode,
+} from "./composer.mjs";
+import { GraphView } from "./flow-editor.mjs";
+import { Origin } from "./flow-inspector.mjs";
+import { OWN } from "./flow-presets.mjs";
+import { KINDS } from "./flow-rules.mjs";
+import { lineOf } from "./flow-view.mjs";
 import { pickFolder, saveFile } from "./native.mjs";
+import { toolOf } from "./results.mjs";
 import { SetupButtons } from "./setups.mjs";
-import { api, attempt, set, state, toast, useDraft } from "./store.mjs";
+import { api, attempt, removeFlow, set, state, toast, useDraft } from "./store.mjs";
 import { askToNotify, hostName, modelName } from "./transcript.mjs";
 import {
   Icon,
+  IconButton,
+  SidebarButton,
+  Switch,
   TextField,
   ago,
-  count,
   customTip,
   html,
   money,
   tip,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "./ui.mjs";
+import { modeOf, showView, useOrigin, useWork } from "./work.mjs";
 
 const STARTERS = [
   [
@@ -57,131 +76,292 @@ const SECURITY_STARTERS = [
   ],
 ];
 
-/** The current options of the start page, for "Save setup" in the menu. */
-let latest;
-export const startOptions = () => latest ?? defaultOptions();
+/**
+ * Changes some options. Trust and the check command belong to one folder, so another one starts
+ * without them.
+ */
+const changed = (options, patch) => ({
+  ...options,
+  ...(patch.cwd && patch.cwd !== options.cwd && { trusted: false, check: "" }),
+  ...patch,
+});
 
-/** Applies options from elsewhere, such as a flow or a file, on top of the current ones. */
+/** Applies options from elsewhere, such as a file or another page, on top of the current ones. */
 const merged = (options, draft) => {
-  const next = { ...options, ...draft, models: { ...options.models, ...draft?.models } };
+  const next = changed(options, {
+    ...draft,
+    models: { ...options.models, ...draft?.models },
+    ...(draft?.mode && { findingId: draft.findingId }),
+    ...(draft?.engagementId && { lent: undefined }),
+  });
   return { ...next, models: fillRoles(next.mode, next.models) };
 };
 
 export function StartPage() {
-  const [options, setOptions] = useState(() => merged(defaultOptions(), state.draft));
-  latest = options;
+  const [given, setOptions] = useState(() => merged(startOptions(), state.draft));
+  const options = withMode(given);
+  keepOptions(options);
   const [text, setText] = useDraft("new");
   const [info, setInfo] = useState();
-  const change = (patch) => setOptions((now) => ({ ...now, ...patch }));
-  const isGiven = useRef(Boolean(options.check)); // the check command came with a setup, so it is not replaced by a guess
+  const change = (patch) => setOptions((now) => changed(now, patch));
   useEffect(() => {
     if (!state.draft) return;
     const { draft } = state;
-    if (draft.check) isGiven.current = true;
     setOptions((now) => merged(now, draft));
     set({ draft: undefined });
   }, [state.draft]);
   useEffect(() => {
     // After the first key was added, there is a model to choose.
-    const { main } = defaultOptions().models;
+    const main = suggestModel()?.slug;
     if (main && !options.models.main)
       change({ models: fillRoles(options.mode, { ...options.models, main }) });
   }, [state.models, state.hosts]);
   useEffect(() => {
-    if (!options.cwd) return setInfo(undefined);
+    const { cwd } = options;
+    if (!cwd) return setInfo(undefined);
     let current = true;
-    api("folderInfo", { cwd: options.cwd }).then(
+    api("folderInfo", { cwd }).then(
       (result) => {
         if (!current) return;
         setInfo(result);
-        change({ trusted: false, ...(!isGiven.current && { check: result.check }) });
-        isGiven.current = false; // the next folder has its own check
+        // Suggest a check command once for each folder, unless there is one already.
+        setOptions((now) =>
+          now.settledFor === cwd ? now : { ...now, settledFor: cwd, check: now.check || result.check },
+        );
       },
       () => {},
     );
     return () => (current = false);
   }, [options.cwd]);
-
+  const work = useWork(options, change);
+  const isGraph = state.view === "graph";
   const ready = state.account || state.hosts.some((host) => host.usable);
-  const engagement = state.engagements.find((entry) => entry.id === options.engagementId);
-  const starters = engagement ? SECURITY_STARTERS : STARTERS;
+  const where = html`<${Where} options=${options} change=${change} info=${info} />`;
+  const composer = html`<${Composer} options=${options} change=${change} text=${text} setText=${setText} />`;
   return html`
-    <div class="page start">
-      <div class="corner"><${SetupButtons} options=${options} /></div>
-      <div class="welcome">
-        <h1>What should we work on?</h1>
-        ${!ready && html`<${FirstKey} />`}
-        <div class="row wrap">
-          <${FolderPicker} cwd=${options.cwd} change=${change} missing=${info?.exists === false} />
-          ${state.engagements.length > 0 &&
-          html`
-            <label class="row" ...${tip("engagementPick")}>
-              <span class="muted small">Engagement</span>
-              <select
-                style=${{ width: "auto" }}
-                value=${options.engagementId ?? ""}
-                onChange=${(event) => change({ engagementId: event.target.value || undefined, ...(!event.target.value && state.modes.find((mode) => mode.id === options.mode)?.security && { mode: "solo" }) })}
-              >
-                <option value="">None</option>
-                ${state.engagements.map((entry) => html`<option key=${entry.id} value=${entry.id}>${entry.name}</option>`)}
-              </select>
-            </label>
-          `}
-        </div>
-        ${info?.instructions?.length > 0 &&
-        html`
-          <label class="check" ...${tip("trust")}>
-            <input
-              type="checkbox"
-              checked=${options.trusted}
-              onChange=${(event) => change({ trusted: event.target.checked })}
-            />
-            <span>
-              Use this folder's own agent instructions (
-              ${info.instructions.join(" and ")}
-              ). Only for code you trust.
-            </span>
-          </label>
+    <div class=${`work ${isGraph ? "as-graph" : ""}`}>
+      <header class="topbar">
+        <${SidebarButton} />
+        <${Switch}
+          label="How to show the way of working"
+          value=${state.view}
+          onPick=${showView}
+          views=${[
+            ["simple", "steps", "Simple", "viewSimple"],
+            ["graph", "graph", "Graph", "viewGraph"],
+          ]}
+        />
+        ${isGraph && html`
+          <${ModeMenu} options=${options} change=${change} />
+          ${work.isOwn && html`<span class="chip" ...${tip("ownVersion")}>${state.saving ?? "Yours"}</span>`}
         `}
-        <div><${Composer} options=${options} change=${change} text=${text} setText=${setText} /></div>
-        <section class="stack">
-          <h2 ...${tip("mode")}>What matters most?</h2>
-          <div class="choices">
-            ${groupsFor(options.engagementId).map(
-              ([group, modes]) => html`
-                <div key=${group} role="group" aria-label=${group}>
-                  <h3>${group}</h3>
-                  ${modes.map((mode) => html`
-                    <button
-                      type="button"
-                      key=${mode.id}
-                      class=${`choice ${mode.flow ? "of-flow" : ""}`}
-                      aria-pressed=${mode.id === options.mode}
-                      onClick=${() => change({ mode: mode.id, models: fillRoles(mode.id, options.models) })}
-                      ...${customTip(`${mode.name}: costs ${mode.cost}`, mode.tip)}
-                    ><b>${mode.name}</b><p>${mode.tagline}</p></button>
-                  `)}
-                </div>
-              `,
-            )}
+        <span class="push"><${SetupButtons} options=${options} /></span>
+      </header>
+      ${isGraph ? html`
+        <${GraphView} work=${work} options=${options} change=${change} />
+        <div class="composer-area">
+          ${!ready && html`<${NoKey} />`} ${where} ${composer}
+        </div>
+      ` : html`
+        <div class="page start">
+          <div class=${`welcome ${work.isOwn ? "roomy" : ""}`}>
+            <h1>What should we work on?</h1>
+            ${!ready && html`<${FirstKey} />`} ${where}
+            <div>${composer}</div>
+            ${work.isOwn && html`<${OwnVersion} work=${work} options=${options} change=${change} />`}
+            <${Ways} options=${options} change=${change} />
+            <section class="row wrap">
+              <span class="muted small">Try:</span>
+              ${(options.engagementId ? SECURITY_STARTERS : STARTERS).map(([name, prompt]) => html`
+                <button
+                  type="button"
+                  key=${name}
+                  class="button"
+                  onClick=${() => setText(prompt)}
+                  ...${tip("starter")}
+                >${name}</button>
+              `)}
+            </section>
           </div>
-        </section>
-        <section class="row wrap">
-          <span class="muted small">Try:</span>
-          ${starters.map(([name, prompt]) => html`
-            <button
-              type="button"
-              key=${name}
-              class="button"
-              onClick=${() => setText(prompt)}
-              ...${tip("starter")}
-            >${name}</button>
-          `)}
-        </section>
-      </div>
+        </div>
+      `}
     </div>
   `;
 }
+
+/** All ways of working by what matters most, to pick from. The graph view shows the picked one. */
+function Ways({ options, change }) {
+  // Some choices need more room above, for a check command or the user's changes. The page then
+  // scrolls by as much, so that the card stays under the pointer.
+  const clicked = useRef();
+  useLayoutEffect(() => {
+    if (!clicked.current) return;
+    const { card, top } = clicked.current;
+    clicked.current = undefined;
+    card.closest(".page").scrollTop += card.getBoundingClientRect().top - top;
+  }, [options.mode]);
+  const pick = (id) => (event) => {
+    const card = event.currentTarget;
+    clicked.current = { card, top: card.getBoundingClientRect().top };
+    chooseMode(id, options, change);
+  };
+  const draw = () => {
+    if (options.mode !== "solo") chooseMode("solo", options, change);
+    showView("graph");
+  };
+  const groups = groupsFor(options);
+  if (!groups.some(([group]) => group === OWN)) groups.splice(-1, 0, [OWN, []]);
+  return html`
+    <section class="stack">
+      <h2>What matters most?</h2>
+      <div class="choices">
+        ${groups.map(
+          ([group, modes]) => html`
+            <div key=${group} role="group" aria-label=${group}>
+              <h3>${group}</h3>
+              ${group === OWN && html`<${DrawOwn} onClick=${draw} />`}
+              ${modes.map((mode) => html`
+                <button
+                  type="button"
+                  key=${mode.id}
+                  class="choice"
+                  aria-pressed=${mode.id === options.mode}
+                  onClick=${pick(mode.id)}
+                  ...${modeTip(mode, options)}
+                ><b>${mode.name}</b><p>${mode.tagline || (mode.base ? `Made from ${modeOf(mode.base)?.name}.` : "Your own graph.")}</p></button>
+              `)}
+            </div>
+          `,
+        )}
+      </div>
+    </section>
+  `;
+}
+
+const DrawOwn = ({ onClick }) => html`
+  <button type="button" class="choice draw" onClick=${onClick} ...${tip("drawOwn")}>
+    <${Icon} name="graph" />
+    <b>Draw your own</b>
+  </button>
+`;
+
+/** Folder and engagement, above the request. */
+function Where({ options, change, info }) {
+  const pick = (engagementId) =>
+    change({
+      engagementId: engagementId || undefined,
+      lent: undefined, // chosen on purpose now
+      ...(!engagementId && modeOf(options.mode)?.security && { mode: "solo" }),
+    });
+  return html`
+    <div class="row wrap where">
+      <${FolderPicker} cwd=${options.cwd} change=${change} missing=${info?.exists === false} />
+      ${state.engagements.length > 0 &&
+      html`
+        <label class="row" ...${tip("engagementPick")}>
+          <span class="muted small">Engagement</span>
+          <select
+            style=${{ width: "auto" }}
+            value=${options.engagementId ?? ""}
+            onChange=${(event) => pick(event.target.value)}
+          >
+            <option value="">None</option>
+            ${state.engagements.map((entry) => html`<option key=${entry.id} value=${entry.id}>${entry.name}</option>`)}
+          </select>
+        </label>
+      `}
+    </div>
+    ${info?.instructions?.length > 0 &&
+    html`
+      <label class="check where" ...${tip("trust")}>
+        <input
+          type="checkbox"
+          checked=${options.trusted}
+          onChange=${(event) => change({ trusted: event.target.checked })}
+        />
+        <span>
+          Use this folder's own agent instructions (
+          ${info.instructions.join(" and ")}
+          ). Only for code you trust.
+        </span>
+      </label>
+    `}
+  `;
+}
+
+/**
+ * A graph of the user's own in the simple view: the preset that comes closest, what is
+ * different, and the settings of every step.
+ */
+function OwnVersion({ work, options, change }) {
+  const { flow } = work;
+  const origin = useOrigin(work, options.models);
+  const steps = flow.nodes.filter((node) => !["start", "note"].includes(node.kind));
+  const remove = () => {
+    if (!confirm(`Delete "${flow.name}"? Tasks that used it keep their results.`)) return;
+    change({ mode: origin?.mode.id ?? "solo" });
+    removeFlow(flow.id);
+  };
+  const pick = (node) =>
+    set({
+      picking: {
+        title: `${node.name}: choose a model`,
+        current: node.model ?? options.models.main,
+        optional: true,
+        onPick: (slug) =>
+          work.edit((before) => ({
+            ...before,
+            nodes: before.nodes.map((other) => {
+              if (other.id !== node.id) return other;
+              const { model, ...rest } = other;
+              return slug ? { ...rest, model: slug } : rest;
+            }),
+          })),
+      },
+    });
+  return html`
+    <section class="card own-version" aria-label="Your version">
+      <div class="row">
+        <${Icon} name="graph" />
+        <b class="clip">${flow.name}</b>
+        <${IconButton} icon="trash" tipKey="removeFlow" class="push" onClick=${remove} />
+      </div>
+      <${Origin} origin=${origin} takePlain=${(mode) => change({ mode })} />
+      <details class="step">
+        <summary ...${tip("ownSteps")}>
+          <${Icon} name="steps" />
+          ${steps.length === 1 ? "The step" : `All ${steps.length} steps`} and who does them
+        </summary>
+        <ul class="own-steps">
+          ${steps.map((node) => html`
+            <li key=${node.id}>
+              <${Icon} name=${(node.kind === "tool" && toolOf(node.tool)?.pack.icon) || KINDS[node.kind].icon} />
+              <span class="clip"><b>${node.name}</b> <span class="muted small">${lineOf(node, options.models.main, options.check)}</span></span>
+              ${KINDS[node.kind].fields.includes("model") && html`
+                <button type="button" class="menu-button" onClick=${() => pick(node)} ...${tip("flow_model")}>
+                  Change model
+                </button>
+              `}
+            </li>
+          `)}
+        </ul>
+      </details>
+    </section>
+  `;
+}
+
+const NoKey = () => html`
+  <p class="notice needs">
+    <${Icon} name="layers" />
+    <span>No model is connected yet.</span>
+    <button type="button" class="button push" onClick=${() => set({ keyFor: "nanogpt" })} ...${tip("nanogpt")}>
+      Add a NanoGPT key
+    </button>
+    <button type="button" class="button" onClick=${() => set({ page: "models" })} ...${tip("navModels")}>
+      Other hosts
+    </button>
+  </p>
+`;
 
 function FolderPicker({ cwd, change, missing }) {
   const pick = async () => {

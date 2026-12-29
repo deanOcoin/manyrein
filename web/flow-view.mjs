@@ -1,47 +1,54 @@
-// A read-only view of a flow: the steps as cards, with their status while it runs. The
-// editor uses the same cards.
-import { WIDTH, boundsOf, heightOf, lineBetween } from "./flow-layout.mjs";
-import { KINDS, filesOf, outsOf, talkOf } from "./flow-rules.mjs";
-import { Stage } from "./flow-stage.mjs";
+// How a flow looks: the steps as cards, with their status during a run, and the small picture
+// of a whole flow for places where there is no room for text.
+import {
+  RACER,
+  WIDTH,
+  boundsOf,
+  heightOf,
+  namesOuts,
+  portsOf,
+  racersOf,
+  routesOf,
+  upright,
+} from "./flow-layout.mjs";
+import { KINDS, filesOf, talkOf } from "./flow-rules.mjs";
+import { liveOf, trailOf } from "./flow-run.mjs";
 import { toolOf } from "./results.mjs";
 import { state } from "./store.mjs";
-import {
-  Icon,
-  customTip,
-  duration,
-  html,
-  memo,
-  money,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-} from "./ui.mjs";
+import { Icon, customTip, duration, html, memo, money, useMemo } from "./ui.mjs";
 
-const nameOf = (slug) => state.models.find((model) => model.slug === slug)?.name ?? slug?.split("/").at(-1);
+export const nameOf = (slug) =>
+  state.models.find((model) => model.slug === slug)?.name ?? slug?.split("/").at(-1);
 
-/** The second line of a card: who does it, and any special settings. */
-export function lineOf(node) {
-  const who = nameOf(node.model) ?? "Main model";
+/**
+ * The second line of a card: who does it, and any special settings. `main` is the task's main
+ * model, and `check` its check command.
+ */
+export function lineOf(node, main, check) {
+  const who = nameOf(node.model ?? main) ?? "Main model";
   switch (node.kind) {
     case "start":
-      return "What you write in the task";
+      return "What you write below";
     case "model":
       return [
         node.partner ? `${who} and ${nameOf(node.partner)}` : who,
+        node.helper && `helped by ${nameOf(node.helper)}`,
         { read: "only reads", copy: "in a copy" }[filesOf(node)],
-        { new: "starts fresh", copy: "knows the talk" }[talkOf(node)],
+        talkOf(node) === "new" && "starts fresh",
+        node.lock && "its files get locked",
       ]
         .filter(Boolean)
         .join(" · ");
     case "each":
       return `${who} · ${{ list: "every item before it", lines: `${(node.lines ?? "").split("\n").filter((line) => line.trim()).length} items`, files: "changed files", open: "open findings", confirmed: "confirmed findings" }[node.over ?? "list"]}`;
     case "race":
-      return `${(node.models ?? []).length || "No"} models · ${{ judge: "judge suggests", first: "first one wins", me: "you choose" }[node.pick ?? "judge"]}`;
+      return { judge: "The judge's pick is kept", first: "The first that passes wins", me: "You pick the winner" }[
+        node.pick ?? "judge"
+      ];
     case "check":
-      return node.command?.trim() || "The task's check command";
+      return node.command?.trim() || check || "The task's check command";
     case "decide":
-      return `${who} answers`;
+      return [who, filesOf(node) === "copy" && "in a copy"].filter(Boolean).join(" · ");
     case "ask":
       return "Waits for you";
     case "tool":
@@ -55,28 +62,38 @@ export function lineOf(node) {
 
 const LOOKS = {
   running: html`<span class="dot running"></span>`,
+  waiting: html`<${Icon} name="hand" size=${14} />`,
   done: html`<${Icon} name="check" size=${14} />`,
   failed: html`<${Icon} name="alert" size=${14} />`,
 };
+
+/** What a step has done so far: "3× · 41.2s · $0.01" */
+const doneBy = ({ times, ms, cost }) =>
+  [times > 1 && `${times}×`, ms > 0 && duration(ms), cost > 0 && money(cost)].filter(Boolean).join(" · ");
 
 /**
  * `live`: { status, ms, cost, times } during and after a run. `problem`: an entry of
  * problemsOf(), in the editor.
  */
 export const Card = memo(
-  ({ node, chosen, live, problem, attach, editable }) => {
-    const outs = outsOf(node);
-    const several = outs.length > 1;
+  ({ node, main, check, request, chosen, live, problem, attach, editable }) => {
+    const line = (node.kind === "start" && request) || lineOf(node, main, check);
+    const said = (live?.status && live.status !== "waiting" && doneBy(live)) || line;
+    const text = [
+      node.kind !== "note" && KINDS[node.kind].about,
+      problem?.text,
+      node.optional && "If it fails, the flow goes on.",
+    ];
     return html`
       <div
         ref=${(element) => attach(node.id, element)}
         class=${`fnode k-${node.kind} ${chosen ? "chosen" : ""} ${live?.status ?? ""} ${problem ? (problem.stops ? "wrong" : "odd") : ""}`}
         style=${{ width: `${WIDTH}px`, height: `${heightOf(node)}px` }}
         data-node=${node.id}
-        tabindex=${editable || live ? 0 : undefined}
-        role=${editable || live ? "button" : undefined}
-        aria-label=${`${KINDS[node.kind].name}: ${node.name}. ${lineOf(node)}${problem ? `. ${problem.text}` : ""}`}
-        ...${problem ? customTip(problem.stops ? "This stops the flow" : "Worth a look", problem.text) : {}}
+        tabindex="0"
+        role="button"
+        aria-label=${`${KINDS[node.kind].name}: ${node.name}. ${line}${problem ? `. ${problem.text}` : ""}`}
+        ...${node.kind === "note" ? {} : customTip(node.name, text.filter(Boolean).join("\n"), line)}
       >
         ${node.kind === "note"
           ? html`<p class="fnote">${node.prompt || "Write a note…"}</p>`
@@ -87,22 +104,25 @@ export const Card = memo(
                   name=${node.kind === "tool" ? (toolOf(node.tool)?.pack.icon ?? "gear") : KINDS[node.kind].icon}
                 />
               </span>
-              <span class="ftitle">
-                <b>${node.name}</b>
-                <small>
-                  ${live?.status ? [live.times > 1 && `${live.times} times`, live.ms && duration(live.ms), live.cost > 0 && money(live.cost)].filter(Boolean).join(" · ") || lineOf(node) : lineOf(node)}
-                </small>
-              </span>
+              <span class="ftitle"><b>${node.name}</b><small>${said}</small></span>
               ${live?.status ? html`<span class="fstate">${LOOKS[live.status]}</span>` : problem && html`<span class="fstate"><${Icon} name="alert" size=${14} /></span>`}
             </div>
-            ${several && html`<div class="fouts">${outs.map((out) => html`<span key=${out}>${out}</span>`)}</div>`}
-            ${node.kind !== "start" && html`<i class="port in" data-in="1"></i>`}
-            ${outs.map((out, n) => html`
+            ${racersOf(node).map((slug, n) => html`
+              <div key=${n} class="fracer" style=${{ height: `${RACER}px` }}>
+                <i>${"ABCDE"[n]}</i><span>${nameOf(slug)}</span>
+              </div>
+            `)}
+            ${namesOuts(node) && html`
+              <div class="fouts">
+                ${portsOf(node).map(({ out, width }) => html`<span key=${out} style=${{ width: `${width}px` }}>${out}</span>`)}
+              </div>
+            `}
+            ${portsOf(node).map(({ out, x }) => html`
               <i
                 key=${out}
-                class=${`port out ${several ? "row" : ""} ${out === "failed" ? "bad" : ""}`}
+                class=${`port ${out === "failed" ? "bad" : ""} ${editable ? "" : "still"}`}
                 data-out=${out}
-                style=${several ? { top: `${62 + (n + 0.5) * 24}px` } : undefined}
+                style=${{ left: `${x}px` }}
               ></i>
             `)}
           `}
@@ -111,108 +131,58 @@ export const Card = memo(
   },
   (a, b) =>
     a.node === b.node &&
+    a.main === b.main &&
+    a.check === b.check &&
+    a.request === b.request &&
+    a.world === b.world &&
     a.chosen === b.chosen &&
+    a.editable === b.editable &&
     a.problem?.text === b.problem?.text &&
     a.live?.status === b.live?.status &&
     a.live?.ms === b.live?.ms &&
     a.live?.times === b.live?.times,
 );
 
-/** Sums up the steps of a run by node. -> Map of node id to { status, ms, cost, times } */
-export function liveOf(steps = [], running) {
-  const live = new Map();
-  for (const { node, status, ms = 0, cost = 0 } of steps) {
-    if (!node) continue;
-    const before = live.get(node) ?? { ms: 0, cost: 0, times: 0 };
-    const now = status === "running" && !running ? "failed" : status; // it was stopped
-    live.set(node, {
-      status: now === "running" || before.status !== "running" ? now : before.status,
-      ms: before.ms + ms,
-      cost: before.cost + cost,
-      times: before.times + 1,
-    });
-  }
-  return live;
-}
-
-/** A flow inside a conversation. It always shows the whole graph, and a click on a step opens its output. */
-export function FlowView({ flow, steps, running, onOpen, height }) {
-  const root = useRef();
-  const stage = useRef();
-  const live = useMemo(() => {
-    const found = liveOf(steps, running);
-    const start = flow.nodes.find((node) => node.kind === "start");
-    return found.set(start?.id, { status: "done", ms: 0, times: 1 });
-  }, [steps, running]);
-  const attach = useMemo(() => (id, element) => stage.current?.attach(id, element), []);
-  useLayoutEffect(() => {
-    const now = new Stage(root.current);
-    stage.current = now;
-    for (const element of root.current.querySelectorAll("[data-node]"))
-      now.attach(element.dataset.node, element);
-    now.setFlow(flow);
-    return () => now.close();
+/** A small picture of a flow without any text, for lists and the side panel. */
+export function Miniature({ flow, run, width = 220, height = 92 }) {
+  const live = run && liveOf(run);
+  const { used } = trailOf(run);
+  const { steps, routes, box } = useMemo(() => {
+    const { nodes, edges } = upright(flow);
+    const steps = nodes.filter((node) => node.kind !== "note");
+    const routes = [...routesOf({ nodes, edges })];
+    const all = routes.flatMap(([, points]) => points);
+    const frame = boundsOf(steps);
+    if (!frame) return { steps: [] };
+    const left = Math.min(frame.left, ...all.map(({ x }) => x));
+    const right = Math.max(frame.left + frame.width, ...all.map(({ x }) => x));
+    const bottom = Math.max(frame.top + frame.height, ...all.map(({ y }) => y));
+    return { steps, routes, box: { left, top: frame.top, width: right - left, height: bottom - frame.top } };
   }, [flow]);
-  useEffect(() => {
-    stage.current.states = new Map([...live].map(([id, { status }]) => [id, status]));
-    stage.current.draw();
-  }, [live]);
-  const box = boundsOf(flow.nodes);
-  const open = (event) => {
-    const id = event.target.closest("[data-node]")?.dataset.node;
-    if (id && (event.type === "click" || event.key === "Enter")) onOpen?.(id);
-  };
-  // As high as needed for a readable size, within limits.
-  return html`
-    <div
-      class="flow plain small-flow"
-      ref=${root}
-      style=${{ height: `${height ?? Math.round(Math.min(340, Math.max(130, (box?.height ?? 200) * Math.min(0.75, 700 / (box?.width ?? 700)) + 60)))}px` }}
-      onClick=${open}
-      onKeyDown=${open}
-    >
-      <canvas></canvas>
-      <div class="flow-world">
-        ${flow.nodes.map((node) => html`<${Card} key=${node.id} node=${node} live=${live.get(node.id)} attach=${attach} />`)}
-      </div>
-    </div>
-  `;
-}
-
-/** A small static picture of a flow, for lists. */
-export function Miniature({ flow, width = 220, height = 92 }) {
-  const box = boundsOf(flow.nodes.filter((node) => node.kind !== "note"));
   if (!box) return null;
-  const k = Math.min((width - 12) / box.width, (height - 12) / box.height, 0.3);
-  const [left, top] = [
-    (width - box.width * k) / 2 - box.left * k,
-    (height - box.height * k) / 2 - box.top * k,
-  ];
-  const at = (node) => ({ x: left + node.x * k, y: top + node.y * k });
-  const steps = flow.nodes.filter((node) => node.kind !== "note");
-  const nodeOf = (id) => flow.nodes.find((node) => node.id === id);
-  const point = ({ x, y }) => `${(left + x * k).toFixed(1)} ${(top + y * k).toFixed(1)}`;
-  const line = (edge) =>
-    lineBetween(nodeOf(edge.from), edge.out, nodeOf(edge.to))
-      .map(([a, b, c, d]) => `M${point(a)}C${point(b)} ${point(c)} ${point(d)}`)
+  const k = Math.min((width - 16) / box.width, (height - 16) / box.height, 0.3);
+  const left = (width - box.width * k) / 2 - box.left * k;
+  const top = (height - box.height * k) / 2 - box.top * k;
+  const isUsed = ({ from, to }) => used.has(`${from} ${to}`);
+  const lines = (list) =>
+    list
+      .map(([, points]) => points.map(({ x, y }, n) => `${n ? "L" : "M"}${(left + x * k).toFixed(1)} ${(top + y * k).toFixed(1)}`).join(""))
       .join("");
   return html`
     <svg class="miniature" viewBox=${`0 0 ${width} ${height}`} aria-hidden="true">
-      <path d=${flow.edges.map(line).join("")} />
-      ${steps.map((node) => {
-        const { x, y } = at(node);
-        return html`
-          <rect
-            key=${node.id}
-            class=${`k-${node.kind}`}
-            x=${x}
-            y=${y}
-            width=${WIDTH * k}
-            height=${heightOf(node) * k}
-            rx=${Math.min(4, 10 * k)}
-          />
-        `;
-      })}
+      <path d=${lines(routes.filter(([edge]) => !isUsed(edge)))} />
+      <path class="used" d=${lines(routes.filter(([edge]) => isUsed(edge)))} />
+      ${steps.map((node) => html`
+        <rect
+          key=${node.id}
+          class=${`k-${node.kind} ${live ? (live.get(node.id)?.status ?? "ahead") : ""}`}
+          x=${left + node.x * k}
+          y=${top + node.y * k}
+          width=${WIDTH * k}
+          height=${heightOf(node) * k}
+          rx=${Math.min(4, 12 * k)}
+        />
+      `)}
     </svg>
   `;
 }

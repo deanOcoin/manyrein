@@ -1,12 +1,10 @@
 // The details panel beside a task: changes, context, cost and findings.
-import { openFlow } from "./flow-editor.mjs";
-import { FlowView } from "./flow-view.mjs";
+import { Miniature } from "./flow-view.mjs";
 import { desktop } from "./native.mjs";
 import { api, attempt, set, state } from "./store.mjs";
 import { FindingCard, findingsOf } from "./security.mjs";
 import { Changed, StepRows, modelName, modelOf } from "./transcript.mjs";
 import {
-  Icon,
   IconButton,
   count,
   customTip,
@@ -33,11 +31,11 @@ const PARTS = {
 export function Panel({ task, close }) {
   const [picked, setTab] = useState();
   const view = state.views[task.id];
-  const run = Object.values(view?.runs ?? {}).findLast((entry) => entry.flow && !entry.undone);
+  const run = Object.values(view?.runs ?? {}).findLast((entry) => entry.flow && entry.mode !== "solo" && !entry.undone);
   const page = state.browsing[task.id];
   const tabs = [
     ["changes", "Changes"],
-    ...(run ? [["flow", "Flow"]] : []),
+    ...(run ? [["flow", "Steps"]] : []),
     ...(page ? [["browser", "Browser"]] : []),
     ["context", "Context"],
     ["cost", "Cost"],
@@ -65,7 +63,7 @@ export function Panel({ task, close }) {
       </div>
       <div class="panel-body">
         ${tab === "changes" && html`<${Changes} task=${task} view=${view} />`}
-        ${tab === "flow" && html`<${LiveFlow} run=${run} />`}
+        ${tab === "flow" && html`<${LiveFlow} task=${task} run=${run} />`}
         ${tab === "browser" && html`<${LiveBrowser} key=${task.id} task=${task} page=${page} />`}
         ${tab === "context" && html`<${Context} view=${view} task=${task} /><${Notes} task=${task} />`}
         ${tab === "cost" && html`<${Cost} view=${view} task=${task} />`}
@@ -75,32 +73,17 @@ export function Panel({ task, close }) {
   `;
 }
 
-/**
- * The flow of the last request: the graph, and below it the status of each step. A click on
- * a step opens its output.
- */
-const LiveFlow = ({ run }) => html`
-  <p class="clip muted small">${run.text}</p>
-  <${FlowView}
-    flow=${run.flow}
-    steps=${run.steps ?? []}
-    running=${run.status === "running"}
-    height=${170}
-    onOpen=${(
-      id,
-    ) => {
-      const lane = run.steps?.findLast((step) => step.node === id)?.lane;
-      if (lane) set({ laneKey: lane });
-    }}
-  />
-  <section class="run"><${StepRows} run=${run} /></section>
+/** How far the last request is: its graph as a small picture, and below it every step. */
+const LiveFlow = ({ task, run }) => html`
   <button
     type="button"
-    class="button"
-    style=${{ justifySelf: "start" }}
-    onClick=${() => openFlow(run.mode.slice(5))}
-    ...${tip("openFlow")}
-  ><${Icon} name="graph" />Open the flow</button>
+    class="small-graph"
+    onClick=${() => set({ graphOf: task.id, graphRun: undefined })}
+    ...${tip("viewTaskGraph")}
+  >
+    <${Miniature} flow=${run.flow} run=${run} width=${330} height=${200} />
+  </button>
+  <section class="run"><${StepRows} run=${run} /></section>
 `;
 
 const PICTURE_EVERY = 1200;

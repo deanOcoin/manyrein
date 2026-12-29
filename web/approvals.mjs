@@ -3,7 +3,7 @@
 import { plainCommand as unwrapped, visible } from "./command.mjs";
 import { Diff, Prose } from "./markdown.mjs";
 import { attempt, state, useDraft } from "./store.mjs";
-import { Icon, customTip, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
+import { Icon, customTip, html, money, quietTip, tip, useEffect, useRef } from "./ui.mjs";
 
 const plainCommand = (command) => visible(unwrapped(command));
 export const diffLines = ({ kind, diff }) =>

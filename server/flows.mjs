@@ -206,7 +206,7 @@ export class Flow {
    * Value of a {{variable}}. {{check}} is the output of the last check, and {{Check}} the step
    * with exactly that name.
    */
-  async #valueOf(given, sources, item) {
+  async #valueOf(given, id, sources, item) {
     const named =
       !Object.hasOwn(VARIABLES, given) && this.#flow.nodes.find((node) => node.name.trim() === given);
     if (named) return this.#results.get(named.id) ?? "(this step has not run)";
@@ -215,16 +215,17 @@ export class Flow {
     if (name === "last") return this.#said(sources);
     if (name === "changes") return short(await this.#run.changes(), PASSED_ON) || "(nothing was changed)";
     if (name === "check") return this.#check || "(no check has run)";
+    if (name === "command") return this.#commandAfter(id) || "(no check command is set)";
     if (name === "comment") return this.#comment || "(no comment)";
     if (name === "item") return item?.text ?? "";
     const step = this.#flow.nodes.find((node) => node.name.trim().toLowerCase() === name);
     return step && (this.#results.get(step.id) ?? "(this step has not run)");
   }
 
-  async #fill(text, sources, item) {
+  async #fill(text, id, sources, item) {
     const values = new Map();
     for (const [, name] of text.matchAll(PLACE))
-      if (!values.has(name)) values.set(name, await this.#valueOf(name, sources, item));
+      if (!values.has(name)) values.set(name, await this.#valueOf(name, id, sources, item));
     return text.replace(PLACE, (all, name) => values.get(name) ?? all);
   }
 
@@ -244,6 +245,7 @@ export class Flow {
           this.#results.get(source.id) &&
           !said.has("last") &&
           !said.has(source.name.trim().toLowerCase()) &&
+          !(source.kind === "check" && said.has("check")) &&
           !(isMain && talkOf(source) === "main"),
       );
     const parts = [
@@ -259,7 +261,7 @@ export class Flow {
         ),
       ),
       item && !said.has("item") && tagged("item", item.text),
-      await this.#fill(prompt, sources, item),
+      await this.#fill(prompt, node.id, sources, item),
     ];
     return parts.filter(Boolean).join("\n\n");
   }
@@ -297,7 +299,8 @@ export class Flow {
       talk === "main" &&
       (run.firstTurnId || (run.before && (await run.changedFiles("")).length))
     ) {
-      await run.startOver(model, node.id);
+      const locked = this.#locked.flatMap((entry) => entry.files);
+      await run.startOver(model, node.id, locked);
       this.#asked = false;
     }
     if (node.lock) await this.#release(node.id); // in another round, the step must be able to change its own files
@@ -424,21 +427,48 @@ export class Flow {
     return "done";
   }
 
+  /**
+   * The engagement's findings with this status. A version of "Fix and retest" or "Verify a
+   * finding" keeps to the one that the task was started for.
+   */
+  #findings(status) {
+    const { engagementId, findingId } = this.#run.task;
+    const only = ["fix", "verify"].includes(this.#flow.base) ? findingId : undefined;
+    return this.#app.security
+      .findings()
+      .filter(
+        (finding) =>
+          finding.engagementId === engagementId &&
+          finding.status === status &&
+          (!only || finding.id === only),
+      );
+  }
+
+  /** The command of the check that comes next after a step, because that one decides about its work. */
+  #commandAfter(id) {
+    const seen = new Set([id]);
+    const next = [id];
+    while (next.length) {
+      for (const { to } of from(this.#flow, next.shift())) {
+        const node = nodeOf(this.#flow, to);
+        if (node.kind === "check") return node.command?.trim() || this.#run.task.check;
+        if (!seen.has(to)) (seen.add(to), next.push(to));
+      }
+    }
+    return this.#run.task.check;
+  }
+
   async #itemsOf({ over = "list", lines = "" }, sources) {
-    const { task } = this.#run;
     const findings = (status) =>
-      this.#app.security
-        .findings()
-        .filter((finding) => finding.engagementId === task.engagementId && finding.status === status)
-        .map(({ id, title, target, severity, description, steps, remediation }) => ({
-          title,
-          id,
-          target,
-          severity,
-          description,
-          steps,
-          remediation,
-        }));
+      this.#findings(status).map(({ id, title, target, severity, description, steps, remediation }) => ({
+        title,
+        id,
+        target,
+        severity,
+        description,
+        steps,
+        remediation,
+      }));
     if (over === "lines")
       return lines
         .split("\n")
@@ -504,7 +534,7 @@ export class Flow {
     const command = node.command?.trim() || this.#run.task.check;
     if (!command)
       throw new Error(
-        `"${node.name}" has no command. Write one in the flow, or set "Done when this passes".`,
+        `"${node.name}" has no command. Write one in the graph, or set "Done when this passes".`,
       );
     const { passed, output } = await this.#run.check({
       command,
@@ -519,13 +549,16 @@ export class Flow {
   async _decide(node, sources) {
     const answers = answersOf(node);
     const question = `${await this.#compose(node, sources)}\n\nLook for yourself where you can. End with JSON: {"answer": ${answers.map((answer) => JSON.stringify(answer)).join(" or ")}, "why": "one or two sentences"}`;
-    const { answer, why } = await this.#run.judge(node.name, undefined, question, {
+    const { answer, why, said } = await this.#run.judge(node.name, undefined, question, {
       model: node.model,
       node: node.id,
+      cwd: filesOf(node) === "copy" ? await this.#copy() : undefined,
     });
     const out = answers.find((other) => other.toLowerCase() === String(answer).trim().toLowerCase());
     if (!out) throw new Error(`"${node.name}" gave no clear answer.`);
-    this.#results.set(node.id, `${out}. ${why ?? ""}`.trim());
+    // Whatever it wrote before the answer goes along, for example a list of problems to fix.
+    const more = (said ?? "").replace(/(?:```(?:json)?\s*)?\{[^{}]*\}\s*(?:```)?\s*$/, "").trim();
+    this.#results.set(node.id, [`${out}. ${why ?? ""}`.trim(), more].filter(Boolean).join("\n\n"));
     return out;
   }
 
@@ -553,7 +586,7 @@ export class Flow {
     const answers = answersOf(node);
     const answer = await this.#question(
       node,
-      (await this.#fill(node.prompt ?? "", sources)) || "Go on?",
+      (await this.#fill(node.prompt ?? "", node.id, sources)) || "Go on?",
       answers,
       this.#said(sources),
     );
@@ -568,7 +601,7 @@ export class Flow {
     const { task } = run;
     const args = {};
     for (const [name, value] of Object.entries(node.args ?? {}))
-      args[name] = typeof value === "string" ? await this.#fill(value, sources) : value;
+      args[name] = typeof value === "string" ? await this.#fill(value, node.id, sources) : value;
     const step = run.begin(node.name, undefined, node.id);
     const lane = task.lanes.find((entry) => entry.key === "main") ?? {
       key: "main",
@@ -595,10 +628,8 @@ export class Flow {
     const { modes, security } = this.#app;
     const { task, signal } = this.#run;
     const wanted = node.retest ? "confirmed" : "unverified";
-    const open = security
-      .findings()
-      .filter((finding) => finding.engagementId === task.engagementId && finding.status === wanted);
-    const check = ({ id }) =>
+    const open = this.#findings(wanted);
+    const check = ({ id, status }) =>
       modes
         .verify(this.#run, security.finding(id), {
           retest: Boolean(node.retest),
@@ -608,7 +639,7 @@ export class Flow {
         .catch((error) => {
           signal.throwIfAborted();
           security.setFinding(id, {
-            status: wanted,
+            status,
             by: "the app",
             note: `Could not be checked: ${error.message}`,
           });
@@ -629,7 +660,7 @@ export class Flow {
   }
 
   async _end(node, sources) {
-    const text = await this.#fill(node.prompt ?? "", sources);
+    const text = await this.#fill(node.prompt ?? "", node.id, sources);
     if (text.trim()) this.#run.note(short(text.trim(), 1500));
   }
 

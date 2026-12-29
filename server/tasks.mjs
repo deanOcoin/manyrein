@@ -45,6 +45,14 @@ const STEPS = new Set(["commandExecution", "fileChange", "dynamicToolCall", "mcp
 const newId = () => randomBytes(6).toString("hex");
 const textInput = (text) => ({ type: "text", text, text_elements: [] });
 
+/** The first line of a request, cut between two words if it is long. */
+function titleOf(prompt) {
+  const [line] = prompt.trim().split("\n");
+  if (line.length <= 80) return line;
+  const cut = line.slice(0, 80);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 50)).replace(/[\s,.;:-]+$/, "")}…`;
+}
+
 export class Tasks {
   #app;
   #tasks;
@@ -161,7 +169,7 @@ export class Tasks {
     const now = Date.now();
     const task = {
       id: newId(),
-      title: prompt.trim().split("\n")[0].slice(0, 80) || "New task",
+      title: titleOf(prompt) || "New task",
       cwd: folder,
       suffix: newId(),
       lanes: [],

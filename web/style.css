@@ -428,6 +428,18 @@ legend {
 .segments:not(.usual) [aria-checked="true"] {
   color: var(--accent);
 }
+/* Two views of the same thing. */
+.switch-view button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
+.switch-view svg {
+  opacity: 0.8;
+}
 .switch {
   position: relative;
   display: inline-flex;
@@ -523,7 +535,6 @@ dialog {
 }
 /* They grow out of nothing and leave the same way, a little quicker. */
 .menu,
-#tip-card,
 dialog {
   opacity: 0;
   transform: scale(0.975) translateY(-3px);
@@ -534,7 +545,6 @@ dialog {
     display 0.11s allow-discrete;
 }
 .menu:popover-open,
-#tip-card:popover-open,
 dialog[open] {
   opacity: 1;
   transform: none;
@@ -546,7 +556,6 @@ dialog[open] {
 }
 @starting-style {
   .menu:popover-open,
-  #tip-card:popover-open,
   dialog[open] {
     opacity: 0;
     transform: scale(0.97) translateY(-4px);
@@ -643,13 +652,29 @@ dialog[open]::backdrop {
   font-size: 12px;
   line-height: 1.45;
 }
+/* An explanation. It never gets in the way of the pointer, and is gone as soon as that leaves. */
 #tip-card {
-  max-width: 310px;
+  width: max-content;
+  max-width: min(310px, calc(100vw - 16px));
   padding: 9px 12px 10px;
   border-radius: 9px;
   font-size: 12.5px;
   line-height: 1.5;
-  z-index: 10;
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity 0.06s linear,
+    overlay 0.06s allow-discrete,
+    display 0.06s allow-discrete;
+}
+#tip-card:popover-open {
+  opacity: 1;
+  transition-duration: 0.1s;
+}
+@starting-style {
+  #tip-card:popover-open {
+    opacity: 0;
+  }
 }
 #tip-card strong {
   display: block;
@@ -657,6 +682,12 @@ dialog[open]::backdrop {
 }
 #tip-card span {
   white-space: pre-line;
+}
+#tip-card small {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 12px;
 }
 #tip-card strong:empty {
   display: none;
@@ -887,6 +918,10 @@ dialog {
 .dot.bad {
   background: var(--bad);
 }
+/* Animations of hidden things cannot run on the graphics chip and would keep the page busy. */
+details:not([open]) .dot {
+  animation: none;
+}
 @keyframes pulse {
   50% {
     opacity: 0.3;
@@ -975,6 +1010,7 @@ dialog {
   overflow: auto;
   padding: 14px;
   display: grid;
+  grid-auto-rows: max-content; /* or long lists would be cut off instead of scrolling */
   align-content: start;
   gap: 14px;
 }
@@ -1380,19 +1416,13 @@ details[open]::details-content {
 .queue .clip {
   flex: 1;
 }
-/* A soft light runs over words that stand for something still going on. */
+/* Words that stand for something still going on. Only the opacity changes, so this costs nothing. */
 .shine {
-  background: linear-gradient(100deg, var(--muted) 35%, var(--text) 50%, var(--muted) 65%) 0 0 / 220% 100%;
-  background-clip: text;
-  color: transparent;
-  animation: shine 2.1s linear infinite;
+  animation: shine 1.8s ease-in-out infinite;
 }
 @keyframes shine {
-  from {
-    background-position: 130% 0;
-  }
-  to {
-    background-position: -90% 0;
+  50% {
+    opacity: 0.55;
   }
 }
 .working {
@@ -1439,6 +1469,17 @@ details[open]::details-content {
   padding: 10px 13px;
   border-bottom: 1px solid var(--line);
 }
+.run-steps > .run-step + .run-step {
+  border-top: 1px solid var(--line);
+}
+.last-run {
+  border-color: var(--accent);
+  gap: 5px;
+}
+.last-run .button {
+  justify-self: start;
+  margin-top: 4px;
+}
 .run-step {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr) auto;
@@ -1455,7 +1496,7 @@ button.run-step:hover {
   background: var(--sunken);
 }
 .run-step small {
-  grid-column: 2;
+  grid-column: 2 / -1;
   color: var(--muted);
   font-size: 12px;
 }
@@ -1562,6 +1603,15 @@ button.run-step:hover {
   align-items: center;
   padding: 5px 8px 8px;
 }
+.composer {
+  container-type: inline-size;
+}
+/* Everything stays on one line for longer without the little arrows. */
+@container (max-width: 800px) {
+  .composer-tools .menu-button > svg:last-child {
+    display: none;
+  }
+}
 .composer-hint {
   width: min(780px, 100%);
   margin: 7px auto 0;
@@ -1579,6 +1629,20 @@ button.run-step:hover {
   border-radius: 9px;
   background: var(--accent);
   color: var(--on-accent);
+}
+.send.runs {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  padding: 0 14px 0 9px;
+  font-weight: 600;
+}
+.send.runs svg {
+  fill: currentColor;
+}
+.send:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 .send.stop {
   background: var(--text);
@@ -1604,26 +1668,32 @@ button.run-step:hover {
 
 /* Welcome ------------------------------------------------------------------- */
 
+/* At the top and not in the middle, or everything would move whenever its height changes. */
 .welcome {
-  align-self: center;
+  align-self: start;
   display: grid;
-  gap: 18px;
-  padding: 30px 24px;
+  gap: 16px;
+  padding: clamp(8px, 5vh - 34px, 60px) 24px 26px;
   width: min(828px, 100%);
   margin: 0 auto;
+}
+/* Room to scroll, so that the picked card can stay in place when its details appear above. */
+.welcome.roomy {
+  padding-bottom: 110px;
 }
 .welcome h1 {
   font-size: 25px;
 }
+/* Groups fill the columns from top to bottom, so none of them leaves a hole. */
 .choices {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-  gap: 18px 12px;
+  columns: 4 172px;
+  column-gap: 12px;
 }
 .choices > div {
   display: grid;
-  gap: 8px;
-  align-content: start;
+  gap: 7px;
+  margin-bottom: 16px;
+  break-inside: avoid;
 }
 .choices h3 {
   color: var(--muted);
@@ -1638,9 +1708,9 @@ button.run-step:hover {
 }
 .choice {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   align-content: start;
-  padding: 12px 13px;
+  padding: 9px 12px 10px;
   border: 1px solid var(--line);
   border-radius: 11px;
   background: var(--raised);
@@ -1656,8 +1726,45 @@ button.run-step:hover {
 }
 .choice p {
   color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.45;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.choice.draw {
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  align-items: center;
+  border-style: dashed;
+  border-color: var(--line-strong);
+  background: none;
+  color: var(--muted);
+}
+.choice.draw:hover {
+  color: var(--text);
+}
+/* A graph of the user's own in the simple view. */
+.own-steps {
+  display: grid;
+  margin: 0;
+  padding: 2px 12px 6px;
+  list-style: none;
+}
+.own-steps li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: center;
+  min-height: 34px;
+}
+.own-steps li + li {
+  border-top: 1px solid var(--line);
+}
+.own-steps li > svg {
+  color: var(--muted);
+}
+.notice.needs {
+  align-items: center;
+  width: min(780px, 100%);
+  margin: 0 auto;
 }
 
 /* Pages --------------------------------------------------------------------- */
@@ -1667,30 +1774,53 @@ button.run-step:hover {
   grid-row: 1 / -1;
   overscroll-behavior: contain;
 }
-.no-sidebar .page {
+.no-sidebar .page:not(.start) {
   grid-row: 2 / -1;
 }
 .page > * {
   animation: fade 0.2s ease-out;
 }
-.page.start {
+/* A new task: the same way of working as cards or as a graph, with the same request below. */
+.work {
   display: grid;
-  position: relative;
+  grid-row: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
 }
-.corner {
-  position: absolute;
-  top: 12px;
-  right: 16px;
-  z-index: 2;
+.work > .topbar {
+  border-bottom-color: transparent;
 }
-.corner .button {
-  background: color-mix(in srgb, var(--raised) 80%, transparent);
+.work.as-graph > .topbar {
+  border-bottom-color: var(--line);
+}
+.work .pair .button {
   border-color: var(--line);
   color: var(--muted);
   font-size: 12.5px;
 }
-.corner .button:hover {
+.work .pair .button:hover {
   color: var(--text);
+}
+.page.start {
+  display: grid;
+  grid-row: auto;
+}
+.as-graph .composer-area {
+  display: grid;
+  gap: 8px;
+}
+.flow-body + .composer-area {
+  padding-top: 10px;
+  padding-bottom: 12px;
+  border-top: 1px solid var(--line);
+}
+.as-graph .where {
+  width: min(780px, 100%);
+  margin: 0 auto;
+}
+.as-graph .composer-hint {
+  margin-top: 0;
 }
 .facts {
   display: grid;
@@ -2090,7 +2220,7 @@ dialog.palette {
   .column {
     padding-inline: 14px;
   }
-  .page {
+  .page:not(.start) {
     grid-row: 2 / -1; /* below the menu button */
   }
 }
@@ -2119,12 +2249,10 @@ dialog.palette {
 :root[data-shell] :is(button, select, summary, .check, .chip, .switch) {
   cursor: default;
 }
-:root[data-shell] :is(.topbar, .brand, .welcome, .corner) {
+:root[data-shell] :is(.topbar, .brand) {
   -webkit-app-region: drag;
 }
-:root[data-shell]
-  :is(.topbar, .brand, .welcome, .corner)
-  :is(button, a, input, select, textarea, label, summary, .composer, .card, .chip, .choices) {
+:root[data-shell] :is(.topbar, .brand) :is(button, a, input, select, label, .chip, .segments) {
   -webkit-app-region: no-drag;
 }
 :root[data-shell="mac"] {
