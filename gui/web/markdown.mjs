@@ -33,7 +33,8 @@ export function inline(text) {
 const FENCE = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
-const TABLE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+/** The line below the head of a table: |---|:-:| . Cell by cell, because one pattern for it is slow on a line full of blanks. */
+const isRule = (line = "") => /^[|:\s-]+$/.test(line) && line.includes("-") && line.trim().replace(/^\||\|$/g, "").split("|").every((cell) => /^:?-+:?$/.test(cell.trim()));
 const starts = (line) =>
   FENCE.test(line) || ITEM.test(line) || RULE.test(line) || /^\s*(>|#{1,6}\s)/.test(line);
 const cells = (row) =>
@@ -80,7 +81,7 @@ export function markdown(text, depth = 0) {
       out.push(html`<blockquote>${markdown(quoted.map((l) => l.replace(/^\s*> ?/, "")).join("\n"), depth + 1)}</blockquote>`);
       continue;
     }
-    if (line.includes("|") && TABLE.test(lines[i + 1] ?? "")) {
+    if (line.includes("|") && isRule(lines[i + 1])) {
       const [head, , ...rows] = take((next, n) => n < 2 || (next.includes("|") && next.trim()));
       out.push(html`
         <div class="table-scroll">
@@ -225,8 +226,13 @@ export function parseDiff(text) {
 
 const CLASS = { "+": "added", "-": "removed", "@": "hunk" };
 
-export const Diff = ({ lines }) => html`
-  <pre class="diff">${lines.map(
-    (line) => html`<span class=${CLASS[line[0]] ?? ""}>${line || " "}</span>`,
-  )}</pre>
-`;
+const DIFF_AT_ONCE = 500; // lines; tens of thousands would hold up the page for seconds
+
+export function Diff({ lines }) {
+  const [isWhole, setWhole] = useState(false);
+  const shown = isWhole ? lines : lines.slice(0, DIFF_AT_ONCE);
+  return html`
+    <pre class="diff">${shown.map((line) => html`<span class=${CLASS[line[0]] ?? ""}>${line || " "}</span>`)}</pre>
+    ${shown.length < lines.length && html`<button type="button" class="quiet" onClick=${() => setWhole(true)}>Show the other ${(lines.length - shown.length).toLocaleString("en")} lines</button>`}
+  `;
+}

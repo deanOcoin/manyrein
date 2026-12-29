@@ -39,6 +39,9 @@ const LOGGED = new Set([
   "error",
 ]);
 
+/** Steps that can change files. */
+const STEPS = new Set(["commandExecution", "fileChange", "dynamicToolCall", "mcpToolCall"]);
+
 const newId = () => randomBytes(6).toString("hex");
 const textInput = (text) => ({ type: "text", text, text_elements: [] });
 
@@ -197,8 +200,11 @@ export class Tasks {
   note(task, lane, method, params) {
     const event = { at: Date.now(), lane: lane?.key ?? "main", method, params };
     this.#app.store.append(`tasks/${task.id}.jsonl`, event);
-    this.#app.emit("event", { taskId: task.id, ...event });
+    this.#tell(task, event);
   }
+
+  told = 0; // events so far, so that a page knows which ones the history it just got holds already
+  #tell = (task, event) => this.#app.emit("event", { n: ++this.told, taskId: task.id, ...event });
 
   addCost(threadId, entry) {
     const running = this.#turns.get(threadId);
@@ -216,7 +222,7 @@ export class Tasks {
     if (type === "rerouted" && this.#turns.has(threadId)) this.#turns.get(threadId).rerouted = true;
     if (type !== "context") return this.note(task, lane, `app/${type}`, params);
     this.#contexts.set(threadId, params);
-    this.#app.emit("event", { taskId: task.id, lane: lane.key, method: type, params });
+    this.#tell(task, { lane: lane.key, method: type, params });
   }
 
   // --------------------------------------------------------------- lanes
@@ -520,6 +526,7 @@ export class Tasks {
       this.#app.emit("toast", { tone: "ok", text: "This step cannot be steered, so your message runs next." });
       return this.queue(id, { text, images });
     }
+    this.#app.modes.assertCanRun(task, mode);
     const run = new AbortController();
     this.#runs.set(id, run);
     this.#setStatus(task);
@@ -541,7 +548,23 @@ export class Tasks {
   /** The first of the messages that wait for their turn. */
   sendNext(task) {
     if (!task.queue?.length || task.status !== "idle" || task.yourTurn) return; // your choice comes first
-    this.send(task.id, this.unqueue(task.id, 0)).catch((error) => this.note(task, undefined, "run/failed", { message: error.message }));
+    this.sendWaiting(task.id, task.queue[0].id).catch((error) => this.note(task, undefined, "run/failed", { message: `Your next message still waits, because it could not be sent. ${error.message}` }));
+  }
+
+  /** Sends one of the messages that wait. It leaves the list only for good if it was taken. */
+  async sendWaiting(id, messageId) {
+    const task = this.get(id);
+    const at = task.queue?.findIndex((message) => message.id === messageId) ?? -1;
+    if (at < 0) return; // a second click
+    const [message] = task.queue.splice(at, 1);
+    this.save(task);
+    try {
+      await this.send(id, message);
+    } catch (error) {
+      task.queue.splice(at, 0, message);
+      this.save(task);
+      throw error;
+    }
   }
 
   /** Aborted when the user stops what this task is doing. */
@@ -559,13 +582,14 @@ export class Tasks {
   queue(id, message) {
     const task = this.get(id);
     if (task.status === "idle") return this.send(id, message);
-    task.queue = [...(task.queue ?? []), message];
+    task.queue = [...(task.queue ?? []), { id: newId(), ...message }];
     this.save(task);
   }
 
-  unqueue(id, n) {
+  unqueue(id, messageId) {
     const task = this.get(id);
-    const [message] = task.queue?.splice(n, 1) ?? [];
+    const message = task.queue?.find((entry) => entry.id === messageId);
+    task.queue = task.queue?.filter((entry) => entry !== message);
     this.save(task);
     return message;
   }
@@ -644,7 +668,7 @@ export class Tasks {
     const { task, lane } = found;
     const running = this.#turns.get(lane.threadId);
     if (method === "turn/started" && running) running.id = params.turn.id;
-    if (method === "item/started") running?.open.set(params.item.id, params.item);
+    if (method === "item/started") running?.open.set(params.item.id, { ...params.item, since: Date.now() });
     if (method === "turn/plan/updated") running?.plans.push({ type: "plan" });
     const field = { "item/agentMessage/delta": "text", "item/commandExecution/outputDelta": "aggregatedOutput" }[method];
     const growing = field && running?.open.get(params.itemId);
@@ -666,7 +690,7 @@ export class Tasks {
     }
     if (method === "item/completed" && !running) this.#findBackground(task);
     if (LOGGED.has(method)) this.note(task, lane, method, params);
-    else this.#app.emit("event", { taskId: task.id, lane: lane.key, method, params });
+    else this.#tell(task, { lane: lane.key, method, params });
     if (method === "turn/completed" && running) this.#finishTurn(task, lane, running, params.turn);
   }
 
@@ -939,10 +963,30 @@ export class Tasks {
     for (const [threadId, running] of this.#turns) {
       this.#turns.delete(threadId);
       const { task, lane } = this.#lanes.get(threadId);
+      this.#cutSteps(task, lane, running);
       this.note(task, lane, "run/failed", { message: `The engine stopped: ${reason}` });
       running.resolve({ status: "failed", error: reason, text: "" });
     }
     for (const task of this.#tasks.values()) this.#setStatus(task);
+  }
+
+  /** Steps under way are recorded as far as they got: an undo has to know what they may have changed, and the log what ran. */
+  #cutSteps(task, lane, running) {
+    for (const { since, ...item } of running.open.values()) {
+      if (!STEPS.has(item.type)) continue;
+      const cut = { ...item, status: "failed", durationMs: Date.now() - since };
+      this.#app.activity.onItem(task, lane, cut);
+      this.note(task, lane, "item/completed", { turnId: running.id, item: cut });
+    }
+    running.open.clear();
+  }
+
+  /** The app closes. */
+  close() {
+    for (const [threadId, running] of this.#turns) {
+      const { task, lane } = this.#lanes.get(threadId);
+      this.#cutSteps(task, lane, running);
+    }
   }
 
   /** The engine only finds profiles by name once they are in its config. */
@@ -993,7 +1037,7 @@ export class Tasks {
    */
   #yours(task, runId, files) {
     const log = this.log(task.id);
-    const spans = log.slice(log.findIndex((event) => event.params.runId === runId)).flatMap(({ method, at, params }) => (method === "item/completed" && ["commandExecution", "fileChange", "dynamicToolCall", "mcpToolCall"].includes(params.item?.type) ? [[at - (params.item.durationMs ?? 0) - 2000, at + 2000]] : []));
+    const spans = log.slice(log.findIndex((event) => event.params.runId === runId)).flatMap(({ method, at, params }) => (method === "item/completed" && STEPS.has(params.item?.type) ? [[at - (params.item.durationMs ?? 0) - 2000, at + 2000]] : []));
     const named = new Set(this.touched(task, runId, files.map((file) => file.path)));
     return files.filter(({ path: name, at }) => at && !named.has(name) && !spans.some(([from, to]) => at >= from && at <= to)).map((file) => file.path);
   }

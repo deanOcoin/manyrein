@@ -3,12 +3,13 @@ import { fillRoles, readyModels, suggestModel, suggestions } from "./choices.mjs
 import { visible } from "./command.mjs";
 import { openFlow } from "./flow-editor.mjs";
 import { ACCESS, EFFORTS } from "./levels.mjs";
-import { api, attempt, openTask, set, state, toast } from "./store.mjs";
+import { api, attempt, openTask, set, state, toast, useDraft } from "./store.mjs";
 import { ToolsMenu } from "./tools.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
 import { Icon, Menu, TextField, count, customTip, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 const CAPS = [null, 0.25, 1, 5, 20];
+const NONE = [];
 const LAST = "last-choices";
 
 /** What a new task starts with: whatever was used last. */
@@ -27,7 +28,7 @@ export const remember = ({ mode, effort, access, cap, private: isPrivate, models
 
 /** `task` is undefined on the start screen. */
 export function Composer({ task, options, change, text, setText }) {
-  const [images, setImages] = useState([]);
+  const [images, setImages] = useDraft(`pictures of ${task?.id ?? "a new task"}`, NONE);
   const [busy, setBusy] = useState(false);
   const input = useRef();
   const mode = state.modes.find((entry) => entry.id === options.mode);
@@ -56,7 +57,7 @@ export function Composer({ task, options, change, text, setText }) {
     if (blocked && !running) return toast(blocked, "warn");
     setBusy(true);
     setText(""); // sending can take seconds, and people go on typing
-    setImages([]);
+    setImages(NONE);
     try {
       if (task) await api("send", { taskId: task.id, text, images, options: running ? undefined : options });
       else {
@@ -73,9 +74,11 @@ export function Composer({ task, options, change, text, setText }) {
   };
   const queue = async () => {
     if (!text.trim() && !images.length) return;
-    if (!(await attempt("queue", { taskId: task.id, text, images }))) return;
     setText("");
-    setImages([]);
+    setImages(NONE);
+    if (await attempt("queue", { taskId: task.id, text, images })) return;
+    setText([text, input.current?.value].filter(Boolean).join("\n"));
+    setImages(images);
   };
   const onKey = (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -90,9 +93,9 @@ export function Composer({ task, options, change, text, setText }) {
     ${options.access === "bypass" && !options.engagementId && html`<p class="bypass" ...${tip("bypass")}><${Icon} name="bolt" size=${14} />Bypass is on: this model can change anything on this computer without asking.</p>`}
     <div class="composer" onDragOver=${(event) => event.preventDefault()} onDrop=${(event) => (event.preventDefault(), addImages(event.dataTransfer.files))}>
       ${task?.queue?.length > 0 &&
-      html`<ol class="queue" ...${tip("queued")}>${task.queue.map((message, n) => html`<li key=${n} class="row"><${Icon} name="steps" size=${13} /><span class="clip">${message.text || "Picture"}</span>
-        ${!running && html`<button type="button" class="quiet" onClick=${async () => api("send", { taskId: task.id, ...(await api("unqueue", { taskId: task.id, n })) })} ...${tip("queued")}>Send now</button>`}
-        <button type="button" class="quiet" onClick=${() => attempt("unqueue", { taskId: task.id, n })} ...${tip("unqueue")}>Remove</button></li>`)}</ol>`}
+      html`<ol class="queue" ...${tip("queued")}>${task.queue.map((message) => html`<li key=${message.id} class="row"><${Icon} name="steps" size=${13} /><span class="clip">${message.text || "Picture"}</span>
+        ${!running && html`<button type="button" class="quiet" onClick=${() => attempt("sendWaiting", { taskId: task.id, id: message.id })} ...${tip("queued")}>Send now</button>`}
+        <button type="button" class="quiet" onClick=${() => attempt("unqueue", { taskId: task.id, id: message.id })} ...${tip("unqueue")}>Remove</button></li>`)}</ol>`}
       ${images.length > 0 &&
       html`<div class="attachments">${images.map((url, n) => html`<button type="button" key=${n} aria-label="Remove picture" onClick=${() => setImages(images.filter((_, i) => i !== n))} ...${tip("removePicture")}><img src=${url} alt="" /></button>`)}</div>`}
       <textarea

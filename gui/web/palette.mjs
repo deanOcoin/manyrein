@@ -68,9 +68,9 @@ export function Palette({ run }) {
   };
   return html`
     <dialog ref=${dialog} class="palette" closedby="any" aria-label="Find anything" onClose=${() => set({ palette: false })} onKeyDown=${onKeyDown}>
-      <div class="row palette-field"><${Icon} name="search" /><input autofocus placeholder="Find a task, a tool, a page, a model…" aria-label="Find anything" role="combobox" aria-expanded="true" aria-controls="palette-list" value=${query} onInput=${(event) => (setQuery(event.target.value), setAt(0))} /><kbd>esc</kbd></div>
+      <div class="row palette-field"><${Icon} name="search" /><input autofocus placeholder="Find a task, a tool, a page, a model…" aria-label="Find anything" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant=${found[at] ? `found-${at}` : undefined} value=${query} onInput=${(event) => (setQuery(event.target.value), setAt(0))} /><kbd>esc</kbd></div>
       <div class="palette-list" id="palette-list" role="listbox" ref=${list}>
-        ${found.map((entry, n) => html`<button type="button" key=${entry.kind + entry.title + n} role="option" aria-selected=${n === at} onPointerMove=${(event) => isMoved(event) && setAt(n)} onClick=${() => act(entry)}><${Icon} name=${entry.icon} /><span class="clip">${entry.title}</span><span class="muted small clip">${entry.note ?? ""}</span><span class="muted small">${entry.shortcut ? html`<kbd>${entry.shortcut}</kbd>` : entry.kind}</span></button>`)}
+        ${found.map((entry, n) => html`<button type="button" key=${entry.kind + entry.title + n} id=${`found-${n}`} role="option" aria-selected=${n === at} onPointerMove=${(event) => isMoved(event) && setAt(n)} onClick=${() => act(entry)}><${Icon} name=${entry.icon} /><span class="clip">${entry.title}</span><span class="muted small clip">${entry.note ?? ""}</span><span class="muted small">${entry.shortcut ? html`<kbd>${entry.shortcut}</kbd>` : entry.kind}</span></button>`)}
         ${!found.length && html`<p class="muted" style=${{ padding: "16px" }}>Nothing is called like that.</p>`}
       </div>
     </dialog>

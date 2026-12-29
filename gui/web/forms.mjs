@@ -1,5 +1,5 @@
 // Fields for the arguments of a tool, made from its own description of them.
-import { customTip, html, useState } from "./ui.mjs";
+import { customTip, html, useEffect, useRef, useState } from "./ui.mjs";
 
 const LONG = /^(?:text|content|code|command|prompt|question|note|brief|body|description|request|script|rules)$/;
 const isPlace = (value) => typeof value === "string" && value.includes("{{");
@@ -26,13 +26,20 @@ function Field({ name, schema, required, value, onChange, places }) {
   const { type, enum: options, description = "", items } = schema;
   const words = customTip(`${nameOf(name)}${required ? "" : " (optional)"}`, description || `A ${{ integer: "whole number", array: "list" }[type] ?? type}.`);
   const isList = type === "array" && items?.type === "string";
-  const [text, setText] = useState(isList && Array.isArray(value) ? value.join("\n") : shown(value));
+  const given = isList && Array.isArray(value) ? value.join("\n") : shown(value);
+  const [text, setText] = useState(given);
+  // What you type comes back as `value`. If something else does, such as an undo, the field has to show that.
+  const own = useRef(value);
+  useEffect(() => {
+    if (JSON.stringify(own.current) !== JSON.stringify(value)) setText(given);
+    own.current = value;
+  }, [value]);
   const label = html`<span>${nameOf(name)}${required ? "" : html` <span class="muted small">optional</span>`}</span>`;
   if (type === "boolean") return html`<label class="check" ...${words}><input type="checkbox" checked=${value === true} onChange=${(event) => onChange(event.target.checked || undefined)} /><span>${nameOf(name)}${description && html`<br /><span class="muted small">${description}</span>`}</span></label>`;
   if (options) return html`<label class="field" ...${words}>${label}<select value=${value ?? ""} onChange=${(event) => onChange(event.target.value || undefined)}><option value="">${required ? "Choose…" : "Usual"}</option>${options.map((option) => html`<option key=${option} value=${option}>${option}</option>`)}</select></label>`;
   const change = (event) => {
     setText(event.target.value);
-    onChange(read(event.target.value, schema));
+    onChange((own.current = read(event.target.value, schema)));
   };
   const isLong = isList || type === "object" || type === "array" || LONG.test(name);
   return html`<label class="field" ...${words}>${label}${

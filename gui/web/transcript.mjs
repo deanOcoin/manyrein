@@ -1,6 +1,7 @@
 // The conversation: what was asked, what the models did, and what it cost.
 import { diffLines } from "./approvals.mjs";
 import { plainCommand as unwrapped, visible } from "./command.mjs";
+import { openFlow } from "./flow-editor.mjs";
 import { FlowView } from "./flow-view.mjs";
 import { Diff, Prose, markdown, parseDiff } from "./markdown.mjs";
 import { ToolCall, isLooking as isLookingTool, toolOf } from "./results.mjs";
@@ -16,7 +17,7 @@ const plainCommand = (command) => visible(unwrapped(command));
 
 const elapsed = (since) => duration(Math.max(0, Date.now() - since));
 
-const AT_ONCE = 150; // parts of a conversation that are on the page at first
+const AT_ONCE = 150; // parts of a conversation that are on the page at first, and that come with every "earlier"
 
 export function Transcript({ task }) {
   const view = state.views[task.id];
@@ -25,11 +26,17 @@ export function Transcript({ task }) {
   const idle = task.status === "idle";
   const { box, column, away, follow } = useFollowing(lane?.turns.filter((turn) => turn.kind === "run").length);
   const newest = lane?.turns.findLast((turn) => !turn.kind);
-  const [shown, setShown] = useState(AT_ONCE);
-  const hidden = Math.max(0, (lane?.turns.length ?? 0) - shown);
+  // The first part that is shown stays the first one. New parts come at the end, and nothing you read slides away.
+  const total = lane?.turns.length ?? 0;
+  const first = useRef({});
+  const [, redraw] = useState(0);
+  const spot = `${task.id} ${state.laneKey}`;
+  if (total && first.current.spot !== spot) first.current = { spot, at: Math.max(0, total - AT_ONCE) };
+  const hidden = Math.min(total, first.current.at ?? 0);
   const showEarlier = () => {
     const below = box.current.scrollHeight - box.current.scrollTop;
-    setShown(shown + AT_ONCE);
+    first.current.at = Math.max(0, hidden - AT_ONCE);
+    redraw((n) => n + 1);
     requestAnimationFrame(() => (box.current.scrollTop = box.current.scrollHeight - below)); // what you were reading stays where it is
   };
   const shared = { task, idle, world: state.world };
@@ -142,8 +149,8 @@ function Steps({ run, mode }) {
   return html`
     <section class="run">
       <header ...${mode ? customTip(mode.name, mode.tip) : {}}>
-        <${Icon} name="steps" /><b>${mode?.name ?? "Second opinion"}</b>
-        ${run.flow && html`<button type="button" class="quiet push" onClick=${() => set({ page: "flows", flowId: run.mode.slice(5) })} ...${tip("openFlow")}>Open the flow</button>`}
+        <${Icon} name="steps" /><b>${mode?.name ?? run.flow?.name ?? "This request"}</b>
+        ${run.flow && html`<button type="button" class="quiet push" onClick=${() => openFlow(run.mode.slice(5))} ...${tip("openFlow")}>Open the flow</button>`}
         <span class=${`muted small ${run.flow ? "" : "push"}`}>${run.status === "running" ? "Working" : { done: "Finished", failed: "Failed", stopped: "Stopped", choosing: "Your turn to choose", planning: "Your turn to check the plan" }[run.status]}</span>
       </header>
       ${run.flow && html`<${FlowView} flow=${run.flow} steps=${run.steps} running=${run.status === "running"} onOpen=${(id) => open(run.steps.findLast((step) => step.node === id) ?? {})} />`}

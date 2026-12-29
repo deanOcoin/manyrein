@@ -158,7 +158,7 @@ export function KeyDialog() {
     }
   };
   return html`
-    <${Dialog} title=${`${host.keyFrom ? "Change" : "Add"} the key for ${host.name}`} onClose=${close}>
+    <${Dialog} title=${`${host.keyFrom ? "Change" : "Add"} the key for ${host.name}`} keeps onClose=${close}>
       <form class="stack" onSubmit=${save}>
         ${host.note && html`<p class="muted">${host.note}</p>`}
         ${host.keyFrom && html`<p>In use now: ${keyInUse(host)}. A new one takes over at once, also in tasks that are running.</p>`}
@@ -224,7 +224,7 @@ function CustomHost({ close }) {
     if (await attempt("saveHost", form)) close();
   };
   return html`
-    <${Dialog} title="Your own host" onClose=${close}>
+    <${Dialog} title="Your own host" keeps onClose=${close}>
       <form class="stack" onSubmit=${save}>
         <p class="muted">Any address that speaks the OpenAI format works: a company gateway, vLLM, or a service that is not listed.</p>
         <label class="field" ...${tip("hostName")}><span>Name</span><input required autofocus ...${field("name")} /></label>

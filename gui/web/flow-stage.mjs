@@ -34,6 +34,8 @@ export class Stage {
   #isYours = false; // you chose what is in view
   #onDraw;
   #ends = [];
+  #isSeen = true;
+  #forget;
 
   /** `onDraw` is called after every frame, for what follows the view, such as the small map. */
   constructor(root, { onDraw } = {}) {
@@ -44,8 +46,6 @@ export class Stage {
     const resized = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       this.#size = { width, height };
-      this.#canvas.width = Math.round(width * devicePixelRatio);
-      this.#canvas.height = Math.round(height * devicePixelRatio);
       if (!this.#isYours && width) this.fit(false); // until you move it, it shows everything
       this.draw();
     });
@@ -55,7 +55,21 @@ export class Stage {
     colors.addEventListener("change", recolor);
     const themed = new MutationObserver(recolor);
     themed.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    this.#ends.push(() => resized.disconnect(), () => colors.removeEventListener("change", recolor), () => themed.disconnect());
+    // Out of sight, a running flow has nothing to draw.
+    const seen = new IntersectionObserver(([entry]) => {
+      this.#isSeen = entry.isIntersecting;
+      if (this.#isSeen) this.draw();
+    });
+    seen.observe(root);
+    // A window that moves to another screen can keep its size and still need more or fewer pixels.
+    const denser = () => {
+      const screen = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+      const redraw = () => (this.draw(), denser());
+      screen.addEventListener("change", redraw, { once: true });
+      this.#forget = () => screen.removeEventListener("change", redraw);
+    };
+    denser();
+    this.#ends.push(() => seen.disconnect(), () => this.#forget(), () => resized.disconnect(), () => colors.removeEventListener("change", recolor), () => themed.disconnect());
   }
 
   close() {
@@ -205,6 +219,7 @@ export class Stage {
   // -------------------------------------------------------------- drawing
 
   draw() {
+    if (!this.#isSeen) return;
     this.#frame ||= requestAnimationFrame((now) => {
       this.#frame = 0;
       this.#step(now);
@@ -288,6 +303,8 @@ export class Stage {
     const colors = this.#colors ?? this.#read();
     const { x, y, k } = this.view;
     const ratio = devicePixelRatio;
+    const [wide, high] = [width * ratio, height * ratio].map(Math.round);
+    if (this.#canvas.width !== wide || this.#canvas.height !== high) [this.#canvas.width, this.#canvas.height] = [wide, high];
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
     if (!this.#root.classList.contains("plain")) {
@@ -404,6 +421,7 @@ export class Stage {
 /** Wheel, trackpad and pinch. -> stops listening */
 export function wheelMoves(root, stage) {
   const onWheel = (event) => {
+    if (event.target.closest(".quick-add, .flow-over")) return; // lists and buttons that lie over the picture
     event.preventDefault();
     const { left, top } = root.getBoundingClientRect();
     const scale = event.deltaMode === 1 ? 18 : 1;

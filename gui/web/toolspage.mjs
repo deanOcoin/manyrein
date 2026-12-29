@@ -171,7 +171,7 @@ export function TryTool({ tool, close }) {
     if (tool.sample) setArgs(JSON.parse(JSON.stringify(tool.sample).replaceAll("PRACTICE", started.url)));
   };
   return html`
-    <${Dialog} title=${tool.name} wide onClose=${close}>
+    <${Dialog} title=${tool.name} wide keeps onClose=${close}>
       <p class="muted">${tool.about}</p>
       <form class="try" onSubmit=${run}>
         <div class="stack">

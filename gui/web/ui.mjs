@@ -1,6 +1,6 @@
 // Shared building blocks for every screen.
 import { Component, h } from "./vendor/preact.mjs";
-import { useEffect, useRef, useState } from "./vendor/hooks.mjs";
+import { useEffect, useLayoutEffect, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
 import { place, tip } from "./tips.mjs";
 
@@ -20,10 +20,11 @@ export function memo(Part, same) {
     }
   };
 }
-/** An error in one part of the page stays there: the rest goes on, and you can try again. */
+/** An error in one part of the page stays there: the rest goes on, and you can try again. `onError` takes away what cannot be shown. */
 export class Guard extends Component {
   componentDidCatch(error) {
     console.error(error);
+    if (this.props.onError) return this.props.onError(error);
     this.setState({ error });
   }
   render({ children }, { error }) {
@@ -171,19 +172,28 @@ export function Menu({ label, children, class: extra = "", width = 340, ...rest 
 export function TextField({ value, onSave, ...rest }) {
   const [text, setText] = useState(value ?? "");
   useEffect(() => setText(value ?? ""), [value]);
-  return html`<input value=${text} onInput=${(event) => setText(event.target.value)} onChange=${(event) => onSave(event.target.value.trim())} ...${rest} />`;
+  const save = (event) => {
+    const given = event.target.value.trim();
+    if (onSave(given) === false) setText(value ?? ""); // it was refused
+  };
+  return html`<input value=${text} onInput=${(event) => setText(event.target.value)} onChange=${save} ...${rest} />`;
 }
 
-export function Dialog({ title, onClose, children, wide }) {
+/** `keeps`: there is something written in it, so a click beside it must not close it. */
+export function Dialog({ title, onClose, children, wide, keeps }) {
   const dialog = useRef();
-  useEffect(() => dialog.current.showModal(), []);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close(); // however it goes away, the focus returns to where it was
+  }, []);
   return html`
     <dialog
       ref=${dialog}
       class=${wide ? "wide" : ""}
       aria-label=${title}
       onClose=${onClose}
-      closedby="any"
+      closedby=${keeps ? "closerequest" : "any"}
     >
       <div class="dialog-body">
         <header>

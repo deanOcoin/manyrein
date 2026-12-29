@@ -12,7 +12,7 @@ test("live events reach the page without a reload", async (t) => {
   let push;
   const events = new ReadableStream({ start: (stream) => (push = (type, data) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type, ...data })}\n\n`))) });
   const task = { id: "t1", title: "One", status: "running", updatedAt: 1, lanes: [] };
-  const answers = { "/api/state": { tasks: [task], requests: [], hosts: [], settings: { theme: "light" }, findings: [] }, "/api/history": [] };
+  const answers = { "/api/state": { tasks: [task], requests: [], hosts: [], settings: { theme: "light" }, findings: [] }, "/api/conversation": { events: [], upTo: 0 } };
   t.mock.method(globalThis, "fetch", async (url) => (url === "/events" ? { status: 200, body: events } : { ok: true, json: async () => answers[url] }));
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
   connect();

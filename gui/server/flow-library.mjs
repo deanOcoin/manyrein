@@ -178,6 +178,7 @@ export class Flows {
       cost: "depends on its steps",
       security: entry.nodes.some((node) => KINDS[node.kind].security || ["open", "confirmed"].includes(node.over)),
       needsCheck: false, // problemsOf says which step needs it
+      takesCheck: entry.nodes.some((node) => node.kind === "race" || (node.kind === "check" && !node.command?.trim())),
       roles: [{ id: "main", name: "Main model", tip: "Does every step of the flow that has no model of its own.", optional: !usesMain }],
     };
   }

@@ -61,8 +61,15 @@ export const answersOf = (node) => {
   return given.length ? [...new Set(given)] : node.kind === "ask" ? ["Go on", "Stop"] : ["yes", "no"];
 };
 
-/** A step in the task's main conversation unless it says otherwise. */
-export const talkOf = (node) => (node.kind === "model" ? (node.talk ?? "main") : "new");
+/**
+ * A step in the task's main conversation unless it says otherwise. One that works in a
+ * copy of the folder cannot be in it: the next step would believe in changes that are gone.
+ */
+export const talkOf = (node) => {
+  if (node.kind !== "model") return "new";
+  const talk = node.talk ?? "main";
+  return talk === "main" && node.files === "copy" ? "copy" : talk;
+};
 export const filesOf = (node) => node.files ?? (node.kind === "model" ? "change" : "read");
 
 const RESERVED = {
@@ -132,6 +139,7 @@ export function problemsOf(flow, world = {}) {
     }
     const name = node.name.trim().toLowerCase();
     if (names.has(name)) say(node, `Two steps are called "${node.name}". Give each its own name.`, false);
+    if (Object.hasOwn(RESERVED, node.name.trim())) say(node, `{{${node.name.trim()}}} already stands for something else: ${RESERVED[node.name.trim()].toLowerCase()}. Give this step another name.`, false);
     names.set(name, node);
     const models = [node.model, node.helper, node.partner, node.judge, ...(node.models ?? [])].filter(Boolean);
     for (const slug of models) if (world.model && !world.model(slug)) say(node, `"${slug}" is not available. Add a key for its host or choose another model.`);
@@ -140,6 +148,7 @@ export function problemsOf(flow, world = {}) {
     if (node.kind === "check" && !node.command?.trim() && "check" in world && !world.check) say(node, "Write the command here, or set \"Done when this passes\" in the task.");
     if (node.kind === "decide" && !node.prompt?.trim()) say(node, "Write the question that the model has to answer.");
     if (node.kind === "each" && node.over === "lines" && !node.lines?.trim()) say(node, "Write the items, one per line.");
+    if (node.kind === "each" && (node.over ?? "list") === "list" && into(flow, node.id).some((edge) => edge.from === starts[0].id)) say(node, "This works on a list in your request, so write one there: one item per line, each with a dash in front.", false);
     if (node.kind === "each" && !node.prompt?.trim()) say(node, "Say what to do with each item. {{item}} stands for it.");
     if (node.kind === "tool" && !node.tool) say(node, "Choose a tool.");
     if (node.kind === "tool" && node.tool && world.tool && !world.tool(node.tool)) say(node, `There is no tool "${node.tool}" here.`);
@@ -157,7 +166,8 @@ export function problemsOf(flow, world = {}) {
   }
   const writers = flow.nodes.filter((node) => reached.has(node.id) && ["model", "each"].includes(node.kind) && filesOf(node) === "change");
   for (const [i, a] of writers.entries()) for (const b of writers.slice(i + 1)) if (sideBySide(flow, a, b)) say(b, `"${a.name}" and "${b.name}" can change the same files at the same time. Let one of them only read, or put one after the other.`, false);
-  const talkers = flow.nodes.filter((node) => reached.has(node.id) && talkOf(node) === "main");
+  // The winner of a race takes over the main conversation.
+  const talkers = flow.nodes.filter((node) => reached.has(node.id) && (talkOf(node) === "main" || node.kind === "race"));
   for (const [i, a] of talkers.entries()) for (const b of talkers.slice(i + 1)) if (sideBySide(flow, a, b)) say(b, `"${a.name}" and "${b.name}" cannot both use the main conversation at the same time. Let one of them start fresh.`);
   return found;
 }
@@ -208,7 +218,7 @@ export function readFlow(given) {
   const nodes = given.nodes.map((node) => {
     if (!Object.hasOwn(KINDS, node?.kind)) throw new Error(`There is no kind of step called "${text(node?.kind, 40)}".`);
     const id = text(node.id, 40);
-    if (!id || ids.has(id)) throw new Error("Every step needs its own id.");
+    if (!id || ids.has(id) || /[/\\"'<>\0-\x1f]/.test(id)) throw new Error("Every step needs its own id.");
     ids.add(id);
     const fields = KINDS[node.kind].fields.map((name) => [name, READ[name](node[name])]).filter(([, value]) => value !== undefined && value !== false && value !== "");
     return { id, kind: node.kind, name: text(node.name, 60)?.trim() || KINDS[node.kind].name, x: whole(node.x, -1e5, 1e5) ?? 0, y: whole(node.y, -1e5, 1e5) ?? 0, ...Object.fromEntries(fields) };

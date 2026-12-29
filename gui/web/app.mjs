@@ -10,11 +10,11 @@ import { Palette } from "./palette.mjs";
 import { Panel } from "./panel.mjs";
 import { SecurityPage } from "./security.mjs";
 import { SetupDialog, importSetup, saveSetup } from "./setups.mjs";
-import { attempt, connect, dismissToast, openTask, set, state, taskNow, useDraft, useStore } from "./store.mjs";
+import { attempt, connect, dismissToast, openTask, set, state, taskNow, toast, useDraft, useStore } from "./store.mjs";
 import { setExplaining, startTips } from "./tips.mjs";
 import { ToolsPage } from "./toolspage.mjs";
 import { Transcript } from "./transcript.mjs";
-import { Guard, Icon, IconButton, ago, customTip, html, money, render, tip, useEffect, useRef, useState } from "./ui.mjs";
+import { Guard, Icon, IconButton, ago, customTip, html, memo, money, render, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 const NAME = document.title;
 const PAGES = { models: ModelsPage, security: SecurityPage, insights: SpendingPage, settings: SettingsPage, flows: FlowsPage, tools: ToolsPage, activity: ActivityPage };
@@ -121,10 +121,7 @@ function App() {
       </main>
       ${task && panel && html`<${Guard} key=${task.id}><${Panel} task=${task} close=${() => setPanel(false)} /><//>`}
     </div>
-    ${state.picking && html`<${ModelPicker} />`}
-    ${state.keyFor && html`<${KeyDialog} />`}
-    ${state.setup && html`<${SetupDialog} />`}
-    ${state.palette && html`<${Palette} run=${run} />`}
+    ${[["picking", ModelPicker], ["keyFor", KeyDialog], ["setup", SetupDialog], ["palette", Palette]].map(([name, Part]) => state[name] && html`<${Guard} key=${name} onError=${(error) => (set({ [name]: undefined }), toast(`That could not be shown: ${error.message}`, "bad"))}><${Part} run=${run} /><//>`)}
     <div class="toasts" role="status" ref=${toasts} popover="manual">
       ${state.toasts.map(({ id, text, tone }) => html`<div key=${id} class=${`toast ${tone}`}><span>${text}</span><${IconButton} icon="close" tipKey="close" onClick=${() => dismissToast(id)} /></div>`)}
     </div>
@@ -145,7 +142,19 @@ function ExplainBanner() {
   return on && html`<div class="explain-banner" role="status">Click anything outlined to see what it does. Press Esc when you are done.</div>`;
 }
 
+/** One line of the list. There can be hundreds, and while a model writes, everything else would be drawn again with every word. */
+const TaskItem = memo(
+  ({ task, isCurrent, onOpen }) => html`
+    <button type="button" class="nav-item" aria-current=${isCurrent} onClick=${() => onOpen(task.id)} ...${tip("taskItem")}>
+      <span class=${`dot ${task.status === "idle" && task.yourTurn ? "waiting" : task.status}`}></span><span class="clip" style=${{ flex: 1 }}>${task.title}</span><small>${{ waiting: "asks", running: "working" }[task.status] ?? (task.yourTurn ? "your turn" : ago(task.updatedAt).replace(" ago", ""))}</small>
+    </button>
+  `,
+  (a, b) => a.task === b.task && a.isCurrent === b.isCurrent && a.minute === b.minute,
+);
+
 function Sidebar({ close }) {
+  const minute = Math.floor(Date.now() / 60_000); // how long ago something was
+  const openIt = (id) => (openTask(id), close());
   const open = (page, more) => (go(page, more), close());
   const link = (page, icon, name, words, more) => html`<button type="button" class="nav-item" aria-current=${state.page === page} onClick=${() => open(page, more)} ...${tip(words)}><${Icon} name=${icon} />${name}</button>`;
   return html`
@@ -159,13 +168,7 @@ function Sidebar({ close }) {
       <button type="button" class="button primary" onClick=${() => open("task")} ...${tip("newTask")}><${Icon} name="plus" />New task</button>
       <div class="nav-list">
         ${state.tasks.length > 0 && html`<div class="nav-heading">Tasks</div>`}
-        ${state.tasks.map(
-          (task) => html`
-            <button type="button" key=${task.id} class="nav-item" aria-current=${state.page === "task" && state.taskId === task.id} onClick=${() => (openTask(task.id), close())} ...${tip("taskItem")}>
-              <span class=${`dot ${task.status === "idle" && task.yourTurn ? "waiting" : task.status}`}></span><span class="clip" style=${{ flex: 1 }}>${task.title}</span><small>${{ waiting: "asks", running: "working" }[task.status] ?? (task.yourTurn ? "your turn" : ago(task.updatedAt).replace(" ago", ""))}</small>
-            </button>
-          `,
-        )}
+        ${state.tasks.map((task) => html`<${TaskItem} key=${task.id} task=${task} isCurrent=${state.page === "task" && state.taskId === task.id} minute=${minute} onOpen=${openIt} />`)}
         ${!state.tasks.length && html`<p class="muted small" style=${{ padding: "8px" }}>Your tasks will be listed here.</p>`}
       </div>
       <div class="nav-links">
@@ -179,6 +182,12 @@ function Sidebar({ close }) {
 }
 
 const Logo = () => html`<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" stroke-width="2.2"><path d="M8 3.5h8a4.500 4.500 0 0 1 0 9H8a4 4 0 0 0 0 8h9" /></svg>`;
+
+/** The flow that a task worked with can be deleted, or be the graph of a way of working. */
+function modeNow(id) {
+  const isThere = (mode) => state.modes.some((entry) => entry.id === mode);
+  return isThere(id) ? id : isThere(id.slice(5)) ? id.slice(5) : "solo";
+}
 
 function TaskView({ task, panel, togglePanel }) {
   const [text, setText] = useDraft(task.id);
@@ -212,11 +221,20 @@ function TaskView({ task, panel, togglePanel }) {
     <div class="composer-area">
       <${Approvals} task=${task} />
       ${state.laneKey === "main"
-        ? html`<${Composer} task=${task} options=${task} change=${change} text=${text} setText=${setText} />`
+        ? html`<${Composer} task=${task} options=${{ ...task, mode: modeNow(task.mode) }} change=${change} text=${text} setText=${setText} />`
         : html`<p class="composer-hint">This is one step's own conversation. Go back to ask for more.</p>`}
     </div>
   `;
 }
+
+// A file that misses the field for requests must not replace the page. A setup is meant to be imported, wherever it lands.
+addEventListener("dragover", (event) => event.preventDefault());
+addEventListener("drop", async (event) => {
+  if (event.defaultPrevented) return;
+  event.preventDefault();
+  const setup = [...event.dataTransfer.files].find(({ name }) => /\.manyrein$/i.test(name));
+  if (setup) importSetup({ name: setup.name, text: await setup.text() });
+});
 
 if (desktop) document.documentElement.dataset.shell = desktop.platform === "darwin" ? "mac" : "other";
 desktop?.onCommand(run);

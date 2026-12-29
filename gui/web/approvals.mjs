@@ -2,7 +2,7 @@
 // use that program, which way to go, and is there more budget.
 import { plainCommand as unwrapped, visible } from "./command.mjs";
 import { Diff, Prose } from "./markdown.mjs";
-import { attempt, state } from "./store.mjs";
+import { attempt, state, useDraft } from "./store.mjs";
 import { Icon, customTip, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 const plainCommand = (command) => visible(unwrapped(command));
@@ -41,8 +41,10 @@ function Leave({ request, more }) {
   return html`
     <section class="approval" role="alertdialog" aria-label="Permission needed" onClickCapture=${once}>
       <div class="row"><${Icon} name="hand" /><h3>${visible(title)}</h3><${More} more=${more} /></div>
-      ${detail && (detail.includes("\n") || detail.length > 160 ? html`<pre class="output">${visible(detail)}</pre>` : html`<p class="wrap-text">${visible(detail)}</p>`)}
-      ${always && html`<p class="muted small">This is asked every time.</p>`}
+      <div class="approval-body">
+        ${detail && (detail.includes("\n") || detail.length > 160 ? html`<pre class="output">${visible(detail)}</pre>` : html`<p class="wrap-text">${visible(detail)}</p>`)}
+        ${always && html`<p class="muted small">This is asked every time.</p>`}
+      </div>
       <div class="row wrap">
         <button type="button" class=${`button ${always ? "" : "primary"}`} onClick=${() => answer("accept")} ...${tip("leaveOnce")}>Allow once</button>
         ${!always && html`<button type="button" class="button" onClick=${() => answer("acceptForSession")} ...${tip("leaveTask")}>Allow for this task</button>`}
@@ -55,9 +57,12 @@ function Leave({ request, more }) {
 /** A model, or a step of a flow, wants to know something only you can say. */
 function Asked({ request, more }) {
   const { question, options = [], about, choose } = request.params;
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(`answer to ${request.key}`);
   const box = useRef();
-  useEffect(() => box.current?.querySelector("button")?.focus({ preventScroll: true }), []);
+  // Only if you are not doing something else: the next key you press must not answer a question you have not read.
+  useEffect(() => {
+    if (!document.activeElement || document.activeElement === document.body) box.current?.querySelector("form button")?.focus({ preventScroll: true });
+  }, []);
   const send = (words) => attempt("answer", { key: request.key, decision: "accept", text: words });
   // A flow goes the way of the first line; your own words come after it.
   const pick = (option) => send(choose && text.trim() ? `${option}\n${text.trim()}` : choose ? option : [option, text.trim()].filter(Boolean).join("\n"));
@@ -68,8 +73,10 @@ function Asked({ request, more }) {
   return html`
     <section class="approval asked" role="alertdialog" aria-label="A question for you" ref=${box} onClickCapture=${once}>
       <div class="row"><${Icon} name="help" /><h3>A question for you</h3><${More} more=${more} /></div>
-      <${Prose} text=${question} />
-      ${about && html`<details class="step" open=${about.length < 1200}><summary ...${customTip("What led to this", "What the steps before this question said.")}><${Icon} name="file" />What led to this</summary><div class="step-body wanted"><${Prose} text=${about} /></div></details>`}
+      <div class="approval-body">
+        <${Prose} text=${question} />
+        ${about && html`<details class="step" open=${about.length < 1200}><summary ...${customTip("What led to this", "What the steps before this question said.")}><${Icon} name="file" />What led to this</summary><div class="step-body wanted"><${Prose} text=${about} /></div></details>`}
+      </div>
       <form class="stack" style=${{ gap: "9px" }} onSubmit=${own}>
         ${options.length > 0 && html`<div class="row wrap">${options.map((option, n) => html`<button type="button" key=${option} class=${`button ${n ? "" : "primary"}`} onClick=${() => pick(option)} ...${tip("answerOption")}>${option}</button>`)}</div>`}
         <div class="row">
@@ -109,15 +116,17 @@ function Approval({ request, task, more }) {
   return html`
     <section class="approval" role="alertdialog" aria-label="Permission needed" onClickCapture=${once}>
       <div class="row"><${Icon} name="shield" /><h3>May I ${tool ? `use ${params.serverName}: ${tool}` : params.command ? "run this" : "make this change"}?</h3><${More} more=${more} /></div>
-      ${check && html`<p ...${quietTip("safetyCheck")}><b>Why you are asked:</b> ${check.reason}</p>`}
-      ${params.reason && html`<p>The model says: ${params.reason}</p>`}
+      <div class="approval-body">
       ${command && html`<pre class="output">${command}</pre>`}
       ${changes && html`<div class="wanted">${changes.map((change) => html`<div key=${change.path}><code>${visible(change.path)}</code><${Diff} lines=${diffLines(change)} /></div>`)}</div>`}
+      ${check && html`<p ...${quietTip("safetyCheck")}><b>Why you are asked:</b> ${check.reason}</p>`}
+      ${params.reason && html`<p>The model says: ${params.reason}</p>`}
       <div class="stack" style=${{ gap: "5px" }} ...${quietTip("risk")}>
         ${changes && task.access !== "full" && html`<span class="row"><span class="chip warn">Wider access</span>This writes outside the project folder, or into a protected part of it.</span>`}
         ${escalated && !changes && task.access !== "full" && html`<span class="row"><span class="chip warn">Wider access</span>Could change files outside this folder. Blocked folders stay blocked.</span>`}
         ${risks.map((risk) => html`<span key=${risk.text} class="row"><span class=${`chip ${risk.tone}`}>${risk.tone === "bad" ? "Careful" : "Note"}</span>${risk.text}</span>`)}
         ${!escalated && !check && !changes && !risks.length && html`<span class="muted">Nothing unusual stands out. Read it before you allow it.</span>`}
+      </div>
       </div>
       <div class="row wrap">
         <button type="button" class=${`button ${careful ? "" : "primary"}`} onClick=${() => answer("accept")} ...${tip("approve")}>Allow once</button>

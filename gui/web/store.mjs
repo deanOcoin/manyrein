@@ -64,11 +64,28 @@ export function set(patch) {
   changed();
 }
 
-const drafts = {};
-/** Half-written text stays when you look at something else and come back. */
-export function useDraft(key) {
-  const [text, setText] = useState(drafts[key] ?? "");
-  return [text, (value) => setText((drafts[key] = value))];
+const drafts = (() => {
+  try {
+    return JSON.parse(sessionStorage.getItem("drafts")) ?? {};
+  } catch {
+    return {};
+  }
+})();
+/** What is half written stays when you look at something else and come back, and when the page loads again. */
+export function useDraft(key, empty = "") {
+  const [value, setValue] = useState(drafts[key] ?? empty);
+  const change = (next) => {
+    const now = typeof next === "function" ? next(drafts[key] ?? empty) : next;
+    if (now === empty || now?.length === 0) delete drafts[key];
+    else drafts[key] = now;
+    setValue(now);
+    try {
+      sessionStorage.setItem("drafts", JSON.stringify(drafts));
+    } catch {
+      // Pictures can be too large for that. Then they stay until the page is loaded again.
+    }
+  };
+  return [value, change];
 }
 
 // ----------------------------------------------------------------- server
@@ -87,11 +104,14 @@ const authorization = `Bearer ${localStorage.getItem("key")}`;
 // Pasting the address into an open tab only changes the fragment.
 addEventListener("hashchange", () => location.reload());
 
-export async function api(name, params = {}) {
+/** `keepalive`: it still arrives if the window is closed right now. Browsers do that for small requests only. */
+export async function api(name, params = {}, { keepalive } = {}) {
+  const body = JSON.stringify(params);
   const response = await fetch(`/api/${name}`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization },
-    body: JSON.stringify(params),
+    body,
+    keepalive: Boolean(keepalive) && body.length < 50_000,
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
@@ -230,8 +250,8 @@ export async function openTask(taskId, laneKey = "main") {
   const view = { lanes: {}, runs: {}, context: {} };
   const early = []; // events that arrive while the history loads
   state.views[taskId] = { loading: true, early };
-  const events = await api("history", { taskId });
-  for (const event of [...events, ...early]) apply(view, event);
+  const { events, upTo } = await api("conversation", { taskId });
+  for (const event of [...events, ...early.filter(({ n }) => n > upTo)]) apply(view, event);
   state.views[taskId] = view;
   changed();
 }

@@ -1,4 +1,5 @@
 // The details panel beside a task: changes, context, cost and findings.
+import { openFlow } from "./flow-editor.mjs";
 import { FlowView } from "./flow-view.mjs";
 import { desktop } from "./native.mjs";
 import { api, attempt, set, state } from "./store.mjs";
@@ -59,7 +60,7 @@ const LiveFlow = ({ run }) => html`
     if (lane) set({ laneKey: lane });
   }} />
   <section class="run"><${StepRows} run=${run} /></section>
-  <button type="button" class="button" style=${{ justifySelf: "start" }} onClick=${() => set({ page: "flows", taskId: null, flowId: run.mode.slice(5) })} ...${tip("openFlow")}><${Icon} name="graph" />Open the flow</button>
+  <button type="button" class="button" style=${{ justifySelf: "start" }} onClick=${() => openFlow(run.mode.slice(5))} ...${tip("openFlow")}><${Icon} name="graph" />Open the flow</button>
 `;
 
 const PICTURE_EVERY = 1200;

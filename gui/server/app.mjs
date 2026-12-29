@@ -265,10 +265,12 @@ export async function startApp({ dataDir, bin, port, shell }) {
       engineVersion,
     }),
     history: async ({ taskId }) => tasks.log(taskId),
+    conversation: async ({ taskId }) => ({ events: tasks.log(taskId), upTo: tasks.told }),
     ping: async () => ({ version: VERSION }),
 
     // Work
     newTask: async ({ prompt, images, ...options }) => {
+      app.modes.assertCanRun({ access: "edit", models: {}, ...options }); // otherwise there would be a task that never began
       const task = tasks.create({ prompt, ...options });
       await tasks.send(task.id, { text: prompt, images });
       return task;
@@ -278,7 +280,8 @@ export async function startApp({ dataDir, bin, port, shell }) {
       await tasks.send(taskId, { text, images });
     },
     queue: async ({ taskId, text, images }) => tasks.queue(taskId, { text, images }),
-    unqueue: async ({ taskId, n }) => tasks.unqueue(taskId, n),
+    unqueue: async ({ taskId, id }) => tasks.unqueue(taskId, id),
+    sendWaiting: async ({ taskId, id }) => tasks.sendWaiting(taskId, id),
     secondOpinion: async ({ taskId, model }) => {
       tasks.get(taskId).opinion = model;
       await tasks.send(taskId, { text: "", mode: "opinion" });
@@ -509,6 +512,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
       app.closing = true;
       practice?.close();
       if (samples) fs.rmSync(samples, { recursive: true, force: true });
+      tasks.close();
       engine.stop();
       app.browsers.stop();
       app.computer.close();

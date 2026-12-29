@@ -288,7 +288,7 @@ test("a command left running is shown and can be ended, and messages can wait th
   const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Serve" });
   await api.queue({ taskId: task.id, text: "First" });
   await api.queue({ taskId: task.id, text: "Second" });
-  await api.unqueue({ taskId: task.id, n: 0 });
+  await api.unqueue({ taskId: task.id, id: app.tasks.get(task.id).queue[0].id });
   let seen = false; // a page that is opened now must show the command that is running
   for (let i = 0; i < 200 && events(task.id, "run/finished").length < 2; i++) {
     seen ||= (await api.history({ taskId: task.id })).some(({ method, params }) => method === "item/started" && params.item.command?.includes("beat.txt"));

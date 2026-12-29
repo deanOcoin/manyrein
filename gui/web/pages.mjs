@@ -5,7 +5,7 @@ import { pickFolder, saveFile } from "./native.mjs";
 import { SetupButtons } from "./setups.mjs";
 import { api, attempt, set, state, toast, useDraft } from "./store.mjs";
 import { askToNotify, hostName, modelName } from "./transcript.mjs";
-import { Icon, TextField, ago, count, customTip, html, money, tip, useEffect, useState } from "./ui.mjs";
+import { Icon, TextField, ago, count, customTip, html, money, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 const STARTERS = [
   ["Explain this project", "Give me a tour of this project: what it does, how it is organized, how to run it, and the three files I should read first."],
@@ -37,9 +37,11 @@ export function StartPage() {
   const [text, setText] = useDraft("new");
   const [info, setInfo] = useState();
   const change = (patch) => setOptions((now) => ({ ...now, ...patch }));
+  const isGiven = useRef(Boolean(options.check)); // the check command came with a setup, so it is not replaced by a guess
   useEffect(() => {
     if (!state.draft) return;
     const { draft } = state;
+    if (draft.check) isGiven.current = true;
     setOptions((now) => merged(now, draft));
     set({ draft: undefined });
   }, [state.draft]);
@@ -54,7 +56,8 @@ export function StartPage() {
     api("folderInfo", { cwd: options.cwd }).then((result) => {
       if (!current) return;
       setInfo(result);
-      change({ check: result.check, trusted: false });
+      change({ trusted: false, ...(!isGiven.current && { check: result.check }) });
+      isGiven.current = false; // the next folder has a check of its own
     }, () => {});
     return () => (current = false);
   }, [options.cwd]);

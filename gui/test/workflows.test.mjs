@@ -303,13 +303,13 @@ test("what you write during a race waits for your choice, and what you write aft
 test("closing the app in the middle unlocks tests and keeps an undo", live, async (t) => {
   const host = await mockHost(async (body) => {
     if (body.model === "mock-2") return isNew(body) ? add("check.sh", "test -f app.txt") : say("One test.");
-    if (outputs(body).length) await wait(20_000);
-    return isNew(body) ? add("half.txt", "x") : say("Done.");
+    // The app closes while this command still runs, and nothing but the time tells whose file it is.
+    return isNew(body) ? call("exec_command", { cmd: 'echo x > ha""lf.txt; sleep 20', yield_time_ms: 30_000 }) : say("Done.");
   }, { models: MODELS });
   const { start, api, events, cwd, restart } = await testApp(t, { one: host });
   const task = await start({ prompt: "Make app.txt", mode: "tests", check: "sh check.sh", models: { main: model(1), tester: model(2) } });
   await api.startBuild({ taskId: task.id, runId: events(task.id, "run/finished")[0].runId });
-  for (let i = 0; i < 600 && !fs.existsSync(path.join(cwd, "half.txt")); i++) await wait(50);
+  for (let i = 0; i < 600 && !events(task.id, "item/started").some(({ item }) => item.command?.includes("lf.txt")); i++) await wait(50);
   const again = await restart();
   const saved = again.app.tasks.get(task.id);
   assert.deepEqual([saved.status, saved.locked], ["idle", []]);

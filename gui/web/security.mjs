@@ -228,7 +228,7 @@ function EngagementForm({ engagement, close }) {
     close();
   };
   return html`
-    <${Dialog} title=${engagement.id ? "Edit engagement" : "New engagement"} onClose=${() => close()}>
+    <${Dialog} title=${engagement.id ? "Edit engagement" : "New engagement"} keeps onClose=${() => close()}>
       <form class="stack" onSubmit=${submit}>
         <label class="field" ...${tip("engagement")}><span>Name</span><input required autofocus placeholder="Shop website, December" ...${bind("name")} /></label>
         <label class="field" ...${tip("engagementKind")}><span>What kind of work is this?</span><select ...${bind("kind")}>${Object.entries(KINDS).map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}</select></label>

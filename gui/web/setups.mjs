@@ -3,13 +3,13 @@
 // shown before it is used, and it never gets more access by itself.
 import { visible } from "./command.mjs";
 import { ACCESS, EFFORTS } from "./levels.mjs";
-import { KINDS, readFlow } from "./flow-rules.mjs";
+import { FILES, KINDS, filesOf, readFlow } from "./flow-rules.mjs";
 import { Miniature } from "./flow-view.mjs";
 import { fileName, openFile, saveFile } from "./native.mjs";
 import { toolOf } from "./results.mjs";
 import { SETTINGS } from "./segments.mjs";
 import { api, set, state, toast } from "./store.mjs";
-import { Dialog, Icon, customTip, html, tip, useMemo, useState } from "./ui.mjs";
+import { Dialog, Icon, customTip, html, tip, useMemo, useRef, useState } from "./ui.mjs";
 
 const modeOf = (id) => state.modes.find((mode) => mode.id === id);
 const flowOf = (mode = "") => (mode.startsWith("flow:") ? state.flows.find((flow) => flow.id === mode.slice(5)) : undefined);
@@ -66,6 +66,20 @@ export function readSetup(text) {
   };
 }
 
+const textOf = (value) => (value == null || typeof value === "string" ? value : JSON.stringify(value)); // a file can hold anything
+/** What one step will do, as it stands in the file. -> [[label, text]] */
+function factsOf(node) {
+  const one = (label, value) => (value ? [[label, value]] : []);
+  return [
+    ...one("Models", [...[node.model, node.helper, node.partner, node.judge].filter(Boolean), ...(node.models ?? [])].map(last).join(", ")),
+    ...one("Files", ["model", "each"].includes(node.kind) && FILES[filesOf(node)][0]),
+    ...one("Thinking", EFFORTS[node.effort]),
+    ...one("At the same time", node.together),
+    ...one("Items", node.lines),
+    ...one("Answers", node.answers?.join(", ")),
+  ];
+}
+
 const COMMANDS = { run_tests: "command", linux_run: "command", run_applescript: "script", browser_run: "code" };
 /** Everything in a setup that runs something on this computer. -> [[where, command]] */
 function commandsIn({ options, flow }) {
@@ -73,7 +87,7 @@ function commandsIn({ options, flow }) {
   return [
     ...(options.check ? [["Done when this passes", options.check]] : []),
     ...nodes.filter((node) => node.kind === "check" && node.command?.trim()).map((node) => [node.name, node.command]),
-    ...nodes.filter((node) => node.kind === "tool").map((node) => [node.name, node.args?.[COMMANDS[node.tool]] ?? `${toolOf(node.tool)?.name ?? node.tool} ${node.args ? JSON.stringify(node.args) : ""}`]),
+    ...nodes.filter((node) => node.kind === "tool").map((node) => [node.name, textOf(node.args?.[COMMANDS[node.tool]]) ?? `${toolOf(node.tool)?.name ?? node.tool} ${node.args ? JSON.stringify(node.args) : ""}`]),
   ];
 }
 
@@ -122,7 +136,10 @@ export const SetupButtons = ({ options, flow }) => html`
 
 /** What a file brings, before anything of it is used. */
 export function SetupDialog() {
-  const { ready, changed } = useMemo(() => fitModels(state.setup), [state.setup, state.models]);
+  const kept = useRef();
+  kept.current = state.setup ?? kept.current; // while this closes, it is gone already
+  const setup = kept.current;
+  const { ready, changed } = useMemo(() => fitModels(setup), [setup, state.models]);
   const { name, flow, options } = ready;
   const [busy, setBusy] = useState(false);
   const close = () => set({ setup: undefined });
@@ -137,7 +154,7 @@ export function SetupDialog() {
       if (saved) toast(`"${saved.name}" is in your flows now.`);
       const { access, models, ...rest } = options;
       // More access than that is always your own choice, made in the task.
-      const draft = { ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)), access: access === "look" ? "look" : "edit", models, mode: saved ? `flow:${saved.id}` : mode ? options.mode : "solo" };
+      const draft = { ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)), ...(access === "look" && { access }), models, mode: saved ? `flow:${saved.id}` : mode ? options.mode : "solo" };
       close();
       if (alsoStart) set({ page: "task", taskId: null, draft });
     } catch (error) {
@@ -160,8 +177,14 @@ export function SetupDialog() {
       ${changed.length > 0 && html`<div class="notice"><${Icon} name="swap" /><div>${changed.map(([wanted, instead]) => html`<span key=${wanted}><b>${last(wanted)}</b> ${instead ? html`comes from ${nameOf(instead)} at another host here.` : "is not available here, so your main model takes its place."}</span>`)}</div></div>`}
       ${commands.length > 0 &&
       html`<div class="notice warn"><${Icon} name="terminal" /><div><b>It runs these on your computer when you use it. Read them first.</b>${commands.map(([where, command]) => html`<div key=${where + command}><span class="muted small">${where}</span><pre class="output">${visible(command)}</pre></div>`)}</div></div>`}
-      ${wants && html`<div class="notice warn" ...${customTip(wants.name, wants.text)}><${Icon} name="alert" /><div>It was saved with the access "${wants.name}". You get "Edit folder"; choose more yourself if you want that.</div></div>`}
-      ${flow && html`<p class="muted small">Steps come from the file as they are. ${flow.nodes.some((node) => KINDS[node.kind].security) ? "Some need a security engagement." : ""}</p>`}
+      ${wants && html`<div class="notice" ...${customTip(wants.name, wants.text)}><${Icon} name="alert" /><div>It was saved with the access "${wants.name}". A file never changes the access you have chosen; do that yourself if you want it.</div></div>`}
+      ${flow &&
+      html`<details class="step"><summary ...${tip("setupSteps")}><${Icon} name="steps" />Read what each step is told</summary><div class="step-body stack">
+        ${flow.nodes.filter((node) => node.kind !== "start").map((node) => html`<div key=${node.id} class="setup-step"><b>${visible(node.name)}</b> <span class="muted small">${KINDS[node.kind].name}</span>
+          ${node.prompt?.trim() && html`<pre class="output">${visible(node.prompt)}</pre>`}
+          ${factsOf(node).map(([label, text]) => html`<p key=${label} class="muted small">${label}: ${visible(String(text))}</p>`)}
+        </div>`)}</div></details>
+      ${flow.nodes.some((node) => KINDS[node.kind].security) && html`<p class="muted small">Some steps need a security engagement.</p>`}`}
       <div class="row wrap">
         <button type="button" class="button primary" disabled=${busy} onClick=${() => use(true)} ...${tip("setupUse")}>Import and use</button>
         ${flow && html`<button type="button" class="button" disabled=${busy} onClick=${() => use(false)} ...${tip("setupKeep")}>Only keep the flow</button>`}

@@ -265,13 +265,19 @@ export class Modes {
     return flow ? this.#app.flows.asMode(flow) : MODES.find((entry) => entry.id === id);
   }
 
-  async run(task, { text, images, signal, mode: id = task.mode }) {
+  /** Throws with the reason why a request could not even begin. Asked before anything is taken in, so nothing you wrote is lost. */
+  assertCanRun(task, id = task.mode ?? "solo") {
     const mode = this.mode(id);
     if (mode.security && !task.engagementId) {
       throw new Error(`${mode.name} needs an engagement, so the network can be locked to your scope.`);
     }
     if (mode.needsCheck && !task.check) throw new Error("This mode needs a check command, such as npm test.");
     if (mode.flow) this.#app.flows.assertRuns(mode.flow, task);
+    return mode;
+  }
+
+  async run(task, { text, images, signal, mode: id }) {
+    const mode = this.assertCanRun(task, id);
     const run = new Run(this.#app, task, mode, { text, images, signal });
     this.#running.set(task.id, run);
     if (!["tests", "build"].includes(mode.id)) delete task.build; // those tests were not wanted after all
@@ -765,8 +771,9 @@ class Run {
       // You, or another task, may have worked in this folder too, so only files that the attempts named go back.
       await snapshots.restore(cwd, this.before, tasks.touched(this.task, this.id, await this.changedFiles("")));
     }
+    // Without a turn of this request in it, the main conversation is as it was before.
     const main = this.task.lanes.find((lane) => lane.key === "main");
-    await tasks.openLane(this.task, { ...main, model, from: main, beforeTurnId: this.firstTurnId });
+    if (main && this.firstTurnId) await tasks.openLane(this.task, { ...main, model, from: main, beforeTurnId: this.firstTurnId });
     this.firstTurnId = undefined;
     this.show(step, { status: "done", setAside, note: setAside ? "The files of the failed attempts were set aside. The stronger model starts without them." : "The stronger model starts a fresh conversation." });
   }

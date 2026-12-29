@@ -5,7 +5,7 @@ import test from "node:test";
 import { BUILT_IN } from "../server/flow-library.mjs";
 import { listIn } from "../server/flows.mjs";
 import { curveOf, distanceTo, heightOf, outPort, tidy } from "../web/flow-layout.mjs";
-import { KINDS, closesLoop, problemsOf, readFlow } from "../web/flow-rules.mjs";
+import { KINDS, closesLoop, problemsOf, readFlow, talkOf } from "../web/flow-rules.mjs";
 import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
 
 const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
@@ -56,6 +56,10 @@ test("what cannot work is said before it runs", () => {
   assert.match(text(make({ A: {}, B: { files: "read" } }, [["start", "A"], ["start", "B"]])), /cannot both use the main conversation/);
   assert.match(text(make({ A: { kind: "check" } }, [["start", "A"]]), { check: "" }), /Write the command here/);
   assert.match(text(make({ A: { kind: "verify" } }, [["start", "A"]]), { engagement: undefined }), /needs a security engagement/);
+  assert.match(text(make({ A: { kind: "race", models: ["a", "b"] }, B: {} }, [["start", "A"], ["start", "B"]])), /cannot both use the main conversation/);
+  assert.match(text(make({ A: { kind: "each", prompt: "Do {{item}}" } }, [["start", "A"]])), /works on a list in your request/);
+  assert.match(text(make({ check: { files: "read" } }, [["start", "check"]])), /already stands for something else/);
+  assert.equal(talkOf({ kind: "model", files: "copy" }), "copy", "what it does in a copy is not part of the main conversation");
   const loop = make({ A: {}, B: {} }, [["start", "A"], ["A", "B"], ["B", "A", "done", 2]]);
   assert.deepEqual(loop.edges.map((edge) => closesLoop(loop, edge)), [false, true, true]);
 });
@@ -71,7 +75,9 @@ test("a flow from a file keeps only what belongs in one", () => {
 test("lists are found in JSON and in bullet points", () => {
   assert.deepEqual(listIn('Sure.\n```json\n{"items": ["a", "b"], "other": ["c"]}\n```'), ["a", "b"]);
   assert.deepEqual(listIn("Here:\n- one\n- two\n3. three"), ["one", "two", "three"]);
-  assert.deepEqual(listIn("nothing"), []);
+  assert.equal(listIn("nothing"), undefined, "no list at all");
+  assert.deepEqual(listIn('{"items": []}'), [], "an empty one means there is nothing to do");
+  assert.deepEqual(listIn('{"items": ["a"], "false_alarms": ["x", "y", "z"]}'), ["a"]);
 });
 
 test("arranging a flow puts later steps to the right, and lines can be hit", () => {
@@ -215,4 +221,77 @@ test("a helper and taking turns work inside a flow", live, async (t) => {
   assert.equal(finished().status, "done", finished().error);
   assert.deepEqual(steps().map(([name]) => name), ["Lead", "Helper", "Pair"]);
   assert.deepEqual(host.requests.slice(3).map(({ body }) => body.model), ["mock-1", "mock-3", "mock-1"]);
+});
+
+test("steps in copies have a folder each, and nothing of them reaches yours", live, async (t) => {
+  const flow = make({ A: { talk: "new", files: "copy" }, B: { talk: "new", files: "copy" }, C: { files: "copy" }, Sum: { files: "read" } }, [["start", "A"], ["start", "B"], ["start", "C"], ["A", "Sum"], ["B", "Sum"], ["C", "Sum"]]);
+  const places = new Set();
+  const { finished, cwd } = await play(t, flow, (body) => {
+    const said = body.messages.filter((m) => m.role === "tool").map((m) => m.content);
+    for (const [place] of JSON.stringify(said).matchAll(/\/[^\s"\\]*copy-\d+\/project/g)) places.add(place);
+    if (asked(body).includes("<from")) return say("Summed up.");
+    return said.length ? say("Done.") : call("exec_command", { cmd: "pwd; ls; echo x > made.txt" });
+  });
+  assert.equal(finished().status, "done", finished().error);
+  assert.equal(places.size, 3, [...places].join());
+  assert.deepEqual(fs.readdirSync(cwd), ["readme.md"]);
+});
+
+test("a long list is cut openly, and every item gets its part of the report", live, async (t) => {
+  const flow = make({ Each: { kind: "each", over: "list", prompt: "Do {{item}}", model: model(2), together: 12 }, Sum: { files: "read" } }, [["start", "Each"], ["Each", "Sum"]]);
+  const items = Array.from({ length: 26 }, (_, n) => `- item number ${n + 1}`).join("\n");
+  const { finished, prompts } = await play(t, flow, (body) => (body.model === "mock-2" ? say(`BEGIN ${asked(body).match(/Do (item number \d+)/)[1]} ${"x".repeat(5000)} END`) : say("Summed up.")), { prompt: `Please do these:\n${items}` });
+  assert.equal(finished().status, "done", finished().error);
+  assert.match(finished().message.text, /"Each" did the first 24 of 26 items\. Not done: item number 25, item number 26/);
+  const last = prompts().at(-1);
+  for (let n = 1; n <= 24; n++) assert.match(last, new RegExp(`BEGIN item number ${n} [^]*? END`), `item ${n}`);
+  assert.match(last, /## Not done\n2 more items: item number 25, item number 26/);
+});
+
+test("an empty list is nothing to do, and a failed step without a way of its own goes on", live, async (t) => {
+  const flow = make({ List: { talk: "new", files: "read" }, Each: { kind: "each", prompt: "Do {{item}}" }, Broken: { talk: "new", files: "read", optional: true, model: model(2) }, Sum: { files: "read" } }, [["start", "List"], ["List", "Each"], ["Each", "Broken"], ["Broken", "Sum"]]);
+  const { finished, prompts } = await play(t, flow, (body) => (body.model === "mock-2" ? { status: 400, body: { error: { message: "BROKEN" } } } : say(asked(body).includes("End with JSON") ? '{"items": []}' : "Fine.")));
+  assert.equal(finished().status, "done", finished().error);
+  assert.match(prompts().at(-1), /This step failed: .*BROKEN/);
+});
+
+test("Undo after a race takes the conversation back too, and a clean start after one is clean", live, async (t) => {
+  const flow = make({ Race: { kind: "race", models: [model(1), model(2)], pick: "first" }, Check: { kind: "check", command: "test -f good.txt" }, Again: { clean: true, prompt: "Once more." } }, [["start", "Race"], ["Race", "Check"], ["Check", "Again", "failed"]]);
+  const { finished, cwd, api, app, task } = await play(t, flow, (body) => (isNew(body) ? add(asked(body).includes("Once more.") ? "clean.txt" : "race.txt", "x") : say("Done.")), { check: "true" });
+  assert.equal(finished().status, "done", finished().error);
+  assert.deepEqual(fs.readdirSync(cwd).sort(), ["clean.txt", "readme.md"], "what the race left was set aside");
+  await api.undo({ taskId: task.id, runId: finished().runId });
+  assert.deepEqual(fs.readdirSync(cwd), ["readme.md"]);
+  assert.ok(app.tasks.get(task.id).lanes.some((lane) => lane.key === "main"));
+});
+
+test("a step that locks files can change its own again in the next round", live, async (t) => {
+  const flow = make({ Tests: { lock: true }, Check: { kind: "check", command: "grep -q two check.txt" } }, [["start", "Tests"], ["Tests", "Check"], ["Check", "Tests", "failed", 2]]);
+  let round = 0;
+  const { finished, cwd } = await play(t, flow, (body) => (isNew(body) ? call("exec_command", { cmd: `echo ${++round === 1 ? "one" : "two"} > check.txt` }, `c:${round}`) : say("Written.")));
+  assert.equal(finished().status, "done", finished().error);
+  assert.equal(fs.readFileSync(path.join(cwd, "check.txt"), "utf8"), "two\n");
+});
+
+test("{{Check}} is the step with that name, and {{check}} whatever was checked last", live, async (t) => {
+  const flow = make({ Check: { kind: "check", command: "echo FIRST" }, "Check 2": { kind: "check", command: "echo SECOND" }, Sum: { files: "read", prompt: "A: {{Check}} B: {{check}}" } }, [["start", "Check"], ["Check", "Check 2", "passed"], ["Check 2", "Sum", "passed"]]);
+  const { finished, prompts } = await play(t, flow, () => say("Fine."));
+  assert.equal(finished().status, "done", finished().error);
+  assert.match(prompts().at(-1), /A: Passed: echo FIRST\n\nFIRST B: SECOND/);
+});
+
+test("a request that cannot begin is refused at once, and a waiting one stays in the list", live, async (t) => {
+  const { api, app, cwd, task } = await play(t, make({ A: { files: "read" } }, [["start", "A"]]), () => say("Fine."));
+  const known = app.tasks.list().length;
+  await assert.rejects(api.newTask({ cwd, prompt: "x", mode: "loop", models: { main: model(1) } }), /needs a check command/);
+  await assert.rejects(api.newTask({ cwd, prompt: "x", mode: "flow:gone", models: { main: model(1) } }), /no longer exists/);
+  assert.equal(app.tasks.list().length, known, "no task that never began");
+  await assert.rejects(api.send({ taskId: task.id, text: "Look for holes", options: { mode: "sweep" } }), /needs an engagement/);
+  const kept = app.tasks.get(task.id);
+  kept.queue = [{ id: "q1", text: "first" }, { id: "q2", text: "second" }];
+  await assert.rejects(api.sendWaiting({ taskId: task.id, id: "q2" }), /needs an engagement/);
+  assert.deepEqual(kept.queue.map(({ id }) => id), ["q1", "q2"]);
+  app.tasks.update(task.id, { mode: "solo" });
+  await Promise.all([api.sendWaiting({ taskId: task.id, id: "q1" }), api.sendWaiting({ taskId: task.id, id: "q1" })]);
+  assert.deepEqual(kept.queue.map(({ id }) => id), ["q2"], "a double-click sends one message");
 });
