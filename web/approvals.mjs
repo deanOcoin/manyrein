@@ -26,10 +26,22 @@ function Budget({ request, task }) {
   return html`
     <section class="approval" role="alertdialog" aria-label="Budget question">
       <div class="row"><${Icon} name="coin" /><h3>The budget may not cover the next step. Go on?</h3></div>
-      <p>${money(task.spent)} of ${money(task.cap)} is spent, and the next answer could go over. The work is paused, not lost.</p>
+      <p>
+        ${money(task.spent)} of ${money(task.cap)} is spent, and the next answer could go over. The work is paused, not lost.
+      </p>
       <div class="row wrap">
-        <button type="button" class="button primary" onClick=${() => attempt("updateTask", { taskId: task.id, patch: { cap: more } })} ...${tip("raiseCap")}>Raise the cap to ${money(more)}</button>
-        <button type="button" class="button" onClick=${() => attempt("answer", { key: request.key, decision: "decline" })} ...${tip("stopAtCap")}>Stop here</button>
+        <button
+          type="button"
+          class="button primary"
+          onClick=${() => attempt("updateTask", { taskId: task.id, patch: { cap: more } })}
+          ...${tip("raiseCap")}
+        >Raise the cap to ${money(more)}</button>
+        <button
+          type="button"
+          class="button"
+          onClick=${() => attempt("answer", { key: request.key, decision: "decline" })}
+          ...${tip("stopAtCap")}
+        >Stop here</button>
         <span class="muted small">Or pick another amount below.</span>
       </div>
     </section>
@@ -48,9 +60,23 @@ function Leave({ request, more }) {
         ${always && html`<p class="muted small">This is asked every time.</p>`}
       </div>
       <div class="row wrap">
-        <button type="button" class=${`button ${always ? "" : "primary"}`} onClick=${() => answer("accept")} ...${tip("leaveOnce")}>Allow once</button>
-        ${!always && html`<button type="button" class="button" onClick=${() => answer("acceptForSession")} ...${tip("leaveTask")}>Allow for this task</button>`}
-        <button type="button" class="button danger" onClick=${() => answer("decline")} ...${tip("leaveNo")}>Do not allow</button>
+        <button
+          type="button"
+          class=${`button ${always ? "" : "primary"}`}
+          onClick=${() => answer("accept")}
+          ...${tip("leaveOnce")}
+        >Allow once</button>
+        ${!always && html`
+          <button
+            type="button"
+            class="button"
+            onClick=${() => answer("acceptForSession")}
+            ...${tip("leaveTask")}
+          >Allow for this task</button>
+        `}
+        <button type="button" class="button danger" onClick=${() => answer("decline")} ...${tip("leaveNo")}>
+          Do not allow
+        </button>
       </div>
     </section>
   `;
@@ -81,18 +107,55 @@ function Asked({ request, more }) {
     if (text.trim() && !choose) send(text.trim());
   };
   return html`
-    <section class="approval asked" role="alertdialog" aria-label="A question for you" ref=${box} onClickCapture=${once}>
+    <section
+      class="approval asked"
+      role="alertdialog"
+      aria-label="A question for you"
+      ref=${box}
+      onClickCapture=${once}
+    >
       <div class="row"><${Icon} name="help" /><h3>A question for you</h3><${More} more=${more} /></div>
       <div class="approval-body">
         <${Prose} text=${question} />
-        ${about && html`<details class="step" open=${about.length < 1200}><summary ...${customTip("What led to this", "What the steps before this question said.")}><${Icon} name="file" />What led to this</summary><div class="step-body wanted"><${Prose} text=${about} /></div></details>`}
+        ${about && html`
+          <details class="step" open=${about.length < 1200}>
+            <summary ...${customTip("What led to this", "What the steps before this question said.")}>
+              <${Icon} name="file" />
+              What led to this
+            </summary>
+            <div class="step-body wanted"><${Prose} text=${about} /></div>
+          </details>
+        `}
       </div>
       <form class="stack" style=${{ gap: "9px" }} onSubmit=${own}>
-        ${options.length > 0 && html`<div class="row wrap">${options.map((option, n) => html`<button type="button" key=${option} class=${`button ${n ? "" : "primary"}`} onClick=${() => pick(option)} ...${tip("answerOption")}>${option}</button>`)}</div>`}
+        ${options.length > 0 && html`
+          <div class="row wrap">
+            ${options.map((option, n) => html`
+              <button
+                type="button"
+                key=${option}
+                class=${`button ${n ? "" : "primary"}`}
+                onClick=${() => pick(option)}
+                ...${tip("answerOption")}
+              >${option}</button>
+            `)}
+          </div>
+        `}
         <div class="row">
-          <input value=${text} onInput=${(event) => setText(event.target.value)} aria-label=${choose ? "Something to add" : "Your own answer"} placeholder=${choose ? "Anything to add? Write it here, then choose above" : options.length ? "Or answer in your own words" : "Your answer"} ...${quietTip("answerOwn")} />
+          <input
+            value=${text}
+            onInput=${(event) => setText(event.target.value)}
+            aria-label=${choose ? "Something to add" : "Your own answer"}
+            placeholder=${choose ? "Anything to add? Write it here, then choose above" : options.length ? "Or answer in your own words" : "Your answer"}
+            ...${quietTip("answerOwn")}
+          />
           ${!choose && html`<button class="button" disabled=${!text.trim()} ...${tip("answerOwn")}>Answer</button>`}
-          <button type="button" class="button" onClick=${() => attempt("answer", { key: request.key, decision: "decline" })} ...${tip("answerSkip")}>${choose ? "Stop here" : "Skip"}</button>
+          <button
+            type="button"
+            class="button"
+            onClick=${() => attempt("answer", { key: request.key, decision: "decline" })}
+            ...${tip("answerSkip")}
+          >${choose ? "Stop here" : "Skip"}</button>
         </div>
       </form>
     </section>
@@ -139,23 +202,68 @@ function Approval({ request, task, more }) {
   const answer = (decision) => attempt("answer", { key, decision });
   return html`
     <section class="approval" role="alertdialog" aria-label="Permission needed" onClickCapture=${once}>
-      <div class="row"><${Icon} name="shield" /><h3>May I ${tool ? `use ${params.serverName}: ${tool}` : params.command ? "run this" : "make this change"}?</h3><${More} more=${more} /></div>
-      <div class="approval-body">
-      ${command && html`<pre class="output">${command}</pre>`}
-      ${changes && html`<div class="wanted">${changes.map((change) => html`<div key=${change.path}><code>${visible(change.path)}</code><${Diff} lines=${diffLines(change)} /></div>`)}</div>`}
-      ${check && html`<p ...${quietTip("safetyCheck")}><b>Why you are asked:</b> ${check.reason}</p>`}
-      ${params.reason && html`<p>The model says: ${params.reason}</p>`}
-      <div class="stack" style=${{ gap: "5px" }} ...${quietTip("risk")}>
-        ${changes && task.access !== "full" && html`<span class="row"><span class="chip warn">Wider access</span>This writes outside the project folder, or into a protected part of it.</span>`}
-        ${escalated && !changes && task.access !== "full" && html`<span class="row"><span class="chip warn">Wider access</span>Could change files outside this folder. Blocked folders stay blocked.</span>`}
-        ${risks.map((risk) => html`<span key=${risk.text} class="row"><span class=${`chip ${risk.tone}`}>${risk.tone === "bad" ? "Careful" : "Note"}</span>${risk.text}</span>`)}
-        ${!escalated && !check && !changes && !risks.length && html`<span class="muted">Nothing unusual stands out. Read it before you allow it.</span>`}
+      <div class="row">
+        <${Icon} name="shield" />
+        <h3>
+          May I ${tool ? `use ${params.serverName}: ${tool}` : params.command ? "run this" : "make this change"}
+          ?
+        </h3>
+        <${More} more=${more} />
       </div>
+      <div class="approval-body">
+        ${command && html`<pre class="output">${command}</pre>`}
+        ${changes && html`
+          <div class="wanted">
+            ${changes.map((change) => html`
+              <div key=${change.path}>
+                <code>${visible(change.path)}</code>
+                <${Diff} lines=${diffLines(change)} />
+              </div>
+            `)}
+          </div>
+        `}
+        ${check && html`<p ...${quietTip("safetyCheck")}><b>Why you are asked:</b> ${check.reason}</p>`}
+        ${params.reason && html`<p>The model says: ${params.reason}</p>`}
+        <div class="stack" style=${{ gap: "5px" }} ...${quietTip("risk")}>
+          ${changes && task.access !== "full" && html`
+            <span class="row">
+              <span class="chip warn">Wider access</span>
+              This writes outside the project folder, or into a protected part of it.
+            </span>
+          `}
+          ${escalated && !changes && task.access !== "full" && html`
+            <span class="row">
+              <span class="chip warn">Wider access</span>
+              Could change files outside this folder. Blocked folders stay blocked.
+            </span>
+          `}
+          ${risks.map((risk) => html`
+            <span key=${risk.text} class="row">
+              <span class=${`chip ${risk.tone}`}>${risk.tone === "bad" ? "Careful" : "Note"}</span>
+              ${risk.text}
+            </span>
+          `)}
+          ${!escalated && !check && !changes && !risks.length && html`<span class="muted">Nothing unusual stands out. Read it before you allow it.</span>`}
+        </div>
       </div>
       <div class="row wrap">
-        <button type="button" class=${`button ${careful ? "" : "primary"}`} onClick=${() => answer("accept")} ...${tip("approve")}>Allow once</button>
-        ${!escalated && !changes && html`<button type="button" class="button" onClick=${() => answer("acceptForSession")} ...${tip("approveTask")}>Allow for this task</button>`}
-        <button type="button" class="button danger" onClick=${() => answer("decline")} ...${tip("decline")}>Do not allow</button>
+        <button
+          type="button"
+          class=${`button ${careful ? "" : "primary"}`}
+          onClick=${() => answer("accept")}
+          ...${tip("approve")}
+        >Allow once</button>
+        ${!escalated && !changes && html`
+          <button
+            type="button"
+            class="button"
+            onClick=${() => answer("acceptForSession")}
+            ...${tip("approveTask")}
+          >Allow for this task</button>
+        `}
+        <button type="button" class="button danger" onClick=${() => answer("decline")} ...${tip("decline")}>
+          Do not allow
+        </button>
       </div>
     </section>
   `;

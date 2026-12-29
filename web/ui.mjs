@@ -29,7 +29,17 @@ export class Guard extends Component {
   }
   render({ children }, { error }) {
     if (!error) return children;
-    return html`<div class="notice bad guard" role="alert"><${Icon} name="alert" /><div><span>This part of the page stopped working: ${error.message}</span><button type="button" class="button" onClick=${() => this.setState({ error: undefined })}>Try again</button></div></div>`;
+    return html`
+      <div class="notice bad guard" role="alert">
+        <${Icon} name="alert" />
+        <div>
+          <span>This part of the page stopped working: ${error.message}</span>
+          <button type="button" class="button" onClick=${() => this.setState({ error: undefined })}>
+            Try again
+          </button>
+        </div>
+      </div>
+    `;
   }
 }
 
@@ -103,9 +113,7 @@ const ICONS = {
 export const isMoved = ({ movementX, movementY }) => Boolean(movementX || movementY);
 
 export const Icon = ({ name, size = 16 }) => html`
-  <svg width=${size} height=${size} viewBox="0 0 24 24" aria-hidden="true">
-    <path d=${ICONS[name]} />
-  </svg>
+  <svg width=${size} height=${size} viewBox="0 0 24 24" aria-hidden="true"><path d=${ICONS[name]} /></svg>
 `;
 
 /** An icon-only button. Its name comes from the tip, so it is never a mystery. */
@@ -119,9 +127,7 @@ export function IconButton({ icon, tipKey, onClick, class: extra = "", ...rest }
       onClick=${onClick}
       ...${words}
       ...${rest}
-    >
-      <${Icon} name=${icon} />
-    </button>
+    ><${Icon} name=${icon} /></button>
   `;
 }
 
@@ -156,9 +162,7 @@ export function Menu({ label, children, class: extra = "", width = 340, ...rest 
       aria-expanded=${open}
       onClick=${() => panel.current.togglePopover()}
       ...${rest}
-    >
-      ${label}<${Icon} name="down" size=${13} />
-    </button>
+    >${label}<${Icon} name="down" size=${13} /></button>
     <div
       ref=${panel}
       popover="auto"
@@ -166,9 +170,7 @@ export function Menu({ label, children, class: extra = "", width = 340, ...rest 
       onKeyDown=${onKeyDown}
       style=${{ width: `${width}px` }}
       onToggle=${(event) => setOpen(event.newState === "open")}
-    >
-      ${open && children(close)}
-    </div>
+    >${open && children(close)}</div>
   `;
 }
 
@@ -180,7 +182,9 @@ export function TextField({ value, onSave, ...rest }) {
     const given = event.target.value.trim();
     if (onSave(given) === false) setText(value ?? ""); // it was refused
   };
-  return html`<input value=${text} onInput=${(event) => setText(event.target.value)} onChange=${save} ...${rest} />`;
+  return html`
+    <input value=${text} onInput=${(event) => setText(event.target.value)} onChange=${save} ...${rest} />
+  `;
 }
 
 /** `keeps`: there is something written in it, so a click beside it must not close it. */

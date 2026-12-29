@@ -49,8 +49,19 @@ export function Panel({ task, close }) {
   return html`
     <aside class="panel" aria-label="Task details">
       <div class="tabs" role="tablist">
-        ${tabs.map(([id, name]) => html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${(event) => (setTab(id), event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" }))} ...${tip({ findings: "taskFindings", flow: "taskFlow", browser: "taskBrowser" }[id] ?? id)}>${name}</button>`)}
-        <span class="push" style=${{ alignSelf: "center" }}><${IconButton} icon="close" tipKey="panelToggle" onClick=${close} /></span>
+        ${tabs.map(([id, name]) => html`
+          <button
+            type="button"
+            key=${id}
+            role="tab"
+            aria-selected=${tab === id}
+            onClick=${(event) => (setTab(id), event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" }))}
+            ...${tip({ findings: "taskFindings", flow: "taskFlow", browser: "taskBrowser" }[id] ?? id)}
+          >${name}</button>
+        `)}
+        <span class="push" style=${{ alignSelf: "center" }}>
+          <${IconButton} icon="close" tipKey="panelToggle" onClick=${close} />
+        </span>
       </div>
       <div class="panel-body">
         ${tab === "changes" && html`<${Changes} task=${task} view=${view} />`}
@@ -67,14 +78,26 @@ export function Panel({ task, close }) {
 /** The flow of the last request: the graph, and below it what each step has done. A click opens what it said. */
 const LiveFlow = ({ run }) => html`
   <p class="clip muted small">${run.text}</p>
-  <${FlowView} flow=${run.flow} steps=${run.steps ?? []} running=${run.status === "running"} height=${170} onOpen=${(
-    id,
-  ) => {
-    const lane = run.steps?.findLast((step) => step.node === id)?.lane;
-    if (lane) set({ laneKey: lane });
-  }} />
+  <${FlowView}
+    flow=${run.flow}
+    steps=${run.steps ?? []}
+    running=${run.status === "running"}
+    height=${170}
+    onOpen=${(
+      id,
+    ) => {
+      const lane = run.steps?.findLast((step) => step.node === id)?.lane;
+      if (lane) set({ laneKey: lane });
+    }}
+  />
   <section class="run"><${StepRows} run=${run} /></section>
-  <button type="button" class="button" style=${{ justifySelf: "start" }} onClick=${() => openFlow(run.mode.slice(5))} ...${tip("openFlow")}><${Icon} name="graph" />Open the flow</button>
+  <button
+    type="button"
+    class="button"
+    style=${{ justifySelf: "start" }}
+    onClick=${() => openFlow(run.mode.slice(5))}
+    ...${tip("openFlow")}
+  ><${Icon} name="graph" />Open the flow</button>
 `;
 
 const PICTURE_EVERY = 1200;
@@ -113,9 +136,30 @@ function LiveBrowser({ task, page }) {
     return () => clearTimeout(timer);
   }, [task.id]);
   return html`
-    <div class="row"><div class="stack" style=${{ gap: 0, flex: 1, minWidth: 0 }}><b class="clip">${page.title || "Page"}</b><span class="muted small clip" ...${customTip("Address", page.url)}>${page.url}</span></div><button type="button" class="button" onClick=${() => document.dispatchEvent(new Event("widen-panel"))} ...${tip("widenPanel")}>Size</button><button type="button" class="button" onClick=${() => attempt("closeBrowser", { taskId: task.id })} ...${tip("closeBrowser")}>Close</button></div>
-    <div class="browser-pane" ref=${box}>${picture && html`<img src=${picture} alt=${`What the browser shows: ${page.title}`} />`}</div>
-    <p class="muted small">${desktop ? "This is the real page. Click and type in it yourself whenever you want, for example to sign in." : "A picture of the page, renewed every second. The desktop app shows the page itself, and you can use it there."}</p>
+    <div class="row">
+      <div class="stack" style=${{ gap: 0, flex: 1, minWidth: 0 }}>
+        <b class="clip">${page.title || "Page"}</b>
+        <span class="muted small clip" ...${customTip("Address", page.url)}>${page.url}</span>
+      </div>
+      <button
+        type="button"
+        class="button"
+        onClick=${() => document.dispatchEvent(new Event("widen-panel"))}
+        ...${tip("widenPanel")}
+      >Size</button>
+      <button
+        type="button"
+        class="button"
+        onClick=${() => attempt("closeBrowser", { taskId: task.id })}
+        ...${tip("closeBrowser")}
+      >Close</button>
+    </div>
+    <div class="browser-pane" ref=${box}>
+      ${picture && html`<img src=${picture} alt=${`What the browser shows: ${page.title}`} />`}
+    </div>
+    <p class="muted small">
+      ${desktop ? "This is the real page. Click and type in it yourself whenever you want, for example to sign in." : "A picture of the page, renewed every second. The desktop app shows the page itself, and you can use it there."}
+    </p>
   `;
 }
 
@@ -124,7 +168,11 @@ function Changes({ task, view }) {
     (run) => run.files?.length && !run.undone && (!run.candidates || run.chosen),
   );
   if (!runs.length)
-    return html`<div class="empty">No files changed yet. Every request gets a checkpoint first, so changes can always be undone here.</div>`;
+    return html`
+      <div class="empty">
+        No files changed yet. Every request gets a checkpoint first, so changes can always be undone here.
+      </div>
+    `;
   return runs.reverse().map(
     (run, n) => html`
       <section key=${run.runId} class="stack" style=${{ gap: "6px" }}>
@@ -141,27 +189,89 @@ function Context({ view, task }) {
   /** An item is read in full once and from the cache at every later step. */
   const rent = ({ tokens, sent }) => (tokens * (price.in + (sent - 1) * (price.cached ?? price.in))) / 1e6;
   if (!context)
-    return html`<div class="empty">This fills in with the next step. It shows what the model is being sent and which parts take the most room.</div>`;
+    return html`
+      <div class="empty">
+        This fills in with the next step. It shows what the model is being sent and which parts take the most room.
+      </div>
+    `;
   const entries = Object.entries(context.parts).filter(([, tokens]) => tokens > 0);
   const total = entries.reduce((sum, [, tokens]) => sum + tokens, 0);
   const share = context.window ? total / context.window : 0;
   return html`
     <div class="stack" ...${tip("context")}>
-      <p><b class="num">${count(total)}</b> <span class="muted">of ${count(context.window)} tokens (${(share * 100).toFixed(share < 0.1 ? 1 : 0)}%)</span></p>
-      <div class="meter" style=${{ height: "10px" }}>${entries.map(([id, tokens]) => html`<i key=${id} style=${{ width: `${(tokens / total) * 100}%`, background: PARTS[id][1] }}></i>`)}</div>
+      <p>
+        <b class="num">${count(total)}</b> <span class="muted">
+          of ${count(context.window)} tokens (
+          ${(share * 100).toFixed(share < 0.1 ? 1 : 0)}
+          %)
+        </span>
+      </p>
+      <div class="meter" style=${{ height: "10px" }}>
+        ${entries.map(([id, tokens]) => html`
+          <i key=${id} style=${{ width: `${(tokens / total) * 100}%`, background: PARTS[id][1] }}></i>
+        `)}
+      </div>
     </div>
     <table>
       <tbody>
-        ${entries.sort((a, b) => b[1] - a[1]).map(([id, tokens]) => html`<tr key=${id} ...${tip("contextPart")}><td><span class="row"><span class="dot" style=${{ background: PARTS[id][1] }}></span>${PARTS[id][0]}</span></td><td class="num">${count(tokens)}</td><td class="num muted">${Math.round((tokens / total) * 100)}%</td></tr>`)}
+        ${entries.sort((a, b) => b[1] - a[1]).map(([id, tokens]) => html`
+          <tr key=${id} ...${tip("contextPart")}>
+            <td>
+              <span class="row">
+                <span class="dot" style=${{ background: PARTS[id][1] }}></span>
+                ${PARTS[id][0]}
+              </span>
+            </td>
+            <td class="num">${count(tokens)}</td>
+            <td class="num muted">${Math.round((tokens / total) * 100)}%</td>
+          </tr>
+        `)}
       </tbody>
     </table>
-    ${context.folded && html`<p class="row" ...${tip("folded")}><span class="chip ok">${count(context.folded.saved)} tokens saved</span>${context.folded.count} old ${context.folded.count === 1 ? "result is" : "results are"} shortened</p>`}
-    ${context.masked > 0 && html`<p class="row" ...${tip("masked")}><span class="chip ok">${context.masked} hidden</span>${context.masked === 1 ? "secret was" : "secrets were"} kept from the host</p>`}
-    ${context.flagged?.length > 0 && html`<div class="notice warn" ...${tip("flagged")}><div><b>Suspicious text in command output</b>${context.flagged.map((entry) => html`<code key=${entry.callId}>${entry.text}</code>`)}</div></div>`}
-    ${state.laneKey === "main" && html`<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => attempt("compact", { taskId: task.id })} ...${tip("compact")}>Summarize now</button>`}
+    ${context.folded && html`
+      <p class="row" ...${tip("folded")}>
+        <span class="chip ok">${count(context.folded.saved)} tokens saved</span>
+        ${context.folded.count} old ${context.folded.count === 1 ? "result is" : "results are"} shortened
+      </p>
+    `}
+    ${context.masked > 0 && html`
+      <p class="row" ...${tip("masked")}>
+        <span class="chip ok">${context.masked} hidden</span>
+        ${context.masked === 1 ? "secret was" : "secrets were"} kept from the host
+      </p>
+    `}
+    ${context.flagged?.length > 0 && html`
+      <div class="notice warn" ...${tip("flagged")}>
+        <div>
+          <b>Suspicious text in command output</b>
+          ${context.flagged.map((entry) => html`<code key=${entry.callId}>${entry.text}</code>`)}
+        </div>
+      </div>
+    `}
+    ${state.laneKey === "main" && html`
+      <button
+        type="button"
+        class="button"
+        disabled=${task.status !== "idle"}
+        onClick=${() => attempt("compact", { taskId: task.id })}
+        ...${tip("compact")}
+      >Summarize now</button>
+    `}
     <section class="stack" style=${{ gap: "6px" }}>
       <h3>Largest pieces</h3>
-      ${context.largest.map((item, n) => html`<div key=${n} class="row" ...${customTip(PARTS[item.kind][0], `${item.label}\n${price && item.sent ? `Read ${item.sent} ${item.sent === 1 ? "time" : "times"} so far, for about ${money(rent(item))} in all. It is read again at every step until the conversation is summarized.` : ""}`)}><span class="clip small" style=${{ flex: 1 }}>${item.label}</span><span class="num small muted">${count(item.tokens)}${price && item.sent ? ` · ${money(rent(item))}` : ""}</span></div>`)}
+      ${context.largest.map((item, n) => html`
+        <div
+          key=${n}
+          class="row"
+          ...${customTip(PARTS[item.kind][0], `${item.label}\n${price && item.sent ? `Read ${item.sent} ${item.sent === 1 ? "time" : "times"} so far, for about ${money(rent(item))} in all. It is read again at every step until the conversation is summarized.` : ""}`)}
+        >
+          <span class="clip small" style=${{ flex: 1 }}>${item.label}</span>
+          <span class="num small muted">
+            ${count(item.tokens)}
+            ${price && item.sent ? ` · ${money(rent(item))}` : ""}
+          </span>
+        </div>
+      `)}
     </section>
   `;
 }
@@ -177,9 +287,17 @@ function Notes({ task }) {
   useEffect(() => void load(), [task.id, task.status]);
   if (!notes.length) return null;
   const remove = async (at) => (await attempt("removeNote", { taskId: task.id, at }), load());
-  return html`<section class="stack" style=${{ gap: "6px" }}><h3 ...${tip("notes")}>Notes for this ${task.engagementId ? "engagement" : "folder"}</h3>
-    ${notes.toReversed().map((note) => html`<div key=${note.at} class="row note-line"><p class="small" style=${{ flex: 1 }}>${note.topic && html`<b>${note.topic}: </b>`}${note.text}</p><${IconButton} icon="trash" tipKey="removeNote" onClick=${() => remove(note.at)} /></div>`)}
-  </section>`;
+  return html`
+    <section class="stack" style=${{ gap: "6px" }}>
+      <h3 ...${tip("notes")}>Notes for this ${task.engagementId ? "engagement" : "folder"}</h3>
+      ${notes.toReversed().map((note) => html`
+        <div key=${note.at} class="row note-line">
+          <p class="small" style=${{ flex: 1 }}>${note.topic && html`<b>${note.topic}: </b>`}${note.text}</p>
+          <${IconButton} icon="trash" tipKey="removeNote" onClick=${() => remove(note.at)} />
+        </div>
+      `)}
+    </section>
+  `;
 }
 
 function Cost({ view, task }) {
@@ -192,22 +310,47 @@ function Cost({ view, task }) {
   const used = task.cap ? Math.min(1, task.spent / task.cap) : 0;
   return html`
     <div class="stack" ...${tip("cost")}>
-      <div class="stat"><b>${money(task.spent)}</b><span>${task.cap == null ? "No cap set" : `of ${money(task.cap)} allowed`}</span></div>
-      ${unknown && html`<p class="small" style=${{ color: "var(--warn)" }}>Part of the work has no known price and is not counted here.</p>`}
-      ${task.cap != null && html`<div class=${`meter ${used > 0.9 ? "bad" : used > 0.7 ? "warn" : ""}`}><i style=${{ width: `${used * 100}%` }}></i></div>`}
+      <div class="stat">
+        <b>${money(task.spent)}</b>
+        <span>${task.cap == null ? "No cap set" : `of ${money(task.cap)} allowed`}</span>
+      </div>
+      ${unknown && html`
+        <p class="small" style=${{ color: "var(--warn)" }}>
+          Part of the work has no known price and is not counted here.
+        </p>
+      `}
+      ${task.cap != null && html`
+        <div class=${`meter ${used > 0.9 ? "bad" : used > 0.7 ? "warn" : ""}`}>
+          <i style=${{ width: `${used * 100}%` }}></i>
+        </div>
+      `}
     </div>
-    ${
-      models.size > 0 &&
-      html`<table>
-      <thead><tr><th>Model</th><th class="num" ...${tip("receipt")}>Tokens</th><th class="num" ...${tip("cachedShare")}>Cached</th><th class="num">Cost</th></tr></thead>
-      <tbody>
-        ${[...models].map(([slug, list]) => {
-          const input = sum(list, "input");
-          return html`<tr key=${slug}><td>${modelName(slug)}</td><td class="num">${count(input + sum(list, "output"))}</td><td class="num">${input ? Math.round((sum(list, "cached") / input) * 100) : 0}%</td><td class="num">${modelOf(slug)?.plan ? "plan" : money(sum(list, "cost"))}</td></tr>`;
-        })}
-      </tbody>
-    </table>`
-    }
+    ${models.size > 0 &&
+    html`
+      <table>
+        <thead>
+          <tr>
+            <th>Model</th>
+            <th class="num" ...${tip("receipt")}>Tokens</th>
+            <th class="num" ...${tip("cachedShare")}>Cached</th>
+            <th class="num">Cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${[...models].map(([slug, list]) => {
+            const input = sum(list, "input");
+            return html`
+              <tr key=${slug}>
+                <td>${modelName(slug)}</td>
+                <td class="num">${count(input + sum(list, "output"))}</td>
+                <td class="num">${input ? Math.round((sum(list, "cached") / input) * 100) : 0}%</td>
+                <td class="num">${modelOf(slug)?.plan ? "plan" : money(sum(list, "cost"))}</td>
+              </tr>
+            `;
+          })}
+        </tbody>
+      </table>
+    `}
     <button type="button" class="quiet" onClick=${() => set({ page: "insights" })}>All spending</button>
   `;
 }

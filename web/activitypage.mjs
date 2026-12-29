@@ -91,21 +91,77 @@ export function ActivityPage() {
   };
   const days = Map.groupBy(data?.entries ?? [], (entry) => dayOf(entry.at));
   return html`
-    <div class="page"><div class="page-body">
-      <header><h1>Activity</h1><p>Every command, file change, tool and permission, taken from what ran and not from what a model says. Passwords and keys are blanked out.</p></header>
-      <div class="row wrap">
-        <input type="search" style=${{ flex: "1 1 220px", width: "auto" }} placeholder="Search what happened" aria-label="Search the activity" value=${query} onInput=${(event) => setQuery(event.target.value)} ...${tip("activitySearch")} />
-        ${data?.months.length > 1 && html`<select style=${{ width: "auto" }} aria-label="Month" value=${data.month} onChange=${(event) => setMonth(event.target.value)}>${data.months.map((entry) => html`<option key=${entry} value=${entry}>${monthName(entry)}</option>`)}</select>`}
-        ${
-          data?.total > 0 &&
-          html`<span class=${`chip ${data.broken < 0 ? "ok" : "bad"}`} ...${tip("activityChain")}><${Icon} name=${data.broken < 0 ? "lock" : "alert"} size=${12} />${data.broken < 0 ? "Unchanged since it was written" : `Changed at entry ${data.broken + 1}`}</span>
-        <button type="button" class="button" onClick=${save} ...${tip("activitySave")}><${Icon} name="export" size=${15} />Save</button>`
-        }
+    <div class="page">
+      <div class="page-body">
+        <header>
+          <h1>Activity</h1>
+          <p>
+            Every command, file change, tool and permission, taken from what ran and not from what a model says. Passwords and keys are blanked out.
+          </p>
+        </header>
+        <div class="row wrap">
+          <input
+            type="search"
+            style=${{ flex: "1 1 220px", width: "auto" }}
+            placeholder="Search what happened"
+            aria-label="Search the activity"
+            value=${query}
+            onInput=${(event) => setQuery(event.target.value)}
+            ...${tip("activitySearch")}
+          />
+          ${data?.months.length > 1 && html`
+            <select
+              style=${{ width: "auto" }}
+              aria-label="Month"
+              value=${data.month}
+              onChange=${(event) => setMonth(event.target.value)}
+            >
+              ${data.months.map((entry) => html`<option key=${entry} value=${entry}>${monthName(entry)}</option>`)}
+            </select>
+          `}
+          ${data?.total > 0 &&
+          html`
+            <span class=${`chip ${data.broken < 0 ? "ok" : "bad"}`} ...${tip("activityChain")}>
+              <${Icon} name=${data.broken < 0 ? "lock" : "alert"} size=${12} />
+              ${data.broken < 0 ? "Unchanged since it was written" : `Changed at entry ${data.broken + 1}`}
+            </span>
+            <button type="button" class="button" onClick=${save} ...${tip("activitySave")}>
+              <${Icon} name="export" size=${15} />
+              Save
+            </button>
+          `}
+        </div>
+        <div class="row wrap" role="radiogroup" aria-label="What to show">
+          ${Object.entries(KINDS).map(([id, [name, icon]]) => html`
+            <button
+              type="button"
+              key=${id}
+              role="radio"
+              aria-checked=${kind === id}
+              class=${`chip pick ${kind === id ? "accent" : ""}`}
+              onClick=${() => setKind(id)}
+            ><${Icon} name=${icon} size=${13} />${name}</button>
+          `)}
+        </div>
+        ${!data ? html`<p class="muted">Loading…</p>` : !data.entries.length ? html`
+          <div class="empty">
+            ${data.total ? "Nothing fits these words." : "Nothing has happened yet. Whatever a task does on this computer is listed here."}
+          </div>
+        ` : null}
+        ${[...days].map(([day, entries]) => html`
+          <section key=${day}>
+            <h2 class="aday">${day}</h2>
+            <ol class="activity">
+              ${entries.map((entry) => html`<${Entry} key=${entry.hash} entry=${entry} />`)}
+            </ol>
+          </section>
+        `)}
+        ${data?.entries.length < data?.found && html`
+          <button type="button" class="button" style=${{ justifySelf: "center" }} onClick=${() => ask(true)}>
+            Show earlier ones
+          </button>
+        `}
       </div>
-      <div class="row wrap" role="radiogroup" aria-label="What to show">${Object.entries(KINDS).map(([id, [name, icon]]) => html`<button type="button" key=${id} role="radio" aria-checked=${kind === id} class=${`chip pick ${kind === id ? "accent" : ""}`} onClick=${() => setKind(id)}><${Icon} name=${icon} size=${13} />${name}</button>`)}</div>
-      ${!data ? html`<p class="muted">Loading…</p>` : !data.entries.length ? html`<div class="empty">${data.total ? "Nothing fits these words." : "Nothing has happened yet. Whatever a task does on this computer is listed here."}</div>` : null}
-      ${[...days].map(([day, entries]) => html`<section key=${day}><h2 class="aday">${day}</h2><ol class="activity">${entries.map((entry) => html`<${Entry} key=${entry.hash} entry=${entry} />`)}</ol></section>`)}
-      ${data?.entries.length < data?.found && html`<button type="button" class="button" style=${{ justifySelf: "center" }} onClick=${() => ask(true)}>Show earlier ones</button>`}
-    </div></div>
+    </div>
   `;
 }

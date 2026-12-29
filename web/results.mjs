@@ -61,10 +61,14 @@ export function ToolCall({ item }) {
   const text = textOf(item);
   const pictures = picturesOf(item);
   return html`
-    <details class="step" open=${pictures.length > 0 && item.tool !== "browser_picture" && item.tool !== "computer_picture"}>
+    <details
+      class="step"
+      open=${pictures.length > 0 && item.tool !== "browser_picture" && item.tool !== "computer_picture"}
+    >
       <summary ...${customTip(tool?.name ?? item.tool, tool?.about ?? "A tool of this app.")}>
         <${Icon} name=${tool?.pack.icon ?? "gear"} />
-        <span class="what">${tool?.name ?? item.tool}</span><code class="clip about">${gist(item.tool, item.arguments)}</code>
+        <span class="what">${tool?.name ?? item.tool}</span>
+        <code class="clip about">${gist(item.tool, item.arguments)}</code>
         <span class="push row small muted num">
           ${running && html`<span class="dot running"></span>`}
           ${failed && html`<span class="chip warn">Did not work</span>`}
@@ -73,7 +77,9 @@ export function ToolCall({ item }) {
       </summary>
       <div class="step-body">
         ${change && html`<${Diff} lines=${change} />`}
-        ${pictures.map((url) => html`<img class="result-picture" src=${url} alt=${`Result of ${tool?.name ?? item.tool}`} loading="lazy" />`)}
+        ${pictures.map((url) => html`
+          <img class="result-picture" src=${url} alt=${`Result of ${tool?.name ?? item.tool}`} loading="lazy" />
+        `)}
         ${running && !text ? html`<p class="muted">Working…</p>` : text && !(change && !failed) && html`<pre class="output">${visible(text)}</pre>`}
       </div>
     </details>

@@ -95,16 +95,41 @@ export function KnowHow({ engagement }) {
   return html`
     <div class="knowhow">
       <div class="stack" style=${{ alignContent: "start" }}>
-        <input type="search" placeholder="Search the guides" aria-label="Search the guides" value=${query} onInput=${(event) => setQuery(event.target.value)} ...${tip("guideSearch")} />
-        <div class="guide-list">${list.map(({ title, guides }) => {
-          const shown = guides.filter(fits);
-          return (
-            shown.length > 0 &&
-            html`<div key=${title}><div class="nav-heading">${title}</div>${shown.map((guide) => html`<button type="button" key=${guide.id} class="nav-item" aria-current=${guide.id === topic} onClick=${() => setTopic(guide.id)} ...${customTip(guide.name, guide.about)}><span class="clip">${guide.name}</span></button>`)}</div>`
-          );
-        })}</div>
+        <input
+          type="search"
+          placeholder="Search the guides"
+          aria-label="Search the guides"
+          value=${query}
+          onInput=${(event) => setQuery(event.target.value)}
+          ...${tip("guideSearch")}
+        />
+        <div class="guide-list">
+          ${list.map(({ title, guides }) => {
+            const shown = guides.filter(fits);
+            return (
+              shown.length > 0 &&
+              html`
+                <div key=${title}>
+                  <div class="nav-heading">${title}</div>
+                  ${shown.map((guide) => html`
+                    <button
+                      type="button"
+                      key=${guide.id}
+                      class="nav-item"
+                      aria-current=${guide.id === topic}
+                      onClick=${() => setTopic(guide.id)}
+                      ...${customTip(guide.name, guide.about)}
+                    ><span class="clip">${guide.name}</span></button>
+                  `)}
+                </div>
+              `
+            );
+          })}
+        </div>
       </div>
-      <article class="card">${text ? html`<${Prose} text=${forPeople(text)} />` : html`<p class="muted">Loading…</p>`}</article>
+      <article class="card">
+        ${text ? html`<${Prose} text=${forPeople(text)} />` : html`<p class="muted">Loading…</p>`}
+      </article>
     </div>
   `;
 }

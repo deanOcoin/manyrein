@@ -191,8 +191,14 @@ export async function importSetup(file) {
 /** The two buttons, side by side. */
 export const SetupButtons = ({ options, flow }) => html`
   <span class="pair" role="group" aria-label="Setup">
-    <button type="button" class="button" onClick=${() => saveSetup(options, flow)} ...${tip("saveSetup")}><${Icon} name="export" size=${15} />Save</button>
-    <button type="button" class="button" onClick=${() => importSetup()} ...${tip("importSetup")}><${Icon} name="import" size=${15} />Import</button>
+    <button type="button" class="button" onClick=${() => saveSetup(options, flow)} ...${tip("saveSetup")}>
+      <${Icon} name="export" size=${15} />
+      Save
+    </button>
+    <button type="button" class="button" onClick=${() => importSetup()} ...${tip("importSetup")}>
+      <${Icon} name="import" size=${15} />
+      Import
+    </button>
   </span>
 `;
 
@@ -233,44 +239,121 @@ export function SetupDialog() {
   };
   return html`
     <${Dialog} title=${`Import "${name}"`} onClose=${close}>
-      ${
-        flow
-          ? html`<section class="card"><div class="row"><div style=${{ flex: 1 }}><b>${flow.name}</b><p class="muted small">${flow.about || "A flow without a description."} ${flow.nodes.filter((node) => !["start", "note"].includes(node.kind)).length} steps.</p></div><${Miniature} flow=${flow} width=${190} height=${84} /></div></section>`
-          : html`<p>Way of working: <b>${mode?.name ?? "Solo"}</b>. <span class="muted">${mode?.tagline ?? (options.mode ? "This app has no such way of working, so Solo takes its place." : "")}</span></p>`
-      }
+      ${flow
+        ? html`
+          <section class="card">
+            <div class="row">
+              <div style=${{ flex: 1 }}>
+                <b>${flow.name}</b>
+                <p class="muted small">
+                  ${flow.about || "A flow without a description."} ${flow.nodes.filter((node) => !["start", "note"].includes(node.kind)).length} steps.
+                </p>
+              </div>
+              <${Miniature} flow=${flow} width=${190} height=${84} />
+            </div>
+          </section>
+        `
+        : html`
+          <p>
+            Way of working: <b>${mode?.name ?? "Solo"}</b>
+            . <span class="muted">
+              ${mode?.tagline ?? (options.mode ? "This app has no such way of working, so Solo takes its place." : "")}
+            </span>
+          </p>
+        `}
       <dl class="facts">
-        ${Object.entries(options.models).map(([role, slug]) => html`<dt key=${role}>${mode?.roles.find((entry) => entry.id === role)?.name ?? (role === "main" ? "Main model" : role)}</dt><dd>${nameOf(slug)}</dd>`)}
+        ${Object.entries(options.models).map(([role, slug]) => html`
+          <dt key=${role}>
+            ${mode?.roles.find((entry) => entry.id === role)?.name ?? (role === "main" ? "Main model" : role)}
+          </dt>
+          <dd>${nameOf(slug)}</dd>
+        `)}
         ${options.effort && html`<dt>Thinking</dt><dd>${EFFORTS[options.effort]}</dd>`}
         ${options.cap && html`<dt>Budget cap</dt><dd>$${options.cap}</dd>`}
         ${options.private && html`<dt>Private routing</dt><dd>On</dd>`}
-        ${Object.entries(options.packs).map(([id, value]) => html`<dt key=${id}>${state.packs.find((pack) => pack.id === id).name}</dt><dd>${SETTINGS[value][0]}</dd>`)}
+        ${Object.entries(options.packs).map(([id, value]) => html`
+          <dt key=${id}>${state.packs.find((pack) => pack.id === id).name}</dt>
+          <dd>${SETTINGS[value][0]}</dd>
+        `)}
       </dl>
-      ${changed.length > 0 && html`<div class="notice"><${Icon} name="swap" /><div>${changed.map(([wanted, instead]) => html`<span key=${wanted}><b>${last(wanted)}</b> ${instead ? `runs at ${hostOf(instead)} here, where you have a key.` : "is not available here, so your main model takes its place."}</span>`)}</div></div>`}
-      ${
-        commands.length > 0 &&
-        html`<div class="notice warn"><${Icon} name="terminal" /><div><b>It runs these on your computer when you use it. Read them first.</b>${commands.map(([where, command]) => html`<div key=${where + command}><span class="muted small">${where}</span><pre class="output">${visible(command)}</pre></div>`)}</div></div>`
-      }
-      ${wants && html`<div class="notice" ...${customTip(wants.name, wants.text)}><${Icon} name="alert" /><div>It was saved with the access "${wants.name}". A file never changes the access you have chosen; do that yourself if you want it.</div></div>`}
-      ${
-        flow &&
-        html`<details class="step"><summary ...${tip("setupSteps")}><${Icon} name="steps" />Read what each step is told</summary><div class="step-body stack">
-        ${flow.nodes
-          .filter((node) => node.kind !== "start")
-          .map(
-            (
-              node,
-            ) => html`<div key=${node.id} class="setup-step"><b>${visible(node.name)}</b> <span class="muted small">${KINDS[node.kind].name}</span>
-          ${node.prompt?.trim() && html`<pre class="output">${visible(node.prompt)}</pre>`}
-          ${factsOf(node).map(([label, text]) => html`<p key=${label} class="muted small">${label}: ${visible(String(text))}</p>`)}
-        </div>`,
-          )}</div></details>
-      ${flow.nodes.some((node) => KINDS[node.kind].security) && html`<p class="muted small">Some steps need a security engagement.</p>`}`
-      }
+      ${changed.length > 0 && html`
+        <div class="notice">
+          <${Icon} name="swap" />
+          <div>
+            ${changed.map(([wanted, instead]) => html`
+              <span key=${wanted}>
+                <b>${last(wanted)}</b> ${instead ? `runs at ${hostOf(instead)} here, where you have a key.` : "is not available here, so your main model takes its place."}
+              </span>
+            `)}
+          </div>
+        </div>
+      `}
+      ${commands.length > 0 &&
+      html`
+        <div class="notice warn">
+          <${Icon} name="terminal" />
+          <div>
+            <b>It runs these on your computer when you use it. Read them first.</b>
+            ${commands.map(([where, command]) => html`
+              <div key=${where + command}>
+                <span class="muted small">${where}</span>
+                <pre class="output">${visible(command)}</pre>
+              </div>
+            `)}
+          </div>
+        </div>
+      `}
+      ${wants && html`
+        <div class="notice" ...${customTip(wants.name, wants.text)}>
+          <${Icon} name="alert" />
+          <div>
+            It was saved with the access "
+            ${wants.name}
+            ". A file never changes the access you have chosen; do that yourself if you want it.
+          </div>
+        </div>
+      `}
+      ${flow &&
+      html`
+        <details class="step">
+          <summary ...${tip("setupSteps")}><${Icon} name="steps" />Read what each step is told</summary>
+          <div class="step-body stack">
+            ${flow.nodes
+              .filter((node) => node.kind !== "start")
+              .map(
+                (
+                  node,
+                ) => html`
+                  <div key=${node.id} class="setup-step">
+                    <b>${visible(node.name)}</b> <span class="muted small">${KINDS[node.kind].name}</span>
+                    ${node.prompt?.trim() && html`<pre class="output">${visible(node.prompt)}</pre>`}
+                    ${factsOf(node).map(([label, text]) => html`<p key=${label} class="muted small">${label}: ${visible(String(text))}</p>`)}
+                  </div>
+                `,
+              )}
+          </div>
+        </details>
+        ${flow.nodes.some((node) => KINDS[node.kind].security) && html`<p class="muted small">Some steps need a security engagement.</p>`}
+      `}
       <div class="row wrap dialog-actions">
-        <button type="button" class="button primary" disabled=${busy} onClick=${() => use(true)} ...${tip("setupUse")}>Import and use</button>
-        ${flow && html`<button type="button" class="button" disabled=${busy} onClick=${() => use(false)} ...${tip("setupKeep")}>Only keep the flow</button>`}
+        <button
+          type="button"
+          class="button primary"
+          disabled=${busy}
+          onClick=${() => use(true)}
+          ...${tip("setupUse")}
+        >Import and use</button>
+        ${flow && html`
+          <button
+            type="button"
+            class="button"
+            disabled=${busy}
+            onClick=${() => use(false)}
+            ...${tip("setupKeep")}
+          >Only keep the flow</button>
+        `}
         <button type="button" class="button push" onClick=${close}>Cancel</button>
       </div>
-    <//>
+    </ />
   `;
 }

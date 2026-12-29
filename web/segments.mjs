@@ -13,9 +13,20 @@ export const SETTINGS = {
 /** Three choices next to each other. `usual` is what holds while you have chosen nothing. */
 export function Segments({ value, usual, onPick, label }) {
   const now = value ?? usual;
-  return html`<span class=${`segments ${value ? "" : "usual"}`} role="radiogroup" aria-label=${label}>
-    ${Object.entries(SETTINGS).map(([id, [name, text]]) => html`<button type="button" key=${id} role="radio" aria-checked=${now === id} onClick=${() => onPick(value === id ? undefined : id)} ...${customTip(name, `${text}${usual === id ? " This is the usual setting." : ""}`)}>${name}</button>`)}
-  </span>`;
+  return html`
+    <span class=${`segments ${value ? "" : "usual"}`} role="radiogroup" aria-label=${label}>
+      ${Object.entries(SETTINGS).map(([id, [name, text]]) => html`
+        <button
+          type="button"
+          key=${id}
+          role="radio"
+          aria-checked=${now === id}
+          onClick=${() => onPick(value === id ? undefined : id)}
+          ...${customTip(name, `${text}${usual === id ? " This is the usual setting." : ""}`)}
+        >${name}</button>
+      `)}
+    </span>
+  `;
 }
 
 export const without = (map = {}, id, value) => {

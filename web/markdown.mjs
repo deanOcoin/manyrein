@@ -17,9 +17,11 @@ export function inline(text) {
     else if (url || /^(https?|mailto):/i.test(href ?? "")) {
       const to = url ?? href;
       out.push(
-        html`<a href=${to} title=${to} target="_blank" rel="noopener noreferrer"
-          >${label ? inline(label) : to}</a
-        >`,
+        html`
+          <a href=${to} title=${to} target="_blank" rel="noopener noreferrer">
+            ${label ? inline(label) : to}
+          </a>
+        `,
       );
     } else if (href !== undefined) out.push(html`<code title=${href}>${label || href}</code>`);
     else if (bold) out.push(html`<strong>${inline(bold)}</strong>`);
@@ -79,7 +81,7 @@ export function markdown(text, depth = 0) {
     if (heading) {
       i++;
       // The page already has its own top headings.
-      out.push(html`<${`h${Math.min(6, heading[1].length + 2)}`}>${inline(heading[2])}<//>`);
+      out.push(html`<${`h${Math.min(6, heading[1].length + 2)}`}>${inline(heading[2])}</ />`);
       continue;
     }
     if (RULE.test(line)) {
@@ -90,7 +92,11 @@ export function markdown(text, depth = 0) {
     if (/^\s*>/.test(line)) {
       const quoted = take((next) => /^\s*>/.test(next));
       out.push(
-        html`<blockquote>${markdown(quoted.map((l) => l.replace(/^\s*> ?/, "")).join("\n"), depth + 1)}</blockquote>`,
+        html`
+          <blockquote>
+            ${markdown(quoted.map((l) => l.replace(/^\s*> ?/, "")).join("\n"), depth + 1)}
+          </blockquote>
+        `,
       );
       continue;
     }
@@ -160,7 +166,11 @@ const Block = memo(
 /** A text of a model. While it is `live`, it appears evenly instead of in bursts. */
 export function Prose({ text, live, class: extra = "" }) {
   const shown = useSteady(text, live);
-  return html`<div class=${`prose ${extra}`}>${cut(shown).map((part, n) => html`<${Block} key=${n} text=${part} />`)}</div>`;
+  return html`
+    <div class=${`prose ${extra}`}>
+      ${cut(shown).map((part, n) => html`<${Block} key=${n} text=${part} />`)}
+    </div>
+  `;
 }
 
 /** How much of a growing text to show now: it catches up fast, but never in one jump. */
@@ -204,10 +214,7 @@ export function Code({ lang, text }) {
   if (lang === "diff") return html`<${Diff} lines=${text.split("\n")} />`;
   return html`
     <div class="code">
-      <div class="code-bar">
-        <span>${lang || "text"}</span>
-        <${CopyButton} text=${text} />
-      </div>
+      <div class="code-bar"><span>${lang || "text"}</span><${CopyButton} text=${text} /></div>
       <pre><code>${text}</code></pre>
     </div>
   `;
@@ -254,7 +261,13 @@ export function Diff({ lines }) {
   const [isWhole, setWhole] = useState(false);
   const shown = isWhole ? lines : lines.slice(0, DIFF_AT_ONCE);
   return html`
-    <pre class="diff">${shown.map((line) => html`<span class=${CLASS[line[0]] ?? ""}>${line || " "}</span>`)}</pre>
-    ${shown.length < lines.length && html`<button type="button" class="quiet" onClick=${() => setWhole(true)}>Show the other ${(lines.length - shown.length).toLocaleString("en")} lines</button>`}
+    <pre class="diff">
+      ${shown.map((line) => html`<span class=${CLASS[line[0]] ?? ""}>${line || " "}</span>`)}
+    </pre>
+    ${shown.length < lines.length && html`
+      <button type="button" class="quiet" onClick=${() => setWhole(true)}>
+        Show the other ${(lines.length - shown.length).toLocaleString("en")} lines
+      </button>
+    `}
   `;
 }

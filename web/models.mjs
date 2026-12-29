@@ -71,13 +71,33 @@ export function ModelTable({ onPick, current, startReady, security }) {
   return html`
     <div class="stack">
       <div class="row wrap">
-        <input type="search" autofocus=${Boolean(onPick)} style=${{ flex: "1 1 220px", width: "auto" }} placeholder="Search models and hosts" aria-label="Search models" value=${query} onInput=${(event) => setQuery(event.target.value)} ...${tip("search")} />
-        <select style=${{ width: "auto" }} aria-label="Order" value=${sort} onChange=${(event) => setSort(event.target.value)} ...${tip("sort")}>
+        <input
+          type="search"
+          autofocus=${Boolean(onPick)}
+          style=${{ flex: "1 1 220px", width: "auto" }}
+          placeholder="Search models and hosts"
+          aria-label="Search models"
+          value=${query}
+          onInput=${(event) => setQuery(event.target.value)}
+          ...${tip("search")}
+        />
+        <select
+          style=${{ width: "auto" }}
+          aria-label="Order"
+          value=${sort}
+          onChange=${(event) => setSort(event.target.value)}
+          ...${tip("sort")}
+        >
           ${Object.entries(SORTS).map(([id, [name]]) => html`<option key=${id} value=${id}>${name}</option>`)}
         </select>
       </div>
       <div class="row wrap">
-        ${FILTERS.map(([id, name, words]) => html`<label key=${id} class="chip" style=${{ height: "26px", cursor: "pointer" }} ...${tip(words)}><input type="checkbox" checked=${on[id]} onChange=${() => setOn({ ...on, [id]: !on[id] })} />${name}</label>`)}
+        ${FILTERS.map(([id, name, words]) => html`
+          <label key=${id} class="chip" style=${{ height: "26px", cursor: "pointer" }} ...${tip(words)}>
+            <input type="checkbox" checked=${on[id]} onChange=${() => setOn({ ...on, [id]: !on[id] })} />
+            ${name}
+          </label>
+        `)}
         <span class="muted small push">${list.length} ${list.length === 1 ? "model" : "models"}</span>
       </div>
       <div class="table-scroll" style=${{ maxHeight: onPick ? "52vh" : "none", overflowY: "auto" }}>
@@ -95,12 +115,25 @@ export function ModelTable({ onPick, current, startReady, security }) {
             </tr>
           </thead>
           <tbody>
-            ${list.slice(0, SHOWN).map((model) => html`<${ModelRow} key=${model.slug} model=${model} starred=${favorites.includes(model.slug)} star=${star} onPick=${onPick} current=${current === model.slug} />`)}
+            ${list.slice(0, SHOWN).map((model) => html`
+              <${ModelRow}
+                key=${model.slug}
+                model=${model}
+                starred=${favorites.includes(model.slug)}
+                star=${star}
+                onPick=${onPick}
+                current=${current === model.slug}
+              />
+            `)}
           </tbody>
         </table>
       </div>
       ${list.length > SHOWN && html`<p class="muted small">Showing the first ${SHOWN}. Search to narrow the list.</p>`}
-      ${!list.length && html`<div class="empty">${on.ready && !state.hosts.some((host) => host.usable) ? "Add a key for a host to use its models." : "Nothing matches. Try fewer words or filters."}</div>`}
+      ${!list.length && html`
+        <div class="empty">
+          ${on.ready && !state.hosts.some((host) => host.usable) ? "Add a key for a host to use its models." : "Nothing matches. Try fewer words or filters."}
+        </div>
+      `}
     </div>
   `;
 }
@@ -129,9 +162,20 @@ function ModelRow({ model, starred, star, onPick, current }) {
   const testing = state.checking.includes(model.slug);
   return html`
     <tr>
-      <td><button type="button" class="icon-button" aria-pressed=${starred} aria-label=${starred ? "Remove from favourites" : "Add to favourites"} onClick=${() => star(model.slug)} ...${tip("star")}><${Icon} name="star" /></button></td>
       <td>
-        <div ...${customTip(model.name, [model.id, model.basis && `Runs ${model.basis}.`, model.efforts?.length && `Thinking steps: ${model.efforts.join(", ")}.`, model.maxOutput && `Longest answer: ${count(model.maxOutput)} tokens.`].filter(Boolean).join(" "))}><b>${model.name}</b> <span class="muted">${hostName(model.host)}</span></div>
+        <button
+          type="button"
+          class="icon-button"
+          aria-pressed=${starred}
+          aria-label=${starred ? "Remove from favourites" : "Add to favourites"}
+          onClick=${() => star(model.slug)}
+          ...${tip("star")}
+        ><${Icon} name="star" /></button>
+      </td>
+      <td>
+        <div
+          ...${customTip(model.name, [model.id, model.basis && `Runs ${model.basis}.`, model.efforts?.length && `Thinking steps: ${model.efforts.join(", ")}.`, model.maxOutput && `Longest answer: ${count(model.maxOutput)} tokens.`].filter(Boolean).join(" "))}
+        ><b>${model.name}</b> <span class="muted">${hostName(model.host)}</span></div>
         <div class="row wrap" style=${{ gap: "4px" }}>
           ${model.plan && html`<span class="chip accent" ...${tip("chatgpt")}>In your plan</span>`}
           ${model.security && html`<span class="chip accent" ...${tip("tagSecurity")}>Security</span>`}
@@ -139,25 +183,63 @@ function ModelRow({ model, starred, star, onPick, current }) {
           ${model.vision && html`<span class="chip" ...${tip("tagVision")}>Images</span>`}
           ${model.tools === undefined && !state.toolbox[model.slug]?.exec_command?.ok && html`<span class="chip warn" ...${tip("tagUnknownTools")}>Tools not confirmed</span>`}
           <${ToolChip} slug=${model.slug} />
-          ${record.total >= 3 && html`<span class="chip" ...${tip("trackRecord", `About ${money(record.each)} each.`)}>You kept ${record.kept} of ${record.total}</span>`}
-          ${TESTED.filter(([key]) => model.tested?.[key] !== undefined).map(([key, yes, no]) => html`<span key=${key} class=${`chip ${model.tested[key] ? "ok" : "warn"}`} ...${tip("tested", `Tested ${ago(model.tested.at)}.`)}>${model.tested[key] ? yes : no}</span>`)}
-          ${model.retires && html`<span class="chip warn" ...${tip("tagRetires")}>Ends ${String(model.retires).slice(0, 10)}</span>`}
+          ${record.total >= 3 && html`
+            <span class="chip" ...${tip("trackRecord", `About ${money(record.each)} each.`)}>
+              You kept ${record.kept} of ${record.total}
+            </span>
+          `}
+          ${TESTED.filter(([key]) => model.tested?.[key] !== undefined).map(([key, yes, no]) => html`
+            <span
+              key=${key}
+              class=${`chip ${model.tested[key] ? "ok" : "warn"}`}
+              ...${tip("tested", `Tested ${ago(model.tested.at)}.`)}
+            >${model.tested[key] ? yes : no}</span>
+          `)}
+          ${model.retires && html`
+            <span class="chip warn" ...${tip("tagRetires")}>Ends ${String(model.retires).slice(0, 10)}</span>
+          `}
         </div>
       </td>
-      <td class="num">${model.price?.from ? html`<span class="muted small" ...${tip("priceFrom")}>from </span>` : ""}${perMillion(model.price?.in)}</td>
-      <td class="num">${perMillion(model.price?.out)}${!model.price && !model.plan ? html`<span class="muted small">not listed</span>` : ""}</td>
+      <td class="num">
+        ${model.price?.from ? html`<span class="muted small" ...${tip("priceFrom")}>from </span>` : ""}
+        ${perMillion(model.price?.in)}
+      </td>
+      <td class="num">
+        ${perMillion(model.price?.out)}
+        ${!model.price && !model.plan ? html`<span class="muted small">not listed</span>` : ""}
+      </td>
       <td class="num">${model.context ? count(model.context) : ""}</td>
       <td class="num">${model.scores?.coding ?? ""}</td>
       <td class="num">${model.scores?.cyber ?? ""}</td>
       <td class="num">
-        ${
-          !usable
-            ? html`<button type="button" class="button" onClick=${() => set({ keyFor: model.host })} ...${tip("hostKey")}>Add key</button>`
-            : onPick
-              ? html`<button type="button" class=${`button ${current ? "" : "primary"}`} onClick=${() => onPick(model.slug)} ...${tip("chooseModel")}>${current ? "Chosen" : "Choose"}</button>`
-              : !model.plan &&
-                html`<button type="button" class="button" disabled=${testing} onClick=${() => checkTools(model.slug)} ...${tip("testModel")}>${testing ? "Checking…" : "Check tools"}</button>`
-        }
+        ${!usable
+          ? html`
+            <button
+              type="button"
+              class="button"
+              onClick=${() => set({ keyFor: model.host })}
+              ...${tip("hostKey")}
+            >Add key</button>
+          `
+          : onPick
+            ? html`
+              <button
+                type="button"
+                class=${`button ${current ? "" : "primary"}`}
+                onClick=${() => onPick(model.slug)}
+                ...${tip("chooseModel")}
+              >${current ? "Chosen" : "Choose"}</button>
+            `
+            : !model.plan &&
+              html`
+                <button
+                  type="button"
+                  class="button"
+                  disabled=${testing}
+                  onClick=${() => checkTools(model.slug)}
+                  ...${tip("testModel")}
+                >${testing ? "Checking…" : "Check tools"}</button>
+              `}
       </td>
     </tr>
   `;
@@ -166,11 +248,54 @@ function ModelRow({ model, starred, star, onPick, current }) {
 export function ModelPicker() {
   const { title, current, onPick, optional, security } = state.picking;
   const close = () => set({ picking: undefined });
-  return html`<${Dialog} title=${title} wide onClose=${close}>
-    ${optional && current && html`<div class="row"><button type="button" class="button" onClick=${() => (onPick(undefined), close())} ...${tip("leaveEmpty")}>Leave this role empty</button></div>`}
-    ${suggestions().length > 0 && html`<div class="suggested">${suggestions().map(({ id, name, about, model }) => html`<button type="button" key=${id} class="choice" aria-pressed=${model.slug === current} onClick=${() => (onPick(model.slug), close())} ...${customTip(name, `${about} Worked out from today's prices and scores.`)}><span class="muted small">${name}</span><b class="clip">${model.name}</b><span class="muted small num">${model.price ? `$${model.price.in} in, $${model.price.out} out` : "In your plan"}</span></button>`)}</div>`}
-    <${ModelTable} security=${security} startReady=${state.hosts.some((host) => host.usable) || Boolean(state.account)} current=${current} onPick=${(slug) => (onPick(slug), close())} />
-    <p class="muted small">Missing a model? <button type="button" class="link" onClick=${() => (close(), set({ page: "models" }))} ...${tip("navModels")}>Add or change keys</button></p><//>`;
+  return html`
+    <${Dialog} title=${title} wide onClose=${close}>
+      ${optional && current && html`
+        <div class="row">
+          <button
+            type="button"
+            class="button"
+            onClick=${() => (onPick(undefined), close())}
+            ...${tip("leaveEmpty")}
+          >Leave this role empty</button>
+        </div>
+      `}
+      ${suggestions().length > 0 && html`
+        <div class="suggested">
+          ${suggestions().map(({ id, name, about, model }) => html`
+            <button
+              type="button"
+              key=${id}
+              class="choice"
+              aria-pressed=${model.slug === current}
+              onClick=${() => (onPick(model.slug), close())}
+              ...${customTip(name, `${about} Worked out from today's prices and scores.`)}
+            >
+              <span class="muted small">${name}</span>
+              <b class="clip">${model.name}</b>
+              <span class="muted small num">
+                ${model.price ? `$${model.price.in} in, $${model.price.out} out` : "In your plan"}
+              </span>
+            </button>
+          `)}
+        </div>
+      `}
+      <${ModelTable}
+        security=${security}
+        startReady=${state.hosts.some((host) => host.usable) || Boolean(state.account)}
+        current=${current}
+        onPick=${(slug) => (onPick(slug), close())}
+      />
+      <p class="muted small">
+        Missing a model? <button
+          type="button"
+          class="link"
+          onClick=${() => (close(), set({ page: "models" }))}
+          ...${tip("navModels")}
+        >Add or change keys</button>
+      </p>
+    </ />
+  `;
 }
 
 export function KeyDialog() {
@@ -204,13 +329,48 @@ export function KeyDialog() {
     <${Dialog} title=${`${host.keyFrom ? "Change" : "Add"} the key for ${host.name}`} keeps onClose=${close}>
       <form class="stack" onSubmit=${save}>
         ${host.note && html`<p class="muted">${host.note}</p>`}
-        ${host.keyFrom && html`<p>In use now: ${keyInUse(host)}. A new one takes over at once, also in tasks that are running.</p>`}
-        <p>${host.site ? html`Create a key at <a href=${host.site} target="_blank" rel="noopener noreferrer" ...${customTip(host.name, `Opens ${host.site} in a new tab.`)}>${host.site.replace("https://", "")}</a>, then paste it here.` : "Paste the new key here."}</p>
-        <label class="field" ...${tip("hostKey")}><span>API key</span><input type="password" autofocus autocomplete="off" spellcheck="false" aria-invalid=${Boolean(problem)} value=${key} onInput=${(event) => (setKey(event.target.value), setProblem())} /></label>
+        ${host.keyFrom && html`
+          <p>In use now: ${keyInUse(host)}. A new one takes over at once, also in tasks that are running.</p>
+        `}
+        <p>
+          ${host.site ? html`
+            Create a key at <a
+              href=${host.site}
+              target="_blank"
+              rel="noopener noreferrer"
+              ...${customTip(host.name, `Opens ${host.site} in a new tab.`)}
+            >${host.site.replace("https://", "")}</a>
+            , then paste it here.
+          ` : "Paste the new key here."}
+        </p>
+        <label class="field" ...${tip("hostKey")}>
+          <span>API key</span>
+          <input
+            type="password"
+            autofocus
+            autocomplete="off"
+            spellcheck="false"
+            aria-invalid=${Boolean(problem)}
+            value=${key}
+            onInput=${(event) => (setKey(event.target.value), setProblem())}
+          />
+        </label>
         ${problem && html`<p role="alert" class="small" style=${{ color: "var(--bad)" }}>${problem}</p>`}
-        <div class="row"><button class="button primary" disabled=${busy || !key.trim()} ...${tip("saveKey")}>${busy ? "Checking…" : "Check and save"}</button>${host.keyFrom === "app" && html`<button type="button" class="button danger" onClick=${() => (attempt("saveKey", { host: host.id }), close())} ...${tip("removeKey")}>Remove saved key</button>`}</div>
+        <div class="row">
+          <button class="button primary" disabled=${busy || !key.trim()} ...${tip("saveKey")}>
+            ${busy ? "Checking…" : "Check and save"}
+          </button>
+          ${host.keyFrom === "app" && html`
+            <button
+              type="button"
+              class="button danger"
+              onClick=${() => (attempt("saveKey", { host: host.id }), close())}
+              ...${tip("removeKey")}
+            >Remove saved key</button>
+          `}
+        </div>
       </form>
-    <//>
+    </ />
   `;
 }
 
@@ -228,39 +388,83 @@ export function ModelsPage() {
   const refresh = async () => (setBusy(true), await attempt("refreshModels"), setBusy(false));
   useEffect(() => void api("balances").catch(() => {}), []);
   return html`
-    <div class="page"><div class="page-body">
-      <header>
-        <h1>Models and keys</h1>
-        <p>A host is a service that runs models. Add or change the key of any host you pay, and its models become available for every task. You pay the host directly; this app adds nothing on top.</p>
-      </header>
-      <section class="stack">
-        <div class="row"><h2>Hosts</h2><button type="button" class="button push" disabled=${busy} onClick=${refresh} ...${tip("refreshModels")}><${Icon} name="refresh" />${busy ? "Refreshing…" : "Refresh"}</button><button type="button" class="button" onClick=${() => setCustom(true)} ...${tip("customHost")}><${Icon} name="plus" />Your own host</button></div>
-        <div class="grid-2">
-          ${[...ready, ...(all ? rest : rest.slice(0, ready.length ? 4 : 5))].map((host) => html`<${HostCard} key=${host.id} host=${host} />`)}
-        </div>
-        ${!all && rest.length > 5 && html`<button type="button" class="quiet" onClick=${() => setAll(true)} ...${tip("moreHosts")}>Show ${rest.length - (ready.length ? 4 : 5)} more hosts</button>`}
-      </section>
-      <section class="stack"><h2>All models</h2><${ModelTable} startReady=${ready.length > 0} /></section>
-    </div></div>
+    <div class="page">
+      <div class="page-body">
+        <header>
+          <h1>Models and keys</h1>
+          <p>
+            A host is a service that runs models. Add or change the key of any host you pay, and its models become available for every task. You pay the host directly; this app adds nothing on top.
+          </p>
+        </header>
+        <section class="stack">
+          <div class="row">
+            <h2>Hosts</h2>
+            <button
+              type="button"
+              class="button push"
+              disabled=${busy}
+              onClick=${refresh}
+              ...${tip("refreshModels")}
+            ><${Icon} name="refresh" />${busy ? "Refreshing…" : "Refresh"}</button>
+            <button type="button" class="button" onClick=${() => setCustom(true)} ...${tip("customHost")}>
+              <${Icon} name="plus" />
+              Your own host
+            </button>
+          </div>
+          <div class="grid-2">
+            ${[...ready, ...(all ? rest : rest.slice(0, ready.length ? 4 : 5))].map((host) => html`<${HostCard} key=${host.id} host=${host} />`)}
+          </div>
+          ${!all && rest.length > 5 && html`
+            <button type="button" class="quiet" onClick=${() => setAll(true)} ...${tip("moreHosts")}>
+              Show ${rest.length - (ready.length ? 4 : 5)} more hosts
+            </button>
+          `}
+        </section>
+        <section class="stack"><h2>All models</h2><${ModelTable} startReady=${ready.length > 0} /></section>
+      </div>
+    </div>
     ${custom && html`<${CustomHost} close=${() => setCustom(false)} />`}
   `;
 }
 
 const HostCard = ({ host }) => html`
   <article class="card host-card">
-    <header class="row"><h3>${host.name}</h3>${host.id === "nanogpt" && !host.usable && html`<span class="chip accent" ...${tip("nanogpt")}>Recommended</span>`}
-      ${host.usable && html`<span class="chip ok push" ...${tip(host.keyFrom === "environment" ? "hostEnvironment" : "hostKey")}><${Icon} name="check" size=${12} />${host.local ? "Running" : host.keyFrom === "environment" ? "Key from your shell" : "Ready"}</span>`}
+    <header class="row">
+      <h3>${host.name}</h3>
+      ${host.id === "nanogpt" && !host.usable && html`<span class="chip accent" ...${tip("nanogpt")}>Recommended</span>`}
+      ${host.usable && html`
+        <span class="chip ok push" ...${tip(host.keyFrom === "environment" ? "hostEnvironment" : "hostKey")}>
+          <${Icon} name="check" size=${12} />
+          ${host.local ? "Running" : host.keyFrom === "environment" ? "Key from your shell" : "Ready"}
+        </span>
+      `}
     </header>
     ${host.note && html`<p class="muted small">${host.note}</p>`}
     ${host.error && (host.usable || host.custom) && html`<p class="small" style=${{ color: "var(--bad)" }}>${host.error}</p>`}
     <div class="row">
       <div class="host-facts muted small">
-      ${host.count > 0 && html`<span>${host.count} models</span>`}
-      ${host.balance != null && html`<span ...${tip("hostBalance")}>${money(host.balance)} left</span>`}
-      ${host.keyEnd && html`<span ...${customTip("Key in use", `This host gets ${keyInUse(host)}.`)}>Key …${host.keyEnd}</span>`}
+        ${host.count > 0 && html`<span>${host.count} models</span>`}
+        ${host.balance != null && html`<span ...${tip("hostBalance")}>${money(host.balance)} left</span>`}
+        ${host.keyEnd && html`
+          <span ...${customTip("Key in use", `This host gets ${keyInUse(host)}.`)}>Key …${host.keyEnd}</span>
+        `}
       </div>
-      ${(!host.local || host.custom) && html`<button type="button" class=${`button push ${host.usable ? "" : "primary"}`} onClick=${() => set({ keyFor: host.id })} ...${tip("hostKey")}>${host.keyFrom ? "Change key" : "Add key"}</button>`}
-      ${host.custom && html`<${IconButton} icon="trash" tipKey="customHost" aria-label=${`Remove ${host.name}`} onClick=${() => confirm(`Remove ${host.name} and its key?`) && attempt("removeHost", { id: host.id })} />`}
+      ${(!host.local || host.custom) && html`
+        <button
+          type="button"
+          class=${`button push ${host.usable ? "" : "primary"}`}
+          onClick=${() => set({ keyFor: host.id })}
+          ...${tip("hostKey")}
+        >${host.keyFrom ? "Change key" : "Add key"}</button>
+      `}
+      ${host.custom && html`
+        <${IconButton}
+          icon="trash"
+          tipKey="customHost"
+          aria-label=${`Remove ${host.name}`}
+          onClick=${() => confirm(`Remove ${host.name} and its key?`) && attempt("removeHost", { id: host.id })}
+        />
+      `}
     </div>
   </article>
 `;
@@ -278,13 +482,30 @@ function CustomHost({ close }) {
   return html`
     <${Dialog} title="Your own host" keeps onClose=${close}>
       <form class="stack" onSubmit=${save}>
-        <p class="muted">Any address that speaks the OpenAI format works: a company gateway, vLLM, or a service that is not listed.</p>
-        <label class="field" ...${tip("hostName")}><span>Name</span><input required autofocus ...${field("name")} /></label>
-        <label class="field" ...${tip("customHost")}><span>Address</span><input required placeholder="https://models.example.com/v1" ...${field("base")} /></label>
-        <label class="field" ...${tip("hostKey")}><span>API key, if it needs one</span><input type="password" autocomplete="off" ...${field("key")} /></label>
-        <label class="field" ...${tip("wire")}><span>API type</span><select value=${form.wire} onChange=${(event) => setForm({ ...form, wire: event.target.value })}><option value="chat">Chat Completions</option><option value="responses">Responses</option></select></label>
+        <p class="muted">
+          Any address that speaks the OpenAI format works: a company gateway, vLLM, or a service that is not listed.
+        </p>
+        <label class="field" ...${tip("hostName")}>
+          <span>Name</span>
+          <input required autofocus ...${field("name")} />
+        </label>
+        <label class="field" ...${tip("customHost")}>
+          <span>Address</span>
+          <input required placeholder="https://models.example.com/v1" ...${field("base")} />
+        </label>
+        <label class="field" ...${tip("hostKey")}>
+          <span>API key, if it needs one</span>
+          <input type="password" autocomplete="off" ...${field("key")} />
+        </label>
+        <label class="field" ...${tip("wire")}>
+          <span>API type</span>
+          <select value=${form.wire} onChange=${(event) => setForm({ ...form, wire: event.target.value })}>
+            <option value="chat">Chat Completions</option>
+            <option value="responses">Responses</option>
+          </select>
+        </label>
         <div class="row"><button class="button primary" ...${tip("customHost")}>Add host</button></div>
       </form>
-    <//>
+    </ />
   `;
 }

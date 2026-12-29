@@ -66,19 +66,67 @@ export function ExtraTools({ servers }) {
   return html`
     <section class="card" id="extra">
       <h2 ...${tip("servers")}>Extra tools</h2>
-      <p class="muted">Connect tool servers that speak MCP. New tasks can use them right away. They run outside the sandbox, so they ask before each use.</p>
+      <p class="muted">
+        Connect tool servers that speak MCP. New tasks can use them right away. They run outside the sandbox, so they ask before each use.
+      </p>
       ${servers.map(({ name: id, target }) => {
         const now = state.servers?.find((entry) => entry.name === id && !entry.unknown);
-        return html`<div key=${id} class="row"><b>${id}</b><code class="clip" style=${{ flex: 1 }}>${target}</code>
-          ${now && html`<span class=${`chip ${now.error ? "bad" : "ok"}`} ...${customTip(id, now.error ?? now.tools.join(", "))}>${now.error ? "Not working" : `${now.tools.length} ${now.tools.length === 1 ? "tool" : "tools"}`}</span>`}
-          <button type="button" class="quiet" onClick=${() => attempt("removeServer", { name: id })} ...${tip("removeServer")}>Remove</button></div>`;
+        return html`
+          <div key=${id} class="row">
+            <b>${id}</b>
+            <code class="clip" style=${{ flex: 1 }}>${target}</code>
+            ${now && html`
+              <span
+                class=${`chip ${now.error ? "bad" : "ok"}`}
+                ...${customTip(id, now.error ?? now.tools.join(", "))}
+              >
+                ${now.error ? "Not working" : `${now.tools.length} ${now.tools.length === 1 ? "tool" : "tools"}`}
+              </span>
+            `}
+            <button
+              type="button"
+              class="quiet"
+              onClick=${() => attempt("removeServer", { name: id })}
+              ...${tip("removeServer")}
+            >Remove</button>
+          </div>
+        `;
       })}
       <form class="row wrap" onSubmit=${add}>
-        <input required ref=${name} style=${{ width: "130px" }} placeholder="Name" aria-label="Name" ...${field("name")} ...${tip("serverName")} />
-        <input required class="mono" style=${{ flex: "1 1 260px", width: "auto" }} placeholder="npx -y @scope/server, or https://…" aria-label="Command or address" ...${field("target")} ...${tip("serverTarget")} />
+        <input
+          required
+          ref=${name}
+          style=${{ width: "130px" }}
+          placeholder="Name"
+          aria-label="Name"
+          ...${field("name")}
+          ...${tip("serverName")}
+        />
+        <input
+          required
+          class="mono"
+          style=${{ flex: "1 1 260px", width: "auto" }}
+          placeholder="npx -y @scope/server, or https://…"
+          aria-label="Command or address"
+          ...${field("target")}
+          ...${tip("serverTarget")}
+        />
         <button class="button" ...${tip("servers")}>Add</button>
       </form>
-      ${open.length > 0 && html`<div class="row wrap"><span class="muted small">Good ones:</span>${open.map(([id, title, target, text]) => html`<button type="button" key=${id} class="chip pick" onClick=${() => (setForm({ name: id, target }), name.current.focus())} ...${customTip(title, `${text} Fills in the form, so you can read it before you add it.`)}>${title}</button>`)}</div>`}
+      ${open.length > 0 && html`
+        <div class="row wrap">
+          <span class="muted small">Good ones:</span>
+          ${open.map(([id, title, target, text]) => html`
+            <button
+              type="button"
+              key=${id}
+              class="chip pick"
+              onClick=${() => (setForm({ name: id, target }), name.current.focus())}
+              ...${customTip(title, `${text} Fills in the form, so you can read it before you add it.`)}
+            >${title}</button>
+          `)}
+        </div>
+      `}
     </section>
   `;
 }

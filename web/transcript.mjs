@@ -65,18 +65,40 @@ export function Transcript({ task }) {
     <div class="scroll" ref=${box}>
       <div class="column" ref=${column}>
         ${!view || view.loading ? html`<p class="muted">Loading…</p>` : null}
-        ${hidden > 0 && html`<button type="button" class="button" style=${{ justifySelf: "center" }} onClick=${showEarlier} ...${tip("earlier")}>Show earlier parts (${hidden})</button>`}
+        ${hidden > 0 && html`
+          <button
+            type="button"
+            class="button"
+            style=${{ justifySelf: "center" }}
+            onClick=${showEarlier}
+            ...${tip("earlier")}
+          >Show earlier parts (${hidden})</button>
+        `}
         ${lane?.turns.slice(hidden).map((turn) => {
           const { id, runId, undone } = turn;
           if (turn.kind === "run")
             return html`<${RunStart} key=${id} ...${shared} run=${view.runs[runId]} undone=${undone} />`;
           if (undone) return null;
           if (turn.kind === "end") return html`<${RunEnd} key=${id} ...${shared} run=${view.runs[runId]} />`;
-          return html`<${Turn} key=${id} ...${shared} turn=${turn} v=${turn.v} isMain=${isMain} isLast=${turn === newest} />`;
+          return html`
+            <${Turn}
+              key=${id}
+              ...${shared}
+              turn=${turn}
+              v=${turn.v}
+              isMain=${isMain}
+              isLast=${turn === newest}
+            />
+          `;
         })}
         ${task.status === "running" && html`<${Working} turn=${newest?.status === "running" ? newest : undefined} />`}
       </div>
-      ${away && html`<button type="button" class="button jump" onClick=${follow} ...${tip("jump")}><${Icon} name="down" />Latest</button>`}
+      ${away && html`
+        <button type="button" class="button jump" onClick=${follow} ...${tip("jump")}>
+          <${Icon} name="down" />
+          Latest
+        </button>
+      `}
     </div>
   `;
 }
@@ -145,7 +167,11 @@ function Working({ turn }) {
       <span class="dot running"></span>
       <span class="shine">${turn ? `Working for ${elapsed(turn.at)}` : "Working"}</span>
       ${turn?.notice && html`<span class="clip">${turn.notice.message} ${turn.notice.additionalDetails ?? ""}</span>`}
-      ${!state.settings.notify && "Notification" in window && html`<button type="button" class="quiet push" onClick=${askToNotify} ...${tip("notify")}>Tell me when it is done</button>`}
+      ${!state.settings.notify && "Notification" in window && html`
+        <button type="button" class="quiet push" onClick=${askToNotify} ...${tip("notify")}>
+          Tell me when it is done
+        </button>
+      `}
     </div>
   `;
 }
@@ -158,15 +184,32 @@ const sameRun = (a, b) =>
 const RunStart = memo(({ task, run, undone }) => {
   const mode = state.modes.find((entry) => entry.id === run.mode);
   if (undone)
-    return html`<p class="undone" ...${tip("undone")}><${Icon} name="back" size=${13} /><s>${run.text || mode?.name}</s></p>`;
+    return html`
+      <p class="undone" ...${tip("undone")}>
+        <${Icon} name="back" size=${13} />
+        <s>${run.text || mode?.name}</s>
+      </p>
+    `;
   return html`
     <div class="turn">
-      ${
-        (run.text || run.images?.length > 0) &&
-        html`<div class="from-you">${run.text}${run.images?.map((url) => html`<img src=${url} alt="Attached picture" />`)}</div>`
-      }
-      ${run.noUndo && !run.before && html`<${Notice} icon="back">Undo is not available for this request, because the folder could not be saved first: ${run.noUndo}<//>`}
-      ${run.since && html`<p class="muted small" ...${tip("since")}>Changed since the last request: ${run.since.slice(0, 5).join(", ")}${run.since.length > 5 ? ` and ${run.since.length - 5} more` : ""}</p>`}
+      ${(run.text || run.images?.length > 0) &&
+      html`
+        <div class="from-you">
+          ${run.text}
+          ${run.images?.map((url) => html`<img src=${url} alt="Attached picture" />`)}
+        </div>
+      `}
+      ${run.noUndo && !run.before && html`
+        <${Notice} icon="back">
+          Undo is not available for this request, because the folder could not be saved first: ${run.noUndo}
+        </ />
+      `}
+      ${run.since && html`
+        <p class="muted small" ...${tip("since")}>
+          Changed since the last request: ${run.since.slice(0, 5).join(", ")}
+          ${run.since.length > 5 ? ` and ${run.since.length - 5} more` : ""}
+        </p>
+      `}
       ${run.mode !== "solo" && run.steps && html`<${Steps} run=${run} mode=${mode} />`}
     </div>
   `;
@@ -176,11 +219,28 @@ function Steps({ run, mode }) {
   return html`
     <section class="run">
       <header ...${mode ? customTip(mode.name, mode.tip) : {}}>
-        <${Icon} name="steps" /><b>${mode?.name ?? run.flow?.name ?? "This request"}</b>
-        ${run.flow && html`<button type="button" class="quiet push" onClick=${() => openFlow(run.mode.slice(5))} ...${tip("openFlow")}>Open the flow</button>`}
-        <span class=${`muted small ${run.flow ? "" : "push"}`}>${run.status === "running" ? "Working" : { done: "Finished", failed: "Failed", stopped: "Stopped", choosing: "Your turn to choose", planning: "Your turn to check the plan" }[run.status]}</span>
+        <${Icon} name="steps" />
+        <b>${mode?.name ?? run.flow?.name ?? "This request"}</b>
+        ${run.flow && html`
+          <button
+            type="button"
+            class="quiet push"
+            onClick=${() => openFlow(run.mode.slice(5))}
+            ...${tip("openFlow")}
+          >Open the flow</button>
+        `}
+        <span class=${`muted small ${run.flow ? "" : "push"}`}>
+          ${run.status === "running" ? "Working" : { done: "Finished", failed: "Failed", stopped: "Stopped", choosing: "Your turn to choose", planning: "Your turn to check the plan" }[run.status]}
+        </span>
       </header>
-      ${run.flow && html`<${FlowView} flow=${run.flow} steps=${run.steps} running=${run.status === "running"} onOpen=${(id) => open(run.steps.findLast((step) => step.node === id) ?? {})} />`}
+      ${run.flow && html`
+        <${FlowView}
+          flow=${run.flow}
+          steps=${run.steps}
+          running=${run.status === "running"}
+          onOpen=${(id) => open(run.steps.findLast((step) => step.node === id) ?? {})}
+        />
+      `}
       <${StepRows} run=${run} withOutput />
     </section>
   `;
@@ -193,14 +253,29 @@ export function StepRows({ run, withOutput }) {
   return (run.steps ?? []).map((step, n) => {
     const own = step.lane && step.lane !== "main"; // a conversation of its own to open
     return html`
-          <${own ? "button" : "div"} key=${n} class="run-step" ...${own ? { type: "button", onClick: () => open(step), ...tip("runStep") } : {}}>
-            ${{ running: html`<span class=${`dot ${run.status === "running" ? "running" : ""}`}></span>`, done: html`<${Icon} name="check" />`, failed: html`<${Icon} name="alert" />` }[step.status]}
-            <span class="clip">${step.name}</span>
-            <span class="muted small num">${step.ms ? duration(step.ms) : ""}${step.cost ? ` · ${money(step.cost)}` : ""}</span>
-            <small class="clip">${step.model ? modelName(step.model) : ""}${step.note ? `${step.model ? " · " : ""}${step.note}` : ""}</small>
-          <//>
-          ${withOutput && step.output && step.status === "failed" && html`<details class="step check-output"><summary ...${tip("checkOutput")}><${Icon} name="terminal" />What the check printed</summary><div class="step-body"><pre class="output">${step.output}</pre></div></details>`}
-        `;
+      <${own ? "button" : "div"}
+        key=${n}
+        class="run-step"
+        ...${own ? { type: "button", onClick: () => open(step), ...tip("runStep") } : {}}
+      >
+        ${{ running: html`<span class=${`dot ${run.status === "running" ? "running" : ""}`}></span>`, done: html`<${Icon} name="check" />`, failed: html`<${Icon} name="alert" />` }[step.status]}
+        <span class="clip">${step.name}</span>
+        <span class="muted small num">
+          ${step.ms ? duration(step.ms) : ""}
+          ${step.cost ? ` · ${money(step.cost)}` : ""}
+        </span>
+        <small class="clip">
+          ${step.model ? modelName(step.model) : ""}
+          ${step.note ? `${step.model ? " · " : ""}${step.note}` : ""}
+        </small>
+      </ />
+      ${withOutput && step.output && step.status === "failed" && html`
+        <details class="step check-output">
+          <summary ...${tip("checkOutput")}><${Icon} name="terminal" />What the check printed</summary>
+          <div class="step-body"><pre class="output">${step.output}</pre></div>
+        </details>
+      `}
+    `;
   });
 }
 
@@ -208,19 +283,44 @@ const RunEnd = memo(({ task, run }) => {
   const { message, error, files, candidates, chosen } = run;
   const alreadyShown = state.views[task.id].lanes.main?.turns.some((turn) => turn.error?.message === error);
   return html`
-    ${error && !alreadyShown && html`<${Notice} tone="bad">${error}<//>`}
-    ${
-      message &&
-      (message.tone === "opinion"
-        ? html`<section class="card prose"><h3 class="row"><${Icon} name="eye" /> Second opinion from ${modelName(message.model)}</h3>${markdown(message.text)}</section>`
-        : html`<${Notice} tone=${message.tone} icon=${message.tone === "ok" ? "check" : "alert"}>${message.text}<//>`)
-    }
+    ${error && !alreadyShown && html`<${Notice} tone="bad">${error}</ />`}
+    ${message &&
+    (message.tone === "opinion"
+      ? html`
+        <section class="card prose">
+          <h3 class="row"><${Icon} name="eye" /> Second opinion from ${modelName(message.model)}</h3>
+          ${markdown(message.text)}
+        </section>
+      `
+      : html`
+        <${Notice} tone=${message.tone} icon=${message.tone === "ok" ? "check" : "alert"}>${message.text}</ />
+      `)}
     ${candidates && html`<${Candidates} task=${task} run=${run} />`}
     ${run.areas && html`<${HuntPlan} task=${task} run=${run} />`}
     ${run.tests && html`<${TestPlan} task=${task} run=${run} />`}
-    ${run.steps?.filter((step) => step.setAside).map((step) => html`<${Notice} icon="back">The first model's failed attempt was set aside.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, step.setAside)} ...${tip("bringBack")}>Bring it back</button><//>`)}
+    ${run.steps?.filter((step) => step.setAside).map((step) => html`
+      <${Notice} icon="back">
+        The first model's failed attempt was set aside.
+        <button
+          type="button"
+          class="button"
+          disabled=${task.status !== "idle"}
+          onClick=${() => bringBack(task, step.setAside)}
+          ...${tip("bringBack")}
+        >Bring it back</button>
+      </ />
+    `)}
     ${files?.length > 0 && (!candidates || chosen) && html`<${Changed} task=${task} run=${run} />`}
-    ${!files && run.status === "stopped" && run.before && html`<button type="button" class="button" style=${{ justifySelf: "start" }} disabled=${task.status !== "idle"} onClick=${() => undo(task, run)} ...${tip("undo")}>Undo what it did so far</button>`}
+    ${!files && run.status === "stopped" && run.before && html`
+      <button
+        type="button"
+        class="button"
+        style=${{ justifySelf: "start" }}
+        disabled=${task.status !== "idle"}
+        onClick=${() => undo(task, run)}
+        ...${tip("undo")}
+      >Undo what it did so far</button>
+    `}
   `;
 }, sameRun);
 
@@ -244,8 +344,25 @@ function TestPlan({ task, run }) {
     <section class="card" aria-label="Tests to approve">
       <h3 class="row" ...${tip("testPlan")}><${Icon} name="lock" />Are these the right tests?</h3>
       <div class="prose">${markdown(list)}</div>
-      <details class="step"><summary ...${tip("edit")}><${Icon} name="edit" />Read ${files.length === 1 ? files[0] : `the ${files.length} test files`}</summary><div class="step-body"><${LazyDiff} params=${{ taskId: task.id, before: run.before, after: run.after }} /></div></details>
-      <div class="row"><button type="button" class="button primary" disabled=${busy || task.status !== "idle"} onClick=${start} ...${tip("startBuild")}>Lock them and build</button><span class="muted small">Or edit the files, or say below what is missing.</span></div>
+      <details class="step">
+        <summary ...${tip("edit")}>
+          <${Icon} name="edit" />
+          Read ${files.length === 1 ? files[0] : `the ${files.length} test files`}
+        </summary>
+        <div class="step-body">
+          <${LazyDiff} params=${{ taskId: task.id, before: run.before, after: run.after }} />
+        </div>
+      </details>
+      <div class="row">
+        <button
+          type="button"
+          class="button primary"
+          disabled=${busy || task.status !== "idle"}
+          onClick=${start}
+          ...${tip("startBuild")}
+        >Lock them and build</button>
+        <span class="muted small">Or edit the files, or say below what is missing.</span>
+      </div>
     </section>
   `;
 }
@@ -261,7 +378,9 @@ function HuntPlan({ task, run }) {
         .filter((area) => Boolean(area.skipped) === skipped)
         .map((area) => area.name)
         .join(", ");
-    return html`<p class="muted small">You approved: ${names(false)}.${names(true) && ` Left out: ${names(true)}.`}</p>`;
+    return html`
+      <p class="muted small">You approved: ${names(false)}.${names(true) && ` Left out: ${names(true)}.`}</p>
+    `;
   }
   const flip = (n) =>
     setAreas(areas.map((area, i) => (i === n ? { ...area, skipped: !area.skipped } : area)));
@@ -280,16 +399,46 @@ function HuntPlan({ task, run }) {
   return html`
     <section class="card" aria-label="Test plan">
       <h3 class="row" ...${tip("huntPlan")}><${Icon} name="target" />What should be tested?</h3>
-      ${areas.map((area, n) => html`<label key=${n} class="check"><input type="checkbox" checked=${!area.skipped} onChange=${() => flip(n)} ...${tip("huntArea")} /><span><b>${area.name}</b> ${area.where && html`<code>${area.where}</code>`}<br /><span class="muted small">${area.why}</span></span></label>`)}
-      <form class="row" onSubmit=${add}><input placeholder="Add something else to test" aria-label="Another area to test" value=${extra} onInput=${(event) => setExtra(event.target.value)} ...${tip("huntArea")} /><button class="button" ...${tip("huntArea")}>Add</button></form>
-      <div class="row"><button type="button" class="button primary" disabled=${busy || !chosen || task.status !== "idle"} onClick=${start} ...${tip("startHunt")}>Start testing ${chosen} ${chosen === 1 ? "area" : "areas"}</button></div>
+      ${areas.map((area, n) => html`
+        <label key=${n} class="check">
+          <input type="checkbox" checked=${!area.skipped} onChange=${() => flip(n)} ...${tip("huntArea")} />
+          <span>
+            <b>${area.name}</b> ${area.where && html`<code>${area.where}</code>`}
+            <br />
+            <span class="muted small">${area.why}</span>
+          </span>
+        </label>
+      `)}
+      <form class="row" onSubmit=${add}>
+        <input
+          placeholder="Add something else to test"
+          aria-label="Another area to test"
+          value=${extra}
+          onInput=${(event) => setExtra(event.target.value)}
+          ...${tip("huntArea")}
+        />
+        <button class="button" ...${tip("huntArea")}>Add</button>
+      </form>
+      <div class="row">
+        <button
+          type="button"
+          class="button primary"
+          disabled=${busy || !chosen || task.status !== "idle"}
+          onClick=${start}
+          ...${tip("startHunt")}
+        >Start testing ${chosen} ${chosen === 1 ? "area" : "areas"}</button>
+      </div>
     </section>
   `;
 }
 
 const total = (files, key) => files.reduce((sum, file) => sum + file[key], 0);
 export const Counts = ({ files }) => html`
-  <span class="num"><span style=${{ color: "var(--ok)" }}>+${total(files, "added")}</span>${" "}<span style=${{ color: "var(--bad)" }}>−${total(files, "removed")}</span></span>
+  <span class="num">
+    <span style=${{ color: "var(--ok)" }}>+${total(files, "added")}</span>
+    ${" "}
+    <span style=${{ color: "var(--bad)" }}>−${total(files, "removed")}</span>
+  </span>
 `;
 
 async function undo(task, { runId, text }) {
@@ -307,7 +456,13 @@ export function Changed({ task, run, open = false }) {
         <${Icon} name="edit" />
         <span>${files.length} ${files.length === 1 ? "file" : "files"} changed</span>
         <${Counts} files=${files} />
-        <button type="button" class="quiet push" disabled=${task.status !== "idle"} onClick=${(event) => (event.preventDefault(), undo(task, run))} ...${tip("undo")}>Undo</button>
+        <button
+          type="button"
+          class="quiet push"
+          disabled=${task.status !== "idle"}
+          onClick=${(event) => (event.preventDefault(), undo(task, run))}
+          ...${tip("undo")}
+        >Undo</button>
       </summary>
       <div class="step-body"><${LazyDiff} params=${{ taskId: task.id, before, after }} /></div>
     </details>
@@ -329,21 +484,25 @@ export function LazyDiff({ params }) {
     if (!parent || parent.open) load();
     else parent.addEventListener("toggle", load, { once: true });
   }, []);
-  return html`<div ref=${box} class="stack">
-    ${!diff && html`<p class="muted">Loading…</p>`}
-    ${diff instanceof Error && html`<p>${diff.message}</p>`}
-    ${
-      Array.isArray(diff) &&
+  return html`
+    <div ref=${box} class="stack">
+      ${!diff && html`<p class="muted">Loading…</p>`}
+      ${diff instanceof Error && html`<p>${diff.message}</p>`}
+      ${Array.isArray(diff) &&
       diff.map(
         (file) => html`
-        <div key=${file.path}>
-          <div class="row"><code class="clip">${file.path}</code>${file.kind && html`<span class="chip">${file.kind}</span>`}<${Counts} files=${[file]} /></div>
-          <${Diff} lines=${file.lines} />
-        </div>
-      `,
-      )
-    }
-  </div>`;
+          <div key=${file.path}>
+            <div class="row">
+              <code class="clip">${file.path}</code>
+              ${file.kind && html`<span class="chip">${file.kind}</span>`}
+              <${Counts} files=${[file]} />
+            </div>
+            <${Diff} lines=${file.lines} />
+          </div>
+        `,
+      )}
+    </div>
+  `;
 }
 
 function Candidates({ task, run }) {
@@ -354,7 +513,14 @@ function Candidates({ task, run }) {
     setBusy(false);
   };
   return html`
-    ${run.advice?.why && html`<${Notice} icon="flag"><span ...${tip("judgePick")}>${run.advice.best && html`<b>Suggested: ${run.advice.best}.</b> `}${run.advice.why}</span><//>`}
+    ${run.advice?.why && html`
+      <${Notice} icon="flag">
+        <span ...${tip("judgePick")}>
+          ${run.advice.best && html`<b>Suggested: ${run.advice.best}.</b> `}
+          ${run.advice.why}
+        </span>
+      </ />
+    `}
     <div class="candidates">
       ${run.candidates.map((candidate) => {
         const step = run.steps.find((entry) => entry.lane === candidate.lane);
@@ -366,16 +532,37 @@ function Candidates({ task, run }) {
               ${candidate.check === false && html`<span class="chip bad" ...${tip("checkFailed")}>Check failed</span>`}
               ${run.advice?.best === candidate.letter && html`<span class="chip accent" ...${tip("judgePick")}>Suggested</span>`}
             </header>
-            <p class="muted small">${candidate.stats.length} ${candidate.stats.length === 1 ? "file" : "files"} <${Counts} files=${candidate.stats} />${step?.cost ? ` · ${money(step.cost)}` : ""}</p>
+            <p class="muted small">
+              ${candidate.stats.length} ${candidate.stats.length === 1 ? "file" : "files"} <${Counts} files=${candidate.stats} />
+              ${step?.cost ? ` · ${money(step.cost)}` : ""}
+            </p>
             ${run.advice?.notes?.[candidate.letter] && html`<p>${run.advice.notes[candidate.letter]}</p>`}
-            ${
-              !run.chosen &&
-              html`<details class="step"><summary><${Icon} name="edit" />See the changes</summary><div class="step-body"><${LazyDiff} params=${{ taskId: task.id, before: candidate.before, after: candidate.after, dir: candidate.dir }} /></div></details>
+            ${!run.chosen &&
+            html`
+              <details class="step">
+                <summary><${Icon} name="edit" />See the changes</summary>
+                <div class="step-body">
+                  <${LazyDiff}
+                    params=${{ taskId: task.id, before: candidate.before, after: candidate.after, dir: candidate.dir }}
+                  />
+                </div>
+              </details>
               <div class="row">
-                <button type="button" class="button primary" disabled=${busy} onClick=${() => choose(candidate.letter)} ...${tip("choose")}>Use ${candidate.letter}</button>
-                <button type="button" class="quiet" onClick=${() => set({ laneKey: candidate.lane })} ...${tip("runStep")}>Read the conversation</button>
-              </div>`
-            }
+                <button
+                  type="button"
+                  class="button primary"
+                  disabled=${busy}
+                  onClick=${() => choose(candidate.letter)}
+                  ...${tip("choose")}
+                >Use ${candidate.letter}</button>
+                <button
+                  type="button"
+                  class="quiet"
+                  onClick=${() => set({ laneKey: candidate.lane })}
+                  ...${tip("runStep")}
+                >Read the conversation</button>
+              </div>
+            `}
             ${run.chosen === candidate.letter && html`<span class="chip accent">In your folder now</span>`}
           </article>
         `;
@@ -389,18 +576,27 @@ function Candidates({ task, run }) {
 const Turn = memo(
   ({ task, turn, isMain, isLast }) => {
     return html`
-    <div class="turn">
-      ${turn.plan?.length > 0 && html`<${Plan} steps=${turn.plan} live=${turn.status === "running"} />`}
-      ${grouped(turn.items).map((entry) =>
-        entry.group
-          ? html`<${Looked} key=${entry.group[0].id} items=${entry.group} />`
-          : html`<${Item} key=${entry.id} item=${entry} task=${task} isMain=${isMain} live=${turn.status === "running"} check=${turn.checks?.[entry.id]} />`,
-      )}
-      ${turn.error && html`<${TurnError} error=${turn.error} task=${task} />`}
-      ${turn.status === "interrupted" && html`<p class="muted small">Stopped.</p>`}
-      ${turn.receipt && html`<${Receipt} turn=${turn} task=${task} isMain=${isMain} isLast=${isLast} />`}
-    </div>
-  `;
+      <div class="turn">
+        ${turn.plan?.length > 0 && html`<${Plan} steps=${turn.plan} live=${turn.status === "running"} />`}
+        ${grouped(turn.items).map((entry) =>
+          entry.group
+            ? html`<${Looked} key=${entry.group[0].id} items=${entry.group} />`
+            : html`
+              <${Item}
+                key=${entry.id}
+                item=${entry}
+                task=${task}
+                isMain=${isMain}
+                live=${turn.status === "running"}
+                check=${turn.checks?.[entry.id]}
+              />
+            `,
+        )}
+        ${turn.error && html`<${TurnError} error=${turn.error} task=${task} />`}
+        ${turn.status === "interrupted" && html`<p class="muted small">Stopped.</p>`}
+        ${turn.receipt && html`<${Receipt} turn=${turn} task=${task} isMain=${isMain} isLast=${isLast} />`}
+      </div>
+    `;
   },
   (a, b) =>
     a.turn === b.turn &&
@@ -448,7 +644,10 @@ function Looked({ items }) {
     .join(", ");
   return html`
     <details class="step">
-      <summary ...${tip("command")}><${Icon} name="eye" /><span class="muted">${words[0].toUpperCase()}${words.slice(1)}</span></summary>
+      <summary ...${tip("command")}>
+        <${Icon} name="eye" />
+        <span class="muted">${words[0].toUpperCase()}${words.slice(1)}</span>
+      </summary>
       <div class="step-body">${items.map((item) => html`<${Item} key=${item.id} item=${item} />`)}</div>
     </details>
   `;
@@ -460,44 +659,74 @@ const Item = memo(
       case "userMessage": {
         if (isMain) return null; // shown with the request itself
         const text = item.content.map((part) => part.text ?? "").join("\n");
-        return html`<details class="step"><summary><${Icon} name="file" /><span class="muted">Instructions for this step</span></summary><div class="step-body prose">${markdown(text)}</div></details>`;
+        return html`
+          <details class="step">
+            <summary><${Icon} name="file" /><span class="muted">Instructions for this step</span></summary>
+            <div class="step-body prose">${markdown(text)}</div>
+          </details>
+        `;
       }
       case "agentMessage":
         if (!item.text) return null;
         // Some steps answer in JSON for the app to read, not for people.
         if (/^\s*(?:```(?:json)?\s*)?\{\s*"(?:ok|best|areas|result)"/.test(item.text)) {
-          return html`<details class="thinking"><summary>Answer for the app</summary><div class="mono">${item.text}</div></details>`;
+          return html`
+            <details class="thinking">
+              <summary>Answer for the app</summary>
+              <div class="mono">${item.text}</div>
+            </details>
+          `;
         }
         return html`<${Prose} text=${item.text} live=${live && !item.done} />`;
       case "reasoning":
         return item.thinking
-          ? html`<details class="thinking"><summary ...${tip("thinking")}>${item.done ? "Thought" : html`<span class="shine">Thinking…</span>`}</summary><div>${item.thinking}</div></details>`
+          ? html`
+            <details class="thinking">
+              <summary ...${tip("thinking")}>
+                ${item.done ? "Thought" : html`<span class="shine">Thinking…</span>`}
+              </summary>
+              <div>${item.thinking}</div>
+            </details>
+          `
           : null;
       case "commandExecution":
         return html`<${Command} item=${item} check=${check} />`;
       case "fileChange":
         return item.changes.map(
           (change) => html`
-          <details class="step" key=${change.path}>
-            <summary ...${tip("edit")}>
-              <${Icon} name="edit" /><code class="clip">${change.path.split("/").slice(-2).join("/")}</code>
-              <span class="muted small">${{ add: "new", delete: "deleted" }[change.kind.type] ?? "changed"}</span>
-              ${item.status === "failed" && html`<span class="chip bad push">Did not apply</span>`}
-              ${item.status === "declined" && html`<span class="chip push" ...${checkTip(check)}>Not allowed</span>`}
-            </summary>
-            <div class="step-body"><${Diff} lines=${diffLines(change)} /></div>
-          </details>
-        `,
+            <details class="step" key=${change.path}>
+              <summary ...${tip("edit")}>
+                <${Icon} name="edit" />
+                <code class="clip">${change.path.split("/").slice(-2).join("/")}</code>
+                <span class="muted small">
+                  ${{ add: "new", delete: "deleted" }[change.kind.type] ?? "changed"}
+                </span>
+                ${item.status === "failed" && html`<span class="chip bad push">Did not apply</span>`}
+                ${item.status === "declined" && html`<span class="chip push" ...${checkTip(check)}>Not allowed</span>`}
+              </summary>
+              <div class="step-body"><${Diff} lines=${diffLines(change)} /></div>
+            </details>
+          `,
         );
       case "dynamicToolCall":
         return html`<${ToolCall} item=${item} />`;
       case "mcpToolCall":
         return html`
-        <details class="step">
-          <summary ...${tip("servers")}><${Icon} name="gear" /><span class="clip">${item.server}: ${item.tool}</span>${item.status === "failed" && html`<span class="chip bad push">Failed</span>`}</summary>
-          <div class="step-body"><pre class="output">${JSON.stringify(item.arguments, null, 2)}${"\n\n"}${item.error?.message ?? item.result?.content?.map((part) => part.text ?? `(${part.type})`).join("\n") ?? "Running…"}</pre></div>
-        </details>
-      `;
+          <details class="step">
+            <summary ...${tip("servers")}>
+              <${Icon} name="gear" />
+              <span class="clip">${item.server}: ${item.tool}</span>
+              ${item.status === "failed" && html`<span class="chip bad push">Failed</span>`}
+            </summary>
+            <div class="step-body">
+              <pre class="output">
+                ${JSON.stringify(item.arguments, null, 2)}
+                ${"\n\n"}
+                ${item.error?.message ?? item.result?.content?.map((part) => part.text ?? `(${part.type})`).join("\n") ?? "Running…"}
+              </pre>
+            </div>
+          </details>
+        `;
       case "contextCompaction":
         return html`<p class="muted small">Earlier parts of the conversation were summarized to make room.</p>`;
       case "note":
@@ -536,7 +765,12 @@ function Command({ item, check }) {
         <span class="push row small muted num">
           ${running && html`<span class="dot running"></span>`}
           ${item.status === "declined" && html`<span class="chip bad" ...${checkTip(check)}>Not allowed</span>`}
-          ${check?.decision === "allow" && check.by !== "rule" && html`<span class="chip ok" ...${checkTip(check)}><${Icon} name="shield" size=${12} />${check.by === "you" ? "You allowed it" : "Checked"}</span>`}
+          ${check?.decision === "allow" && check.by !== "rule" && html`
+            <span class="chip ok" ...${checkTip(check)}>
+              <${Icon} name="shield" size=${12} />
+              ${check.by === "you" ? "You allowed it" : "Checked"}
+            </span>
+          `}
           ${failed && html`<span class="chip bad">${item.exitCode > 0 ? `Exit ${item.exitCode}` : "Failed"}</span>`}
           ${item.durationMs > 400 && duration(item.durationMs)}
         </span>
@@ -550,7 +784,12 @@ function Command({ item, check }) {
 
 const Plan = ({ steps, live }) => html`
   <ul class="plan card" ...${tip("plan")}>
-    ${steps.map((entry) => html`<li key=${entry.step} class=${entry.status}>${entry.status === "completed" ? html`<${Icon} name="check" size=${14} />` : html`<span class=${`dot ${live && entry.status === "inProgress" ? "running" : ""}`}></span>`}<span>${entry.step}</span></li>`)}
+    ${steps.map((entry) => html`
+      <li key=${entry.step} class=${entry.status}>
+        ${entry.status === "completed" ? html`<${Icon} name="check" size=${14} />` : html`<span class=${`dot ${live && entry.status === "inProgress" ? "running" : ""}`}></span>`}
+        <span>${entry.step}</span>
+      </li>
+    `)}
   </ul>
 `;
 
@@ -560,7 +799,9 @@ export const Notice = ({ tone = "", icon = "alert", children }) =>
 function Note({ note, task }) {
   switch (note.method) {
     case "app/rerouted":
-      return html`<${Notice} icon="swap"><span ...${tip("rerouted")}>Continued on ${note.to}. ${note.reason}</span><//>`;
+      return html`
+        <${Notice} icon="swap"><span ...${tip("rerouted")}>Continued on ${note.to}. ${note.reason}</span></ />
+      `;
     case "app/blocked": {
       const engagement = state.engagements.find((entry) => entry.id === note.engagementId);
       const add = () => {
@@ -576,22 +817,59 @@ function Note({ note, task }) {
       };
       return html`
         <${Notice} tone="warn" icon="lock">
-          <span ...${tip("blocked")}>Blocked a connection to <b>${note.host}</b>. ${engagement ? "It is not in the engagement's scope." : "This task may not reach it."}</span>
+          <span ...${tip("blocked")}>
+            Blocked a connection to <b>${note.host}</b>
+            . ${engagement ? "It is not in the engagement's scope." : "This task may not reach it."}
+          </span>
           ${engagement && !engagement.exclude.includes(note.host) && html`<button type="button" class="button" onClick=${add}>Add to scope</button>`}
-        <//>
+        </ />
       `;
     }
     case "app/undone":
       return html`
-        <${Notice} icon="back">Files and conversation went back to before that request.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved, note.only)} ...${tip("bringBack")}>Bring the files back</button><//>
-        ${note.left && html`<${Notice} icon="file"><span ...${tip("leftAlone")}>Left as they are, because you probably changed them yourself: ${note.left.slice(0, 6).join(", ")}${note.left.length > 6 ? ` and ${note.left.length - 6} more` : ""}</span><button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.before, note.left)} ...${tip("leftAlone")}>Undo these too</button><//>`}
+        <${Notice} icon="back">
+          Files and conversation went back to before that request.
+          <button
+            type="button"
+            class="button"
+            disabled=${task.status !== "idle"}
+            onClick=${() => bringBack(task, note.saved, note.only)}
+            ...${tip("bringBack")}
+          >Bring the files back</button>
+        </ />
+        ${note.left && html`
+          <${Notice} icon="file">
+            <span ...${tip("leftAlone")}>
+              Left as they are, because you probably changed them yourself: ${note.left.slice(0, 6).join(", ")}
+              ${note.left.length > 6 ? ` and ${note.left.length - 6} more` : ""}
+            </span>
+            <button
+              type="button"
+              class="button"
+              disabled=${task.status !== "idle"}
+              onClick=${() => bringBack(task, note.before, note.left)}
+              ...${tip("leftAlone")}
+            >Undo these too</button>
+          </ />
+        `}
       `;
     case "app/restored":
-      return html`<${Notice} icon="back">An earlier state of the files is back in the folder.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved)} ...${tip("bringBack")}>Go back to before that</button><//>`;
+      return html`
+        <${Notice} icon="back">
+          An earlier state of the files is back in the folder.
+          <button
+            type="button"
+            class="button"
+            disabled=${task.status !== "idle"}
+            onClick=${() => bringBack(task, note.saved)}
+            ...${tip("bringBack")}
+          >Go back to before that</button>
+        </ />
+      `;
     case "user/steered":
       return html`<div class="from-you" ...${tip("steer")}>${note.text}</div>`;
     case "run/failed":
-      return html`<${Notice} tone="bad">${note.message}<//>`;
+      return html`<${Notice} tone="bad">${note.message}</ />`;
     default:
       return null;
   }
@@ -606,8 +884,12 @@ function TurnError({ error, task }) {
   return html`
     <${Notice} tone="bad">
       <span>${message}</span>
-      ${host && html`<button type="button" class="button" onClick=${() => set({ keyFor: host.id })} ...${tip("hostKey")}>${host.keyFrom ? "Change" : "Add"} the key for ${host.name}</button>`}
-    <//>
+      ${host && html`
+        <button type="button" class="button" onClick=${() => set({ keyFor: host.id })} ...${tip("hostKey")}>
+          ${host.keyFrom ? "Change" : "Add"} the key for ${host.name}
+        </button>
+      `}
+    </ />
   `;
 }
 
@@ -637,28 +919,66 @@ function Receipt({ turn, task, isMain, isLast }) {
       },
     });
   return html`
-    ${receipt.declined && html`<${Notice} tone="warn" icon="flag"><span ...${tip("declined")}><b>${modelName(receipt.model)} declined this.</b> That happens with authorized testing too. Nothing was sent to another model.</span>${isMain && html`<button type="button" class="button" onClick=${other} ...${tip("declined")}>Choose another model</button>`}<//>`}
-    ${
-      receipt.claims?.length > 0 &&
-      html`<div class="row wrap">
-      ${receipt.claims.map(({ label, verdict, detail }) => {
-        const [tone, icon, words] = CLAIMS[verdict];
-        return html`<span key=${label} class=${`chip ${tone}`} ...${tip(words, detail)}><${Icon} name=${icon} size=${12} />${label}</span>`;
-      })}
-    </div>`
-    }
+    ${receipt.declined && html`
+      <${Notice} tone="warn" icon="flag">
+        <span ...${tip("declined")}>
+          <b>${modelName(receipt.model)} declined this.</b> That happens with authorized testing too. Nothing was sent to another model.
+        </span>
+        ${isMain && html`
+          <button type="button" class="button" onClick=${other} ...${tip("declined")}>
+            Choose another model
+          </button>
+        `}
+      </ />
+    `}
+    ${receipt.claims?.length > 0 &&
+    html`
+      <div class="row wrap">
+        ${receipt.claims.map(({ label, verdict, detail }) => {
+          const [tone, icon, words] = CLAIMS[verdict];
+          return html`
+            <span key=${label} class=${`chip ${tone}`} ...${tip(words, detail)}>
+              <${Icon} name=${icon} size=${12} />
+              ${label}
+            </span>
+          `;
+        })}
+      </div>
+    `}
     <div class="receipt">
       ${receipt.estimated && html`<span class="chip" ...${tip("estimated")}>Estimate</span>`}
-      <span ...${tip("receipt")}>${receipt.requests ? `${receipt.cost == null ? "Price unknown" : money(receipt.cost)} · ${count(receipt.input + receipt.output)} tokens${receipt.cached ? `, ${Math.round((receipt.cached / receipt.input) * 100)}% cached` : ""} · ` : ""}${duration(receipt.ms)} · ${modelName(receipt.model)}</span>
-      ${failed > 0 && html`<span ...${tip("failedCalls", failures.map(([id, tool]) => `\n${TOOLS[id]?.[0] ?? toolOf(id)?.name ?? id} (${tool.failed}): ${tool.why}`).join(""))}>· ${failed} failed tool ${failed === 1 ? "call" : "calls"}</span>`}
+      <span ...${tip("receipt")}>
+        ${receipt.requests ? `${receipt.cost == null ? "Price unknown" : money(receipt.cost)} · ${count(receipt.input + receipt.output)} tokens${receipt.cached ? `, ${Math.round((receipt.cached / receipt.input) * 100)}% cached` : ""} · ` : ""}
+        ${duration(receipt.ms)} · ${modelName(receipt.model)}
+      </span>
+      ${failed > 0 && html`
+        <span
+          ...${tip("failedCalls", failures.map(([id, tool]) => `\n${TOOLS[id]?.[0] ?? toolOf(id)?.name ?? id} (${tool.failed}): ${tool.why}`).join(""))}
+        >· ${failed} failed tool ${failed === 1 ? "call" : "calls"}</span>
+      `}
       <span class="row push">
-        ${answer && html`<button type="button" class="quiet" onClick=${() => navigator.clipboard.writeText(answer).then(() => toast("Copied."))} ...${tip("copyAnswer")}>Copy</button>`}
-        ${last && html`<button type="button" class="quiet" onClick=${() => set({ picking: { title: "Who should give a second opinion?", onPick: (slug) => attempt("secondOpinion", { taskId: task.id, model: slug }) } })} ...${tip("opinion")}>Second opinion</button>`}
-        ${
-          rated === undefined
-            ? html`<button type="button" class="quiet" onClick=${() => rate(true)} ...${tip("good")}>Good</button><button type="button" class="quiet" onClick=${() => rate(false)} ...${tip("bad")}>Bad</button>`
-            : html`<span class="small">Rated ${rated ? "good" : "bad"}</span>`
-        }
+        ${answer && html`
+          <button
+            type="button"
+            class="quiet"
+            onClick=${() => navigator.clipboard.writeText(answer).then(() => toast("Copied."))}
+            ...${tip("copyAnswer")}
+          >Copy</button>
+        `}
+        ${last && html`
+          <button
+            type="button"
+            class="quiet"
+            onClick=${() => set({ picking: { title: "Who should give a second opinion?", onPick: (slug) => attempt("secondOpinion", { taskId: task.id, model: slug }) } })}
+            ...${tip("opinion")}
+          >Second opinion</button>
+        `}
+        ${rated === undefined
+          ? html`
+            <button type="button" class="quiet" onClick=${() => rate(true)} ...${tip("good")}>Good</button>
+            <button type="button" class="quiet" onClick=${() => rate(false)} ...${tip("bad")}>Bad</button>
+          `
+          : html`<span class="small">Rated ${rated ? "good" : "bad"}</span>`}
       </span>
     </div>
   `;

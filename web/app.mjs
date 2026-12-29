@@ -147,23 +147,37 @@ function App() {
     toasts.current?.showPopover();
   }, [state.toasts]);
   if (state.locked) {
-    return html`<div class="welcome" style=${{ height: "100vh", alignContent: "center" }}><h1>This page is locked</h1><p>Open the app with its start command. The address it prints signs you in.</p></div>`;
+    return html`
+      <div class="welcome" style=${{ height: "100vh", alignContent: "center" }}>
+        <h1>This page is locked</h1>
+        <p>Open the app with its start command. The address it prints signs you in.</p>
+      </div>
+    `;
   }
   if (!state.ready) return null;
   const Page = PAGES[state.page];
   const isEditor = state.page === "flows" && state.flowId;
   return html`
-    <div class=${`app ${task && panel ? "with-panel" : ""} ${wide ? "wide-panel" : ""} ${narrowMenu ? "show-sidebar" : ""} ${sidebar ? "" : "no-sidebar"}`}>
+    <div
+      class=${`app ${task && panel ? "with-panel" : ""} ${wide ? "wide-panel" : ""} ${narrowMenu ? "show-sidebar" : ""} ${sidebar ? "" : "no-sidebar"}`}
+    >
       <${Sidebar} close=${() => setNarrowMenu(false)} />
       <main class="main">
-        ${!state.connected && html`<div class="offline" role="status">${desktop ? "The app's engine room is starting again. This takes a moment." : "The app's server is not running. Start it again and this page reconnects by itself."}</div>`}
-        ${
-          task
-            ? html`<${TaskView} key=${task.id} task=${task} panel=${panel} togglePanel=${() => setPanel(!panel)} />`
-            : html`${!isEditor && html`<div class="topbar bare"><${SidebarButton} /></div>`}<${Guard} key=${state.page}>${Page ? html`<${Page} />` : html`<${StartPage} />`}<//>`
-        }
+        ${!state.connected && html`
+          <div class="offline" role="status">
+            ${desktop ? "The app's engine room is starting again. This takes a moment." : "The app's server is not running. Start it again and this page reconnects by itself."}
+          </div>
+        `}
+        ${task
+          ? html`
+            <${TaskView} key=${task.id} task=${task} panel=${panel} togglePanel=${() => setPanel(!panel)} />
+          `
+          : html`
+            ${!isEditor && html`<div class="topbar bare"><${SidebarButton} /></div>`}
+            <${Guard} key=${state.page}>${Page ? html`<${Page} />` : html`<${StartPage} />`}</ />
+          `}
       </main>
-      ${task && panel && html`<${Guard} key=${task.id}><${Panel} task=${task} close=${() => setPanel(false)} /><//>`}
+      ${task && panel && html`<${Guard} key=${task.id}><${Panel} task=${task} close=${() => setPanel(false)} /></ />`}
     </div>
     ${[
       ["picking", ModelPicker],
@@ -173,10 +187,20 @@ function App() {
     ].map(
       ([name, Part]) =>
         state[name] &&
-        html`<${Guard} key=${name} onError=${(error) => (set({ [name]: undefined }), toast(`That could not be shown: ${error.message}`, "bad"))}><${Part} run=${run} /><//>`,
+        html`
+          <${Guard}
+            key=${name}
+            onError=${(error) => (set({ [name]: undefined }), toast(`That could not be shown: ${error.message}`, "bad"))}
+          ><${Part} run=${run} /></ />
+        `,
     )}
     <div class="toasts" role="status" ref=${toasts} popover="manual">
-      ${state.toasts.map(({ id, text, tone }) => html`<div key=${id} class=${`toast ${tone}`}><span>${text}</span><${IconButton} icon="close" tipKey="close" onClick=${() => dismissToast(id)} /></div>`)}
+      ${state.toasts.map(({ id, text, tone }) => html`
+        <div key=${id} class=${`toast ${tone}`}>
+          <span>${text}</span>
+          <${IconButton} icon="close" tipKey="close" onClick=${() => dismissToast(id)} />
+        </div>
+      `)}
     </div>
     <div class="sr" role="status">${state.said}</div>
     <${ExplainBanner} />
@@ -184,7 +208,11 @@ function App() {
 }
 
 const SidebarButton = () =>
-  html`<span class="sidebar-button"><${IconButton} icon="sidebar" tipKey="sidebar" onClick=${() => run("sidebar")} /></span>`;
+  html`
+    <span class="sidebar-button">
+      <${IconButton} icon="sidebar" tipKey="sidebar" onClick=${() => run("sidebar")} />
+    </span>
+  `;
 
 function ExplainBanner() {
   const [on, setOn] = useState(false);
@@ -195,15 +223,29 @@ function ExplainBanner() {
   }, []);
   return (
     on &&
-    html`<div class="explain-banner" role="status">Click anything outlined to see what it does. Press Esc when you are done.</div>`
+    html`
+      <div class="explain-banner" role="status">
+        Click anything outlined to see what it does. Press Esc when you are done.
+      </div>
+    `
   );
 }
 
 /** One line of the list. There can be hundreds, and while a model writes, everything else would be drawn again with every word. */
 const TaskItem = memo(
   ({ task, isCurrent, onOpen }) => html`
-    <button type="button" class="nav-item" aria-current=${isCurrent} onClick=${() => onOpen(task.id)} ...${tip("taskItem")}>
-      <span class=${`dot ${task.status === "idle" && task.yourTurn ? "waiting" : task.status}`}></span><span class="clip" style=${{ flex: 1 }}>${task.title}</span><small>${{ waiting: "asks", running: "working" }[task.status] ?? (task.yourTurn ? "your turn" : ago(task.updatedAt).replace(" ago", ""))}</small>
+    <button
+      type="button"
+      class="nav-item"
+      aria-current=${isCurrent}
+      onClick=${() => onOpen(task.id)}
+      ...${tip("taskItem")}
+    >
+      <span class=${`dot ${task.status === "idle" && task.yourTurn ? "waiting" : task.status}`}></span>
+      <span class="clip" style=${{ flex: 1 }}>${task.title}</span>
+      <small>
+        ${{ waiting: "asks", running: "working" }[task.status] ?? (task.yourTurn ? "your turn" : ago(task.updatedAt).replace(" ago", ""))}
+      </small>
     </button>
   `,
   (a, b) => a.task === b.task && a.isCurrent === b.isCurrent && a.minute === b.minute,
@@ -214,19 +256,42 @@ function Sidebar({ close }) {
   const openIt = (id) => (openTask(id), close());
   const open = (page, more) => (go(page, more), close());
   const link = (page, icon, name, words, more) =>
-    html`<button type="button" class="nav-item" aria-current=${state.page === page} onClick=${() => open(page, more)} ...${tip(words)}><${Icon} name=${icon} />${name}</button>`;
+    html`
+      <button
+        type="button"
+        class="nav-item"
+        aria-current=${state.page === page}
+        onClick=${() => open(page, more)}
+        ...${tip(words)}
+      ><${Icon} name=${icon} />${name}</button>
+    `;
   return html`
     <nav class="sidebar" aria-label="Main">
-      <div class="brand"><${Logo} /><span class="brand-name">${NAME}</span>
+      <div class="brand">
+        <${Logo} />
+        <span class="brand-name">${NAME}</span>
         <span class="push row" style=${{ gap: "2px" }}>
           <${IconButton} icon="search" tipKey="palette" onClick=${() => run("palette")} />
-          <span data-always-works><${IconButton} icon="help" tipKey="explain" onClick=${() => run("explain")} /></span>
+          <span data-always-works>
+            <${IconButton} icon="help" tipKey="explain" onClick=${() => run("explain")} />
+          </span>
         </span>
       </div>
-      <button type="button" class="button primary" onClick=${() => open("task")} ...${tip("newTask")}><${Icon} name="plus" />New task</button>
+      <button type="button" class="button primary" onClick=${() => open("task")} ...${tip("newTask")}>
+        <${Icon} name="plus" />
+        New task
+      </button>
       <div class="nav-list">
         ${state.tasks.length > 0 && html`<div class="nav-heading">Tasks</div>`}
-        ${state.tasks.map((task) => html`<${TaskItem} key=${task.id} task=${task} isCurrent=${state.page === "task" && state.taskId === task.id} minute=${minute} onOpen=${openIt} />`)}
+        ${state.tasks.map((task) => html`
+          <${TaskItem}
+            key=${task.id}
+            task=${task}
+            isCurrent=${state.page === "task" && state.taskId === task.id}
+            minute=${minute}
+            onOpen=${openIt}
+          />
+        `)}
         ${!state.tasks.length && html`<p class="muted small" style=${{ padding: "8px" }}>Your tasks will be listed here.</p>`}
       </div>
       <div class="nav-links">
@@ -240,7 +305,11 @@ function Sidebar({ close }) {
 }
 
 const Logo = () =>
-  html`<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" stroke-width="2.2"><path d="M8 3.5h8a4.500 4.500 0 0 1 0 9H8a4 4 0 0 0 0 8h9" /></svg>`;
+  html`
+    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" stroke-width="2.2">
+      <path d="M8 3.5h8a4.500 4.500 0 0 1 0 9H8a4 4 0 0 0 0 8h9" />
+    </svg>
+  `;
 
 /** The flow that a task worked with can be deleted, or be the graph of a way of working. */
 function modeNow(id) {
@@ -272,23 +341,57 @@ function TaskView({ task, panel, togglePanel }) {
   return html`
     <header class="topbar">
       <${SidebarButton} />
-      ${state.laneKey !== "main" && html`<button type="button" class="button" onClick=${() => set({ laneKey: "main" })} ...${tip("backToMain")}><${Icon} name="back" />Back</button><h1 class="clip">${lane?.label}</h1>`}
-      ${state.laneKey === "main" && html`<input class="title-field" aria-label="Task name" ...${tip("taskName")} value=${title} onInput=${(event) => setTitle(event.target.value)} onBlur=${() => title.trim() && title !== task.title && change({ title: title.trim() })} onKeyDown=${(event) => event.key === "Enter" && event.target.blur()} />`}
+      ${state.laneKey !== "main" && html`
+        <button
+          type="button"
+          class="button"
+          onClick=${() => set({ laneKey: "main" })}
+          ...${tip("backToMain")}
+        ><${Icon} name="back" />Back</button>
+        <h1 class="clip">${lane?.label}</h1>
+      `}
+      ${state.laneKey === "main" && html`
+        <input
+          class="title-field"
+          aria-label="Task name"
+          ...${tip("taskName")}
+          value=${title}
+          onInput=${(event) => setTitle(event.target.value)}
+          onBlur=${() => title.trim() && title !== task.title && change({ title: title.trim() })}
+          onKeyDown=${(event) => event.key === "Enter" && event.target.blur()}
+        />
+      `}
       <span class="push row">
-        <button type="button" class="quiet clip" onClick=${() => desktop?.reveal(task.cwd)} ...${customTip("Project folder", `${task.cwd}${desktop ? "\nClick to show it in the Finder." : ""}`)}>${task.cwd.split("/").at(-1)}</button>
-        ${task.spent > 0 && html`<span class="chip num" ...${tip("cost")}>${money(task.spent)}${task.cap ? ` of ${money(task.cap)}` : ""}</span>`}
+        <button
+          type="button"
+          class="quiet clip"
+          onClick=${() => desktop?.reveal(task.cwd)}
+          ...${customTip("Project folder", `${task.cwd}${desktop ? "\nClick to show it in the Finder." : ""}`)}
+        >${task.cwd.split("/").at(-1)}</button>
+        ${task.spent > 0 && html`
+          <span class="chip num" ...${tip("cost")}>
+            ${money(task.spent)}
+            ${task.cap ? ` of ${money(task.cap)}` : ""}
+          </span>
+        `}
         <${IconButton} icon="trash" tipKey="archive" onClick=${archive} />
         <${IconButton} icon="chart" tipKey="panelToggle" aria-pressed=${panel} onClick=${togglePanel} />
       </span>
     </header>
-    <${Guard}><${Transcript} key=${`${task.id} ${state.laneKey}`} task=${task} /><//>
+    <${Guard}><${Transcript} key=${`${task.id} ${state.laneKey}`} task=${task} /></ />
     <div class="composer-area">
       <${Approvals} task=${task} />
-      ${
-        state.laneKey === "main"
-          ? html`<${Composer} task=${task} options=${{ ...task, mode: modeNow(task.mode) }} change=${change} text=${text} setText=${setText} />`
-          : html`<p class="composer-hint">This is one step's own conversation. Go back to ask for more.</p>`
-      }
+      ${state.laneKey === "main"
+        ? html`
+          <${Composer}
+            task=${task}
+            options=${{ ...task, mode: modeNow(task.mode) }}
+            change=${change}
+            text=${text}
+            setText=${setText}
+          />
+        `
+        : html`<p class="composer-hint">This is one step's own conversation. Go back to ask for more.</p>`}
     </div>
   `;
 }

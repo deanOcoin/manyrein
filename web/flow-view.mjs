@@ -75,20 +75,34 @@ export const Card = memo(
         aria-label=${`${KINDS[node.kind].name}: ${node.name}. ${lineOf(node)}${problem ? `. ${problem.text}` : ""}`}
         ...${problem ? customTip(problem.stops ? "This stops the flow" : "Worth a look", problem.text) : {}}
       >
-        ${
-          node.kind === "note"
-            ? html`<p class="fnote">${node.prompt || "Write a note…"}</p>`
-            : html`
-              <div class="fhead">
-                <span class="ficon"><${Icon} name=${node.kind === "tool" ? (toolOf(node.tool)?.pack.icon ?? "gear") : KINDS[node.kind].icon} /></span>
-                <span class="ftitle"><b>${node.name}</b><small>${live?.status ? [live.times > 1 && `${live.times} times`, live.ms && duration(live.ms), live.cost > 0 && money(live.cost)].filter(Boolean).join(" · ") || lineOf(node) : lineOf(node)}</small></span>
-                ${live?.status ? html`<span class="fstate">${LOOKS[live.status]}</span>` : problem && html`<span class="fstate"><${Icon} name="alert" size=${14} /></span>`}
-              </div>
-              ${several && html`<div class="fouts">${outs.map((out) => html`<span key=${out}>${out}</span>`)}</div>`}
-              ${node.kind !== "start" && html`<i class="port in" data-in="1"></i>`}
-              ${outs.map((out, n) => html`<i key=${out} class=${`port out ${several ? "row" : ""} ${out === "failed" ? "bad" : ""}`} data-out=${out} style=${several ? { top: `${62 + (n + 0.5) * 24}px` } : undefined}></i>`)}
-            `
-        }
+        ${node.kind === "note"
+          ? html`<p class="fnote">${node.prompt || "Write a note…"}</p>`
+          : html`
+            <div class="fhead">
+              <span class="ficon">
+                <${Icon}
+                  name=${node.kind === "tool" ? (toolOf(node.tool)?.pack.icon ?? "gear") : KINDS[node.kind].icon}
+                />
+              </span>
+              <span class="ftitle">
+                <b>${node.name}</b>
+                <small>
+                  ${live?.status ? [live.times > 1 && `${live.times} times`, live.ms && duration(live.ms), live.cost > 0 && money(live.cost)].filter(Boolean).join(" · ") || lineOf(node) : lineOf(node)}
+                </small>
+              </span>
+              ${live?.status ? html`<span class="fstate">${LOOKS[live.status]}</span>` : problem && html`<span class="fstate"><${Icon} name="alert" size=${14} /></span>`}
+            </div>
+            ${several && html`<div class="fouts">${outs.map((out) => html`<span key=${out}>${out}</span>`)}</div>`}
+            ${node.kind !== "start" && html`<i class="port in" data-in="1"></i>`}
+            ${outs.map((out, n) => html`
+              <i
+                key=${out}
+                class=${`port out ${several ? "row" : ""} ${out === "failed" ? "bad" : ""}`}
+                data-out=${out}
+                style=${several ? { top: `${62 + (n + 0.5) * 24}px` } : undefined}
+              ></i>
+            `)}
+          `}
       </div>
     `;
   },
@@ -147,9 +161,17 @@ export function FlowView({ flow, steps, running, onOpen, height }) {
   };
   // As high as it needs to be at a readable size, within limits.
   return html`
-    <div class="flow plain small-flow" ref=${root} style=${{ height: `${height ?? Math.round(Math.min(340, Math.max(130, (box?.height ?? 200) * Math.min(0.75, 700 / (box?.width ?? 700)) + 60)))}px` }} onClick=${open} onKeyDown=${open}>
+    <div
+      class="flow plain small-flow"
+      ref=${root}
+      style=${{ height: `${height ?? Math.round(Math.min(340, Math.max(130, (box?.height ?? 200) * Math.min(0.75, 700 / (box?.width ?? 700)) + 60)))}px` }}
+      onClick=${open}
+      onKeyDown=${open}
+    >
       <canvas></canvas>
-      <div class="flow-world">${flow.nodes.map((node) => html`<${Card} key=${node.id} node=${node} live=${live.get(node.id)} attach=${attach} />`)}</div>
+      <div class="flow-world">
+        ${flow.nodes.map((node) => html`<${Card} key=${node.id} node=${node} live=${live.get(node.id)} attach=${attach} />`)}
+      </div>
     </div>
   `;
 }
@@ -176,7 +198,17 @@ export function Miniature({ flow, width = 220, height = 92 }) {
       <path d=${flow.edges.map(line).join("")} />
       ${steps.map((node) => {
         const { x, y } = at(node);
-        return html`<rect key=${node.id} class=${`k-${node.kind}`} x=${x} y=${y} width=${WIDTH * k} height=${heightOf(node) * k} rx=${Math.min(4, 10 * k)} />`;
+        return html`
+          <rect
+            key=${node.id}
+            class=${`k-${node.kind}`}
+            x=${x}
+            y=${y}
+            width=${WIDTH * k}
+            height=${heightOf(node) * k}
+            rx=${Math.min(4, 10 * k)}
+          />
+        `;
       })}
     </svg>
   `;

@@ -87,44 +87,110 @@ export function ToolsPage() {
     );
   };
   return html`
-    <div class="page"><div class="page-body">
-      <header>
-        <h1>Tools</h1>
-        <p>What models can do here besides running commands. Each tool is one small step with a short, exact answer, which saves money and helps smaller models. You can use every one of them yourself, too.</p>
-      </header>
-      <div class="row wrap">
-        <input type="search" style=${{ flex: "1 1 240px", width: "auto" }} placeholder=${`Search ${all.length} tools`} aria-label="Search tools" value=${query} onInput=${(event) => setQuery(event.target.value)} ...${tip("searchTools")} />
-        ${good > 0 && html`<span class="chip ok" ...${tip("toolsWork")}><${Icon} name="check" size=${12} />${good} shown to work</span>`}
-        ${bad > 0 && html`<span class="chip bad" ...${tip("toolsFail")}>${bad} did not</span>`}
-        <button type="button" class="button" disabled=${Boolean(progress)} onClick=${checkAll} ...${tip("checkAll")}><${Icon} name="refresh" />${progress ? `Checking ${progress.done} of ${progress.total}` : "Check all"}</button>
+    <div class="page">
+      <div class="page-body">
+        <header>
+          <h1>Tools</h1>
+          <p>
+            What models can do here besides running commands. Each tool is one small step with a short, exact answer, which saves money and helps smaller models. You can use every one of them yourself, too.
+          </p>
+        </header>
+        <div class="row wrap">
+          <input
+            type="search"
+            style=${{ flex: "1 1 240px", width: "auto" }}
+            placeholder=${`Search ${all.length} tools`}
+            aria-label="Search tools"
+            value=${query}
+            onInput=${(event) => setQuery(event.target.value)}
+            ...${tip("searchTools")}
+          />
+          ${good > 0 && html`
+            <span class="chip ok" ...${tip("toolsWork")}>
+              <${Icon} name="check" size=${12} />
+              ${good} shown to work
+            </span>
+          `}
+          ${bad > 0 && html`<span class="chip bad" ...${tip("toolsFail")}>${bad} did not</span>`}
+          <button
+            type="button"
+            class="button"
+            disabled=${Boolean(progress)}
+            onClick=${checkAll}
+            ...${tip("checkAll")}
+          >
+            <${Icon} name="refresh" />
+            ${progress ? `Checking ${progress.done} of ${progress.total}` : "Check all"}
+          </button>
+        </div>
+        ${progress && html`
+          <div
+            class="meter"
+            role="progressbar"
+            aria-valuenow=${progress.done}
+            aria-valuemax=${progress.total}
+          >
+            <i style=${{ width: `${(progress.done / progress.total) * 100}%`, transition: "width .3s" }}></i>
+          </div>
+        `}
+        <div class="stack" style=${{ gap: "8px" }}>
+          ${packs.map((pack) => {
+            const isOpen = words.length > 0 || open.has(pack.id);
+            const flip = () =>
+              setOpen((before) => {
+                const next = new Set(before);
+                next.has(pack.id) ? next.delete(pack.id) : next.add(pack.id);
+                return next;
+              });
+            return html`
+              <section key=${pack.id} class="card pack">
+                <div class="row wrap">
+                  <button
+                    type="button"
+                    class="pack-head"
+                    aria-expanded=${isOpen}
+                    onClick=${flip}
+                    ...${customTip(pack.name, pack.about)}
+                  >
+                    <span class="ficon"><${Icon} name=${pack.icon} /></span>
+                    <span>
+                      <b>${pack.name}</b> <span class="muted small">
+                        ${pack.tools.length} ${pack.tools.length === 1 ? "tool" : "tools"}
+                        ${pack.usual.engagement === "always" && pack.usual.edit !== "always" ? ", always there in security engagements" : ""}
+                      </span>
+                      <br />
+                      <span class="muted small">${pack.about}</span>
+                    </span>
+                  </button>
+                  <${Segments}
+                    label=${`When models get ${pack.name}`}
+                    value=${state.settings.packs?.[pack.id]}
+                    usual=${pack.usual.edit}
+                    onPick=${(value) => attempt("saveSettings", { packs: without(state.settings.packs, pack.id, value) })}
+                  />
+                </div>
+                ${isOpen && pack.id === "computer" && html`<${MacPermissions} />`}
+                ${isOpen && html`
+                  <ul class="tool-list">
+                    ${pack.shown.map((tool) => html`
+                      <${ToolRow}
+                        key=${tool.id}
+                        tool=${tool}
+                        status=${state.toolStatus[tool.id]}
+                        own=${state.settings.tools?.[tool.id]}
+                        onTry=${() => setTrying({ ...tool, pack })}
+                      />
+                    `)}
+                  </ul>
+                `}
+              </section>
+            `;
+          })}
+          ${!packs.length && html`<div class="empty">No tool fits these words.</div>`}
+        </div>
+        ${!words.length && html`<${LinuxMachines} /><${ExtraTools} servers=${state.settings.servers} />`}
       </div>
-      ${progress && html`<div class="meter" role="progressbar" aria-valuenow=${progress.done} aria-valuemax=${progress.total}><i style=${{ width: `${(progress.done / progress.total) * 100}%`, transition: "width .3s" }}></i></div>`}
-      <div class="stack" style=${{ gap: "8px" }}>
-        ${packs.map((pack) => {
-          const isOpen = words.length > 0 || open.has(pack.id);
-          const flip = () =>
-            setOpen((before) => {
-              const next = new Set(before);
-              next.has(pack.id) ? next.delete(pack.id) : next.add(pack.id);
-              return next;
-            });
-          return html`
-            <section key=${pack.id} class="card pack">
-              <div class="row wrap">
-                <button type="button" class="pack-head" aria-expanded=${isOpen} onClick=${flip} ...${customTip(pack.name, pack.about)}>
-                  <span class="ficon"><${Icon} name=${pack.icon} /></span><span><b>${pack.name}</b> <span class="muted small">${pack.tools.length} ${pack.tools.length === 1 ? "tool" : "tools"}${pack.usual.engagement === "always" && pack.usual.edit !== "always" ? ", always there in security engagements" : ""}</span><br /><span class="muted small">${pack.about}</span></span>
-                </button>
-                <${Segments} label=${`When models get ${pack.name}`} value=${state.settings.packs?.[pack.id]} usual=${pack.usual.edit} onPick=${(value) => attempt("saveSettings", { packs: without(state.settings.packs, pack.id, value) })} />
-              </div>
-              ${isOpen && pack.id === "computer" && html`<${MacPermissions} />`}
-              ${isOpen && html`<ul class="tool-list">${pack.shown.map((tool) => html`<${ToolRow} key=${tool.id} tool=${tool} status=${state.toolStatus[tool.id]} own=${state.settings.tools?.[tool.id]} onTry=${() => setTrying({ ...tool, pack })} />`)}</ul>`}
-            </section>
-          `;
-        })}
-        ${!packs.length && html`<div class="empty">No tool fits these words.</div>`}
-      </div>
-      ${!words.length && html`<${LinuxMachines} /><${ExtraTools} servers=${state.settings.servers} />`}
-    </div></div>
+    </div>
     ${trying && html`<${TryTool} tool=${trying} close=${() => setTrying()} />`}
   `;
 }
@@ -140,16 +206,37 @@ function MacPermissions() {
     return () => clearInterval(timer);
   }, []);
   if (!isMac)
-    return html`<p class="muted small" style=${{ marginTop: "10px" }}>Using your computer works on Macs only so far.</p>`;
+    return html`
+      <p class="muted small" style=${{ marginTop: "10px" }}>Using your computer works on Macs only so far.</p>
+    `;
   if (!desktop)
-    return html`<p class="muted small" style=${{ marginTop: "10px" }}>In a browser window, macOS asks for permission for the terminal that this app was started from. The Mac app has its own permission.</p>`;
+    return html`
+      <p class="muted small" style=${{ marginTop: "10px" }}>
+        In a browser window, macOS asks for permission for the terminal that this app was started from. The Mac app has its own permission.
+      </p>
+    `;
   if (!now) return null;
   const line = (id, name, text) =>
-    html`<li class="row"><span class=${`chip ${now[id] ? "ok" : "warn"}`}>${now[id] ? "Allowed" : "Not yet"}</span><span style=${{ flex: 1 }}><b>${name}</b> <span class="muted small">${text}</span></span>${!now[id] && html`<button type="button" class="button" onClick=${() => desktop.permissions(id)} ...${tip("macPermission")}>Allow in macOS</button>`}</li>`;
-  return html`<ul class="plain-list" style=${{ margin: "10px 0 2px 42px" }}>
-    ${line("control", "Use other programs", "Reading windows, clicking and typing. macOS calls it Accessibility.")}
-    ${line("screen", "See the screen", "Only for pictures of windows. macOS calls it Screen Recording, and wants the app restarted afterwards.")}
-  </ul>`;
+    html`
+      <li class="row">
+        <span class=${`chip ${now[id] ? "ok" : "warn"}`}>${now[id] ? "Allowed" : "Not yet"}</span>
+        <span style=${{ flex: 1 }}><b>${name}</b> <span class="muted small">${text}</span></span>
+        ${!now[id] && html`
+          <button
+            type="button"
+            class="button"
+            onClick=${() => desktop.permissions(id)}
+            ...${tip("macPermission")}
+          >Allow in macOS</button>
+        `}
+      </li>
+    `;
+  return html`
+    <ul class="plain-list" style=${{ margin: "10px 0 2px 42px" }}>
+      ${line("control", "Use other programs", "Reading windows, clicking and typing. macOS calls it Accessibility.")}
+      ${line("screen", "See the screen", "Only for pictures of windows. macOS calls it Screen Recording, and wants the app restarted afterwards.")}
+    </ul>
+  `;
 }
 
 const ToolRow = memo(
@@ -165,19 +252,45 @@ const ToolRow = memo(
     const [reach, text] = REACH[tool.reach] ?? [];
     return html`
       <li class=${own === "off" ? "off" : ""}>
-        <span class=${`dot ${status ? (status.ok ? "good" : "bad") : ""}`} ...${status ? customTip(status.ok ? "Works" : "Did not work", `${status.ok ? `Last used ${ago(status.at)}${status.by === "check" ? ", in a check" : status.by === "you" ? ", by you" : ", by a model"}. It took ${duration(status.ms)}.` : `${status.why} (${ago(status.at)})`}`) : customTip("Not used yet", "Nobody has used it so far, so nothing is known about it here.")}></span>
-        <div><b>${tool.name}</b>${tool.rare && html` <span class="muted small" ...${tip("rareTool")}>looked up when needed</span>`}<p class="muted small">${tool.about}</p>
+        <span
+          class=${`dot ${status ? (status.ok ? "good" : "bad") : ""}`}
+          ...${status ? customTip(status.ok ? "Works" : "Did not work", `${status.ok ? `Last used ${ago(status.at)}${status.by === "check" ? ", in a check" : status.by === "you" ? ", by you" : ", by a model"}. It took ${duration(status.ms)}.` : `${status.why} (${ago(status.at)})`}`) : customTip("Not used yet", "Nobody has used it so far, so nothing is known about it here.")}
+        ></span>
+        <div>
+          <b>${tool.name}</b>
+          ${tool.rare && html` <span class="muted small" ...${tip("rareTool")}>looked up when needed</span>`}
+          <p class="muted small">${tool.about}</p>
           <div class="row wrap" style=${{ gap: "4px" }}>
-            ${reach && html`<span class="chip" ...${customTip(reach, `${text}${tool.asks ? ` It asks ${tool.asks.join(", ")}.` : ""}${tool.sends ? ` It sends: ${tool.sends}` : ""}`)}>${reach}</span>`}
+            ${reach && html`
+              <span
+                class="chip"
+                ...${customTip(reach, `${text}${tool.asks ? ` It asks ${tool.asks.join(", ")}.` : ""}${tool.sends ? ` It sends: ${tool.sends}` : ""}`)}
+              >${reach}</span>
+            `}
             ${tool.writes && html`<span class="chip" ...${tip("writesFiles")}>Changes files</span>`}
             ${tool.costs && html`<span class="chip" ...${tip("toolCosts")}>${tool.costs}</span>`}
             ${status && !status.ok && html`<span class="chip bad clip" style=${{ maxWidth: "100%" }}>${status.why}</span>`}
           </div>
         </div>
         <span class="row">
-          ${canCheck(tool) && html`<button type="button" class="quiet" disabled=${busy} onClick=${check} ...${tip("checkTool")}>${busy ? "Checking…" : "Check"}</button>`}
-          ${!tool.talk && html`<button type="button" class="button" onClick=${onTry} ...${tip("tryTool")}>Try it</button>`}
-          <label class="switch" ...${tip("toolSwitch")}><input type="checkbox" role="switch" aria-label=${`Models may use ${tool.name}`} checked=${own !== "off"} onChange=${(event) => attempt("saveSettings", { tools: without(state.settings.tools, tool.id, event.target.checked ? undefined : "off") })} /><i></i></label>
+          ${canCheck(tool) && html`
+            <button type="button" class="quiet" disabled=${busy} onClick=${check} ...${tip("checkTool")}>
+              ${busy ? "Checking…" : "Check"}
+            </button>
+          `}
+          ${!tool.talk && html`
+            <button type="button" class="button" onClick=${onTry} ...${tip("tryTool")}>Try it</button>
+          `}
+          <label class="switch" ...${tip("toolSwitch")}>
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label=${`Models may use ${tool.name}`}
+              checked=${own !== "off"}
+              onChange=${(event) => attempt("saveSettings", { tools: without(state.settings.tools, tool.id, event.target.checked ? undefined : "off") })}
+            />
+            <i></i>
+          </label>
         </span>
       </li>
     `;
@@ -225,25 +338,61 @@ export function TryTool({ tool, close }) {
       <p class="muted">${tool.about}</p>
       <form class="try" onSubmit=${run}>
         <div class="stack">
-          ${
-            needsTarget &&
-            html`<label class="field" ...${tip("engagementPick")}><span>Engagement</span><select value=${engagementId ?? ""} onChange=${(event) => setEngagement(event.target.value)}>${!state.engagements.length && html`<option value="">None yet</option>`}${state.engagements.map((entry) => html`<option key=${entry.id} value=${entry.id}>${entry.name}</option>`)}</select></label>
-          <button type="button" class="button" style=${{ justifySelf: "start" }} onClick=${practice} ...${tip("practice")}><${Icon} name="target" />Use the practice target</button>`
-          }
-          ${needsFolder && html`<label class="field" ...${tip("folder")}><span>Folder</span><input class="mono" value=${folder} onInput=${(event) => setFolder(event.target.value)} /></label>`}
-          <${Arguments} key=${JSON.stringify(needsTarget && engagementId)} tool=${tool} args=${args} onChange=${setArgs} />
-          <div class="row"><button class="button primary" disabled=${busy || (needsTarget && !engagementId)} ...${tip("tryTool")}>${busy ? "Working…" : "Run"}</button>${busy && tool.reach === "linux" && state.linux?.work && html`<span class="shine small" role="status">${state.linux.work.text}</span>`}${tool.costs && html`<span class="muted small">Costs ${tool.costs}.</span>`}${tool.sends && html`<span class="muted small">Sends: ${tool.sends}</span>`}</div>
+          ${needsTarget &&
+          html`
+            <label class="field" ...${tip("engagementPick")}>
+              <span>Engagement</span>
+              <select value=${engagementId ?? ""} onChange=${(event) => setEngagement(event.target.value)}>
+                ${!state.engagements.length && html`<option value="">None yet</option>`}
+                ${state.engagements.map((entry) => html`<option key=${entry.id} value=${entry.id}>${entry.name}</option>`)}
+              </select>
+            </label>
+            <button
+              type="button"
+              class="button"
+              style=${{ justifySelf: "start" }}
+              onClick=${practice}
+              ...${tip("practice")}
+            ><${Icon} name="target" />Use the practice target</button>
+          `}
+          ${needsFolder && html`
+            <label class="field" ...${tip("folder")}>
+              <span>Folder</span>
+              <input class="mono" value=${folder} onInput=${(event) => setFolder(event.target.value)} />
+            </label>
+          `}
+          <${Arguments}
+            key=${JSON.stringify(needsTarget && engagementId)}
+            tool=${tool}
+            args=${args}
+            onChange=${setArgs}
+          />
+          <div class="row">
+            <button
+              class="button primary"
+              disabled=${busy || (needsTarget && !engagementId)}
+              ...${tip("tryTool")}
+            >${busy ? "Working…" : "Run"}</button>
+            ${busy && tool.reach === "linux" && state.linux?.work && html`<span class="shine small" role="status">${state.linux.work.text}</span>`}
+            ${tool.costs && html`<span class="muted small">Costs ${tool.costs}.</span>`}
+            ${tool.sends && html`<span class="muted small">Sends: ${tool.sends}</span>`}
+          </div>
         </div>
         <div class="stack">
-          ${
-            result
-              ? html`<p class="row"><span class=${`chip ${result.error ? "warn" : "ok"}`}>${result.error ? "Did not work" : "Done"}</span><span class="muted small">${duration(result.ms)}, exactly what a model gets</span></p>
-            ${result.images?.map((url) => html`<img class="result-picture" src=${url} alt="Result" />`)}
-            <pre class="output" style=${{ maxHeight: "52vh" }}>${visible(result.error ?? result.text)}</pre>`
-              : html`<div class="empty">The result appears here, exactly as a model would get it.</div>`
-          }
+          ${result
+            ? html`
+              <p class="row">
+                <span class=${`chip ${result.error ? "warn" : "ok"}`}>
+                  ${result.error ? "Did not work" : "Done"}
+                </span>
+                <span class="muted small">${duration(result.ms)}, exactly what a model gets</span>
+              </p>
+              ${result.images?.map((url) => html`<img class="result-picture" src=${url} alt="Result" />`)}
+              <pre class="output" style=${{ maxHeight: "52vh" }}>${visible(result.error ?? result.text)}</pre>
+            `
+            : html`<div class="empty">The result appears here, exactly as a model would get it.</div>`}
         </div>
       </form>
-    <//>
+    </ />
   `;
 }

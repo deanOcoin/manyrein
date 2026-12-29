@@ -687,35 +687,130 @@ export function FlowEditor({ saved }) {
   return html`
     <div class="flow-page">
       <header class="topbar">
-        <button type="button" class="button" onClick=${() => set({ flowId: undefined })} ...${tip("allFlows")}><${Icon} name="back" />Flows</button>
-        <input class="title-field" aria-label="Name of the flow" value=${flow.name} onInput=${(event) => change((before) => ({ ...before, name: event.target.value }), "name")} ...${tip("flowName")} />
-        <span class="chip" ...${tip(isOwn ? "flowSaved" : "flowBuiltIn")}>${saving || (isOwn ? "Your own" : saved ? "Comes with the app" : "New")}</span>
+        <button
+          type="button"
+          class="button"
+          onClick=${() => set({ flowId: undefined })}
+          ...${tip("allFlows")}
+        ><${Icon} name="back" />Flows</button>
+        <input
+          class="title-field"
+          aria-label="Name of the flow"
+          value=${flow.name}
+          onInput=${(event) => change((before) => ({ ...before, name: event.target.value }), "name")}
+          ...${tip("flowName")}
+        />
+        <span class="chip" ...${tip(isOwn ? "flowSaved" : "flowBuiltIn")}>
+          ${saving || (isOwn ? "Your own" : saved ? "Comes with the app" : "New")}
+        </span>
         <span class="push row">
           <${IconButton} icon="undo" tipKey="undoEdit" disabled=${!canUndo} onClick=${undo} />
           <${IconButton} icon="redo" tipKey="redoEdit" disabled=${!canRedo} onClick=${redo} />
           <${SetupButtons} options=${{ mode: `flow:${flow.id ?? "new"}` }} flow=${flow} />
-          <button type="button" class="button primary" onClick=${use} ...${tip("useFlow")}><${Icon} name="play" />Use it</button>
+          <button type="button" class="button primary" onClick=${use} ...${tip("useFlow")}>
+            <${Icon} name="play" />
+            Use it
+          </button>
         </span>
       </header>
       <div class="flow-body">
-        <div class="flow editable" ref=${root} tabindex="0" role="application" aria-label="Flow editor. Tab moves through the steps, N adds one, arrows move what is chosen." onPointerDown=${onPointerDown} onPointerMove=${onPointerMove} onDblClick=${onDoubleClick} onKeyDown=${onKeyDown} onCopy=${onCopy} onCut=${onCopy} onPaste=${onPaste}>
+        <div
+          class="flow editable"
+          ref=${root}
+          tabindex="0"
+          role="application"
+          aria-label="Flow editor. Tab moves through the steps, N adds one, arrows move what is chosen."
+          onPointerDown=${onPointerDown}
+          onPointerMove=${onPointerMove}
+          onDblClick=${onDoubleClick}
+          onKeyDown=${onKeyDown}
+          onCopy=${onCopy}
+          onCut=${onCopy}
+          onPaste=${onPaste}
+        >
           <canvas></canvas>
-          <div class="flow-world">${flow.nodes.map((node) => html`<${Card} key=${node.id} node=${node} editable chosen=${chosen.has(node.id)} problem=${problemOf(node.id)} attach=${attach} />`)}</div>
+          <div class="flow-world">
+            ${flow.nodes.map((node) => html`
+              <${Card}
+                key=${node.id}
+                node=${node}
+                editable
+                chosen=${chosen.has(node.id)}
+                problem=${problemOf(node.id)}
+                attach=${attach}
+              />
+            `)}
+          </div>
           <div class="flow-lasso" ref=${lasso}></div>
-          ${edge && html`<div class="flow-line-tools flow-over" ref=${lineTools}><${LineTools} edge=${edge} isLoop=${closesLoop(flow, edge)} change=${(max) => change((before) => ({ ...before, edges: before.edges.map((other) => (keyOf(other) === line ? { from: other.from, out: other.out, to: other.to, ...(max && { max }) } : other)) }))} insert=${(event) => setAdding({ ...place(event), split: line, at: stage.current.middle(edge) })} remove=${remove} /></div>`}
-          ${adding && html`<${QuickAdd} isBetween=${Boolean(adding.split)} style=${{ left: `${adding.left}px`, top: `${adding.top}px` }} onPick=${(kind, tool) => add(kind, { ...adding, tool })} close=${() => (setAdding(), root.current.focus())} />`}
+          ${edge && html`
+            <div class="flow-line-tools flow-over" ref=${lineTools}>
+              <${LineTools}
+                edge=${edge}
+                isLoop=${closesLoop(flow, edge)}
+                change=${(max) => change((before) => ({ ...before, edges: before.edges.map((other) => (keyOf(other) === line ? { from: other.from, out: other.out, to: other.to, ...(max && { max }) } : other)) }))}
+                insert=${(event) => setAdding({ ...place(event), split: line, at: stage.current.middle(edge) })}
+                remove=${remove}
+              />
+            </div>
+          `}
+          ${adding && html`
+            <${QuickAdd}
+              isBetween=${Boolean(adding.split)}
+              style=${{ left: `${adding.left}px`, top: `${adding.top}px` }}
+              onPick=${(kind, tool) => add(kind, { ...adding, tool })}
+              close=${() => (setAdding(), root.current.focus())}
+            />
+          `}
           <div class="flow-bar flow-over">
-            <button type="button" class="button primary" onClick=${(event) => setAdding(adding ? undefined : { ...place({ clientX: event.currentTarget.getBoundingClientRect().left, clientY: event.currentTarget.getBoundingClientRect().top - 380 }), from: only && outsOf(only)[0] ? only.id : undefined, out: only && outsOf(only)[0] })} ...${tip("addStep")}><${Icon} name="plus" />Add step</button>
+            <button
+              type="button"
+              class="button primary"
+              onClick=${(event) => setAdding(adding ? undefined : { ...place({ clientX: event.currentTarget.getBoundingClientRect().left, clientY: event.currentTarget.getBoundingClientRect().top - 380 }), from: only && outsOf(only)[0] ? only.id : undefined, out: only && outsOf(only)[0] })}
+              ...${tip("addStep")}
+            ><${Icon} name="plus" />Add step</button>
             <${IconButton} icon="tidy" tipKey="tidyFlow" onClick=${arrange} />
             <${IconButton} icon="fit" tipKey="fitFlow" onClick=${() => stage.current.fit()} />
-            <${IconButton} icon="minus" tipKey="zoomOut" onClick=${() => stage.current.zoom(0.8, undefined, { glide: true })} />
-            <button type="button" class="quiet num" ref=${percent} onClick=${() => stage.current.zoom(1 / stage.current.view.k, undefined, { glide: true })} ...${tip("zoomReset")}>100%</button>
-            <${IconButton} icon="plus" tipKey="zoomIn" onClick=${() => stage.current.zoom(1.25, undefined, { glide: true })} />
+            <${IconButton}
+              icon="minus"
+              tipKey="zoomOut"
+              onClick=${() => stage.current.zoom(0.8, undefined, { glide: true })}
+            />
+            <button
+              type="button"
+              class="quiet num"
+              ref=${percent}
+              onClick=${() => stage.current.zoom(1 / stage.current.view.k, undefined, { glide: true })}
+              ...${tip("zoomReset")}
+            >100%</button>
+            <${IconButton}
+              icon="plus"
+              tipKey="zoomIn"
+              onClick=${() => stage.current.zoom(1.25, undefined, { glide: true })}
+            />
           </div>
           <${SmallMap} stage=${stage} canvas=${map} />
         </div>
         <aside class="flow-side" aria-label="Details of the step">
-          ${only ? html`<${Inspector} key=${only.id} node=${only} flow=${flow} patch=${(values, merge, renamed) => patch(only.id, values, merge, renamed)} connect=${(out, to) => connect(only.id, out, to)} cut=${(edge) => change((before) => ({ ...before, edges: before.edges.filter((other) => other !== edge) }))} remove=${remove} copy=${() => paste(picked())} problems=${problems.filter((problem) => problem.id === only.id)} />` : chosen.size > 1 ? html`<${ManyChosen} count=${chosen.size} remove=${remove} copy=${() => paste(picked())} />` : html`<${Overview} flow=${flow} change=${change} problems=${problems} show=${(id) => (choose([id]), stage.current.reveal(flow.nodes.find((node) => node.id === id)))} />`}
+          ${only ? html`
+            <${Inspector}
+              key=${only.id}
+              node=${only}
+              flow=${flow}
+              patch=${(values, merge, renamed) => patch(only.id, values, merge, renamed)}
+              connect=${(out, to) => connect(only.id, out, to)}
+              cut=${(edge) => change((before) => ({ ...before, edges: before.edges.filter((other) => other !== edge) }))}
+              remove=${remove}
+              copy=${() => paste(picked())}
+              problems=${problems.filter((problem) => problem.id === only.id)}
+            />
+          ` : chosen.size > 1 ? html`<${ManyChosen} count=${chosen.size} remove=${remove} copy=${() => paste(picked())} />` : html`
+            <${Overview}
+              flow=${flow}
+              change=${change}
+              problems=${problems}
+              show=${(id) => (choose([id]), stage.current.reveal(flow.nodes.find((node) => node.id === id)))}
+            />
+          `}
         </aside>
       </div>
     </div>
@@ -764,16 +859,43 @@ function SmallMap({ stage, canvas }) {
     event.currentTarget.setPointerCapture?.(event.pointerId);
     stage.current.goTo({ x: event.clientX - box.left, y: event.clientY - box.top });
   };
-  return html`<canvas class="flow-map flow-over" ref=${canvas} onPointerDown=${go} onPointerMove=${go} aria-hidden="true" ...${tip("smallMap")}></canvas>`;
+  return html`
+    <canvas
+      class="flow-map flow-over"
+      ref=${canvas}
+      onPointerDown=${go}
+      onPointerMove=${go}
+      aria-hidden="true"
+      ...${tip("smallMap")}
+    ></canvas>
+  `;
 }
 
 const LineTools = ({ edge, isLoop, change, insert, remove }) => html`
   <div class="line-tools">
-    ${
-      isLoop || edge.max
-        ? html`<span class="small" ...${tip("loopLimit")}>At most</span><${IconButton} icon="minus" tipKey="loopLimit" disabled=${edge.max <= 1} onClick=${() => change(Math.max(1, (edge.max ?? 2) - 1))} /><b class="num">${edge.max ?? "∞"}</b><${IconButton} icon="plus" tipKey="loopLimit" disabled=${edge.max >= LIMITS.rounds} onClick=${() => change(Math.min(LIMITS.rounds, (edge.max ?? 0) + 1))} /><span class="small muted">times</span>`
-        : html`<button type="button" class="quiet" onClick=${() => change(3)} ...${tip("loopLimit")}>Set a limit</button>`
-    }
+    ${isLoop || edge.max
+      ? html`
+        <span class="small" ...${tip("loopLimit")}>At most</span>
+        <${IconButton}
+          icon="minus"
+          tipKey="loopLimit"
+          disabled=${edge.max <= 1}
+          onClick=${() => change(Math.max(1, (edge.max ?? 2) - 1))}
+        />
+        <b class="num">${edge.max ?? "∞"}</b>
+        <${IconButton}
+          icon="plus"
+          tipKey="loopLimit"
+          disabled=${edge.max >= LIMITS.rounds}
+          onClick=${() => change(Math.min(LIMITS.rounds, (edge.max ?? 0) + 1))}
+        />
+        <span class="small muted">times</span>
+      `
+      : html`
+        <button type="button" class="quiet" onClick=${() => change(3)} ...${tip("loopLimit")}>
+          Set a limit
+        </button>
+      `}
     <${IconButton} icon="bolt" tipKey="insertStep" onClick=${insert} />
     <${IconButton} icon="trash" tipKey="removeLine" onClick=${remove} />
   </div>
@@ -832,9 +954,31 @@ function QuickAdd({ style, onPick, close, isBetween }) {
   };
   return html`
     <div class="quick-add" style=${style} role="dialog" aria-label="Add a step" onKeyDown=${onKeyDown}>
-      <input autofocus ref=${(element) => element && document.activeElement !== element && !query && element.focus({ preventScroll: true })} placeholder="Add a step, or search all tools" value=${query} aria-label="Search steps and tools" onInput=${(event) => (setQuery(event.target.value), setAt(0))} />
+      <input
+        autofocus
+        ref=${(element) => element && document.activeElement !== element && !query && element.focus({ preventScroll: true })}
+        placeholder="Add a step, or search all tools"
+        value=${query}
+        aria-label="Search steps and tools"
+        onInput=${(event) => (setQuery(event.target.value), setAt(0))}
+      />
       <div class="quick-list" ref=${list} role="listbox">
-        ${all.map((entry, n) => html`<button type="button" key=${entry.id} class="option" role="option" aria-selected=${n === chosen} onPointerMove=${(event) => isMoved(event) && setAt(n)} onClick=${entry.pick}><${Icon} name=${entry.icon} /><b>${entry.name}</b><span></span><small>${entry.about}</small></button>`)}
+        ${all.map((entry, n) => html`
+          <button
+            type="button"
+            key=${entry.id}
+            class="option"
+            role="option"
+            aria-selected=${n === chosen}
+            onPointerMove=${(event) => isMoved(event) && setAt(n)}
+            onClick=${entry.pick}
+          >
+            <${Icon} name=${entry.icon} />
+            <b>${entry.name}</b>
+            <span></span>
+            <small>${entry.about}</small>
+          </button>
+        `)}
         ${!all.length && html`<p class="muted small" style=${{ padding: "10px" }}>Nothing is called like that.</p>`}
       </div>
     </div>
@@ -847,16 +991,44 @@ function Overview({ flow, change, problems, show }) {
   const steps = flow.nodes.filter((node) => !["start", "note"].includes(node.kind)).length;
   return html`
     <h2>About this flow</h2>
-    <label class="field" ...${tip("flowAbout")}><span>What is it good for?</span><textarea rows="3" value=${flow.about} onInput=${(event) => change((before) => ({ ...before, about: event.target.value }), "about")}></textarea></label>
-    <p class="muted small">${steps} ${steps === 1 ? "step" : "steps"}. Steps without a model of their own use the task's main model, so you can change it later in one place.</p>
+    <label class="field" ...${tip("flowAbout")}>
+      <span>What is it good for?</span>
+      <textarea
+        rows="3"
+        value=${flow.about}
+        onInput=${(event) => change((before) => ({ ...before, about: event.target.value }), "about")}
+      ></textarea>
+    </label>
+    <p class="muted small">
+      ${steps} ${steps === 1 ? "step" : "steps"}
+      . Steps without a model of their own use the task's main model, so you can change it later in one place.
+    </p>
     <section class="stack" style=${{ gap: "6px" }}>
       <h3 ...${tip("flowProblems")}>${problems.length ? "Worth a look" : "Ready to use"}</h3>
-      ${problems.length ? problems.map((problem) => html`<button type="button" key=${problem.text} class=${`problem ${problem.stops ? "bad" : ""}`} disabled=${!problem.id} onClick=${() => show(problem.id)}><${Icon} name="alert" size=${14} /><span>${problem.id && html`<b>${flow.nodes.find((node) => node.id === problem.id)?.name}. </b>`}${problem.text}</span></button>`) : html`<p class="row"><span class="chip ok"><${Icon} name="check" size=${12} />No problems found</span></p>`}
+      ${problems.length ? problems.map((problem) => html`
+        <button
+          type="button"
+          key=${problem.text}
+          class=${`problem ${problem.stops ? "bad" : ""}`}
+          disabled=${!problem.id}
+          onClick=${() => show(problem.id)}
+        >
+          <${Icon} name="alert" size=${14} />
+          <span>
+            ${problem.id && html`<b>${flow.nodes.find((node) => node.id === problem.id)?.name}. </b>`}
+            ${problem.text}
+          </span>
+        </button>
+      `) : html`
+        <p class="row"><span class="chip ok"><${Icon} name="check" size=${12} />No problems found</span></p>
+      `}
     </section>
     <section class="stack hints">
       <h3>How to</h3>
       <ul>
-        <li>Pull a line from the dot at a step's right edge to the next step, or let go in the open to add one.</li>
+        <li>
+          Pull a line from the dot at a step's right edge to the next step, or let go in the open to add one.
+        </li>
         <li>Double-click the background, or press <kbd>N</kbd>, to add a step anywhere.</li>
         <li>Hold <kbd>Shift</kbd> and drag to choose several steps.</li>
         <li>A line that leads back makes a loop. Click it to set how often.</li>
@@ -868,7 +1040,16 @@ function Overview({ flow, change, problems, show }) {
 const ManyChosen = ({ count, remove, copy }) => html`
   <h2>${count} steps</h2>
   <p class="muted">Drag one to move them all. Copy and paste works between flows, too.</p>
-  <div class="row"><button type="button" class="button" onClick=${copy} ...${tip("copyStep")}><${Icon} name="copies" />Duplicate</button><button type="button" class="button danger" onClick=${remove} ...${tip("removeStep")}><${Icon} name="trash" />Remove</button></div>
+  <div class="row">
+    <button type="button" class="button" onClick=${copy} ...${tip("copyStep")}>
+      <${Icon} name="copies" />
+      Duplicate
+    </button>
+    <button type="button" class="button danger" onClick=${remove} ...${tip("removeStep")}>
+      <${Icon} name="trash" />
+      Remove
+    </button>
+  </div>
 `;
 
 const LABELS = { model: "Model", helper: "Cheaper helper", partner: "Takes turns with", judge: "Judge" };
@@ -883,13 +1064,29 @@ function ModelField({ name, node, patch }) {
         onPick: (slug) => patch({ [name]: slug }),
       },
     });
-  return html`<div class="field" ...${tip(`flow_${name}`)}><span>${LABELS[name]}</span><button type="button" class="menu-button field" onClick=${pick}><${Icon} name="layers" /><span class="clip" style=${{ flex: 1, textAlign: "left" }}>${node[name] ? modelName(node[name]) : ({ model: "The task's main model", judge: "The task's main model" }[name] ?? "Nobody")}</span><${Icon} name="down" size=${13} /></button></div>`;
+  return html`
+    <div class="field" ...${tip(`flow_${name}`)}>
+      <span>${LABELS[name]}</span>
+      <button type="button" class="menu-button field" onClick=${pick}>
+        <${Icon} name="layers" />
+        <span class="clip" style=${{ flex: 1, textAlign: "left" }}>
+          ${node[name] ? modelName(node[name]) : ({ model: "The task's main model", judge: "The task's main model" }[name] ?? "Nobody")}
+        </span>
+        <${Icon} name="down" size=${13} />
+      </button>
+    </div>
+  `;
 }
 
 const Choices = ({ name, table, value, onPick, title }) => html`
   <fieldset class="choices-list" ...${tip(`flow_${name}`)}>
     <legend>${title}</legend>
-    ${Object.entries(table).map(([id, [label, text]]) => html`<label key=${id} class="check"><input type="radio" name=${name} checked=${value === id} onChange=${() => onPick(id)} /><span>${label}<br /><span class="muted small">${text}</span></span></label>`)}
+    ${Object.entries(table).map(([id, [label, text]]) => html`
+      <label key=${id} class="check">
+        <input type="radio" name=${name} checked=${value === id} onChange=${() => onPick(id)} />
+        <span>${label}<br /><span class="muted small">${text}</span></span>
+      </label>
+    `)}
   </fieldset>
 `;
 
@@ -919,8 +1116,35 @@ function PromptField({ node, flow, patch, label, placeholder, rows = 7 }) {
     );
   };
   return html`
-    <div class="field"><label class="field" ...${tip("flow_prompt")}><span>${label}</span><textarea ref=${box} rows=${rows} placeholder=${placeholder} value=${node.prompt ?? ""} onInput=${(event) => patch({ prompt: event.target.value })}></textarea></label>
-      ${node.kind !== "note" && html`<div class="places">${names.map((name) => html`<button type="button" key=${name} class="chip" onClick=${() => insert(name)} ...${customTip(`{{${name}}}`, VARIABLES[name] ?? `What "${name}" said.`)}>${name}</button>`)}${!all && steps.length > 6 && html`<button type="button" class="quiet" onClick=${() => setAll(true)}>${steps.length - 6} more</button>`}</div>`}
+    <div class="field">
+      <label class="field" ...${tip("flow_prompt")}>
+        <span>${label}</span>
+        <textarea
+          ref=${box}
+          rows=${rows}
+          placeholder=${placeholder}
+          value=${node.prompt ?? ""}
+          onInput=${(event) => patch({ prompt: event.target.value })}
+        ></textarea>
+      </label>
+      ${node.kind !== "note" && html`
+        <div class="places">
+          ${names.map((name) => html`
+            <button
+              type="button"
+              key=${name}
+              class="chip"
+              onClick=${() => insert(name)}
+              ...${customTip(`{{${name}}}`, VARIABLES[name] ?? `What "${name}" said.`)}
+            >${name}</button>
+          `)}
+          ${!all && steps.length > 6 && html`
+            <button type="button" class="quiet" onClick=${() => setAll(true)}>
+              ${steps.length - 6} more
+            </button>
+          `}
+        </div>
+      `}
     </div>
   `;
 }
@@ -952,16 +1176,34 @@ const SWITCHES = {
 function Ways({ node, flow, connect, cut }) {
   const nameOf = (id) => flow.nodes.find((other) => other.id === id)?.name;
   const goals = flow.nodes.filter((other) => !["start", "note"].includes(other.kind));
-  return html`<div class="field" ...${tip("flow_ways")}><span>Goes on with</span>
-    ${outsOf(node).map((out) => {
-      const edges = waysFrom(flow, node.id, out);
-      return html`<div key=${out} class="row wrap">
-        ${outsOf(node).length > 1 && html`<span class="muted small">${out}:</span>`}
-        ${edges.map((edge) => html`<span key=${edge.to} class="chip with-cross">${nameOf(edge.to)}<${IconButton} icon="close" tipKey="removeLine" onClick=${() => cut(edge)} /></span>`)}
-        <select class="connect" aria-label=${`Connect "${out}" to`} value="" onChange=${(event) => (connect(out, event.target.value), (event.target.value = ""))}><option value="">Connect to…</option>${goals.filter((goal) => !edges.some((edge) => edge.to === goal.id)).map((goal) => html`<option key=${goal.id} value=${goal.id}>${goal.name}</option>`)}</select>
-      </div>`;
-    })}
-  </div>`;
+  return html`
+    <div class="field" ...${tip("flow_ways")}>
+      <span>Goes on with</span>
+      ${outsOf(node).map((out) => {
+        const edges = waysFrom(flow, node.id, out);
+        return html`
+          <div key=${out} class="row wrap">
+            ${outsOf(node).length > 1 && html`<span class="muted small">${out}:</span>`}
+            ${edges.map((edge) => html`
+              <span key=${edge.to} class="chip with-cross">
+                ${nameOf(edge.to)}
+                <${IconButton} icon="close" tipKey="removeLine" onClick=${() => cut(edge)} />
+              </span>
+            `)}
+            <select
+              class="connect"
+              aria-label=${`Connect "${out}" to`}
+              value=""
+              onChange=${(event) => (connect(out, event.target.value), (event.target.value = ""))}
+            >
+              <option value="">Connect to…</option>
+              ${goals.filter((goal) => !edges.some((edge) => edge.to === goal.id)).map((goal) => html`<option key=${goal.id} value=${goal.id}>${goal.name}</option>`)}
+            </select>
+          </div>
+        `;
+      })}
+    </div>
+  `;
 }
 
 function Inspector({ node, flow, patch, connect, cut, remove, copy, problems }) {
@@ -972,39 +1214,190 @@ function Inspector({ node, flow, patch, connect, cut, remove, copy, problems }) 
     (name) => has(name) && !(name === "clean" && talkOf(node) !== "main"),
   );
   return html`
-    <div class="row"><span class="ficon"><${Icon} name=${tool?.pack.icon ?? kind.icon} /></span><div><h2>${kind.name}</h2><p class="muted small">${kind.about}</p></div></div>
-    ${problems.map((problem) => html`<p key=${problem.text} class=${`problem ${problem.stops ? "bad" : ""}`}><${Icon} name="alert" size=${14} /><span>${problem.text}</span></p>`)}
-    ${node.kind !== "start" && node.kind !== "note" && html`<label class="field" ...${tip("stepName")}><span>Name</span><${TextField} maxlength="60" value=${node.name} onSave=${(name) => (name ? patch({ name }) : false)} /></label>`}
-    ${node.kind === "start" && html`<p>Everything starts with what you write in the task. {{request}} stands for it in later steps.</p>`}
+    <div class="row">
+      <span class="ficon"><${Icon} name=${tool?.pack.icon ?? kind.icon} /></span>
+      <div><h2>${kind.name}</h2><p class="muted small">${kind.about}</p></div>
+    </div>
+    ${problems.map((problem) => html`
+      <p key=${problem.text} class=${`problem ${problem.stops ? "bad" : ""}`}>
+        <${Icon} name="alert" size=${14} />
+        <span>${problem.text}</span>
+      </p>
+    `)}
+    ${node.kind !== "start" && node.kind !== "note" && html`
+      <label class="field" ...${tip("stepName")}>
+        <span>Name</span>
+        <${TextField} maxlength="60" value=${node.name} onSave=${(name) => (name ? patch({ name }) : false)} />
+      </label>
+    `}
+    ${node.kind === "start" && html`
+      <p>Everything starts with what you write in the task. {{request}} stands for it in later steps.</p>
+    `}
     ${has("tool") && html`<${ToolField} node=${node} patch=${patch} />`}
-    ${tool && html`<${Arguments} key=${tool.id} tool=${tool} args=${node.args} places onChange=${(args) => patch({ args })} />`}
+    ${tool && html`
+      <${Arguments}
+        key=${tool.id}
+        tool=${tool}
+        args=${node.args}
+        places
+        onChange=${(args) => patch({ args })}
+      />
+    `}
     ${has("model") && html`<${ModelField} name="model" node=${node} patch=${patch} />`}
     ${has("models") && html`<${RacersField} node=${node} patch=${patch} />`}
-    ${has("over") && html`<${Choices} name="over" title="For each what?" table=${OVER} value=${node.over ?? "list"} onPick=${(over) => patch({ over })} />`}
-    ${has("lines") && node.over === "lines" && html`<label class="field" ...${tip("flow_lines")}><span>The items, one per line</span><textarea rows="4" value=${node.lines ?? ""} onInput=${(event) => patch({ lines: event.target.value })}></textarea></label>`}
-    ${has("prompt") && html`<${PromptField} node=${node} flow=${flow} patch=${patch} label=${PROMPTS[node.kind][0]} placeholder=${PROMPTS[node.kind][1]} rows=${["ask", "end", "decide"].includes(node.kind) ? 4 : 8} />`}
-    ${has("command") && html`<label class="field" ...${tip("flow_command")}><span>Command</span><input class="mono" placeholder="The task's check command" value=${node.command ?? ""} onInput=${(event) => patch({ command: event.target.value })} /></label>`}
+    ${has("over") && html`
+      <${Choices}
+        name="over"
+        title="For each what?"
+        table=${OVER}
+        value=${node.over ?? "list"}
+        onPick=${(over) => patch({ over })}
+      />
+    `}
+    ${has("lines") && node.over === "lines" && html`
+      <label class="field" ...${tip("flow_lines")}>
+        <span>The items, one per line</span>
+        <textarea
+          rows="4"
+          value=${node.lines ?? ""}
+          onInput=${(event) => patch({ lines: event.target.value })}
+        ></textarea>
+      </label>
+    `}
+    ${has("prompt") && html`
+      <${PromptField}
+        node=${node}
+        flow=${flow}
+        patch=${patch}
+        label=${PROMPTS[node.kind][0]}
+        placeholder=${PROMPTS[node.kind][1]}
+        rows=${["ask", "end", "decide"].includes(node.kind) ? 4 : 8}
+      />
+    `}
+    ${has("command") && html`
+      <label class="field" ...${tip("flow_command")}>
+        <span>Command</span>
+        <input
+          class="mono"
+          placeholder="The task's check command"
+          value=${node.command ?? ""}
+          onInput=${(event) => patch({ command: event.target.value })}
+        />
+      </label>
+    `}
     ${has("answers") && html`<${AnswersField} node=${node} patch=${patch} />`}
-    ${has("talk") && html`<${Choices} name="talk" title="Conversation" table=${TALK} value=${talkOf(node)} onPick=${(talk) => patch({ talk })} />`}
-    ${has("files") && html`<${Choices} name="files" title="The project's files" table=${FILES} value=${filesOf(node)} onPick=${(files) => patch({ files })} />`}
-    ${has("pick") && html`<${Choices} name="pick" title="Who wins?" table=${PICKS} value=${node.pick ?? "judge"} onPick=${(pick) => patch({ pick })} />`}
+    ${has("talk") && html`
+      <${Choices}
+        name="talk"
+        title="Conversation"
+        table=${TALK}
+        value=${talkOf(node)}
+        onPick=${(talk) => patch({ talk })}
+      />
+    `}
+    ${has("files") && html`
+      <${Choices}
+        name="files"
+        title="The project's files"
+        table=${FILES}
+        value=${filesOf(node)}
+        onPick=${(files) => patch({ files })}
+      />
+    `}
+    ${has("pick") && html`
+      <${Choices}
+        name="pick"
+        title="Who wins?"
+        table=${PICKS}
+        value=${node.pick ?? "judge"}
+        onPick=${(pick) => patch({ pick })}
+      />
+    `}
     ${has("judge") && node.pick !== "first" && html`<${ModelField} name="judge" node=${node} patch=${patch} />`}
-    ${has("together") && html`<label class="field" ...${tip("flow_together")}><span>At the same time</span><input class="num-field" type="number" min="1" max=${LIMITS.side} placeholder=${filesOf(node) === "change" ? 1 : 4} value=${node.together ?? ""} onInput=${(event) => patch({ together: event.target.value ? Number(event.target.value) : undefined })} /></label>`}
-    ${has("effort") && html`<label class="field" ...${tip("effort")}><span>Thinking</span><select value=${node.effort ?? ""} onChange=${(event) => patch({ effort: event.target.value || undefined })}><option value="">As the task is set</option><option value="low">Quick</option><option value="medium">Balanced</option><option value="high">Deep</option><option value="max">Maximum</option></select></label>`}
-    ${(has("helper") || has("partner")) && html`<details class="step"><summary ...${tip("flow_team")}><${Icon} name="swap" />Work with a second model</summary><div class="step-body"><${ModelField} name="helper" node=${node} patch=${patch} /><${ModelField} name="partner" node=${node} patch=${patch} /></div></details>`}
-    ${switches.map((name) => html`<label key=${name} class="check" ...${customTip(...SWITCHES[name])}><input type="checkbox" checked=${Boolean(node[name])} onChange=${(event) => patch({ [name]: event.target.checked || undefined })} /><span>${SWITCHES[name][0]}<br /><span class="muted small">${SWITCHES[name][1]}</span></span></label>`)}
+    ${has("together") && html`
+      <label class="field" ...${tip("flow_together")}>
+        <span>At the same time</span>
+        <input
+          class="num-field"
+          type="number"
+          min="1"
+          max=${LIMITS.side}
+          placeholder=${filesOf(node) === "change" ? 1 : 4}
+          value=${node.together ?? ""}
+          onInput=${(event) => patch({ together: event.target.value ? Number(event.target.value) : undefined })}
+        />
+      </label>
+    `}
+    ${has("effort") && html`
+      <label class="field" ...${tip("effort")}>
+        <span>Thinking</span>
+        <select
+          value=${node.effort ?? ""}
+          onChange=${(event) => patch({ effort: event.target.value || undefined })}
+        >
+          <option value="">As the task is set</option>
+          <option value="low">Quick</option>
+          <option value="medium">Balanced</option>
+          <option value="high">Deep</option>
+          <option value="max">Maximum</option>
+        </select>
+      </label>
+    `}
+    ${(has("helper") || has("partner")) && html`
+      <details class="step">
+        <summary ...${tip("flow_team")}><${Icon} name="swap" />Work with a second model</summary>
+        <div class="step-body">
+          <${ModelField} name="helper" node=${node} patch=${patch} />
+          <${ModelField} name="partner" node=${node} patch=${patch} />
+        </div>
+      </details>
+    `}
+    ${switches.map((name) => html`
+      <label key=${name} class="check" ...${customTip(...SWITCHES[name])}>
+        <input
+          type="checkbox"
+          checked=${Boolean(node[name])}
+          onChange=${(event) => patch({ [name]: event.target.checked || undefined })}
+        />
+        <span>${SWITCHES[name][0]}<br /><span class="muted small">${SWITCHES[name][1]}</span></span>
+      </label>
+    `)}
     ${outsOf(node).length > 0 && html`<${Ways} node=${node} flow=${flow} connect=${connect} cut=${cut} />`}
-    ${node.kind !== "start" && html`<div class="row"><button type="button" class="button" onClick=${copy} ...${tip("copyStep")}><${Icon} name="copies" />Duplicate</button><button type="button" class="button danger push" onClick=${remove} ...${tip("removeStep")}><${Icon} name="trash" />Remove</button></div>`}
+    ${node.kind !== "start" && html`
+      <div class="row">
+        <button type="button" class="button" onClick=${copy} ...${tip("copyStep")}>
+          <${Icon} name="copies" />
+          Duplicate
+        </button>
+        <button type="button" class="button danger push" onClick=${remove} ...${tip("removeStep")}>
+          <${Icon} name="trash" />
+          Remove
+        </button>
+      </div>
+    `}
   `;
 }
 
 function ToolField({ node, patch }) {
   // A name that came from the tool before goes with it; one of your own stays.
   const isGiven = [KINDS.tool.name, toolOf(node.tool)?.name].includes(node.name.replace(/ \d+$/, ""));
-  return html`<label class="field" ...${tip("flow_tool")}><span>Tool</span><select value=${node.tool ?? ""} onChange=${(event) => patch({ tool: event.target.value || undefined, args: undefined, ...(isGiven && { name: toolOf(event.target.value)?.name ?? node.name }) })}>
-    <option value="">Choose…</option>
-    ${state.packs.map((pack) => html`<optgroup key=${pack.id} label=${pack.name}>${pack.tools.filter((tool) => !tool.talk).map((tool) => html`<option key=${tool.id} value=${tool.id}>${tool.name}</option>`)}</optgroup>`)}
-  </select>${toolOf(node.tool) && html`<span class="muted small">${toolOf(node.tool).about}</span>`}</label>`;
+  return html`
+    <label class="field" ...${tip("flow_tool")}>
+      <span>Tool</span>
+      <select
+        value=${node.tool ?? ""}
+        onChange=${(event) => patch({ tool: event.target.value || undefined, args: undefined, ...(isGiven && { name: toolOf(event.target.value)?.name ?? node.name }) })}
+      >
+        <option value="">Choose…</option>
+        ${state.packs.map((pack) => html`
+          <optgroup key=${pack.id} label=${pack.name}>
+            ${pack.tools.filter((tool) => !tool.talk).map((tool) => html`<option key=${tool.id} value=${tool.id}>${tool.name}</option>`)}
+          </optgroup>
+        `)}
+      </select>
+      ${toolOf(node.tool) && html`<span class="muted small">${toolOf(node.tool).about}</span>`}
+    </label>
+  `;
 }
 
 function RacersField({ node, patch }) {
@@ -1017,10 +1410,30 @@ function RacersField({ node, patch }) {
         onPick: (slug) => patch({ models: n < models.length ? models.with(n, slug) : [...models, slug] }),
       },
     });
-  return html`<div class="field" ...${tip("flow_models")}><span>Racers</span>
-    ${models.map((slug, n) => html`<div key=${n} class="row"><button type="button" class="menu-button field" style=${{ flex: 1 }} onClick=${() => pick(n)}><${Icon} name="flag" /><span class="clip" style=${{ flex: 1, textAlign: "left" }}>${modelName(slug)}</span></button><${IconButton} icon="close" tipKey="removeRacer" onClick=${() => patch({ models: models.filter((_, i) => i !== n) })} /></div>`)}
-    ${models.length < 5 && html`<button type="button" class="button" onClick=${() => pick(models.length)}><${Icon} name="plus" />Add a racer</button>`}
-  </div>`;
+  return html`
+    <div class="field" ...${tip("flow_models")}>
+      <span>Racers</span>
+      ${models.map((slug, n) => html`
+        <div key=${n} class="row">
+          <button type="button" class="menu-button field" style=${{ flex: 1 }} onClick=${() => pick(n)}>
+            <${Icon} name="flag" />
+            <span class="clip" style=${{ flex: 1, textAlign: "left" }}>${modelName(slug)}</span>
+          </button>
+          <${IconButton}
+            icon="close"
+            tipKey="removeRacer"
+            onClick=${() => patch({ models: models.filter((_, i) => i !== n) })}
+          />
+        </div>
+      `)}
+      ${models.length < 5 && html`
+        <button type="button" class="button" onClick=${() => pick(models.length)}>
+          <${Icon} name="plus" />
+          Add a racer
+        </button>
+      `}
+    </div>
+  `;
 }
 
 /** Each answer has its own line, so a new name moves the line along, and words are only taken once they are complete. */
@@ -1041,10 +1454,35 @@ function AnswersField({ node, patch }) {
     );
     return false;
   };
-  return html`<div class="field" ...${tip("flow_answers")}><span>Answers, each with its own way out</span>
-    ${answers.map((answer, n) => html`<div key=${answer} class="row"><${TextField} maxlength="60" value=${answer} aria-label=${`Answer ${n + 1}`} onSave=${(text) => rename(n, text)} />${answers.length > 1 && html`<${IconButton} icon="close" tipKey="removeAnswer" onClick=${() => patch({ answers: answers.filter((_, i) => i !== n) }, "answers")} />`}</div>`)}
-    ${answers.length < 6 && html`<button type="button" class="button" onClick=${() => patch({ answers: [...answers, free()] }, "answers")}><${Icon} name="plus" />Add an answer</button>`}
-  </div>`;
+  return html`
+    <div class="field" ...${tip("flow_answers")}>
+      <span>Answers, each with its own way out</span>
+      ${answers.map((answer, n) => html`
+        <div key=${answer} class="row">
+          <${TextField}
+            maxlength="60"
+            value=${answer}
+            aria-label=${`Answer ${n + 1}`}
+            onSave=${(text) => rename(n, text)}
+          />
+          ${answers.length > 1 && html`
+            <${IconButton}
+              icon="close"
+              tipKey="removeAnswer"
+              onClick=${() => patch({ answers: answers.filter((_, i) => i !== n) }, "answers")}
+            />
+          `}
+        </div>
+      `)}
+      ${answers.length < 6 && html`
+        <button
+          type="button"
+          class="button"
+          onClick=${() => patch({ answers: [...answers, free()] }, "answers")}
+        ><${Icon} name="plus" />Add an answer</button>
+      `}
+    </div>
+  `;
 }
 
 export { EMPTY, boundsOf };

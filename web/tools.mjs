@@ -85,7 +85,12 @@ export function ToolChip({ slug }) {
   const tools = toolsOf(slug, { models: {} });
   const [tone, words] = summary(tools);
   if (!tone) return null; // only some of them have been used so far
-  return html`<span class=${`chip ${tone}`} ...${tip("toolChip", tools.map(({ id, look, why }) => `${TOOLS[id][0]}: ${LOOKS[look][2].toLowerCase()}${why ? ` (${why})` : ""}.`).join("\n"))}>${words}</span>`;
+  return html`
+    <span
+      class=${`chip ${tone}`}
+      ...${tip("toolChip", tools.map(({ id, look, why }) => `${TOOLS[id][0]}: ${LOOKS[look][2].toLowerCase()}${why ? ` (${why})` : ""}.`).join("\n"))}
+    >${words}</span>
+  `;
 }
 
 /** What a check costs: about 10,000 tokens to read and 1,500 to write. */
@@ -131,7 +136,9 @@ const Tool = ({ name, about, look, words, details }) => {
   const [tone, icon, said] = LOOKS[look];
   return html`
     <li class=${`tool ${look}`} ...${customTip(name, about)}>
-      <span style=${{ color: `var(--${tone || "muted"})` }}><${Icon} name=${icon} /></span><b>${name}</b><span class="muted small">${words ?? said}</span>
+      <span style=${{ color: `var(--${tone || "muted"})` }}><${Icon} name=${icon} /></span>
+      <b>${name}</b>
+      <span class="muted small">${words ?? said}</span>
       ${details.filter(Boolean).map((text) => html`<small key=${text}>${text}</small>`)}
     </li>
   `;
@@ -156,19 +163,47 @@ function ModelTools({ slug, task, options, access }) {
   return html`
     <section>
       <header class="row">
-        <span class="clip"><b>${model.name}</b> <span class="muted small">${hostName(model.host)}</span></span>
-        ${!model.plan && html`<button type="button" class=${`button push ${checkedAt ? "" : "primary"}`} disabled=${busy} onClick=${() => checkTools(slug)} ...${tip("testModel")}>${busy ? "Checking…" : checkedAt ? "Check again" : "Check now"}</button>`}
+        <span class="clip">
+          <b>${model.name}</b> <span class="muted small">${hostName(model.host)}</span>
+        </span>
+        ${!model.plan && html`
+          <button
+            type="button"
+            class=${`button push ${checkedAt ? "" : "primary"}`}
+            disabled=${busy}
+            onClick=${() => checkTools(slug)}
+            ...${tip("testModel")}
+          >${busy ? "Checking…" : checkedAt ? "Check again" : "Check now"}</button>
+        `}
       </header>
-      <p class="muted small" role="status">${
-        model.plan
+      <p class="muted small" role="status">
+        ${model.plan
           ? "Runs on your ChatGPT plan, past this app. A tool is confirmed as soon as the model has used it."
           : busy
             ? "It uses every tool once in a practice folder. That takes up to a minute, or longer with a slow model."
-            : `${checkedAt ? `Checked ${ago(checkedAt)}.` : "Not checked yet."} A check uses every tool once${cost == null ? "" : cost ? ` and costs about ${money(cost)}` : " and is free"}.`
-      }</p>
+            : `${checkedAt ? `Checked ${ago(checkedAt)}.` : "Not checked yet."} A check uses every tool once${cost == null ? "" : cost ? ` and costs about ${money(cost)}` : " and is free"}.`}
+      </p>
       <ul>
-        ${toolsOf(slug, options, task).map(({ id, look, why }) => html`<${Tool} key=${id} name=${TOOLS[id][0]} about=${`${TOOLS[id][1]} Codex calls it ${id}.`} look=${look} words=${look === "unused" && used[id] ? "Used" : undefined} details=${[why, look !== "off" && asks.includes(id) && `Asks you first each time, because access is set to "${access}".`, inThisTask(used[id], inTurns ? " by the two models" : "")]} />`)}
-        ${invented.map((id) => html`<${Tool} key=${id} name=${id} about="No such tool exists here. Models trained elsewhere sometimes ask for one; the app then tells them what to use instead." look="off" words="Does not exist" details=${[`The model asked for it ${times(used[id].used)} in this task.`]} />`)}
+        ${toolsOf(slug, options, task).map(({ id, look, why }) => html`
+          <${Tool}
+            key=${id}
+            name=${TOOLS[id][0]}
+            about=${`${TOOLS[id][1]} Codex calls it ${id}.`}
+            look=${look}
+            words=${look === "unused" && used[id] ? "Used" : undefined}
+            details=${[why, look !== "off" && asks.includes(id) && `Asks you first each time, because access is set to "${access}".`, inThisTask(used[id], inTurns ? " by the two models" : "")]}
+          />
+        `)}
+        ${invented.map((id) => html`
+          <${Tool}
+            key=${id}
+            name=${id}
+            about="No such tool exists here. Models trained elsewhere sometimes ask for one; the app then tells them what to use instead."
+            look="off"
+            words="Does not exist"
+            details=${[`The model asked for it ${times(used[id].used)} in this task.`]}
+          />
+        `)}
       </ul>
     </section>
   `;
@@ -182,18 +217,38 @@ function Packs({ task, options, change }) {
   const where = options.engagementId ? "engagement" : options.access;
   return html`
     <section>
-      <header class="row"><b>The app's own tools</b><button type="button" class="quiet push" onClick=${() => set({ page: "tools", taskId: null })} ...${tip("navTools")}>All tools</button></header>
+      <header class="row">
+        <b>The app's own tools</b>
+        <button
+          type="button"
+          class="quiet push"
+          onClick=${() => set({ page: "tools", taskId: null })}
+          ...${tip("navTools")}
+        >All tools</button>
+      </header>
       <ul>
         ${state.packs.map((pack) => {
           const usual = state.settings.packs?.[pack.id] ?? pack.usual[where];
           const now = options.packs?.[pack.id] ?? usual;
           const uses = pack.tools.reduce((sum, tool) => sum + (used[tool.id]?.used ?? 0), 0);
           const next = NEXT[now];
-          return html`<li key=${pack.id} class=${`tool ${now === "off" ? "off" : ""}`} ...${customTip(pack.name, `${pack.about} ${SETTINGS[now][1]}`)}>
-            <span class="muted"><${Icon} name=${pack.icon} /></span><b>${pack.name}</b>
-            <button type="button" class=${`chip pick ${now === "always" ? "accent" : ""}`} onClick=${() => change({ packs: without(options.packs, pack.id, next === usual ? undefined : next) })} aria-label=${`${pack.name}: ${SETTINGS[now][0]}. Click for ${SETTINGS[next][0]}`}>${SETTINGS[now][0]}</button>
-            ${uses > 0 && html`<small>Used ${times(uses)} in this task</small>`}
-          </li>`;
+          return html`
+            <li
+              key=${pack.id}
+              class=${`tool ${now === "off" ? "off" : ""}`}
+              ...${customTip(pack.name, `${pack.about} ${SETTINGS[now][1]}`)}
+            >
+              <span class="muted"><${Icon} name=${pack.icon} /></span>
+              <b>${pack.name}</b>
+              <button
+                type="button"
+                class=${`chip pick ${now === "always" ? "accent" : ""}`}
+                onClick=${() => change({ packs: without(options.packs, pack.id, next === usual ? undefined : next) })}
+                aria-label=${`${pack.name}: ${SETTINGS[now][0]}. Click for ${SETTINGS[next][0]}`}
+              >${SETTINGS[now][0]}</button>
+              ${uses > 0 && html`<small>Used ${times(uses)} in this task</small>`}
+            </li>
+          `;
         })}
       </ul>
       <p class="muted small">This holds for this task only. On the Tools page you set it for all.</p>
@@ -212,10 +267,29 @@ function SharedTools({ task, options, access }) {
     <section>
       <header><b>For every model</b></header>
       <ul>
-        <${Tool} name="Internet for commands" about="Commands such as curl or npm can reach websites. Searching the web and reading pages is a tool of the app and works without it." look=${online ? "on" : "off"} details=${[scoped ? "Only the hosts in the scope of this engagement." : online ? undefined : `Access is set to "${access}". Choose "Edit and internet" to open it.`]} />
-        ${serversOf(options).map(({ id, look, why, tools }) => html`<${Tool} key=${id} name=${id} about=${tools?.length ? `Extra tools: ${tools.join(", ")}` : "Extra tools you connected in Settings."} look=${look} words=${look === "works" ? `${tools.length} ${tools.length === 1 ? "tool" : "tools"} connected` : undefined} details=${[why, inThisTask(used[serverId(id)])]} />`)}
+        <${Tool}
+          name="Internet for commands"
+          about="Commands such as curl or npm can reach websites. Searching the web and reading pages is a tool of the app and works without it."
+          look=${online ? "on" : "off"}
+          details=${[scoped ? "Only the hosts in the scope of this engagement." : online ? undefined : `Access is set to "${access}". Choose "Edit and internet" to open it.`]}
+        />
+        ${serversOf(options).map(({ id, look, why, tools }) => html`
+          <${Tool}
+            key=${id}
+            name=${id}
+            about=${tools?.length ? `Extra tools: ${tools.join(", ")}` : "Extra tools you connected in Settings."}
+            look=${look}
+            words=${look === "works" ? `${tools.length} ${tools.length === 1 ? "tool" : "tools"} connected` : undefined}
+            details=${[why, inThisTask(used[serverId(id)])]}
+          />
+        `)}
       </ul>
-      <button type="button" class="quiet" onClick=${() => set({ page: "tools", taskId: null })} ...${tip("servers")}>${servers.length ? "Change extra tools" : "Connect extra tools"}</button>
+      <button
+        type="button"
+        class="quiet"
+        onClick=${() => set({ page: "tools", taskId: null })}
+        ...${tip("servers")}
+      >${servers.length ? "Change extra tools" : "Connect extra tools"}</button>
     </section>
   `;
 }
@@ -231,12 +305,25 @@ export function ToolsMenu({ task, options, roles, change }) {
   ]);
   const busy = slugs.some((slug) => state.checking.includes(slug));
   return html`
-    <${Menu} width=${430} label=${html`<span style=${{ color: `var(--${tone || "muted"})`, display: "flex" }}><${Icon} name=${{ ok: "check", bad: "alert" }[tone] ?? "gear"} /></span>${busy ? "Checking…" : words}`} ...${tip("tools")}>
-      ${() => html`<div class="tools">
-        <${Packs} task=${task} options=${options} change=${change} />
-        ${slugs.map((slug) => html`<${ModelTools} key=${slug} slug=${slug} task=${task} options=${options} access=${access} />`)}
-        <${SharedTools} task=${task} options=${options} access=${access} />
-      </div>`}
-    <//>
+    <${Menu}
+      width=${430}
+      label=${html`
+        <span style=${{ color: `var(--${tone || "muted"})`, display: "flex" }}>
+          <${Icon} name=${{ ok: "check", bad: "alert" }[tone] ?? "gear"} />
+        </span>
+        ${busy ? "Checking…" : words}
+      `}
+      ...${tip("tools")}
+    >
+      ${() => html`
+        <div class="tools">
+          <${Packs} task=${task} options=${options} change=${change} />
+          ${slugs.map((slug) => html`
+            <${ModelTools} key=${slug} slug=${slug} task=${task} options=${options} access=${access} />
+          `)}
+          <${SharedTools} task=${task} options=${options} access=${access} />
+        </div>
+      `}
+    </ />
   `;
 }

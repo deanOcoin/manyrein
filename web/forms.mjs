@@ -41,19 +41,58 @@ function Field({ name, schema, required, value, onChange, places }) {
   }, [value]);
   const label = html`<span>${nameOf(name)}${required ? "" : html` <span class="muted small">optional</span>`}</span>`;
   if (type === "boolean")
-    return html`<label class="check" ...${words}><input type="checkbox" checked=${value === true} onChange=${(event) => onChange(event.target.checked || undefined)} /><span>${nameOf(name)}${description && html`<br /><span class="muted small">${description}</span>`}</span></label>`;
+    return html`
+      <label class="check" ...${words}>
+        <input
+          type="checkbox"
+          checked=${value === true}
+          onChange=${(event) => onChange(event.target.checked || undefined)}
+        />
+        <span>
+          ${nameOf(name)}
+          ${description && html`<br /><span class="muted small">${description}</span>`}
+        </span>
+      </label>
+    `;
   if (options)
-    return html`<label class="field" ...${words}>${label}<select value=${value ?? ""} onChange=${(event) => onChange(event.target.value || undefined)}><option value="">${required ? "Choose…" : "Usual"}</option>${options.map((option) => html`<option key=${option} value=${option}>${option}</option>`)}</select></label>`;
+    return html`
+      <label class="field" ...${words}>
+        ${label}
+        <select value=${value ?? ""} onChange=${(event) => onChange(event.target.value || undefined)}>
+          <option value="">${required ? "Choose…" : "Usual"}</option>
+          ${options.map((option) => html`<option key=${option} value=${option}>${option}</option>`)}
+        </select>
+      </label>
+    `;
   const change = (event) => {
     setText(event.target.value);
     onChange((own.current = read(event.target.value, schema)));
   };
   const isLong = isList || type === "object" || type === "array" || LONG.test(name);
-  return html`<label class="field" ...${words}>${label}${
-    isLong
-      ? html`<textarea class="mono" rows=${isList ? 2 : 3} placeholder=${isList ? "One per line" : type === "string" ? "" : "JSON"} value=${text} onInput=${change}></textarea>`
-      : html`<input class=${type === "string" ? "" : "num-field"} type=${type === "string" || places ? "text" : "number"} placeholder=${description.slice(0, 70)} value=${text} onInput=${change} />`
-  }</label>`;
+  return html`
+    <label class="field" ...${words}>
+      ${label}
+      ${isLong
+        ? html`
+          <textarea
+            class="mono"
+            rows=${isList ? 2 : 3}
+            placeholder=${isList ? "One per line" : type === "string" ? "" : "JSON"}
+            value=${text}
+            onInput=${change}
+          ></textarea>
+        `
+        : html`
+          <input
+            class=${type === "string" ? "" : "num-field"}
+            type=${type === "string" || places ? "text" : "number"}
+            placeholder=${description.slice(0, 70)}
+            value=${text}
+            onInput=${change}
+          />
+        `}
+    </label>
+  `;
 }
 
 /** `places`: whether {{…}} may stand in for a value, as in a flow. */
@@ -68,6 +107,16 @@ export function Arguments({ tool, args, onChange, places }) {
   };
   return ordered.map(
     (name) =>
-      html`<${Field} key=${`${tool.id} ${name}`} name=${name} schema=${tool.input[name]} required=${tool.required.includes(name)} value=${args?.[name]} places=${places} onChange=${(value) => set(name, value)} />`,
+      html`
+        <${Field}
+          key=${`${tool.id} ${name}`}
+          name=${name}
+          schema=${tool.input[name]}
+          required=${tool.required.includes(name)}
+          value=${args?.[name]}
+          places=${places}
+          onChange=${(value) => set(name, value)}
+        />
+      `,
   );
 }
