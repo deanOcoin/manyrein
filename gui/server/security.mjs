@@ -2,12 +2,11 @@
 // must be proven before they count, and an evidence log that shows tampering.
 // The network boundary lives in policy.mjs, the check of each command in checks.mjs.
 import { createHash, randomBytes } from "node:crypto";
-import dns from "node:dns/promises";
-import net from "node:net";
 import { plainCommand } from "../web/command.mjs";
 import { scoreVector } from "./cvss.mjs";
 import { readWeakness } from "./cwe.mjs";
-import { inScope, parseScope, parseTarget } from "./policy.mjs";
+import { parseScope, parseTarget } from "./policy.mjs";
+import { No } from "./reach.mjs";
 
 const KINDS = {
   own: "the user's own systems or code",
@@ -20,8 +19,6 @@ const CHECKS = {
   all: "The tester approved each command.",
   off: "Commands ran without a review. Only the network lock and a short list of forbidden tools applied.",
 };
-const MAX_PORTS = 1000;
-const PORTS_AT_ONCE = 25; // gentle enough for fragile targets
 const MAX_EVIDENCE_OUTPUT = 100_000;
 const MIN_QUOTE = 12; // shorter quotes only count when they are a whole line of output
 const REPLAYS = 3;
@@ -31,76 +28,6 @@ const newId = () => randomBytes(6).toString("hex");
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const words = (value) => String(value ?? "").trim();
 const oneLine = (text) => text.replace(/\s+/g, " ").trim();
-
-// A public name can point at the tester's own network.
-const PRIVATE = new net.BlockList();
-for (const [address, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]]) PRIVATE.addSubnet(address, bits, "ipv4");
-for (const [address, bits] of [["::", 127], ["64:ff9b::", 96], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]]) PRIVATE.addSubnet(address, bits, "ipv6");
-const isPrivate = (address) => PRIVATE.check(address, net.isIPv6(address) ? "ipv6" : "ipv4");
-
-const FINDING_TOOL = {
-  type: "function",
-  name: "report_finding",
-  description:
-    "Record one suspected security issue. The evidence must be output you saw here, quoted exactly. Add a proof whenever one command can show the issue: the app runs it again itself and compares the output. Report each issue once; to correct an unverified one, use the same title and target.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      title: { type: "string", description: "Short and specific, for example: SQL injection in /search q parameter" },
-      target: { type: "string", description: "Host, URL, or file:line" },
-      description: { type: "string", description: "What is wrong and why" },
-      steps: { type: "string", description: "Exact numbered steps or commands that reproduce it" },
-      evidence: { type: "string", description: "The output that shows it, copied exactly" },
-      proof_command: { type: "string", description: "One shell command that shows the issue" },
-      proof_shows: { type: "string", description: "One short piece of its output that is there only because of the issue. Copied exactly, nothing added" },
-      control_command: { type: "string", description: "The same command without the attack, as a normal user would do it" },
-      control_shows: { type: "string", description: "One short piece of its normal output. Copied exactly, nothing added" },
-      impact: { type: "string", description: "What an attacker gains" },
-      remediation: { type: "string", description: "The specific fix" },
-      cvss_vector: { type: "string", description: "CVSS 4.0 base vector, for example CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N. Score what you showed, not the worst case. The app calculates the number." },
-      cwe: { type: "string", description: "For example CWE-89" },
-    },
-    required: ["title", "target", "description", "steps", "evidence", "impact", "remediation", "cvss_vector"],
-  },
-};
-
-const PORT_TOOL = {
-  type: "function",
-  name: "check_ports",
-  description:
-    "Check which TCP ports are open on one in-scope host. Use this instead of nmap, which gives false results in this sandbox.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      host: { type: "string" },
-      ports: { type: "string", description: "For example 22,80,443,8000-8100" },
-    },
-    required: ["host", "ports"],
-  },
-};
-
-export function parsePorts(text) {
-  const ports = new Set();
-  for (const part of text.split(",")) {
-    const [, from, to = from] = part.trim().match(/^(\d+)(?:-(\d+))?$/) ?? [];
-    if (!from || +from < 1 || +to > 65535 || +from > +to) throw new Error(`"${part.trim()}" is not a port or range.`);
-    for (let port = +from; port <= +to; port++) ports.add(port);
-    if (ports.size > MAX_PORTS) throw new Error(`At most ${MAX_PORTS} ports per check.`);
-  }
-  return [...ports];
-}
-
-const isOpen = (address, port) =>
-  new Promise((resolve) => {
-    const socket = net.connect({ host: address, port, timeout: 2500 });
-    const done = (open) => {
-      socket.destroy();
-      resolve(open);
-    };
-    socket.on("connect", () => done(true));
-    socket.on("timeout", () => done(false));
-    socket.on("error", () => done(false));
-  });
 
 export class Security {
   #app;
@@ -145,6 +72,7 @@ export class Security {
       starts: input.starts || null,
       ends: input.ends || null,
       passive: Boolean(input.passive),
+      rate: Math.min(["own", "lab"].includes(input.kind) ? 500 : 50, Math.max(1, Number(input.rate) || 10)), // requests per second of the app's own tools
       private: Boolean(input.private),
       check: CHECKS[input.check] ? input.check : "auto",
       checker: input.checker || null,
@@ -211,47 +139,6 @@ The app checks every command and blocks every other host. A block is an answer, 
 - Finish with what you tested and found clean, and what you did not get to.`;
   }
 
-  // --------------------------------------------------------------- tools
-
-  toolsFor(task) {
-    return task.engagementId ? [FINDING_TOOL, PORT_TOOL] : [];
-  }
-
-  async callTool(task, lane, tool, args) {
-    const engagement = this.engagementOf(task);
-    if (!engagement) throw new Error("This tool needs an engagement.");
-    this.assertActive(task);
-    if (tool === "report_finding") return this.#addFinding(task, lane, engagement, args);
-    if (tool === "check_ports") {
-      const result = await this.#checkPorts(engagement, words(args.host), words(args.ports), this.#app.tasks.signalOf(task));
-      this.#record(task, lane, engagement, { command: `check_ports ${args.host} ${args.ports}`, exitCode: 0, output: result });
-      return result;
-    }
-    throw new Error(`Unknown tool: ${tool}`);
-  }
-
-  /** Runs in our own process, outside the sandbox, so it checks scope itself. */
-  async #checkPorts(engagement, host, portText, signal) {
-    if (engagement.passive) throw new Error("This engagement is look-only. Port checks are not allowed.");
-    const domains = parseScope(engagement.scope, engagement.exclude);
-    // A resolver may stop at a NUL byte or fold look-alike letters, and then ask for another host.
-    if (!/^[\w.:-]+$/.test(host) || !inScope(domains, host)) throw new Error(`${host} is not in scope.`);
-    const ports = parsePorts(portText);
-    const { address } = net.isIP(host) ? { address: host } : await dns.lookup(host);
-    if (domains[address] === "deny") throw new Error(`${host} points at ${address}, which is out of scope.`);
-    if (isPrivate(address) && host !== "localhost" && domains[address] !== "allow") {
-      throw new Error(`${host} points at ${address}, a private address that the scope does not list.`);
-    }
-    const open = [];
-    for (let i = 0; i < ports.length; i += PORTS_AT_ONCE) {
-      signal?.throwIfAborted();
-      const batch = ports.slice(i, i + PORTS_AT_ONCE);
-      const results = await Promise.all(batch.map((port) => isOpen(address, port)));
-      open.push(...batch.filter((_, n) => results[n]));
-    }
-    return `${host} (${address}): ${open.length ? `open: ${open.join(", ")}` : "none open"}. Checked ${ports.length} TCP ports.`;
-  }
-
   // ------------------------------------------------------------ findings
 
   findings() {
@@ -264,16 +151,18 @@ The app checks every command and blocks every other host. A block is an answer, 
     return found;
   }
 
-  async #addFinding(task, lane, engagement, args) {
+  /** What a model reports is stored only with evidence that was really printed here. -> what to tell it */
+  async addFinding(task, lane, args) {
+    const engagement = this.engagementOf(task);
     const given = Object.fromEntries(Object.entries(args).map(([key, value]) => [key, words(value)]));
     // Anything wrong here goes back to the model, which can correct it.
     const { score, severity } = scoreVector(given.cvss_vector);
     const kind = readWeakness(given.cwe ?? "");
     const receipt = this.receipt(engagement.id, given.evidence);
-    if (!receipt) throw new Error("None of that evidence appears in the output of a command that ran here. Copy the output exactly, or run the check again first.");
+    if (!receipt) throw new No("None of that evidence appears in the output of a command that ran here. Copy the output exactly, or run the check again first.");
     const parts = [given.proof_command, given.proof_shows, given.control_command, given.control_shows];
     const proven = parts.every(Boolean);
-    if (!proven && parts.some(Boolean)) throw new Error("A proof needs all four: proof_command, proof_shows, control_command and control_shows.");
+    if (!proven && parts.some(Boolean)) throw new No("A proof needs all four: proof_command, proof_shows, control_command and control_shows.");
 
     // Models working side by side give one issue different names, but the output that proves it is the same.
     const isSame = ({ title, target, proof }) =>
@@ -416,6 +305,11 @@ The app checks every command and blocks every other host. A block is an answer, 
 
   evidence(id) {
     return this.#app.store.lines(this.#evidenceFile(id));
+  }
+
+  /** What one of the app's own tools did to a target. */
+  logTool(task, lane, entry) {
+    this.#record(task, lane, this.engagementOf(task), entry);
   }
 
   /** Each entry's hash covers the one before it, so an edit breaks the chain. */

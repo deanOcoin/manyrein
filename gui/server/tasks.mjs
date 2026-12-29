@@ -134,6 +134,10 @@ export class Tasks {
     return this.#lanes.get(threadId)?.task;
   }
 
+  laneFor(threadId) {
+    return this.#lanes.get(threadId)?.lane;
+  }
+
   /** How many of a task's conversations are working at this moment. */
   parallel(task) {
     return task.lanes.filter((lane) => this.#turns.has(lane.threadId)).length;
@@ -275,9 +279,9 @@ export class Tasks {
       lane.news = this.#retell(task, beforeTurnId);
       from = undefined;
     }
-    const extra = this.#app.modes.toolsFor(task, lane);
     const params = this.#threadParams(task, lane);
-    const start = () => this.#app.engine.call("thread/start", { ...params, dynamicTools: [...this.#app.security.toolsFor(task), ...extra] });
+    const dynamicTools = this.#app.tools.registry(task, lane);
+    const start = () => this.#app.engine.call("thread/start", { ...params, dynamicTools });
     const copy = () =>
       this.#fork(from, { ...params, beforeTurnId }).catch((error) => {
         if (!NEVER_USED.test(error.message)) throw error;
@@ -286,7 +290,7 @@ export class Tasks {
         return start();
       });
     const { thread } = await (from ? copy() : start());
-    lane.hasHelper = from ? from.hasHelper : extra.length > 0;
+    lane.hasHelper = from ? from.hasHelper : dynamicTools.some(({ name }) => name === "ask_helper");
     lane.threadId = thread.id;
     this.#transcripts.set(thread.id, thread.path);
     // A copied conversation still holds the limits of the one it came from.
@@ -330,7 +334,7 @@ export class Tasks {
 
   async #load(task, lane) {
     if (this.#loaded.has(lane.threadId)) return;
-    const { engine, security, modes } = this.#app;
+    const { engine, tools } = this.#app;
     const params = this.#threadParams(task, lane);
     const resume = (tries) =>
       engine.call("thread/resume", { threadId: lane.threadId, ...params }).catch(async (error) => {
@@ -345,8 +349,7 @@ export class Tasks {
     } catch (error) {
       if (!NEVER_USED.test(error.message)) throw error;
       // It was closed before its first turn, so there is nothing to go on from.
-      const dynamicTools = [...security.toolsFor(task), ...modes.toolsFor(task, lane)];
-      const { thread } = await engine.call("thread/start", { ...params, dynamicTools });
+      const { thread } = await engine.call("thread/start", { ...params, dynamicTools: tools.registry(task, lane) });
       this.#lanes.delete(lane.threadId);
       lane.threadId = thread.id;
       this.#transcripts.set(thread.id, thread.path);
@@ -445,6 +448,7 @@ export class Tasks {
       await this.cleanLane(lane);
       await this.#app.engine.call("thread/delete", { threadId: lane.threadId }).catch(() => {});
       for (const map of [this.#lanes, this.#loaded, this.#contexts, this.#transcripts]) map.delete(lane.threadId);
+      this.#app.tools.forgetLane(lane.threadId);
     }
     this.#tasks.delete(task.id);
     this.#app.store.remove(`tasks/${task.id}.jsonl`);
@@ -494,6 +498,7 @@ export class Tasks {
     const starting = () => !mainTurn()?.id && (mainTurn() || !this.parallel(task));
     for (let i = 0; i < 50 && this.#runs.has(id) && (next || starting()); i++) await sleep(100);
     if (busy?.signal.aborted && !next) throw new Error("The task was stopped, so this message was not sent.");
+    this.#app.tools.learn(task, text); // addresses you name may be read, also without internet access
     const main = mainLane();
     const running = mainTurn();
     if (running?.summary) return this.queue(id, { text, images });
@@ -659,12 +664,8 @@ export class Tasks {
 
   #finishTurn(task, lane, running, turn) {
     this.#turns.delete(lane.threadId);
-    // Questions about this turn are pointless now.
-    for (const [key, { view }] of this.#requests) {
-      if (view.taskId !== task.id || view.lane !== lane.key) continue;
-      this.#requests.delete(key);
-      this.#app.emit("answered", { key });
-    }
+    // Questions about this turn are pointless now. One about a check that the app runs beside it is not.
+    for (const [key, request] of this.#requests) if (request.view.taskId === task.id && request.view.lane === lane.key && !request.lasting) this.#drop(key);
     this.#app.security.onTurnEnd(task, lane, [...running.open.values()].filter((item) => item.type === "commandExecution"));
     const said = running.items.filter((item) => item.type === "agentMessage" && item.text);
     const text = said.at(-1)?.text ?? "";
@@ -704,18 +705,8 @@ export class Tasks {
     const { task, lane } = this.#lanes.get(params.threadId) ?? {};
     if (!task) return engine.refuse(id, "Unknown task.");
     if (method === "item/tool/call") {
-      try {
-        const text = params.tool === "ask_helper"
-          ? await this.#app.modes.askHelper(task, params.arguments.brief)
-          : await security.callTool(task, lane, params.tool, params.arguments);
-        engine.reply(id, { success: true, contentItems: [{ type: "inputText", text }] });
-      } catch (error) {
-        engine.reply(id, {
-          success: false,
-          contentItems: [{ type: "inputText", text: error.message }],
-        });
-      }
-      return;
+      const say = (success, { text, images = [] }) => engine.reply(id, { success, contentItems: [{ type: "inputText", text }, ...images.map((imageUrl) => ({ type: "inputImage", imageUrl }))] });
+      return this.#app.tools.call(task, lane, params.tool, params.arguments).then((answer) => say(true, answer), (error) => say(false, { text: error.message }));
     }
     const isTool = params._meta?.codex_approval_kind === "mcp_tool_call";
     if (!method.endsWith("/requestApproval") && !isTool) {
@@ -798,20 +789,41 @@ export class Tasks {
     if (this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))) return { decision: "allow", reason: "You allowed it for this task.", by: "you" };
     const check = await this.reviewCommand(task, { ...lane, cwd }, command);
     if (check.decision !== "ask") return check;
-    const yes = await this.#askUser(task, lane, { method: "item/commandExecution/requestApproval", params, check }, signal);
+    const yes = await this.#askUser(task, lane, { method: "item/commandExecution/requestApproval", params, check }, signal, { lasting: true });
     return { decision: yes ? "allow" : "deny", reason: yes ? `You allowed it. ${check.reason}` : "You did not allow it.", by: "you" };
   }
 
-  /** A question of the app itself, shown like those of the engine. -> whether you agree */
-  #askUser(task, lane, question, signal, open = { view: { key: randomUUID(), taskId: task.id, lane: lane.key, ...question } }) {
+  /**
+   * A question of the app itself, shown like those of the engine. -> whether you
+   * agree, or your own words. `lasting`: it does not end with the model's turn.
+   */
+  #askUser(task, lane, question, signal, { lasting, open = { lasting, view: { key: randomUUID(), taskId: task.id, lane: lane.key, ...question } } } = {}) {
+    const { key } = open.view;
     if (!open.answer) {
       open.answer = new Promise((resolve) => (open.decide = resolve));
-      this.#requests.set(open.view.key, open);
+      this.#requests.set(key, open);
       this.#app.emit("request", open.view);
       this.#setStatus(task);
     }
-    const gone = new Promise((resolve) => signal?.addEventListener("abort", () => resolve(false), { once: true }));
-    return Promise.race([open.answer, gone]);
+    signal?.addEventListener("abort", () => this.#drop(key), { once: true });
+    if (signal?.aborted) this.#drop(key);
+    return open.answer;
+  }
+
+  /** Takes a question back that nobody has to answer any more. */
+  #drop(key) {
+    const request = this.#requests.get(key);
+    if (!request) return;
+    this.#requests.delete(key);
+    request.decide?.(false);
+    this.#app.emit("answered", { key });
+    this.#setStatus(this.get(request.view.taskId));
+  }
+
+  /** A model asks you something, with answers to click or words of your own. -> your answer, or false */
+  askYou(task, lane, question, signal) {
+    if (task.archived) return false; // nobody would see it
+    return this.#askUser(task, lane, { method: "app/question", params: question }, signal);
   }
 
   #settle(task, lane, id, params, check) {
@@ -829,7 +841,7 @@ export class Tasks {
       .catch(() => {});
   }
 
-  answer(key, decision) {
+  answer(key, decision, text) {
     const request = this.#requests.get(key);
     if (!request) return;
     if (!["accept", "acceptForSession", "decline", "cancel"].includes(decision)) {
@@ -848,7 +860,7 @@ export class Tasks {
       decision = "accept";
     }
     if (request.decide) {
-      request.decide(allow);
+      request.decide(allow && view.method === "app/question" ? String(text ?? "").trim() || "Yes" : allow);
       this.#app.emit("answered", { key });
       return this.#setStatus(task);
     }
@@ -876,8 +888,7 @@ export class Tasks {
   onEngineExit(reason) {
     this.#loaded.clear();
     this.#helpers.clear(); // a new engine starts with a fresh config
-    for (const key of this.#requests.keys()) this.#app.emit("answered", { key });
-    this.#requests.clear();
+    for (const [key, { lasting }] of this.#requests) if (!lasting) this.#drop(key);
     for (const [threadId, running] of this.#turns) {
       this.#turns.delete(threadId);
       const { task, lane } = this.#lanes.get(threadId);
@@ -917,7 +928,7 @@ export class Tasks {
     if (!task || signal.aborted) return false;
     // Racers run out of money together; one question is enough.
     const open = [...this.#requests.values()].find(({ view }) => view.taskId === task.id && view.method === "app/budget");
-    return this.#askUser(task, lane, { method: "app/budget", params: {} }, signal, open);
+    return this.#askUser(task, lane, { method: "app/budget", params: {} }, signal, open && { open });
   }
 
   /** Those of `files` that this task's patches and commands name, from a request on. The others are yours, or another task's. */

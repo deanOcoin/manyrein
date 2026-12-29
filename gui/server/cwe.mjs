@@ -2,6 +2,7 @@
 // comes from here, so an invented one is sent back.
 import fs from "node:fs";
 import path from "node:path";
+import { No } from "./reach.mjs";
 
 const { names, owasp2025 } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "vendor/cwe/cwe-owasp.json"), "utf8"));
 const OWASP = {
@@ -21,7 +22,7 @@ const OWASP = {
 export function readWeakness(text) {
   const number = text.match(/\d+/)?.[0];
   if (!number) return { cwe: "" };
-  if (!names[number]) throw new Error(`CWE-${number} does not exist or is retired. Use a current number, or leave it out.`);
+  if (!names[number]) throw new No(`CWE-${number} does not exist or is retired. Use a current number, or leave it out.`);
   const [category] = owasp2025[number] ?? [];
   return { cwe: `CWE-${number}`, weakness: names[number], ...(category && { owasp: `${category}:2025 ${OWASP[category]}` }) };
 }

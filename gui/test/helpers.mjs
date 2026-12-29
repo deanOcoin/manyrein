@@ -5,7 +5,12 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
+import { exec } from "node:child_process";
 import { startApp } from "../server/app.mjs";
+import { SecretShield } from "../server/guards.mjs";
+import { Security } from "../server/security.mjs";
+import { Store } from "../server/store.mjs";
+import { Tools } from "../server/tools/index.mjs";
 import { COLORS } from "../server/toolcheck.mjs";
 
 const installed = path.join(os.homedir(), ".manyrein/engine-0.180.0/bin/codex-app-server");
@@ -134,4 +139,35 @@ export async function testApp(t, hosts, settings = {}) {
   };
   const events = (id, method) => running.app.tasks.log(id).filter((event) => !method || event.method === method).map((event) => event.params);
   return { api, app, cwd, dataDir, root, start, send, idle, events, restart };
+}
+
+/**
+ * The app's own tools without the engine: a project folder with `files`, and an
+ * engagement whose scope is this computer. `use(id, args)` -> the answer's text;
+ * tools that touch a target get the engagement by themselves. `packs`: only these.
+ */
+export async function toolBench(t, files = {}, { packs, scope = ["127.0.0.1", "localhost"], settings = {}, ...engagement } = {}) {
+  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "gui-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  const cwd = path.join(root, "project");
+  mkdirSync(cwd);
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
+    writeFileSync(path.join(cwd, name), content);
+  }
+  const run = (_task, command, { cwd: place = cwd } = {}) => new Promise((resolve) => exec(command, { cwd: place }, (error, stdout, stderr) => resolve({ exitCode: error?.code ?? 0, stdout, stderr })));
+  const app = {
+    store: new Store(path.join(root, "data")),
+    settings: { ...settings },
+    shield: new SecretShield("test"),
+    emit() {},
+    hosts: { key() {}, model() {}, host: (id) => ({ id, name: id }) },
+    tasks: { signalOf() {}, addCost() {}, log: () => [], list: () => [], exec: run, mayRun: async () => ({ decision: "allow", by: "rule", reason: "a test" }) },
+  };
+  app.modes = { hasHelper: () => false };
+  app.security = new Security(app);
+  app.tools = new Tools(app, packs);
+  const { id: engagementId } = await app.security.saveEngagement({ name: "Lab", kind: "lab", authorization: "My own machine", confirmed: true, rate: 500, scope, ...engagement });
+  const use = async (id, args = {}) => (await app.tools.tryOut(id, args, { cwd, engagementId: ["target"].includes(app.tools.get(id).reach) || app.tools.get(id).only ? engagementId : undefined })).text;
+  return { app, cwd, root, engagementId, use };
 }

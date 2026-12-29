@@ -10,7 +10,7 @@ export const ACCESS = ["look", "edit", "internet", "full"];
 // Never readable by commands a model runs, whatever the access level. Keeping
 // at least one "deny" entry also matters for enforcement: without it, a single
 // approved command would run outside both the sandbox and the network proxy.
-const PRIVATE_PATHS = [
+export const PRIVATE_PATHS = [
   "~/.ssh",
   "~/.gnupg",
   "~/.config", // most command-line tools keep their logins here

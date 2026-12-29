@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { No } from "./reach.mjs";
 
 // The reference files use plain globals, hence the sandbox. One rounding error
 // in cvss_score.js is corrected and marked; the rest is unmodified.
@@ -17,15 +18,15 @@ const REQUIRED = Object.keys(METRICS).slice(0, 11); // the base metrics
 
 export function scoreVector(vector) {
   const [prefix, ...parts] = vector.trim().split("/");
-  if (prefix !== "CVSS:4.0") throw new Error('A CVSS vector must start with "CVSS:4.0/".');
+  if (prefix !== "CVSS:4.0") throw new No('A CVSS vector must start with "CVSS:4.0/".');
   const selected = Object.fromEntries(Object.keys(METRICS).map((metric) => [metric, "X"]));
   for (const part of parts) {
     const [metric, value] = part.split(":");
-    if (!METRICS[metric]?.includes(value)) throw new Error(`"${part}" is not a CVSS 4.0 metric.`);
+    if (!METRICS[metric]?.includes(value)) throw new No(`"${part}" is not a CVSS 4.0 metric.`);
     selected[metric] = value;
   }
   const missing = REQUIRED.filter((metric) => selected[metric] === "X");
-  if (missing.length) throw new Error(`The CVSS vector is missing ${missing.join(", ")}.`);
+  if (missing.length) throw new No(`The CVSS vector is missing ${missing.join(", ")}.`);
   const score = context.cvss_score(
     selected,
     context.cvssLookup_global,

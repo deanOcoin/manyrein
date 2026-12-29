@@ -171,7 +171,9 @@ export function repairArguments(name, json, schema = {}) {
     if (type === "array" && Array.isArray(parse(value))) args[key] = parse(value);
   }
   // Unchanged arguments go through as sent: re-writing them rounds long numbers.
-  return JSON.stringify(args) === JSON.stringify(parse(json)) ? json : JSON.stringify(args);
+  // But some hosts write whole numbers as 300.0, which Codex refuses every time.
+  const asSent = JSON.stringify(args) === JSON.stringify(parse(json)) && !/\d\.0+\s*[,}\]]/.test(json);
+  return asSent ? json : JSON.stringify(args);
 }
 
 /**

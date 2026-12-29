@@ -182,17 +182,6 @@ const MODES = [
 const quote = (text, limit = 24_000) =>
   text.length <= limit ? text : `${text.slice(0, limit / 2)}\n… (${text.length - limit} characters left out) …\n${text.slice(-limit / 2)}`;
 
-const HELPER_TOOL = {
-  type: "function",
-  name: "ask_helper",
-  description: "Hand one well-defined piece of work to your helper: finding things, routine edits, running and fixing tests. It works in the same folder and remembers earlier briefs, but cannot see this conversation. Returns its report.",
-  inputSchema: {
-    type: "object",
-    properties: { brief: { type: "string", description: "What to do, which files matter, what must not change, and how to tell that it is done" } },
-    required: ["brief"],
-  },
-};
-
 export class Modes {
   #app;
   #running = new Map(); // task id -> its Run
@@ -239,9 +228,9 @@ export class Modes {
     return MODES;
   }
 
-  /** Tools a conversation gets when it starts; the engine cannot add any later. */
-  toolsFor(task, lane) {
-    return task.mode === "lead" && lane.key === "main" ? [HELPER_TOOL] : [];
+  /** Whether this conversation can hand work to a cheaper model right now. */
+  hasHelper(task, lane) {
+    return task.mode === "lead" && lane?.key === "main";
   }
 
   /** How many steps of a task work side by side, including ones that are only starting. */

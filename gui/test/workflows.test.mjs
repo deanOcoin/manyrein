@@ -107,7 +107,8 @@ test("lead and helper: briefs go one by one to a helper that remembers them", li
 
   const plain = await lab.start({ prompt: "Hello" });
   await follow(lab, plain, "Now with a helper", { mode: "lead", models: { main: model(1), helper: model(2) } });
-  assert.match(lab.events(plain.id, "run/finished").at(-1).error, /needs a new task/);
+  assert.equal(lab.events(plain.id, "run/finished").at(-1).status, "done", "a conversation can get a helper later, too");
+  assert.deepEqual(outputs(host.requests.at(-1).body).slice(-2), ["Report on BRIEF-1", "Report on BRIEF-2"]);
 });
 
 test("take turns: two models alternate inside one conversation", live, async (t) => {

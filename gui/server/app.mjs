@@ -17,6 +17,7 @@ import { walledSnapshots } from "./snapshots.mjs";
 import { Store } from "./store.mjs";
 import { Tasks } from "./tasks.mjs";
 import { Toolbox } from "./toolcheck.mjs";
+import { Tools } from "./tools/index.mjs";
 import { parse, parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
 
@@ -52,6 +53,7 @@ export async function startApp({ dataDir, bin, port }) {
   app.hosts = new Hosts(app);
   app.toolbox = new Toolbox(app);
   app.security = new Security(app);
+  app.tools = new Tools(app);
   app.modes = new Modes(app);
   app.engine = new Engine();
   app.tasks = new Tasks(app);
@@ -87,6 +89,7 @@ export async function startApp({ dataDir, bin, port }) {
       const isPrivate = task.private || app.security.engagementOf(task)?.private;
       return { id: task.id, cap: task.cap, spent: task.spent, kept, rest: task.cap == null ? null : rest, left: task.cap == null ? null : rest / Math.max(1, active - running), private: isPrivate, exact: task.exact, mix: [task.models.main, task.models.second] };
     },
+    pickTools: (threadId, specs) => app.tools.pick(app.tasks.taskFor(threadId), app.tasks.laneFor(threadId), specs),
     askForBudget: (...args) => tasks.askForBudget(...args),
     hold(id, cost) {
       const add = (n) => {
@@ -207,6 +210,8 @@ export async function startApp({ dataDir, bin, port }) {
       requests: tasks.pending(),
       models: allModels(),
       toolbox: app.toolbox.all(),
+      packs: app.tools.view(),
+      toolStatus: app.tools.status(),
       hosts: app.hosts.view(),
       modes: app.modes.list(),
       runs: app.modes.history(),
@@ -241,7 +246,7 @@ export async function startApp({ dataDir, bin, port }) {
     endBackground: async ({ taskId, processId }) => tasks.endBackground(taskId, processId),
     compact: async ({ taskId }) => tasks.compact(taskId),
     updateTask: async ({ taskId, patch }) => tasks.update(taskId, patch),
-    answer: async ({ key, decision }) => tasks.answer(key, decision),
+    answer: async ({ key, decision, text }) => tasks.answer(key, decision, text),
     choose: async ({ taskId, runId, letter }) => app.modes.choose(taskId, runId, letter),
 
     // Files

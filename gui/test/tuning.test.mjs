@@ -19,6 +19,8 @@ test("near-miss arguments run in the right folder instead of silently elsewhere"
   const wider = { cmd: "ls", sandbox_permissions: "require_escalated", justification: "x" };
   assert.deepEqual(fix(wider), wider, "a real request for more access is untouched");
   assert.equal(repairArguments("exec_command", "{broken", EXEC), "{broken");
+  assert.equal(repairArguments("exec_command", '{"cmd":"ls","yield_time_ms":300.0}', EXEC), '{"cmd":"ls","yield_time_ms":300}', "some hosts write every number like this");
+  assert.equal(repairArguments("exec_command", '{"cmd":"ls","id":12345678901234567890}', EXEC), '{"cmd":"ls","id":12345678901234567890}', "long numbers are not rounded");
 });
 
 test("patches lose the habits Codex refuses", () => {

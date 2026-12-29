@@ -61,23 +61,29 @@ test("the list shows exactly the tools that the engine sends", live, async (t) =
   const host = await mockHost(() => say("Hi."), { models: ["mock-1", "blind"] });
   const { start, api, app, events } = await testApp(t, { one: host });
   app.hosts.model("one/blind").vision = false;
-  const listed = (options) => toolsFor(options).filter(({ off }) => !off).map(({ id }) => id).sort();
   const last = () => names(host.requests.at(-1)).sort();
+  /** What the Tools menu says a task's main conversation has. */
+  const listed = (model, id) => {
+    const task = app.tasks.get(id);
+    return [...toolsFor({ model }).filter(({ off }) => !off).map((tool) => tool.id), ...app.tools.visible(task, task.lanes[0])].sort();
+  };
   const sees = app.hosts.model("one/mock-1");
 
   const task = await start({ prompt: "Hi" });
-  assert.deepEqual(last(), listed({ model: sees }));
+  assert.deepEqual(last(), listed(sees, task.id));
   const context = (await api.history({ taskId: task.id })).findLast(({ method }) => method === "context").params;
   assert.deepEqual([context.model, context.tools.toSorted()], ["one/mock-1", last()], "and the task remembers what was sent");
-  await start({ prompt: "Hi", models: { main: "one/blind" } });
-  assert.deepEqual(last(), listed({ model: { vision: false } }));
+  const blind = await start({ prompt: "Hi", models: { main: "one/blind" } });
+  assert.deepEqual(last(), listed({ vision: false }, blind.id));
   assert.ok(!last().includes("view_image"));
-  await start({ prompt: "Hi", mode: "lead", models: { main: "one/mock-1", helper: "one/blind" } });
-  assert.deepEqual(last(), listed({ model: sees, mode: "lead", isMain: true }));
+  const lead = await start({ prompt: "Hi", mode: "lead", models: { main: "one/mock-1", helper: "one/blind" } });
+  assert.deepEqual(last(), listed(sees, lead.id));
+  assert.ok(last().includes("ask_helper"));
   const engagement = await api.saveEngagement({ name: "Lab", kind: "lab", authorization: "Mine", scope: ["example.com"], confirmed: true });
-  await start({ prompt: "Hi", engagementId: engagement.id });
-  assert.deepEqual(last(), listed({ model: sees, engagementId: engagement.id }));
-  assert.ok(last().every((id) => TOOLS[id]), "every tool has a name in plain words");
+  const test = await start({ prompt: "Hi", engagementId: engagement.id });
+  assert.deepEqual(last(), listed(sees, test.id));
+  assert.ok(["report_finding", "check_ports"].every((id) => last().includes(id)));
+  assert.ok(last().every((id) => TOOLS[id] ?? app.tools.get(id)?.name), "every tool has a name in plain words");
   assert.deepEqual(events(task.id, "turn/receipt")[0].tools, {});
 });
 

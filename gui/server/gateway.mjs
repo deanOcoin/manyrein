@@ -158,6 +158,7 @@ function buildRequest(route, body, maxOutput, isPrivate) {
  * ctx.slot(host, signal) -> release(), for hosts that limit parallel requests
  * ctx.hold(taskId, dollars) -> letGo(), while an answer is being written
  * ctx.moneyBack(taskId, signal) -> whether another answer just let go
+ * ctx.pickTools(threadId, specs) -> the tools this conversation may use now
  * ctx.record(entry), ctx.sawCall(item), ctx.emit(type, data), ctx.shield, ctx.settings
  */
 export function createGateway(ctx) {
@@ -232,7 +233,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
   }
 
   const visible = (model, request) => (model.vision ? request : withoutPictures(request));
-  body = visible(routes[0].model, body);
+  body = visible(routes[0].model, { ...body, tools: ctx.pickTools(threadId, body.tools) });
   let input = ctx.settings.maskSecrets
     ? ctx.shield.maskInput(body.input)
     : body.input;

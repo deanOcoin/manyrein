@@ -1,0 +1,341 @@
+// The app's own tools. Each pack is one file in this folder.
+//
+// The engine learns about all of them when a conversation starts, because it
+// cannot add any later. The gateway then shows the model only those that are
+// switched on, and `find_tools` lets the model switch on more by itself.
+//
+// A pack:  { id, name, icon, about, when, tools }
+//   when(situation)  "always", "needed" or "off", unless the user chose.
+//                    situation: { engagement, access, mode }
+// A tool:  { id, name, about, description, input, required, reach, run, … }
+//   about         one or two plain sentences for people
+//   description   what a model must know to use it well; sent with every step
+//   input         JSON schema of each argument; `required` lists the needed ones
+//   reach         "none"    works only on its arguments
+//                 "folder"  reads the project folder
+//                 "lookup"  asks the public services in `asks`, and nobody else
+//                 "web"     goes to the public internet
+//                 "target"  goes to hosts in the scope of an engagement
+//   asks          the services of a "lookup" tool: ["api.osv.dev"]
+//   sends         what leaves the computer, in plain words
+//   costs         what one use costs, for people: "about $0.006 each"
+//   needs         the host whose key it needs: "nanogpt"
+//   writes        true if it changes files
+//   rare          true: the model has to look it up with find_tools first
+//   passive       true: also allowed in a look-only engagement
+//   shown(args)   one short line for the evidence log
+//   risky(args)   the same thing written as a command, if it should be checked first
+//   sample        arguments for "Try it" and for the check of the tool itself;
+//                 without one, the tool only makes sense inside a conversation.
+//                 PRACTICE in it stands for the address of the practice target
+//   expect        a pattern that the answer to the sample has to match
+//   run(args, ctx) -> text, or { text, images: ["data:…"] }; throw `No` if the call was wrong
+import { randomBytes } from "node:crypto";
+import { checkpointsOf } from "../policy.mjs";
+import { Folder, No, Target, lookUp, openWeb } from "../reach.mjs";
+import decode from "./decode.mjs";
+import help from "./help.mjs";
+import recon from "./recon.mjs";
+import report from "./report.mjs";
+
+const PACKS = [help, decode, recon, report];
+
+const LONGEST = 30_000; // characters of one answer; more only fills the conversation
+const FOUND_AT_ONCE = 6;
+const NATIVE = "chatgpt/"; // these models' traffic skips the gateway
+
+const words = (text) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+const urlsIn = (text) => String(text).match(/https?:\/\/[^\s<>"'`)\]}]+/g) ?? [];
+const plainUrl = (url) => url.replace(/#.*$/, "").replace(/[.,;:!?]+$/, "").replace(/\/$/, "");
+
+/** An answer that is too long loses its middle, and says so. */
+export const shorten = (text, limit = LONGEST) =>
+  text.length <= limit ? text : `${text.slice(0, limit * 0.7)}\n\n… (${text.length - limit} characters left out; ask for a smaller part) …\n\n${text.slice(-limit * 0.3)}`;
+
+export class Tools {
+  #app;
+  #packs;
+  #tools = new Map(); // id -> tool
+  #found = new Map(); // thread id -> tools the model looked up there
+  #known = new Map(); // task id -> addresses that you, a search or a page named
+  #memory = new Map(); // task or engagement id -> what its tools remember
+  #status;
+
+  constructor(app, packs = PACKS) {
+    this.#app = app;
+    this.#packs = packs;
+    this.#status = app.store.read("tool-status.json", {});
+    for (const pack of this.#packs) for (const tool of pack.tools) this.#tools.set(tool.id, { ...tool, pack });
+  }
+
+  get(id) {
+    return this.#tools.get(id);
+  }
+
+  /** For the browser: everything except the code. */
+  view() {
+    return this.#packs.map(({ id, name, icon, about, tools }) => ({
+      id,
+      name,
+      icon,
+      about,
+      tools: tools.map((tool) => ({
+        ...Object.fromEntries(["id", "name", "about", "reach", "asks", "sends", "costs", "needs", "writes", "rare", "sample"].map((key) => [key, tool[key]])),
+        input: tool.input ?? {},
+        required: tool.required ?? [],
+        checks: Boolean(tool.expect),
+      })),
+    }));
+  }
+
+  // ------------------------------------------------------ who gets which
+
+  /** What each pack is set to in a task: "always", "needed" or "off". */
+  packsOf(task) {
+    const engagement = this.#app.security.engagementOf(task);
+    const situation = { engagement, access: task.access, mode: task.mode };
+    return Object.fromEntries(this.#packs.map((pack) => [pack.id, task.packs?.[pack.id] ?? this.#app.settings.packs?.[pack.id] ?? pack.when(situation)]));
+  }
+
+  /** Why a tool cannot be used in this place, however it is set. */
+  #blocked(tool, task, lane) {
+    const engagement = this.#app.security.engagementOf(task);
+    if (tool.reach === "target" && !engagement) return "It needs a security engagement, which says what may be tested.";
+    if (tool.reach === "target" && engagement.passive && !tool.passive) return "This engagement is look-only.";
+    if (["lookup", "web"].includes(tool.reach) && engagement?.private) return "This engagement keeps its data away from other services.";
+    if (tool.needs && !this.#app.hosts.key(this.#app.hosts.host(tool.needs))) return `It needs a key for ${this.#app.hosts.host(tool.needs).name}.`;
+    if (tool.writes && (lane?.readOnly || task.access === "look")) return "This step may not change files.";
+    if (tool.only && !tool.only({ task, lane, model: this.#app.hosts.model(lane?.model), app: this.#app })) return "It does not apply here.";
+  }
+
+  /** "always", "needed", "off" or "blocked" */
+  modeOf(tool, task, lane, packs = this.packsOf(task)) {
+    if (this.#blocked(tool, task, lane)) return "blocked";
+    const own = this.#app.settings.tools?.[tool.id];
+    if (own === "off" || packs[tool.pack.id] === "off") return "off";
+    if (own) return own;
+    return tool.rare ? "needed" : packs[tool.pack.id];
+  }
+
+  /** The tools that go out with the next step of a conversation. */
+  visible(task, lane) {
+    const packs = this.packsOf(task);
+    const found = this.#found.get(lane.threadId);
+    const having = (mode) => [...this.#tools.values()].filter((tool) => this.modeOf(tool, task, lane, packs) === mode).map((tool) => tool.id);
+    const needed = having("needed");
+    const ids = new Set([...having("always"), ...needed.filter((id) => found?.has(id))]);
+    if (needed.every((id) => ids.has(id))) ids.delete("find_tools"); // nothing left to find
+    return ids;
+  }
+
+  #spec({ id, description, input = {}, required = [] }) {
+    return { type: "function", name: id, description, inputSchema: { type: "object", properties: input, required, additionalProperties: false } };
+  }
+
+  /** What the engine is told about when a conversation starts. */
+  registry(task, lane) {
+    const seen = lane.model.startsWith(NATIVE) && this.visible(task, lane);
+    return [...this.#tools.values()].filter((tool) => !seen || (seen.has(tool.id) && tool.id !== "find_tools")).map((tool) => this.#spec(tool));
+  }
+
+  /** The gateway asks this for every step: the engine's own tools, and ours that are on. */
+  pick(task, lane, specs) {
+    if (!specs || !task || !lane) return specs;
+    const ids = this.visible(task, lane);
+    return specs.filter(({ name }) => !this.#tools.has(name) || ids.has(name)).map((spec) => (spec.name === "find_tools" ? { ...spec, description: `${spec.description}\n${this.#index(task, lane, ids)}` } : spec));
+  }
+
+  /** The names of what can be found. They say enough to know when to look. */
+  #index(task, lane, ids) {
+    const packs = this.packsOf(task);
+    return this.#packs.flatMap((pack) => {
+      const names = pack.tools.map((tool) => this.#tools.get(tool.id)).filter((tool) => !ids.has(tool.id) && this.modeOf(tool, task, lane, packs) === "needed").map((tool) => tool.id);
+      return names.length ? [`${pack.name}: ${names.join(", ")}`] : [];
+    }).join("\n");
+  }
+
+  /** The best matches for a need in plain words, which the model can use from its next step on. */
+  find(task, lane, need) {
+    const packs = this.packsOf(task);
+    const wanted = words(need);
+    const score = (tool) => {
+      const [name, about] = [words(`${tool.id} ${tool.name}`), words(`${tool.about} ${tool.description} ${tool.pack.name}`)];
+      const near = (list, word) => list.some((other) => other === word || (word.length > 3 && other.length > 3 && (other.startsWith(word.slice(0, 5)) || word.startsWith(other))));
+      return wanted.reduce((sum, word) => sum + (word.length < 3 ? 0 : near(name, word) ? 5 : near(about, word) ? 1 : 0), 0) + (need.includes(tool.id) ? 50 : 0);
+    };
+    const best = [...this.#tools.values()]
+      .filter((tool) => tool.id !== "find_tools" && ["always", "needed"].includes(this.modeOf(tool, task, lane, packs)))
+      .map((tool) => [score(tool), tool])
+      .filter(([points]) => points > 0)
+      .sort((a, b) => b[0] - a[0])
+      .slice(0, FOUND_AT_ONCE)
+      .map(([, tool]) => tool);
+    this.#found.set(lane.threadId, new Set([...(this.#found.get(lane.threadId) ?? []), ...best.map((tool) => tool.id)]));
+    return best;
+  }
+
+  // ------------------------------------------------------------- running
+
+  /** Addresses that a person or a search named. Only those can be read when a task has no internet access. */
+  learn(task, text) {
+    const known = this.#known.get(task.id) ?? new Set();
+    for (const url of urlsIn(text)) known.add(plainUrl(url));
+    this.#known.set(task.id, known);
+  }
+
+  #isKnown(task, url) {
+    if (!this.#known.get(task.id)?.has(plainUrl(url))) {
+      // After a restart, the task's own log still knows what you wrote.
+      for (const { method, params } of this.#app.tasks.log(task.id)) if (["run/started", "user/steered"].includes(method)) this.learn(task, params.text ?? "");
+    }
+    return this.#known.get(task.id)?.has(plainUrl(url));
+  }
+
+  /** What tools of one engagement, or of one task without one, remember together. */
+  memory(task) {
+    const id = task.engagementId ?? task.id;
+    if (!this.#memory.has(id)) this.#memory.set(id, new Map());
+    return this.#memory.get(id);
+  }
+
+  #context(tool, task, lane, signal) {
+    const app = this.#app;
+    const engagement = app.security.engagementOf(task);
+    let folder;
+    let target;
+    const charge = (cost, what, host = "nanogpt") => {
+      if (!(cost > 0)) return;
+      const entry = { at: Date.now(), taskId: task.id, threadId: lane.threadId, host, model: `${host}/${what}`, input: 0, cached: 0, output: 0, cost, ms: 0 };
+      app.store.append("ledger.jsonl", entry);
+      app.tasks.addCost(lane.threadId, entry);
+    };
+    const context = {
+      app,
+      task,
+      lane,
+      signal,
+      engagement,
+      memory: this.memory(task),
+      get folder() {
+        return (folder ??= new Folder(lane.cwd, { denied: [app.store.dir, checkpointsOf(app.store.dir)] }));
+      },
+      get target() {
+        return (target ??= new Target(engagement, { signal }));
+      },
+      close: () => target?.close(),
+      charge,
+      /** Money a tool is about to spend has to fit the task's budget. */
+      affords(cost) {
+        if (task.cap != null && task.spent + cost > task.cap) throw new No("The budget of this task does not cover that.");
+      },
+      lookUp: (url, options) => lookUp(tool.asks ?? [], url, { signal, ...options }),
+      /** Any public page, or without internet access only those that somebody named. */
+      openWeb: async (url, options) => {
+        const open = ["internet", "full"].includes(task.access) && !engagement;
+        if (!open && !this.#isKnown(task, url)) throw new No("This task has no internet access, so only addresses from the user, from search_web or from a page you read can be opened. Search for it first.");
+        if (engagement && new Target(engagement).includes(new URL(url).hostname)) throw new No("That host is part of the test. Use http_request for it.");
+        return openWeb(url, { signal, ...options });
+      },
+      learn: (text) => this.learn(task, text),
+      /** One question to a model, outside the conversation, paid from the same budget. */
+      ask: (question) => app.ask({ threadId: lane.threadId, signal: signal ?? AbortSignal.timeout(180_000), ...question }),
+      askYou: (question) => app.tasks.askYou(task, lane, question, signal),
+      /** A command in the sandbox, with what the model itself may do and no more. */
+      run: (command, options) => app.tasks.exec(task, command, { cwd: lane.cwd, signal, ...options }),
+      find: (need) => this.find(task, lane, need),
+      describe: (found) => found.map((entry) => this.#spec(entry)),
+    };
+    return context;
+  }
+
+  /**
+   * One use of a tool. Whatever a model, a flow or you ask for goes through
+   * here, so the same limits hold for everybody. -> { text, images }
+   */
+  async call(task, lane, id, args, { signal = this.#app.tasks.signalOf(task), by = "work" } = {}) {
+    const tool = this.#tools.get(id);
+    if (!tool) throw new No(`There is no tool "${id}".`);
+    const { security, tasks } = this.#app;
+    security.assertActive(task);
+    const why = this.#blocked(tool, task, lane);
+    if (why) throw new No(why);
+    if (by === "work" && this.modeOf(tool, task, lane) === "off") throw new No("The user switched this tool off.");
+    const missing = (tool.required ?? []).find((name) => args?.[name] == null || args[name] === "");
+    if (missing) throw new No(`"${missing}" is missing.`);
+
+    const isTarget = tool.reach === "target";
+    let check;
+    if (isTarget) {
+      const engagement = security.engagementOf(task);
+      const what = tool.risky?.(args) ?? (engagement.check === "all" && `${id} ${tool.shown?.(args) ?? JSON.stringify(args)}`);
+      if (what) {
+        check = by === "work" ? await tasks.mayRun(task, what, lane.cwd, signal) : { decision: "allow", reason: "You used it yourself.", by: "you" };
+        if (check.decision !== "allow") throw new No(`The app did not do that: ${check.reason} Do not look for another way to do the same thing.`);
+      }
+    }
+    const context = this.#context(tool, task, lane, signal);
+    const started = Date.now();
+    const log = (output, exitCode) => isTarget && security.logTool(task, lane, { command: `${id} ${tool.shown?.(args) ?? JSON.stringify(args).slice(0, 300)}`, exitCode, output, check });
+    try {
+      const answer = await tool.run(args ?? {}, context);
+      const { text, images = [] } = typeof answer === "string" ? { text: answer } : answer;
+      this.#saw(id, { ok: true, ms: Date.now() - started, by });
+      log(text, 0);
+      return { text: shorten(text), images };
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!(error instanceof No)) this.#saw(id, { ok: false, ms: Date.now() - started, by, why: error.message.slice(0, 300) });
+      log(error.message, 1);
+      throw error;
+    } finally {
+      context.close();
+    }
+  }
+
+  /** What really happened with a tool the last time, whoever used it. */
+  #saw(id, result) {
+    const before = this.#status[id];
+    this.#status[id] = { ...result, at: Date.now(), uses: (before?.uses ?? 0) + 1 };
+    // Every use would be a lot of writing; what changes the picture is saved at once.
+    if (before?.ok === result.ok && Date.now() - before.at < 5000) return;
+    this.#app.store.write("tool-status.json", this.#status);
+    this.#app.emit("patch", { patch: { toolStatus: { ...this.#status } } });
+  }
+
+  status() {
+    return this.#status;
+  }
+
+  // ------------------------------------------------------------- by hand
+
+  /** You use a tool yourself: in a folder, or in an engagement for tools that touch a target. */
+  async tryOut(id, args, { cwd, engagementId, by = "you", signal = AbortSignal.timeout(120_000) }) {
+    if (!this.#tools.get(id)?.sample) throw new No("This tool only makes sense inside a conversation.");
+    const task = { id: `by-hand-${engagementId ?? "none"}`, suffix: randomBytes(6).toString("hex"), cwd, access: "internet", mode: "solo", engagementId, spent: 0, cap: null, models: {}, lanes: [], title: "By hand" };
+    const lane = { key: "main", label: "You", model: "you", cwd, threadId: undefined };
+    return this.call(task, lane, id, args, { signal, by });
+  }
+
+  /**
+   * Runs a tool on its own sample and looks at the answer. Where the sample says
+   * PRACTICE, it gets the address of the practice target. -> { ok, why }
+   */
+  async check(id, { practice, ...place }) {
+    const { sample: given, expect } = this.#tools.get(id);
+    const sample = JSON.parse(JSON.stringify(given).replaceAll("PRACTICE", practice ?? ""));
+    try {
+      const { text, images } = await this.tryOut(id, sample, { ...place, by: "check" });
+      const ok = expect.test(text) || (expect.source === "picture" && images.length > 0);
+      if (!ok) this.#saw(id, { ok: false, ms: 0, by: "check", why: `It gave an unexpected answer: ${text.slice(0, 200)}` });
+      return { ok, why: ok ? undefined : this.#status[id].why };
+    } catch (error) {
+      this.#saw(id, { ok: false, ms: 0, by: "check", why: error.message.slice(0, 300) });
+      return { ok: false, why: error.message };
+    }
+  }
+
+  /** Forgets what a conversation that is gone had looked up. */
+  forgetLane(threadId) {
+    this.#found.delete(threadId);
+  }
+}
