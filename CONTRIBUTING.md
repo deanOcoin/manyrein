@@ -34,3 +34,20 @@ fields. Return short, exact text, and say what to do next when something fails: 
 
 Add an entry to `HOSTS` in `server/hosts.mjs`. A name, the base address and the name of the
 environment variable are enough for most hosts that speak the OpenAI format.
+
+## Releasing the Mac app
+
+This needs a Developer ID Application certificate in the keychain and, once, the credentials for
+Apple's notary service, saved under the name `manyrein`:
+
+```bash
+xcrun notarytool store-credentials manyrein
+```
+
+Then set the version in `package.json` and `desktop/package.json`, add it to `CHANGELOG.md`, and run:
+
+```bash
+npm run release --prefix desktop
+```
+
+It signs the app, has Apple check it, attaches the ticket and leaves the zip in `desktop/out`.
