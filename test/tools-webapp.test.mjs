@@ -564,9 +564,9 @@ test("nothing hides behind a request that only looks", async (t) => {
 
 test("hostile servers cannot hang a tool or fill the memory", async (t) => {
   const { use, app, cwd, engagementId, log } = await bench(t);
-  const { url } = await serve(t, ({ path, res }) => {
+  const { url } = await serve(t, ({ path, req, res }) => {
     if (path === "/endless") {
-      const more = () => res.destroyed || res.write("x".repeat(65_536), more);
+      const more = () => req.socket.destroyed || res.write("x".repeat(65_536), more);
       return void more();
     }
     if (path === "/bomb")

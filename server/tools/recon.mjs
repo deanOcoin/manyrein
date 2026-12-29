@@ -419,7 +419,8 @@ const WRITTEN = {
   MX: ({ priority, exchange }) => `${priority} ${exchange || ". (it accepts no mail)"}`,
   TXT: (chunks) => `"${tidy(chunks.join(""), 300)}"`,
   SOA: ({ nsname, hostmaster, serial }) => `primary ${nsname}, contact ${hostmaster}, serial ${serial}`,
-  CAA: ({ critical, ...rule }) =>
+  // Newer versions of Node add the type to the record.
+  CAA: ({ critical, type, ...rule }) =>
     Object.entries(rule)
       .map(([key, value]) => `${key} ${String(value).replace(/^\s{0,9};?\s{0,9}$/, "nobody")}`)
       .join(" "),

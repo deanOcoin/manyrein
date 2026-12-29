@@ -172,8 +172,8 @@ npm test          # drives the real engine against scripted model hosts, costs n
 npm run format
 ```
 
-The tests that need the engine are skipped until the app has started once. Some measure time, so run
-them on a computer that is not busy. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a tool or
+Start the app once before you run the tests: they use the engine and the ripgrep that it downloads.
+Some measure time, so run them on a computer that is not busy. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a tool or
 a host.
 
 ## Credits and licence
