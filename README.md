@@ -6,7 +6,7 @@
 
 <p align="center">
   A Mac app that runs the Codex agent engine with any model, for coding and pentesting.<br>
-  Chain models in a node editor, run tools in built-in Kali VMs, and see which<br>
+  Chain models in a graph, run tools in built-in Kali VMs, and see which<br>
   of a model's test results and exploits really hold up.
 </p>
 
@@ -19,13 +19,13 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#first-steps">First steps</a> ·
-  <a href="docs/flows.md">Flows</a> ·
+  <a href="docs/flows.md">Presets and graphs</a> ·
   <a href="docs/tools.md">Tools</a> ·
   <a href="docs/security-work.md">Security work</a> ·
   <a href="docs/architecture.md">How it is built</a>
 </p>
 
-![A web app test after its run, with the confirmed findings and every step with its time and cost](docs/images/run-dark.png)
+![The graph of a web app test after its run, every step with its time and cost](docs/images/run-dark.png)
 
 ## Why
 
@@ -42,10 +42,12 @@ test run after the last file change and labels the claim as backed up, out of da
 proof. In security work, a finding needs a quote that a command really printed. If it comes with a
 proof command, the app runs the attack three times and the normal request once, and compares the output.
 
-**Node editor for multi-model workflows.** Steps can be models, shell checks, loops over a list, races
-between models in separate copies of the folder, yes/no decisions, direct tool calls, or questions to
-you. Fifteen flows come with the app, from a plain race to a complete web app test. Open one, change it,
-and export it as a small `.manyrein` file. The editor stays at 60 fps with 60 steps on screen.
+**Multi-model workflows as cards or as a graph.** 17 presets come with the app, from one model working
+alone to a complete web app test. One switch turns the preset you picked into its graph and back. Steps
+can be models, shell checks, loops over a list, races between models in separate copies of the folder,
+decisions, direct tool calls, or questions to you. Change a graph and the card view shows the closest
+preset with your changes listed. While it runs, each step lights up with its time and cost. The graph
+stays at 60 fps with 60 steps on screen, and setups export as small `.manyrein` files.
 
 **Kali without Docker.** On macOS 26, the app downloads Apple's `container` engine into its own folder
 and runs Kali, Ubuntu, Debian, Alpine, Fedora, Parrot or REMnux as lightweight VMs. Every task gets a
@@ -69,7 +71,7 @@ edited yourself in the meantime and offers them separately.
 | | |
 |---|---|
 | ![Start page](docs/images/start.png) **Start** by what matters most: get it done, spend less, be sure, or get more ideas | ![A finished task](docs/images/task.png) **A task**: what the model did, the change, and the proof that the tests pass |
-| ![The flow editor in dark mode](docs/images/flow-dark.png) **Flows**: draw who does what, in which order, and what happens when something fails | ![The Tools page](docs/images/tools.png) **Tools**: 116 in 16 packs. "Check all" runs them on a sample project |
+| ![A preset as a graph, in dark mode](docs/images/flow-dark.png) **Graph**: who does what, in which order, and what happens when something fails | ![The Tools page](docs/images/tools.png) **Tools**: 116 in 16 packs. "Check all" runs them on a sample project |
 | ![Findings](docs/images/security.png) **Security work**: findings with replayed proof, a site map, coverage, checklists and reports | ![The activity log](docs/images/activity.png) **Activity**: every command, file change, tool call and approval, in a hash-chained log |
 | ![Models and keys](docs/images/models.png) **Models**: about 1,500 models from 21 hosts, with live prices | |
 
@@ -79,7 +81,7 @@ edited yourself in the meantime and offers them separately.
 
 For Macs with an Apple chip:
 
-1. Download `Manyrein-1.0.0-mac-arm64.zip` from the
+1. Download `Manyrein-1.1.0-mac-arm64.zip` from the
    [latest release](https://github.com/deanOcoin/manyrein/releases/latest), unpack it, and move
    Manyrein to your Applications folder.
 2. Open it. The app is not notarized by Apple, so macOS blocks it the first time. Go to
@@ -88,7 +90,7 @@ For Macs with an Apple chip:
 To check the download first, compare this with the SHA-256 in the release notes:
 
 ```bash
-shasum -a 256 ~/Downloads/Manyrein-1.0.0-mac-arm64.zip
+shasum -a 256 ~/Downloads/Manyrein-1.1.0-mac-arm64.zip
 ```
 
 If you would rather not run a prebuilt app, use it in a browser or build it yourself, both below.
@@ -124,13 +126,14 @@ npm run build --prefix desktop -- --install
 2. **Choose a folder** and write what should be done. Pick a model, or take one of the suggestions,
    which are worked out from today's prices and scores.
 3. **Pick a way of working.** Solo is fine for most things. Try *Tests first* when it has to be right.
-4. **Look at the panel on the right** for the changes, the cost and the running flow. Not what you
-   wanted? Press *Undo*.
+   Switch to **Graph** at the top to see its steps, or to change them.
+4. **Press Run** and look at the panel on the right for the changes, the cost and the steps. Not what
+   you wanted? Press *Undo*.
 
 **Cmd+K** finds every task, page, tool and model. The **?** at the top explains whatever you click.
 
 To see the security side without touching anyone's system, open *Security work*, start the *Practice
-target* and run the *Web app test* flow. With DeepSeek V4.1 Flash, that took 15 minutes and cost
+target* and run the *Web app test* preset. With DeepSeek V4.1 Flash, that took 15 minutes and cost
 $0.18.
 
 ## How it works

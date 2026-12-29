@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.0 (2026-12-29)
+
+- One switch, **Simple | Graph**, for a new task: the card you picked and its graph are two views of the
+  same thing, with the same request and a Run button in both. The separate Flows page is gone.
+- Every preset has a graph now, and it shows what really runs, with the models you chose.
+- A graph you have changed shows up in the simple view as the closest preset, with your changes listed.
+  Undoing everything turns it back into the preset.
+- Tasks switch between Chat and Graph, and earlier requests keep the graph they ran with.
+- Graphs run from top to bottom, and lines go around steps instead of behind them. New steps make room by
+  themselves.
+- Explanations go away as soon as the mouse leaves, let clicks through, and open beside menus instead of
+  on top of them.
+- While a step runs, the page no longer redraws 60 times a second. That took more than 10% of a processor
+  core for as long as a run lasted.
+- "Decide" steps can work in a copy of the folder and pass on everything they found.
+- "Fix and retest" repairs all findings first and then attacks all of them, because a later fix can break
+  an earlier one.
+- Fixed: long lists of steps were cut off in the side panel. A fresh start in a graph removed locked
+  tests. Options of a new task were lost after a visit to another page.
+
 ## 1.0.0 (2026-12-29)
 
 First public release.

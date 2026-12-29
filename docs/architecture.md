@@ -30,7 +30,9 @@ masking, loop detection and cost tracking live.
 | `server/hosts.mjs`, `toolcheck.mjs` | Hosts, keys, live catalogs, prices, fallbacks, and which basic tools really work with a model |
 | `server/policy.mjs`, `reach.mjs` | What commands and the app's own tools may read, write and reach |
 | `server/tasks.mjs`, `modes.mjs`, `snapshots.mjs` | Tasks and their conversations, the ways of working, checkpoints |
-| `server/flows.mjs`, `flow-library.mjs`, `web/flow-*.mjs` | Flows: running, built-in ones, rules, layout, editor |
+| `server/flows.mjs`, `flow-library.mjs` | Run a graph, and the bigger presets |
+| `web/flow-presets.mjs`, `flow-rules.mjs`, `flow-layout.mjs`, `flow-run.mjs` | The graphs of the modes, what makes a valid graph, where steps and lines go, what a run has done. Shared by the server and the page |
+| `web/work.mjs`, `flow-editor.mjs`, `flow-inspector.mjs`, `flow-stage.mjs` | The state behind both views, the graph view, its side panel, the drawing |
 | `server/tools/` | The tools, roughly one file per pack |
 | `server/browser.mjs`, `gate.mjs`, `computer.mjs`, `linux.mjs`, `lsp.mjs` | The models' browser and its network gate, computer use, Linux machines, language servers |
 | `server/security.mjs`, `checks.mjs`, `cvss.mjs`, `cwe.mjs`, `practice.mjs` | Engagements, findings, evidence and reports, the command check, the practice target |

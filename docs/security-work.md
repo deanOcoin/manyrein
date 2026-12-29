@@ -8,7 +8,7 @@ leave a record. They do not make a test legal; your authorization does.
 ## Start with the practice target
 
 **Security work > Practice target** starts a small website with deliberate mistakes. It runs inside
-the app and only this computer can reach it. Pick the "Web app test" flow, let it run, and you have
+the app and only this computer can reach it. Pick the "Web app test" preset, let it run, and you have
 seen most of what follows.
 
 ## Engagements
