@@ -25,6 +25,7 @@ const APPLE = {
 };
 const LONGEST = 400_000; // characters of output that are read at all
 const USER = "worker"; // commands of models run as this one, who cannot change the network lock
+const KEPT = [".git", ".codex", ".agents"]; // other programs run or believe what is in them, so they can only be read
 
 /**
  * `sets` are groups of programs that can be added; the first ones are there from
@@ -77,17 +78,20 @@ export const MACHINES = [
 ];
 
 const INSTALL = {
-  apt: (names) => `export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ${names}`,
+  apt: (names, options = "") => `export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ${options} ${names}`,
   apk: (names) => `apk add --no-cache ${names}`,
   dnf: (names) => `dnf install -y -q ${names}`,
 };
 /** What every machine needs for the lock and for running commands. */
-const BASE = { apt: "iptables socat ca-certificates procps coreutils", apk: "iptables ip6tables socat ca-certificates procps coreutils shadow", dnf: "iptables-nft socat ca-certificates procps-ng coreutils shadow-utils" };
+const BASE = { apt: "iptables socat ca-certificates procps coreutils", apk: "iptables ip6tables socat ca-certificates procps coreutils shadow", dnf: "iptables-nft socat ca-certificates procps-ng coreutils shadow-utils util-linux" };
 
 const quote = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
 /** Named outright, because engines disagree about what an image starts by itself. */
 const WAITS = (image) => ["--entrypoint", "/bin/sh", image, "-c", "sleep infinity"];
-const PACKAGE = /^[a-z0-9][a-z0-9+._-]{0,80}$/i;
+const PACKAGE = /^[a-z0-9][a-z0-9+._-]{0,80}(?<!-)(?<!(?<!\+)\+)$/i; // to apt, "name-" means to remove it, and "name+" is another way to say install; g++ is a name
+
+/** Whether a folder or one above it is a git repository. */
+const isInRepository = (folder) => fs.existsSync(path.join(folder, ".git")) || (path.dirname(folder) !== folder && isInRepository(path.dirname(folder)));
 
 /** Hosts and addresses that a command mentions. */
 const HERE = ["localhost", "127.0.0.1"];
@@ -105,15 +109,16 @@ export class Linux {
   #app;
   #found; // the engine in use
   #starting;
-  #machines = new Map(); // container name -> what its network is set to
-  #relays = new Map(); // container name -> Map of a port of this computer -> { server, gateway, through }
-  #jobs = new Map(); // job id -> { name, task, command, at }
+  #machines = new Map(); // container name -> see #box
+  #jobs = new Map(); // job id -> { box, task, lane, id, command, at }
   #work; // { id, text, share } while something is being downloaded or prepared
 
   constructor(app) {
     this.#app = app;
     this.dir = app.store.path("linux");
+    this.#prefix = `manyrein-${createHash("sha256").update(this.dir).digest("hex").slice(0, 6)}-`; // so that two copies of the app leave each other alone
   }
+  #prefix;
 
   // --------------------------------------------------------------- engine
 
@@ -141,9 +146,19 @@ export class Linux {
   async engine() {
     this.#found ??= await this.#look();
     if (!this.#found) return undefined;
-    if (this.#found.kind === "apple") await (this.#starting ??= this.#startApple().catch((error) => ((this.#starting = undefined), Promise.reject(error))));
+    await (this.#starting ??= this.#start().catch((error) => ((this.#starting = undefined), Promise.reject(error))));
     return this.#found;
   }
+
+  async #start() {
+    const { kind, program } = this.#found;
+    if (kind === "apple") await this.#startApple();
+    // After a crash of the app, its machines and what runs in them are still there.
+    const list = await this.#quick(program, kind === "apple" ? ["ls", "-a"] : ["ps", "-a", "--format", "{{.Names}}"]);
+    const old = this.#ownIn(list ?? "");
+    if (old.length) await this.#quick(program, ["rm", "-f", ...old]);
+  }
+  #ownIn = (list) => [...new Set(list.match(/manyrein-[\w-]+/g) ?? [])].filter((name) => name.startsWith(this.#prefix));
 
   async #startApple() {
     const state = await this.#quick(this.#program, ["system", "status"]);
@@ -271,7 +286,7 @@ export class Linux {
     if (free < room) throw new No(`${name} needs about ${room} GB of free space while it is prepared, and there are ${free} GB. Free some space first.`);
     const chosen = sets.filter((set) => (wanted ? wanted.includes(set.id) : set.start));
     const from = (await this.#isReady(id)) ? `manyrein/${id}` : image;
-    const box = `manyrein-prepare-${id}`;
+    const box = `${this.#prefix}prepare-${id}`;
     const say = (text) => this.#tell({ id, text: `${name}: ${text}` });
     try {
       if (!(await this.engine())) await this.install();
@@ -306,28 +321,91 @@ export class Linux {
 
   async remove(id) {
     this.#definition(id);
-    for (const box of await this.#boxes()) if (box.endsWith(`-${id}`)) await this.#call(["rm", "-f", box]);
+    for (const [name, box] of this.#machines) if (box.id === id) await this.#end(name);
     await this.#must(["image", "rm", `manyrein/${id}:latest`], "It could not be removed");
     this.#app.emit("patch", { patch: { linux: await this.status() } });
   }
 
-  async #boxes() {
-    const { stdout } = await this.#call(["ps", "-a"], { timeout: 15_000 }).then((result) => (result.code ? this.#call(["ls", "-a"], { timeout: 15_000 }) : result));
-    return [...new Set(stdout.match(/manyrein-[\w-]+/g) ?? [])];
+  /** The copy of a machine that belongs to one task and one folder. It is started when it is first needed. -> its name */
+  async #box(task, lane, id) {
+    // Locked tests are single files, and only folders can be shared as read-only. So then all of it is.
+    const isLook = task.access === "look" || Boolean(lane.readOnly) || task.locked?.length > 0;
+    const name = `${this.#prefix}${createHash("sha256").update(`${task.id} ${lane.cwd} ${isLook}`).digest("hex").slice(0, 12)}-${id}`;
+    if (!this.#machines.has(name)) {
+      const box = {
+        id,
+        task: task.id,
+        lock: undefined, // what its network is set to
+        turn: Promise.resolve(), // changes of the network wait for each other
+        busy: new Map(), // mark or job -> the command that runs
+        relays: new Map(), // port of this computer -> { server, gateway, through }
+        made: [], // empty folders that only hold a place
+        watch: [], // { file, was } of what the mount cannot protect
+      };
+      box.ready = this.#boot(name, box, lane.cwd, isLook, task.access);
+      this.#machines.set(name, box);
+      box.ready.catch(() => (this.#machines.delete(name), this.#leave(box)));
+    }
+    await this.#machines.get(name).ready;
+    return name;
   }
 
-  /** The copy of a machine that belongs to one task and one folder. It is started when it is first needed. */
-  async #box(task, lane, id) {
-    const isLook = task.access === "look" || lane.readOnly;
-    const key = createHash("sha256").update(`${task.id} ${lane.cwd} ${isLook}`).digest("hex").slice(0, 12);
-    const name = `manyrein-${key}-${id}`;
-    if (this.#machines.has(name)) return name;
-    this.#endRelays(name);
-    if ((await this.#boxes()).includes(name)) await this.#call(["rm", "-f", name]); // from before the app was closed
-    const share = this.#found.kind === "apple" ? ["--mount", `type=bind,source=${lane.cwd},target=/work${isLook ? ",readonly" : ""}`] : ["-v", `${lane.cwd}:/work${isLook ? ":ro" : ""}`];
-    await this.#must(["run", "-d", "--name", name, "--cap-add", "NET_ADMIN", ...share, "-w", "/work", ...WAITS(`manyrein/${id}:latest`)], "The machine did not start", { timeout: 120_000 });
-    this.#machines.set(name, undefined);
-    return name;
+  async #boot(name, box, cwd, isLook, access) {
+    const isApple = this.#found.kind === "apple";
+    if (cwd.includes(isApple ? "," : ":")) throw new No(`Linux cannot use a folder with "${isApple ? "," : ":"}" in its path: ${cwd}`);
+    const share = (from, to, isReadOnly) => (isApple ? ["--mount", `type=bind,source=${from},target=${to}${isReadOnly ? ",readonly" : ""}`] : ["-v", `${from}:${to}${isReadOnly ? ":ro" : ""}`]);
+    const shares = share(cwd, "/work", isLook);
+    if (!isLook && !["full", "bypass"].includes(access)) {
+      for (const place of KEPT) {
+        const file = path.join(cwd, place);
+        const info = fs.statSync(file, { throwIfNoEntry: false });
+        if (info?.isDirectory()) shares.push(...share(fs.realpathSync(file), `/work/${place}`, true));
+        else if (info) box.watch.push({ file, was: fs.readFileSync(file) }); // the .git of a worktree is a file
+        else if (place === ".git" && isInRepository(path.dirname(cwd))) box.watch.push({ file }); // even an empty one would cut this folder off from its repository
+        else {
+          fs.mkdirSync(file);
+          box.made.push(file);
+          shares.push(...share(file, `/work/${place}`, true));
+        }
+      }
+    }
+    await this.#must(["run", "-d", "--name", name, "--cap-add", "NET_ADMIN", ...shares, "-w", "/work", ...WAITS(`manyrein/${box.id}:latest`)], "The machine did not start", { timeout: 120_000 });
+  }
+
+  /** Puts back what the mount could not protect. -> what happened, in words */
+  #restore({ watch }) {
+    const said = [];
+    for (const { file, was } of watch) {
+      const now = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (was ? now?.isFile() && fs.readFileSync(file).equals(was) : !now) continue;
+      const name = path.basename(file);
+      if (now) {
+        const aside = `${file}.from-linux-${randomBytes(2).toString("hex")}`;
+        fs.renameSync(file, aside);
+        said.push(`${name} may not be changed from here, so what the command made was renamed to ${path.basename(aside)}`);
+      } else said.push(`${name} may not be removed from here, so it was put back`);
+      if (was) fs.writeFileSync(file, was);
+    }
+    return said;
+  }
+
+  /** Ends a machine with everything that runs in it. */
+  async #end(name) {
+    const box = this.#machines.get(name);
+    this.#machines.delete(name);
+    for (const [job, entry] of this.#jobs) if (entry.box === name) this.#jobs.delete(job);
+    await this.#call(["rm", "-f", name]).catch(() => {});
+    this.#leave(box);
+  }
+
+  #leave(box) {
+    for (const { server } of box.relays.values()) server.close();
+    this.#restore(box);
+    for (const folder of box.made) {
+      try {
+        fs.rmdirSync(folder); // only if it is still empty
+      } catch {}
+    }
   }
 
   /**
@@ -335,9 +413,7 @@ export class Linux {
    * A port that a command names is passed on, for this one machine and only
    * while something answers there. -> all that are passed on
    */
-  async #relay(name, ports) {
-    if (!this.#relays.has(name)) this.#relays.set(name, new Map());
-    const open = this.#relays.get(name);
+  async #relay(name, open, ports) {
     for (const port of ports) {
       if (open.has(port) || port === this.#app.port || !(await answers(port))) continue;
       const { stdout } = await this.#call(["exec", name, "cat", "/proc/net/route", "/proc/net/fib_trie"]);
@@ -359,17 +435,24 @@ export class Linux {
     return open;
   }
 
-  #endRelays(name) {
-    for (const { server } of this.#relays.get(name)?.values() ?? []) server.close();
-    this.#relays.delete(name);
+  /** Sets the network for a new command and everything that runs already. One at a time, or the last one would cut off the others. */
+  #lock(name, task, command) {
+    const box = this.#machines.get(name);
+    return this.#inTurn(box, () => this.#setLock(name, box, task, command));
+  }
+  #inTurn(box, work) {
+    const mine = box.turn.then(work);
+    box.turn = mine.catch(() => {});
+    return mine;
   }
 
   /**
-   * What a command may reach: nothing, the public internet, or the hosts of an
-   * engagement that it names. Rules and names are set as root; the command runs
-   * as somebody who cannot change them.
+   * What a machine may reach: nothing, the public internet, or the hosts of an
+   * engagement that its commands name. Rules and names are set as root; the
+   * commands run as somebody who cannot change them.
    */
-  async #lock(name, task, command) {
+  async #setLock(name, box, task, command) {
+    const all = [...box.busy.values(), command].join("\n");
     const engagement = this.#app.security.engagementOf(task);
     const isOnline = !engagement && ["internet", "full", "bypass"].includes(task.access);
     const rules = ["iptables -P OUTPUT DROP", "iptables -F OUTPUT", "iptables -A OUTPUT -o lo -j ACCEPT", "iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"];
@@ -378,7 +461,7 @@ export class Linux {
     let here = [];
     if (engagement) {
       const domains = parseScope(engagement.scope, engagement.exclude);
-      const named = [...hostsIn(command), ...Object.keys(domains).filter((host) => domains[host] === "allow" && !host.startsWith("*") && !net.isIP(host))];
+      const named = [...hostsIn(all), ...Object.keys(domains).filter((host) => domains[host] === "allow" && !host.startsWith("*") && !net.isIP(host))];
       const allowed = new Set();
       for (const host of new Set(named.map((host) => host.toLowerCase()))) {
         if (!inScope(domains, host)) {
@@ -396,7 +479,7 @@ export class Linux {
       for (const [host, rule] of Object.entries(domains)) if (rule === "deny" && net.isIP(host) === 4) rules.push(`iptables -A OUTPUT -d ${host} -j REJECT`);
       for (const address of allowed) if (!address.startsWith("127.")) rules.push(`iptables -A OUTPUT -d ${address} -j ACCEPT`);
       const isHere = HERE.some((host) => inScope(domains, host)) && HERE.every((host) => domains[host] !== "deny");
-      const relays = isHere ? await this.#relay(name, portsIn(command)) : new Map();
+      const relays = isHere ? await this.#relay(name, box.relays, portsIn(all)) : new Map();
       for (const { gateway, through } of relays.values()) rules.push(`iptables -A OUTPUT -d ${gateway} -p tcp --dport ${through} -j ACCEPT`);
       here = portsIn(command).filter((port) => relays.has(port));
     } else if (isOnline) {
@@ -409,9 +492,10 @@ export class Linux {
     // Without name servers a lookup fails at once; with one that is locked away, nmap goes on asking for minutes.
     const lookups = `[ -f /etc/resolv.open ] || cat /etc/resolv.conf > /etc/resolv.open\n${isOnline ? "cat /etc/resolv.open" : ":"} > /etc/resolv.conf`;
     const script = `set -e\n${lookups}\n${rules.join("\n")}\nsed -i '/# scope$/d' /etc/hosts 2>/dev/null || { grep -v '# scope$' /etc/hosts > /tmp/hosts; cat /tmp/hosts > /etc/hosts; }\n${names.map((line) => `echo ${quote(`${line} # scope`)} >> /etc/hosts`).join("\n")}`;
-    if (this.#machines.get(name) === script) return { refused, here };
+    if (box.lock === script) return { refused, here };
+    box.lock = undefined;
     await this.#must(["exec", name, "sh", "-c", script], "The network lock could not be set, so nothing was run");
-    this.#machines.set(name, script);
+    box.lock = script;
     return { refused, here };
   }
 
@@ -427,56 +511,73 @@ export class Linux {
   }
 
   /**
-   * Runs one command. -> { code, output, refused, here }; `refused` are hosts it named
-   * that the scope does not cover, `here` are ports that lead to this computer
+   * Runs one command. -> { code, output, refused, here, restored }; `refused` are
+   * hosts it named that the scope does not cover, `here` are ports that lead to
+   * this computer. `isPeek`: a look at a job, which needs no network.
    */
-  async exec(task, lane, id, command, { timeout = 120_000, signal, input } = {}) {
+  async exec(task, lane, id, command, { timeout = 120_000, signal, input, isPeek } = {}) {
     await this.engine();
     const name = await this.#box(task, lane, id);
-    const reaches = await this.#lock(name, task, command);
+    const box = this.#machines.get(name);
+    if (!box) throw new No("That machine was just removed. Try again.");
     const mark = randomBytes(5).toString("hex");
     const seconds = Math.ceil(timeout / 1000);
-    // Ending the engine's client would leave the command running in the machine, so it can be found by its mark.
-    const stop = () => this.#call(["exec", name, "pkill", "-KILL", "-f", mark]).catch(() => {});
-    signal?.addEventListener("abort", stop, { once: true });
+    // Ending the engine's client would leave the command running in the machine. So it is found by its mark, and ended with everything it started.
+    const stop = () => this.#call(["exec", name, "sh", "-c", `tree() { echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }; for p in $(pgrep -f '[${mark[0]}]${mark.slice(1)}'); do tree "$p"; done | xargs kill -KILL`]).catch(() => {});
+    if (!isPeek) box.busy.set(mark, command);
     try {
-      const { code, stdout, stderr } = await this.#call(["exec", ...(input == null ? [] : ["-i"]), "-u", USER, "-w", "/work", "-e", `HOME=/home/${USER}`, "-e", "TERM=dumb", name, "timeout", "-k", "3", String(seconds), "sh", "-c", `: ${mark}; ${command}`], { timeout: timeout + 15_000, signal, input });
-      return { code, output: [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join("\n"), ...reaches };
+      const reaches = isPeek ? { refused: [], here: [] } : await this.#lock(name, task, command);
+      signal?.throwIfAborted();
+      signal?.addEventListener("abort", stop, { once: true });
+      // Without new rights, no program in there can use more than this user has.
+      const { code, stdout, stderr } = await this.#call(["exec", ...(input == null ? [] : ["-i"]), "-u", USER, "-w", "/work", "-e", `HOME=/home/${USER}`, "-e", "TERM=dumb", name, "setpriv", "--no-new-privs", "timeout", "-k", "3", String(seconds), "sh", "-c", `: ${mark}; ${command}`], { timeout: timeout + 15_000, signal, input });
+      return { code, output: [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join("\n"), ...reaches, restored: this.#restore(box) };
     } finally {
+      box.busy.delete(mark);
       signal?.removeEventListener("abort", stop);
+      this.#restore(box);
     }
   }
 
   /** Something that takes long goes on by itself; its output waits in a file. -> job id */
   async begin(task, lane, id, command) {
     const job = randomBytes(3).toString("hex");
-    const { code, output, ...reaches } = await this.exec(task, lane, id, `mkdir -p /tmp/jobs; (setsid sh -c ${quote(`${command}; echo "(exit code $?)"`)} > /tmp/jobs/${job}.log 2>&1 & echo $! > /tmp/jobs/${job}.pid)`, { timeout: 20_000 });
+    const name = await this.engine().then(() => this.#box(task, lane, id));
+    const { busy } = this.#machines.get(name);
+    busy.set(job, command); // its hosts stay open while other commands run
+    const { code, output, ...reaches } = await this.exec(task, lane, id, `mkdir -p /tmp/jobs; (setsid sh -c ${quote(`${command}; echo "(exit code $?)"`)} > /tmp/jobs/${job}.log 2>&1 & echo $! > /tmp/jobs/${job}.pid)`, { timeout: 20_000 }).catch((error) => (busy.delete(job), Promise.reject(error)));
     if (code) throw new Error(`It did not start: ${output}`);
-    this.#jobs.set(job, { task: task.id, lane, id, command, at: Date.now() });
+    this.#jobs.set(job, { box: name, task: task.id, lane, id, command, at: Date.now() });
     return { job, ...reaches };
   }
 
   async job(task, job, { start = 0, stop, signal } = {}) {
     const known = this.#jobs.get(job);
     if (!known || known.task !== task.id) throw new No(`There is no job "${job}". Running: ${[...this.#jobs].filter(([, entry]) => entry.task === task.id).map(([id]) => id).join(", ") || "none"}.`);
-    const { output } = await this.exec(task, known.lane, known.id, `${stop ? `kill -- -$(cat /tmp/jobs/${job}.pid) 2>/dev/null; sleep 0.3; ` : ""}kill -0 $(cat /tmp/jobs/${job}.pid) 2>/dev/null && echo RUNNING || echo DONE; wc -c < /tmp/jobs/${job}.log; tail -c +${Math.max(0, Number(start) || 0) + 1} /tmp/jobs/${job}.log | tail -c 20000`, { signal });
+    const { output } = await this.exec(task, known.lane, known.id, `${stop ? `kill -- -$(cat /tmp/jobs/${job}.pid) 2>/dev/null; sleep 0.3; ` : ""}kill -0 $(cat /tmp/jobs/${job}.pid) 2>/dev/null && echo RUNNING || echo DONE; wc -c < /tmp/jobs/${job}.log; tail -c +${Math.max(0, Number(start) || 0) + 1} /tmp/jobs/${job}.log | tail -c 20000`, { signal, isPeek: true });
     const [state, size, ...rest] = output.split("\n");
+    if (state !== "RUNNING") this.#machines.get(known.box)?.busy.delete(job);
     return { running: state === "RUNNING", size: Number(size), text: rest.join("\n"), command: known.command, seconds: Math.round((Date.now() - known.at) / 1000) };
   }
 
-  /** Adds programs to a task's machine. The app does it as root, with the package servers open for that moment. */
+  /** Adds programs to a task's machine. The app does it as root, and only root gets online for that moment. */
   async add(task, lane, id, packages, signal) {
     const wrong = packages.find((name) => !PACKAGE.test(name));
     if (!packages.length || wrong !== undefined) throw new No(wrong === undefined ? "Say which packages." : `"${wrong}" is not a package name.`);
     await this.engine();
     const name = await this.#box(task, lane, id);
-    this.#machines.set(name, undefined); // the lock is set again before the next command
-    await this.#must(["exec", name, "sh", "-c", "iptables -P OUTPUT ACCEPT; iptables -F OUTPUT; [ ! -f /etc/resolv.open ] || cat /etc/resolv.open > /etc/resolv.conf"], "The machine did not answer");
-    try {
-      return await this.#must(["exec", name, "sh", "-c", `${INSTALL[this.#definition(id).manager](packages.map(quote).join(" "))} 2>&1 | tail -5`], "They could not be installed", { timeout: 900_000, signal });
-    } finally {
-      await this.#lock(name, task, "");
-    }
+    const box = this.#machines.get(name);
+    const command = INSTALL[this.#definition(id).manager](packages.map(quote).join(" "), "--no-remove");
+    return this.#inTurn(box, async () => {
+      await this.#setLock(name, box, task, "");
+      box.lock = undefined; // it is set again below
+      try {
+        await this.#must(["exec", name, "sh", "-c", "set -e; for u in 0 $(id -u _apt 2>/dev/null); do iptables -I OUTPUT 1 -m owner --uid-owner $u -j ACCEPT; done; cat /etc/resolv.open > /etc/resolv.conf"], "The machine did not answer");
+        return await this.#must(["exec", name, "sh", "-c", `${command} > /tmp/install.log 2>&1; code=$?; tail -5 /tmp/install.log; exit $code`], "They could not be installed", { timeout: 900_000, signal });
+      } finally {
+        await this.#setLock(name, box, task, "");
+      }
+    });
   }
 
   /** What to type in a terminal to look around in a machine yourself. */
@@ -488,28 +589,19 @@ export class Linux {
 
   /** A task that is gone needs its machines no more. */
   async forget(task) {
-    for (const [job, entry] of this.#jobs) if (entry.task === task.id) this.#jobs.delete(job);
-    if (!this.#machines.size) return;
-    const lanes = [task.cwd, ...task.lanes.map((lane) => lane.cwd)];
-    for (const cwd of new Set(lanes)) for (const isLook of [true, false]) {
-      const key = createHash("sha256").update(`${task.id} ${cwd} ${isLook}`).digest("hex").slice(0, 12);
-      for (const name of [...this.#machines.keys()].filter((box) => box.startsWith(`manyrein-${key}-`))) {
-        this.#machines.delete(name);
-        this.#endRelays(name);
-        await this.#call(["rm", "-f", name]).catch(() => {});
-      }
-    }
+    for (const [name, box] of this.#machines) if (box.task === task.id) await this.#end(name);
   }
 
   /** The app ends: so do its machines, and the engine if we started it. */
   close() {
-    for (const name of [...this.#relays.keys()]) this.#endRelays(name);
+    const names = [...this.#machines.keys()];
+    for (const box of this.#machines.values()) this.#leave(box);
+    this.#machines.clear();
     if (!this.#found) return;
     const { program } = this.#found;
-    const boxes = [...this.#machines.keys()];
     const end = (file, args) => spawn(file, args, { detached: true, stdio: "ignore", env: cleanEnv(process.env) }).on("error", () => {}).unref();
     // Both in one go: this process is gone before it could send a second command.
-    if (this.#ours) end("/bin/sh", ["-c", '[ $# -gt 0 ] && "$0" rm -f "$@"; "$0" system stop', program, ...boxes]);
-    else if (boxes.length) end(program, ["rm", "-f", ...boxes]);
+    if (this.#ours) end("/bin/sh", ["-c", '[ $# -gt 0 ] && "$0" rm -f "$@"; "$0" system stop', program, ...names]);
+    else if (names.length) end(program, ["rm", "-f", ...names]);
   }
 }

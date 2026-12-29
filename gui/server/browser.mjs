@@ -3,15 +3,16 @@
 // smaller, exact, and works for models that cannot see. In the desktop app it is
 // the app's own browser, which you can watch and take over; without it, Chrome
 // runs in the background. Both speak the DevTools protocol.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import dns from "node:dns/promises";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { cleanEnv } from "./engine.mjs";
-import { inScope, parseScope } from "./policy.mjs";
-import { No, isPrivate } from "./reach.mjs";
+import { openGate, refusal } from "./gate.mjs";
+import { parseScope } from "./policy.mjs";
+import { No, Target, isHere, publicAddresses } from "./reach.mjs";
 
 const SETTLED = 400; // a page without a request for so long is done
 const PATIENCE = 8000;
@@ -26,31 +27,59 @@ const CHROMES = {
   linux: ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"],
 };
 
+/** A browser that a crash of the app left behind still holds its folder, and a new one would end at once. */
+async function endLeftover(profile) {
+  let holder;
+  try {
+    holder = fs.readlinkSync(path.join(profile, "SingletonLock")).match(/-(\d+)$/)?.[1];
+  } catch {
+    return; // nobody holds it
+  }
+  // By now, the number can belong to another program.
+  const isIt = () => promisify(execFile)("ps", ["-ww", "-o", "command=", "-p", holder]).then(({ stdout }) => stdout.includes(`--user-data-dir=${profile} `), () => false);
+  if (await isIt()) process.kill(Number(holder), "SIGKILL");
+  for (let i = 0; i < 50 && (await isIt()); i++) await sleep(100);
+  for (const name of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) fs.rmSync(path.join(profile, name), { force: true });
+}
+
 /** Chrome in the background, for the app without its desktop shell. */
 class Chrome {
   #child;
+  #starting;
   #next = 1;
   #open = new Map();
   #sessions = new Map(); // session id -> what hears its events
+  #gone;
+
+  /** `gone()` hears that the browser ended, whoever ended it. */
+  constructor(gone) {
+    this.#gone = gone;
+  }
 
   static find = () => (CHROMES[process.platform] ?? []).find((file) => fs.existsSync(file));
 
-  #start(profile) {
+  async #start(profile) {
     const program = Chrome.find();
     if (!program) throw new No("There is no browser here. Install Google Chrome, or use the desktop app, which brings its own.");
-    this.#child = spawn(program, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--window-size=1280,860"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: cleanEnv(process.env) });
+    await endLeftover(profile);
+    const child = (this.#child = spawn(program, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-features=PreconnectToSearch", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--window-size=1280,860"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: cleanEnv(process.env) }));
     let rest = "";
-    this.#child.stdio[4].setEncoding("utf8").on("data", (chunk) => {
+    child.stdio[4].setEncoding("utf8").on("data", (chunk) => {
       const parts = (rest + chunk).split("\0");
       rest = parts.pop();
       for (const part of parts) this.#hear(JSON.parse(part));
     });
-    this.#child.stdio[3].on("error", () => {});
-    this.#child.on("exit", () => {
+    child.stdio[3].on("error", () => {});
+    const gone = () => {
+      if (this.#child !== child) return;
+      this.#child = undefined;
       for (const { reject } of this.#open.values()) reject(new Error("The browser stopped."));
       this.#open.clear();
-      this.#child = undefined;
-    });
+      this.#sessions.clear();
+      this.#gone();
+    };
+    child.on("exit", gone);
+    child.on("error", gone);
   }
 
   #hear({ id, sessionId, method, params, result, error }) {
@@ -63,15 +92,16 @@ class Chrome {
   send(method, params = {}, sessionId) {
     return new Promise((resolve, reject) => {
       const id = this.#next++;
+      if (!this.#child) return reject(new Error("The browser stopped."));
       this.#open.set(id, { resolve, reject });
       this.#child.stdio[3].write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
     });
   }
 
   /** -> { send, close } for one page of its own */
-  async open(profile, hear) {
-    if (!this.#child) this.#start(profile);
-    const { browserContextId } = await this.send("Target.createBrowserContext", { disposeOnDetach: true });
+  async open(profile, gate, hear) {
+    if (!this.#child) await (this.#starting ??= this.#start(profile).finally(() => (this.#starting = undefined)));
+    const { browserContextId } = await this.send("Target.createBrowserContext", { disposeOnDetach: true, proxyServer: `http://127.0.0.1:${gate.port}`, proxyBypassList: "<-loopback>" });
     const { targetId } = await this.send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await this.send("Target.attachToTarget", { targetId, flatten: true });
     this.#sessions.set(sessionId, hear);
@@ -88,61 +118,131 @@ const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 
 export class Browsers {
   #app;
-  #pages = new Map(); // task id -> Page
-  #chrome = new Chrome();
+  #pages = new Map(); // id -> Page; see #idOf
+  #opening = new Map(); // id -> the promise of a page that is on its way
+  #gates = new Map(); // profile -> { gate, local }
+  #chrome = new Chrome(() => {
+    this.#pages.clear();
+    this.#tell();
+  });
 
   constructor(app) {
     this.#app = app;
-    app.shell?.events.on("browser", ({ id, method, params }) => this.#pages.get(id)?.hear(method, params));
+    app.shell?.events.on("browser", ({ id, method, params }) => (method === "gone" ? this.#drop(id) : this.#pages.get(id)?.hear(method, params)));
   }
 
-  /** The page of a task, or undefined if it has not used one. */
-  of = (task) => this.#pages.get(task.id);
+  /** Steps that work side by side have a page each, or one would click on what another one opened. */
+  #idOf = (task, lane) => (!lane || lane.key === "main" ? task.id : `${task.id}/${lane.key}`);
+  #ofTask = (task) => [...this.#pages].filter(([, page]) => page.task.id === task.id);
 
-  /** The browser that shows up for a task the first time it is needed. */
-  async page(task) {
-    const known = this.#pages.get(task.id);
-    if (known) return known.wake().then(() => known);
+  /** The page of one step, or undefined if it has not used one. */
+  of = (task, lane) => this.#pages.get(this.#idOf(task, lane));
+
+  /** The page of a task that was used last: the one you see. */
+  latest = (task) => this.#ofTask(task).sort(([, a], [, b]) => b.usedAt - a.usedAt)[0]?.[1];
+
+  /** The browser that shows up for a step the first time it is needed. */
+  async page(task, lane) {
+    const id = this.#idOf(task, lane);
+    const known = this.#pages.get(id);
+    if (!known) {
+      if (!this.#opening.has(id)) this.#opening.set(id, this.#open(id, task).finally(() => this.#opening.delete(id)));
+      return this.#opening.get(id);
+    }
+    known.usedAt = Date.now();
+    await known.follow(this.#scopeOf(task));
+    await known.wake();
+    return known;
+  }
+
+  /** What an engagement allows right now. It can change while a page is open. */
+  #scopeOf(task) {
+    const engagement = this.#app.security.engagementOf(task);
+    return engagement ? { domains: parseScope(engagement.scope, engagement.exclude), passive: Boolean(engagement.passive) } : {};
+  }
+
+  /** One way out for each set of sign-ins. It asks for the scope anew every time, so a change counts at once. */
+  #gateFor(profile, task) {
+    if (!this.#gates.has(profile)) {
+      const local = new Set();
+      const { security, port: ownPort } = this.#app;
+      const addressesOf = async (host, port) => {
+        const engagement = security.engagementOf(task);
+        if (engagement) return new Target(engagement, { ownPort }).addresses(host, port);
+        if (!local.has(`${host}:${port}`)) return publicAddresses(host);
+        const list = await dns.lookup(host, { all: true });
+        if (port === ownPort && list.some(({ address }) => isHere(address))) throw new No("That is this app itself.");
+        return list;
+      };
+      const refused = (host, port, why) => {
+        for (const page of this.#pages.values()) if (page.profile === profile) page.hear("unreached", { host, port, why });
+      };
+      this.#gates.set(profile, openGate({ addressesOf, refused }).then((gate) => ({ ...gate, local })));
+    }
+    return this.#gates.get(profile);
+  }
+
+  async #open(id, task) {
     const { security, shell, store } = this.#app;
     const engagement = security.engagementOf(task);
     // Tests keep to themselves; other tasks share your sign-ins in this browser.
-    const rules = { profile: engagement ? `engagement-${engagement.id}` : "persist:browsing", domains: engagement && parseScope(engagement.scope, engagement.exclude), local: [] };
-    const page = new Page(task, rules, (state) => this.#app.emit("patch", { patch: { browsing: this.view(state) } }));
-    this.#pages.set(task.id, page);
+    const profile = engagement ? `engagement-${engagement.id}` : "persist:browsing";
+    const { port, name, password, local } = await this.#gateFor(profile, task);
+    const gate = { port, name, password };
+    const rules = { profile, gate, local: [], closed: [...local], ...this.#scopeOf(task) };
+    const page = new Page(task, rules, () => this.#tell());
+    this.#pages.set(id, page);
     try {
       if (shell) {
-        await shell.call("browserOpen", task.id, rules);
-        await page.start({ send: (method, params) => shell.call("browserCdp", task.id, method, params), close: () => shell.call("browserClose", task.id), allow: (local) => shell.call("browserRules", task.id, { local }) });
+        await shell.call("browserOpen", id, rules);
+        await page.start({ send: (method, params) => shell.call("browserCdp", id, method, params), close: () => shell.call("browserClose", id), rules: (changed) => shell.call("browserRules", id, changed) });
       } else {
-        const driver = await this.#chrome.open(path.join(store.dir, "browser"), (method, params) => page.hear(method, params));
-        await page.start({ ...driver, guarded: true });
+        const driver = await this.#chrome.open(path.join(store.dir, "browser"), gate, (method, params) => page.hear(method, params));
+        await page.start({ ...driver, isGuarded: true });
       }
     } catch (error) {
-      this.#pages.delete(task.id);
+      this.#drop(id);
       throw error;
     }
     return page;
   }
 
-  /** What the panel shows: which tasks have a page open, and where it is. */
-  /** The work is done, so its page need not go on drawing. */
+  /** You allowed a task to use one address on this computer, such as a development server. */
+  async allowLocal(page, place) {
+    const { local } = await this.#gates.get(page.profile);
+    local.add(place);
+    page.local.add(place);
+    for (const other of this.#pages.values()) if (other.profile === page.profile) await other.follow({ local: [...other.local], closed: [...local].filter((entry) => !other.local.has(entry)) });
+  }
+
+  /** The work is done, so its pages need not go on drawing. */
   rest(task) {
-    this.#pages.get(task.id)?.wake(false).catch(() => {});
+    for (const [, page] of this.#ofTask(task)) page.wake(false).catch(() => {});
   }
 
+  /** What the panel shows: which tasks have a page open, and where it is. */
   view() {
-    return Object.fromEntries([...this.#pages].map(([id, page]) => [id, { url: page.url, title: page.title }]));
+    const pages = [...this.#pages].sort(([, a], [, b]) => a.usedAt - b.usedAt); // the latest one of a task wins
+    return Object.fromEntries(pages.map(([id, page]) => [page.task.id, { id, url: page.url, title: page.title }]));
+  }
+  #tell = () => this.#app.emit("patch", { patch: { browsing: this.view() } });
+
+  #drop(id) {
+    if (this.#pages.delete(id)) this.#tell();
   }
 
+  /** Closes everything that a task has open. */
   close(task) {
-    const page = this.#pages.get(task.id);
-    this.#pages.delete(task.id);
-    page?.close();
-    this.#app.emit("patch", { patch: { browsing: this.view() } });
+    for (const [id, page] of this.#ofTask(task)) {
+      this.#pages.delete(id);
+      Promise.resolve(page.close()).catch(() => {});
+    }
+    this.#tell();
   }
 
   stop() {
     this.#chrome.stop();
+    for (const gate of this.#gates.values()) gate.then(({ close }) => close(), () => {});
   }
 }
 
@@ -159,19 +259,31 @@ class Page {
   #elements = new Map(); // number -> { node, role, name }
   #pending = new Set();
   #lastRequest = 0;
+  #isParsed = true; // false from the moment a new page arrives until all of it is there
   #shown = []; // the lines of the last outline
   #acceptNext = false;
 
+  local = new Set(); // places on this computer that its task may use
+  usedAt = Date.now();
+
   constructor(task, rules, changed) {
     this.task = task;
+    this.profile = rules.profile;
     this.#rules = rules;
     this.#changed = changed;
+  }
+
+  /** New rules for a page that is open already. */
+  async follow(rules) {
+    if (JSON.stringify({ ...this.#rules, ...rules }) === JSON.stringify(this.#rules)) return;
+    Object.assign(this.#rules, rules);
+    await this.#driver?.rules?.(rules);
   }
 
   async start(driver) {
     this.#driver = driver;
     await Promise.all(["Page.enable", "Runtime.enable", "Network.enable", "DOM.enable", "Accessibility.enable"].map((method) => this.send(method)));
-    if (driver.guarded) await this.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+    if (driver.isGuarded) await this.send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
     await this.wake();
   }
 
@@ -206,8 +318,11 @@ class Page {
       this.#numbers.clear();
       this.#elements.clear();
       this.#pending.clear();
+      this.#isParsed = false;
       this.#shown = [];
       this.#changed();
+    } else if (method === "Page.domContentEventFired") {
+      this.#isParsed = true;
     } else if (method === "Page.navigatedWithinDocument") {
       this.url = params.url;
       this.#changed();
@@ -221,32 +336,31 @@ class Page {
       this.notes.push(`The page asked (${params.type}): "${short(oneLine(params.message), 300)}". It was ${accept ? "accepted" : "dismissed. To accept such a question, repeat the action with accept: true"}.`);
       this.send("Page.handleJavaScriptDialog", { accept }).catch(() => {});
     } else if (method === "refused") this.notes.push(`Blocked: ${params.host}. ${params.why}`);
+    else if (method === "unreached") {
+      // Pages with the same sign-ins share a gate, and a browser asks for things of its own as well.
+      const isMine = this.requests.slice(-100).some(({ url }) => URL.parse(url)?.hostname.replace(/^\[|\]$/g, "") === params.host);
+      if (isMine) this.notes.push(`Not reached: ${params.host}:${params.port}. ${params.why}`);
+    }
     else if (method === "download") this.notes.push(`The page offered a download that was not saved: ${params.name} (${params.size} bytes) from ${short(params.url, 200)}`);
     else if (method === "Fetch.requestPaused") this.#judge(params);
+    else if (method === "Fetch.authRequired") {
+      const { name: username, password } = this.#rules.gate;
+      this.send("Fetch.continueWithAuth", { requestId: params.requestId, authChallengeResponse: params.authChallenge.source === "Proxy" ? { response: "ProvideCredentials", username, password } : { response: "CancelAuth" } }).catch(() => {});
+    }
   }
 
   /** The desktop app looks at every request itself; Chrome asks here. */
-  async #judge({ requestId, request }) {
-    const { protocol, hostname, port, host } = new URL(request.url);
-    const name = hostname.replace(/^\[|\]$/g, "");
-    const inside = async () => (net.isIP(name) ? isPrivate(name) : /^(?:.*\.)?localhost$/i.test(name) || (await dns.lookup(name, { all: true }).catch(() => [])).some(({ address }) => isPrivate(address)));
-    const isFine = ["data:", "blob:", "about:"].includes(protocol) || (/^(?:https?|wss?):$/.test(protocol) && (this.#rules.domains ? inScope(this.#rules.domains, name) : !(await inside()) || this.#rules.local.includes(`${name}:${port || (protocol === "https:" ? 443 : 80)}`)));
-    if (!isFine) this.notes.push(`Blocked: ${host}.`);
-    this.send(isFine ? "Fetch.continueRequest" : "Fetch.failRequest", { requestId, ...(!isFine && { errorReason: "BlockedByClient" }) }).catch(() => {});
-  }
-
-  /** You allowed one address on this computer, such as a development server. */
-  async allowLocal(place) {
-    if (this.#rules.local.includes(place)) return;
-    this.#rules.local.push(place);
-    await this.#driver.allow?.(this.#rules.local);
+  #judge({ requestId, request }) {
+    const why = refusal(request, this.#rules);
+    if (why) this.notes.push(`Blocked: ${short(URL.parse(request.url)?.host || request.url, 100)}. ${why}`);
+    this.send(why ? "Fetch.failRequest" : "Fetch.continueRequest", { requestId, ...(why && { errorReason: "BlockedByClient" }) }).catch(() => {});
   }
 
   /** Waits until nothing loads any more, but not forever: some pages never stop. */
   async settle(signal) {
     const until = Date.now() + PATIENCE;
     await sleep(120, undefined, { signal });
-    while (Date.now() < until && (this.#pending.size || Date.now() - this.#lastRequest < SETTLED)) await sleep(80, undefined, { signal });
+    while (Date.now() < until && (!this.#isParsed || this.#pending.size || Date.now() - this.#lastRequest < SETTLED)) await sleep(80, undefined, { signal });
   }
 
   async goto(url, signal) {
@@ -257,7 +371,7 @@ class Page {
 
   async back(signal) {
     const { currentIndex, entries } = await this.send("Page.getNavigationHistory");
-    if (currentIndex < 1) throw new No("There is no page before this one.");
+    if (currentIndex < 1 || entries[currentIndex - 1].url === "about:blank") throw new No("There is no page before this one.");
     await this.send("Page.navigateToHistoryEntry", { entryId: entries[currentIndex - 1].id });
     await this.settle(signal);
   }

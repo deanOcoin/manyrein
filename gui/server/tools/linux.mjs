@@ -14,7 +14,7 @@ const chosen = (context, id) => {
 /** The end of a long output usually says the most. */
 const fit = (text) => (text.length <= LONGEST ? text : `${text.slice(0, LONGEST * 0.3)}\n\n… (${text.length - LONGEST} characters left out; write to a file and read parts of it) …\n\n${text.slice(-LONGEST * 0.7)}`);
 /** What a command could and could not reach, where that may surprise. */
-const reached = ({ refused, here }) => `${refused.length ? `\n(Not in scope, so unreachable: ${refused.slice(0, 8).join(", ")})` : ""}${here.length ? `\n(${here.map((port) => `127.0.0.1:${port}`).join(", ")} is what runs on the user's computer, not in this machine)` : ""}`;
+const reached = ({ refused, here, restored = [] }) => `${restored.map((what) => `\n(${what})`).join("")}${refused.length ? `\n(Not in scope, so unreachable: ${refused.slice(0, 8).join(", ")})` : ""}${here.length ? `\n(${here.map((port) => `127.0.0.1:${port}`).join(", ")} is what runs on the user's computer, not in this machine)` : ""}`;
 
 export default {
   id: "linux",

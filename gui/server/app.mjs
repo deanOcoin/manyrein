@@ -235,13 +235,10 @@ export async function startApp({ dataDir, bin, port, shell }) {
   // -------------------------------------------------------------- actions
 
   let practice; // { url, engagementId, close } while the practice target runs
-  let samples; // a folder with a few files, for checks before there is a project
+  let samples; // a copy of the practice project, in which every tool has something to find
   const practiceFolder = () => {
-    if (!samples) {
-      samples = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "manyrein-practice-"));
-      fs.writeFileSync(path.join(samples, "README.md"), "# Practice\n\nA few files for checking the tools.\n");
-      fs.writeFileSync(path.join(samples, "hello.js"), "export function hello(name) {\n  return `Hello ${name}`;\n}\n");
-    }
+    samples ??= fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "manyrein-practice-"));
+    fs.cpSync(path.join(import.meta.dirname, "samples"), samples, { recursive: true }); // as new, whatever the last check did to it
     return samples;
   };
   const newest = new Map(); // host id -> the key that was entered last, while hosts are still being asked about it
@@ -295,14 +292,13 @@ export async function startApp({ dataDir, bin, port, shell }) {
     saveFlow: async (flow) => app.flows.save(flow),
     removeFlow: async ({ id }) => app.flows.remove(id),
     closeBrowser: async ({ taskId }) => app.browsers.close(tasks.get(taskId)),
-    browserPicture: async ({ taskId }) => ({ url: await app.browsers.of(tasks.get(taskId))?.picture() }),
+    browserPicture: async ({ taskId }) => ({ url: await app.browsers.latest(tasks.get(taskId))?.picture() }),
 
     // The app's own tools
     tryTool: async ({ id, args, cwd, engagementId }) => app.tools.tryOut(id, args, { cwd, engagementId }),
-    checkTool: async ({ id, cwd }) => {
-      const needsTarget = app.tools.needsEngagement(id) || JSON.stringify(app.tools.get(id).sample).includes("PRACTICE");
-      const practice = needsTarget ? await api.practice({}) : undefined;
-      return app.tools.check(id, { cwd: cwd ?? practiceFolder(), practice: practice?.url, engagementId: practice?.engagementId });
+    checkTool: async ({ id }) => {
+      const practice = app.tools.usesPractice(id) ? await api.practice({}) : undefined;
+      return app.tools.check(id, { cwd: practiceFolder(), practice: practice?.url, engagementId: practice?.engagementId });
     },
     /** The target with deliberate mistakes, and an engagement that allows nothing else. */
     practice: async ({ stop }) => {

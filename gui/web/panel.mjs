@@ -74,7 +74,7 @@ function LiveBrowser({ task, page }) {
       const { x, y, width, height } = box.current.getBoundingClientRect();
       // Menus and dialogs of this page would lie behind the real page, so it steps aside for them.
       const isCovered = document.querySelector("dialog[open], .menu:popover-open");
-      const next = isCovered ? null : { id: task.id, x, y, width, height };
+      const next = isCovered ? null : { id: page.id, x, y, width, height };
       if (JSON.stringify(next) !== last) desktop.placeBrowser(next), (last = JSON.stringify(next));
     };
     let last;
@@ -82,7 +82,7 @@ function LiveBrowser({ task, page }) {
     const timer = setInterval(place, 250);
     addEventListener("resize", place);
     return () => (clearInterval(timer), removeEventListener("resize", place), desktop.placeBrowser(null));
-  }, [task.id]);
+  }, [page.id]);
   useEffect(() => {
     if (desktop) return;
     let timer;

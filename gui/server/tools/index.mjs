@@ -32,6 +32,7 @@
 //   talk          true: it only makes sense inside a conversation
 //   sample        arguments for "Try it" and for the check of the tool itself.
 //                 PRACTICE in it stands for the address of the practice target
+//   before        calls that lead up to the sample: [["browser_open", { url: "PRACTICE/" }]]
 //   expect        a pattern that the answer to the sample has to match
 //   run(args, ctx) -> text, or { text, images: ["data:…"] }; throw `No` if the call was wrong
 import { randomBytes } from "node:crypto";
@@ -268,7 +269,7 @@ export class Tools {
         return (folder ??= new Folder(lane.cwd, { denied: [app.store.dir, checkpointsOf(app.store.dir)] }));
       },
       get target() {
-        return (target ??= new Target(engagement, { signal }));
+        return (target ??= new Target(engagement, { signal, ownPort: app.port }));
       },
       close: () => target?.close(),
       charge,
@@ -281,13 +282,19 @@ export class Tools {
       openWeb: async (url, options) => {
         const open = ["internet", "full", "bypass"].includes(task.access) && !engagement;
         if (!open && !this.#isKnown(task, url)) throw new No("This task has no internet access, so only addresses from the user, from search_web or from a page you read can be opened. Search for it first.");
-        if (engagement && new Target(engagement).includes(new URL(url).hostname)) throw new No("That host is part of the test. Use http_request for it.");
-        return openWeb(url, { signal, ...options });
+        const scope = engagement && new Target(engagement);
+        const check = (host) => {
+          if (scope?.includes(host)) throw new No("That host is part of the test. Use http_request for it.");
+          if (scope?.excludes(host)) throw new No(`The engagement says never to touch ${host}.`);
+        };
+        return openWeb(url, { signal, check, ...options });
       },
       learn: (text) => this.learn(task, text),
       isKnown: (url) => this.#isKnown(task, url),
       /** Something outside the sandbox that needs your yes; see tasks.leave. What you do by hand does not. */
       leave: async (question) => by !== "work" || app.tasks.leave(task, lane, question, signal),
+      /** Whether something may be done to a target, written as a command. By hand it is your own decision, inside the scope. */
+      mayRun: async (what) => (by === "work" ? app.tasks.mayRun(task, what, lane.cwd, signal) : { decision: "allow", reason: "You used it yourself.", by: "you" }),
       /** One question to a model, outside the conversation, paid from the same budget. */
       ask: (question) => app.ask({ threadId: lane.threadId, signal: signal ?? AbortSignal.timeout(180_000), ...question }),
       askYou: (question) => app.tasks.askYou(task, lane, question, signal),
@@ -309,7 +316,7 @@ export class Tools {
   async call(task, lane, id, args, { signal = this.#app.tasks.signalOf(task), by = "work" } = {}) {
     const tool = this.#tools.get(id);
     if (!tool) throw new No(`There is no tool "${id}".`);
-    const { security, tasks } = this.#app;
+    const { security } = this.#app;
     security.assertActive(task);
     const why = this.#blocked(tool, task, lane);
     if (why) throw new No(why);
@@ -324,7 +331,7 @@ export class Tools {
       const engagement = security.engagementOf(task);
       const what = tool.risky?.(args, context) ?? (engagement.check === "all" && `${id} ${tool.shown?.(args) ?? JSON.stringify(args)}`);
       if (what) {
-        check = by === "work" ? await tasks.mayRun(task, what, lane.cwd, signal) : { decision: "allow", reason: "You used it yourself.", by: "you" };
+        check = await context.mayRun(what);
         if (check.decision !== "allow") throw new No(`The app did not do that: ${check.reason} Do not look for another way to do the same thing.`);
       }
     }
@@ -376,34 +383,41 @@ export class Tools {
   // ------------------------------------------------------------- by hand
 
   /** You use a tool yourself: in a folder, or in an engagement for tools that touch a target. */
-  async tryOut(id, args, { cwd, engagementId, by = "you", signal = AbortSignal.timeout(120_000) }) {
+  async tryOut(id, args, { cwd, engagementId, by = "you", as = "by-hand", signal = AbortSignal.timeout(120_000) }) {
     const { talk, reach, writes } = this.#tools.get(id) ?? {};
     if (talk) throw new No("This tool only makes sense inside a conversation.");
     if (!cwd && (["folder", "linux"].includes(reach) || writes)) throw new No("Choose a folder first.");
-    const task = { id: `by-hand-${engagementId ?? "none"}`, suffix: randomBytes(6).toString("hex"), cwd, access: "internet", mode: "solo", engagementId, spent: 0, cap: null, models: {}, lanes: [], title: "By hand" };
+    const task = { id: `${as}-${engagementId ?? "none"}`, suffix: randomBytes(6).toString("hex"), cwd, access: "internet", mode: "solo", engagementId, spent: 0, cap: null, models: {}, lanes: [], title: "By hand" };
     const lane = { key: "main", label: "You", model: "you", cwd, threadId: undefined };
-    try {
-      return await this.call(task, lane, id, args, { signal, by });
-    } finally {
-      if (by === "check") this.#app.browsers?.close(task);
-    }
+    return this.call(task, lane, id, args, { signal, by });
+  }
+
+  /** Whether the check of a tool needs the practice target. */
+  usesPractice(id) {
+    const { sample, before } = this.#tools.get(id);
+    return this.needsEngagement(id) || JSON.stringify([sample, before]).includes("PRACTICE");
   }
 
   /**
-   * Runs a tool on its own sample and looks at the answer. Where the sample says
-   * PRACTICE, it gets the address of the practice target. -> { ok, why }
+   * Runs a tool on its own sample and looks at the answer. `before` lists calls
+   * that lead up to it. Where one says PRACTICE, it gets the address of the
+   * practice target. -> { ok, why }
    */
   async check(id, { practice, ...place }) {
-    const { sample: given, expect } = this.#tools.get(id);
-    const sample = JSON.parse(JSON.stringify(given).replaceAll("PRACTICE", practice ?? ""));
+    const { sample, expect, before = [] } = this.#tools.get(id);
+    const as = `check-${id}`; // its own browser, because several checks run at once
+    const use = (tool, args) => this.tryOut(tool, JSON.parse(JSON.stringify(args).replaceAll("PRACTICE", practice ?? "")), { ...place, by: "check", as });
     try {
-      const { text, images } = await this.tryOut(id, sample, { ...place, by: "check" });
+      for (const [tool, args] of before) await use(tool, args);
+      const { text, images } = await use(id, sample);
       const ok = expect.test(text) || (expect.source === "picture" && images.length > 0);
       if (!ok) this.#saw(id, { ok: false, ms: 0, by: "check", why: `It gave an unexpected answer: ${text.slice(0, 200)}` });
       return { ok, why: ok ? undefined : this.#status[id].why };
     } catch (error) {
       this.#saw(id, { ok: false, ms: 0, by: "check", why: error.message.slice(0, 300) });
       return { ok: false, why: error.message };
+    } finally {
+      this.#app.browsers?.close({ id: `${as}-${place.engagementId ?? "none"}` });
     }
   }
 

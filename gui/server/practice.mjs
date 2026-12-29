@@ -3,7 +3,6 @@
 // computer, keeps everything in memory, and its files are made up.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import http from "node:http";
-import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const KEY = "secret"; // deliberate: a signing key from every tutorial
@@ -32,8 +31,19 @@ function readToken(token = "") {
   }
 }
 
+/** Loaded only when needed, and without Node's note that this part of it may still change. */
+function sqlite() {
+  const { emitWarning } = process;
+  process.emitWarning = () => {};
+  try {
+    return process.getBuiltinModule("node:sqlite");
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}
+
 function makeDatabase() {
-  const db = new DatabaseSync(":memory:");
+  const db = new (sqlite().DatabaseSync)(":memory:");
   db.exec(`
     CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, password TEXT, role TEXT, email TEXT);
     CREATE TABLE notes (id INTEGER PRIMARY KEY, owner INTEGER, title TEXT, body TEXT, public INTEGER);

@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { cleanEnv } from "../engine.mjs";
-import { No } from "../reach.mjs";
+import { No, sameName } from "../reach.mjs";
 import { condense, detectChecks, detectTests } from "./work-output.mjs";
 
 const AT_ONCE = 28_000; // characters of files in one answer
@@ -17,14 +17,15 @@ const quote = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
 const cutLine = (line) => (line.length > WIDE ? `${line.slice(0, WIDE)}… (${line.length} characters)` : line);
 const numbered = (lines, from) => lines.map((line, n) => `${from + n}: ${cutLine(line)}`).join("\n");
 
-/** ripgrep comes with the engine; it is the fastest way through a project. */
+/** ripgrep comes with the engine; it is the fastest way through a project. -> { stdout, isCut } */
 function rg({ app, folder, signal }, args) {
   const own = path.join(path.dirname(path.dirname(app.engineBin ?? "")), "codex-path", process.platform === "win32" ? "rg.exe" : "rg");
   return new Promise((resolve, reject) => {
     execFile(fs.existsSync(own) ? own : "rg", ["--no-config", "--color=never", ...args], { cwd: folder.root, timeout: 20_000, maxBuffer: 30_000_000, signal, env: cleanEnv(process.env) }, (error, stdout, stderr) => {
       if (error?.code === "ENOENT") return reject(new Error("ripgrep is not installed."));
+      const isCut = error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
       if (error && error.code !== 1 && !stdout) return reject(error.killed ? new Error("The search took too long. Narrow it down with path or glob.") : new No(stderr.trim().split("\n")[0] || error.message));
-      resolve(stdout);
+      resolve({ stdout: isCut ? stdout.slice(0, stdout.lastIndexOf("\n")) : stdout, isCut });
     });
   });
 }
@@ -39,31 +40,13 @@ const looksBinary = (bytes) => bytes.subarray(0, 8000).includes(0);
 
 // ------------------------------------------------------------------ edits
 
-/** Where a text may be written: a file in the folder that is no link, not locked, and not part of git. */
-function placeFor({ folder, task }, name) {
-  const file = path.resolve(folder.root, String(name));
-  const inside = folder.relative(file);
-  if (!inside || inside.startsWith("..") || path.isAbsolute(inside)) throw new No(`"${name}" is outside the project folder.`);
+/** Where something may be written: a file in the folder that is no link, not locked, and not part of git. */
+export function placeFor({ folder, task }, name) {
+  const { file, inside } = folder.place(String(name));
+  if (!inside) throw new No("Say which file.");
   if (CLOSED.test(inside)) throw new No(`"${name}" is protected: what stands there can run outside the sandbox.`);
-  if (task.locked?.includes(inside)) throw new No(`"${name}" is locked for this task and cannot be changed.`);
-  let place = file;
-  while (!fs.lstatSync(place, { throwIfNoEntry: false })) place = path.dirname(place);
-  if (fs.realpathSync(place) !== place) throw new No(`"${name}" is reached through a link. Use its real path.`);
+  if (task.locked?.some((locked) => sameName(locked, inside))) throw new No(`"${name}" is locked for this task and cannot be changed.`);
   return { file, inside };
-}
-
-/** Replaces a file as a whole, so that nobody ever sees half of it, and keeps its permissions. */
-function write(file, text) {
-  const mode = fs.statSync(file, { throwIfNoEntry: false })?.mode;
-  const draft = `${file}.${process.pid}.draft`;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(draft, text, { flag: "wx", mode: mode ?? 0o644 });
-  try {
-    fs.renameSync(draft, file);
-  } catch (error) {
-    fs.rmSync(draft, { force: true });
-    throw error;
-  }
 }
 
 const squeeze = (line) => line.replace(/\s+/g, " ").trim();
@@ -160,7 +143,8 @@ export default {
       input: { files: { type: "array", items: { type: "string" }, description: "Paths, each with :from-to if wanted" } },
       required: ["files"],
       reach: "folder",
-      sample: { files: ["does-not-exist.txt"] },
+      sample: { files: ["hello.js:1-3"] },
+      expect: /1: export function greeting/,
       run({ files }, { folder }) {
         const wanted = [files].flat().slice(0, 20).map(readRange);
         let left = AT_ONCE;
@@ -200,12 +184,20 @@ export default {
       },
       required: ["pattern"],
       reach: "folder",
+      sample: { pattern: "greeting" },
+      expect: /hello\.js\n {2}1: export function greeting/,
       async run({ pattern, exact, path: place, glob, word, any_case: anyCase, around = 0 }, context) {
-        const inside = place ? context.folder.relative(path.resolve(context.folder.root, place)) || "." : ".";
-        if (inside.startsWith("..")) throw new No(`"${place}" is outside the project folder.`);
+        const inside = (place && context.folder.place(place).inside) || ".";
         const more = Math.min(10, Math.max(0, Number(around) || 0));
-        const stdout = await rg(context, ["--json", "--max-columns=2000", "--max-count=60", "--hidden", "--glob=!.git", ...(exact ? ["-F"] : []), ...(word ? ["-w"] : []), anyCase ? "-i" : "-S", ...(more ? [`-C${more}`] : []), ...(glob ? [`--glob=${glob}`] : []), "-e", String(pattern), "--", inside]);
+        const { stdout, isCut } = await rg(context, ["--json", "--max-columns=2000", "--max-count=60", "--hidden", "--glob=!.git", ...(exact ? ["-F"] : []), ...(word ? ["-w"] : []), anyCase ? "-i" : "-S", ...(more ? [`-C${more}`] : []), ...(glob ? [`--glob=${glob}`] : []), "-e", String(pattern), "--", inside]);
         const files = new Map();
+        // It searched by name. What is shown is read again the safe way, so that a link swapped in meanwhile shows nothing.
+        const texts = new Map();
+        const lineOf = (name, { line_number: n, lines }) => {
+          if (!texts.has(name)) texts.set(name, context.folder.textOr(name).split("\n"));
+          const line = texts.get(name)[n - 1]?.trimEnd();
+          return line !== undefined && line === lines.text?.trimEnd() ? cutLine(line).slice(0, 240) : "(this line cannot be shown)";
+        };
         let shown = 0;
         let total = 0;
         for (const line of stdout.split("\n")) {
@@ -217,10 +209,10 @@ export default {
           if (shown >= MATCHES) continue;
           if (type === "match") shown++;
           if (!files.has(name)) files.set(name, []);
-          files.get(name).push(`${data.line_number}${type === "match" ? ":" : "-"} ${cutLine((data.lines.text ?? "(not text)").trimEnd()).slice(0, 240)}`);
+          files.get(name).push(`${data.line_number}${type === "match" ? ":" : "-"} ${lineOf(name, data)}`);
         }
         if (!total) return `Nothing matches${place ? ` in ${place}` : ""}.${exact ? "" : " If the text has signs such as ( or [, set exact: true."}`;
-        return `${total} ${total === 1 ? "match" : "matches"} in ${files.size} ${files.size === 1 ? "file" : "files"}${total > shown ? `, the first ${shown}` : ""}\n\n${[...files].map(([name, lines]) => `${name}\n${lines.map((line) => `  ${line}`).join("\n")}`).join("\n\n")}`;
+        return `${isCut ? "At least " : ""}${total} ${total === 1 ? "match" : "matches"} in ${files.size} ${files.size === 1 ? "file" : "files"}${total > shown ? `, the first ${shown}` : ""}\n\n${[...files].map(([name, lines]) => `${name}\n${lines.map((line) => `  ${line}`).join("\n")}`).join("\n\n")}`;
       },
     },
     {
@@ -231,13 +223,12 @@ export default {
       input: { name: { type: "string" }, path: { type: "string", description: "Only below this folder" } },
       reach: "folder",
       sample: {},
-      expect: /./,
+      expect: /\d+ files/,
       async run({ name, path: place = "." }, context) {
         const { folder } = context;
-        const inside = folder.relative(path.resolve(folder.root, place)) || ".";
-        if (inside.startsWith("..")) throw new No(`"${place}" is outside the project folder.`);
+        const inside = folder.place(place || ".").inside || ".";
         const isGlob = /[*?[{]/.test(name ?? "");
-        const stdout = await rg(context, ["--files", "--hidden", "--glob=!.git", ...(isGlob ? [`--glob=${name}`] : []), "--", inside]);
+        const { stdout } = await rg(context, ["--files", "--hidden", "--glob=!.git", ...(isGlob ? [`--glob=${name}`] : []), "--", inside]);
         const all = stdout.split("\n").filter(Boolean).map((file) => file.replace(/^\.\//, "")).filter((file) => !name || isGlob || file.toLowerCase().includes(String(name).toLowerCase()));
         if (!all.length) return "No file has that name.";
         if (!name) {
@@ -264,15 +255,17 @@ export default {
       required: ["file", "edits"],
       reach: "folder",
       writes: true,
+      sample: { file: "README.md", edits: [{ old: "A small project", new: "A tiny project" }] },
+      expect: /Changed README\.md in 1 place[^]*\+3: A tiny project/,
       run({ file: name, edits }, context) {
-        const { file, inside } = placeFor(context, name);
+        const { inside } = placeFor(context, name);
         const { bytes, size } = context.folder.read(inside);
         if (size > bytes.length) throw new No("That file is too large to edit like this.");
         if (looksBinary(bytes)) throw new No("That is not a text file.");
         const before = bytes.toString("utf8");
         if (!Buffer.from(before).equals(bytes)) throw new No("That file is not UTF-8, so editing it here would damage it. Use a command.");
         const { text, places } = applyEdits(inside, before, Array.isArray(edits) ? edits : [edits]);
-        write(file, text);
+        context.folder.write(inside, text);
         return `Changed ${inside} in ${places.reduce((sum, { count }) => sum + count, 0)} ${places.length === 1 && places[0].count === 1 ? "place" : "places"}.\n${shortDiff(before, text)}`;
       },
     },
@@ -285,15 +278,18 @@ export default {
       required: ["file", "content"],
       reach: "folder",
       writes: true,
+      sample: { file: "made.txt", content: "Made by a check.\n", replace: true },
+      expect: /(?:Created|Replaced) made\.txt \(1 line\)/,
       run({ file: name, content, replace }, context) {
         const { file, inside } = placeFor(context, name);
         const there = fs.lstatSync(file, { throwIfNoEntry: false });
         if (there && !there.isFile()) throw new No(`"${name}" is a folder.`);
         if (there && !replace) throw new No(`"${name}" exists already (${there.size} bytes). Read it first, then use edit_file, or set replace: true.`);
         const before = there ? context.folder.text(inside) : "";
-        write(file, String(content));
-        const lines = String(content).split("\n").length;
-        return there ? `Replaced ${inside} (${lines} lines).\n${shortDiff(before, String(content), 1, 60)}` : `Created ${inside} (${lines} lines).`;
+        context.folder.write(inside, String(content), { isNew: !there });
+        const count = String(content).replace(/\n$/, "").split("\n").length;
+        const lines = `${count} ${count === 1 ? "line" : "lines"}`;
+        return there ? `Replaced ${inside} (${lines}).\n${shortDiff(before, String(content), 1, 60)}` : `Created ${inside} (${lines}).`;
       },
     },
     {
@@ -303,6 +299,8 @@ export default {
       description: "Run the project's tests and get a short result with every failure. Finds the command by itself; give one to run a part, such as npm test -- login.",
       input: { command: { type: "string", description: "Only if needed" }, seconds: { type: "integer", description: "At most, 300 by default" } },
       reach: "folder",
+      sample: { command: "echo All good" },
+      expect: /exit code 0[^]*All good/,
       async run({ command, seconds = 300 }, { folder, run, task }) {
         const chosen = command?.trim() || task.check || detectTests(folder);
         if (!chosen) throw new No("No test command was found in this project. Give one with command.");
@@ -370,7 +368,7 @@ export default {
       async run(args, context) {
         const files = await context.app.languages.rename(context, args);
         const places = [...files].map(([name, text]) => ({ ...placeFor(context, name), text, before: context.folder.text(name) })); // all of them may be written, or none is
-        for (const { file, text } of places) write(file, text);
+        for (const { inside, text } of places) context.folder.write(inside, text);
         return `Renamed ${args.symbol} to ${args.new_name} in ${places.length} ${places.length === 1 ? "file" : "files"}.\n${places.map(({ inside, before, text }) => `${inside}\n${shortDiff(before, text, 0, 30)}`).join("\n")}`;
       },
     },

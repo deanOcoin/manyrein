@@ -70,16 +70,41 @@ const windowsOf = (root) => {
   return list ? Array.from({ length: Number(list.count) }, (_, i) => list.objectAtIndex(i)) : [];
 };
 
+/** The windows on the screen, front to back. */
+const onScreen = () => (ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0))) ?? []).filter(({ kCGWindowLayer: layer, kCGWindowAlpha: alpha }) => alpha > 0 && layer < 1000);
+const titleOf = (window) => (window ? (plain(attribute(window, "AXTitle")) ?? "") : "");
+const frontWindow = (root) => attribute(root, "AXFocusedWindow") ?? attribute(root, "AXMainWindow") ?? windowsOf(root)[0];
+const rootOf = (pid) => {
+  const root = $.AXUIElementCreateApplication(pid);
+  $.AXUIElementSetMessagingTimeout(root, 1.5); // a program that hangs must not hang us
+  return root;
+};
+let lent = []; // what was on the clipboard before a text was put there for a moment
+
 const actions = {
-  status: () => ({ control: Boolean($.AXIsProcessTrusted()), screen: Boolean($.CGPreflightScreenCaptureAccess()), front: describe(programNamed()), programs: programs().map(describe), screens: $.NSScreen.screens.js.map((screen) => [screen.frame.origin.x, screen.frame.origin.y, screen.frame.size.width, screen.frame.size.height, screen.backingScaleFactor]) }),
+  status: () => ({ control: Boolean($.AXIsProcessTrusted()), screen: Boolean($.CGPreflightScreenCaptureAccess()), front: actions.ahead(), programs: programs().map(describe), screens: $.NSScreen.screens.js.map((screen) => [screen.frame.origin.x, screen.frame.origin.y, screen.frame.size.width, screen.frame.size.height, screen.backingScaleFactor]) }),
+
+  /** The program in front, with the title of its window. */
+  ahead() {
+    const program = programNamed();
+    return { ...describe(program), window: titleOf(frontWindow(rootOf(program.processIdentifier))) };
+  },
+
+  /** The front window of a program: where it is, and the number the system knows it by. */
+  window({ app }) {
+    const program = programNamed(app);
+    const top = frontWindow(rootOf(program.processIdentifier));
+    const frame = top && frameOf(attribute(top, "AXFrame"));
+    const same = ({ kCGWindowOwnerPID: pid, kCGWindowBounds: b }) => pid === program.processIdentifier && frame && [b.X, b.Y, b.Width, b.Height].every((n, i) => Math.abs(n - frame[i]) < 2);
+    return { app: { ...describe(program), window: titleOf(top) }, frame, id: onScreen().find(same)?.kCGWindowNumber };
+  },
 
   /** The front window of a program: [{ number, role, title, value, frame, depth, … }] */
   look({ app, menu }) {
     const program = programNamed(app);
-    const root = $.AXUIElementCreateApplication(program.processIdentifier);
-    $.AXUIElementSetMessagingTimeout(root, 1.5); // a program that hangs must not hang us
+    const root = rootOf(program.processIdentifier);
     const windows = windowsOf(root);
-    const top = menu ? attribute(root, "AXMenuBar") : (attribute(root, "AXFocusedWindow") ?? attribute(root, "AXMainWindow") ?? windows[0]);
+    const top = menu ? attribute(root, "AXMenuBar") : frontWindow(root);
     const until = Date.now() + LONGEST;
     const list = [];
     let cut = false;
@@ -99,15 +124,19 @@ const actions = {
       if (children.isKindOfClass($.NSArray)) for (let i = 0; i < Number(children.count); i++) visit(children.objectAtIndex(i), depth + 1);
     };
     if (top) visit(top, 0);
-    return { app: describe(program), windows: windows.map((window) => plain(attribute(window, "AXTitle")) ?? "").slice(0, 20), list, cut };
+    return { app: { ...describe(program), window: titleOf(frontWindow(root)) }, windows: windows.map(titleOf).slice(0, 20), list, cut };
   },
 
   /** What lies at a place of the screen, and whose it is. */
   under({ x, y }) {
-    const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0))) ?? [];
-    const hit = all.find(({ kCGWindowBounds: b, kCGWindowLayer: layer, kCGWindowAlpha: alpha }) => alpha > 0 && layer < 1000 && x >= b.X && y >= b.Y && x < b.X + b.Width && y < b.Y + b.Height);
-    const app = hit && programs().find((entry) => entry.processIdentifier === hit.kCGWindowOwnerPID);
-    return hit ? { name: app ? app.localizedName.js : hit.kCGWindowOwnerName, id: app?.bundleIdentifier.js ?? "", pid: hit.kCGWindowOwnerPID, window: hit.kCGWindowName } : { name: "the desktop", id: "com.apple.finder" };
+    const isIn = ([left, top, width, height]) => x >= left && y >= top && x < left + width && y < top + height;
+    const hit = onScreen().find(({ kCGWindowBounds: b }) => isIn([b.X, b.Y, b.Width, b.Height]));
+    if (!hit) return { name: "the desktop", id: "com.apple.finder" };
+    const pid = hit.kCGWindowOwnerPID;
+    const app = programs().find((entry) => entry.processIdentifier === pid);
+    // The system tells the title only with permission to see the screen; the program itself tells it always.
+    const window = hit.kCGWindowName ?? titleOf(windowsOf(rootOf(pid)).find((entry) => isIn(frameOf(attribute(entry, "AXFrame")) ?? [0, 0, 0, 0])));
+    return { name: app ? app.localizedName.js : hit.kCGWindowOwnerName, id: app?.bundleIdentifier.js ?? "", pid, window };
   },
 
   /** Which program lies at a path. */
@@ -196,6 +225,30 @@ const actions = {
     const now = board.stringForType($.NSPasteboardTypeString).js ?? "";
     if (text !== undefined) board.clearContents, board.setStringForType($(text), $.NSPasteboardTypeString);
     return { text: now };
+  },
+
+  /** Puts a text on the clipboard for a moment, and remembers all that was there: pictures and files, too. */
+  lend({ text }) {
+    const board = $.NSPasteboard.generalPasteboard;
+    const items = board.pasteboardItems;
+    lent = items.isNil() ? [] : items.js.map((item) => {
+      const copy = $.NSPasteboardItem.alloc.init;
+      for (const type of item.types.js) {
+        const data = item.dataForType(type);
+        if (!data.isNil()) copy.setDataForType(data, type);
+      }
+      return copy;
+    });
+    board.clearContents;
+    board.setStringForType($(text), $.NSPasteboardTypeString);
+    return {};
+  },
+  giveBack() {
+    const board = $.NSPasteboard.generalPasteboard;
+    board.clearContents;
+    if (lent.length) board.writeObjects($(lent));
+    lent = [];
+    return {};
   },
 };
 

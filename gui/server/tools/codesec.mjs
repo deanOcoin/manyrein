@@ -1444,7 +1444,7 @@ export default {
       },
       reach: "folder",
       sample: {},
-      expect: /source code|Looked at/,
+      expect: /\[critical\] sql-built[^]*shop\.js:8/,
       run: (args, ctx) => scanCode(ctx, args),
     },
     {
@@ -1455,7 +1455,7 @@ export default {
       input: { path: PLACE, history: { type: "boolean", description: "Also look through the git history. Slower" } },
       reach: "folder",
       sample: {},
-      expect: /secret/,
+      expect: /1 possible secret[^]*db\.js:4/,
       run: (args, ctx) => scanSecrets(ctx, args),
     },
     {
@@ -1468,6 +1468,7 @@ export default {
       asks: ["api.osv.dev"],
       sends: "Names and versions of your packages",
       sample: {},
+      expect: /lodash 4\.17\.15[^]*CVE-2021-23337/,
       run: (args, ctx) => checkDependencies(ctx, args),
     },
     {
@@ -1479,7 +1480,7 @@ export default {
       reach: "folder",
       rare: true,
       sample: { format: "list" },
-      expect: /packages?/,
+      expect: /npm lodash 4\.17\.15/,
       run: (args, ctx) => makeSbom(ctx, args),
     },
     {
@@ -1490,7 +1491,7 @@ export default {
       input: { path: PLACE },
       reach: "folder",
       sample: {},
-      expect: /settings files/,
+      expect: /docker-root[^]*Dockerfile/,
       run: (args, ctx) => checkConfig(ctx, args),
     },
     {
@@ -1501,7 +1502,7 @@ export default {
       input: { path: PLACE },
       reach: "folder",
       sample: {},
-      expect: /path|There is no/,
+      expect: /1 path from user input[^]*shop\.js:8/,
       run: (args, ctx) => findFlows(ctx, args),
     },
   ],

@@ -1732,7 +1732,7 @@ export default {
       input: { path: { ...PLACE, description: "A folder of the project; all of it by default" } },
       reach: "folder",
       sample: {},
-      expect: /files/i,
+      expect: /\d+ files[^]*JavaScript/,
       run: ({ path = "." }, ctx) => projectFacts(ctx, String(path || ".")),
     },
     {
@@ -1743,7 +1743,7 @@ export default {
       input: { path: { ...PLACE, description: "A file, or a folder; the whole project by default" } },
       reach: "folder",
       sample: { path: "." },
-      expect: /source (?:code|files)/,
+      expect: /hello\.js \(7\): greeting:1, hello:5/,
       async run({ path = "." }, ctx) {
         const seen = {};
         const place = String(path || ".");
@@ -1763,7 +1763,8 @@ export default {
       },
       required: ["name"],
       reach: "folder",
-      sample: { name: "main" },
+      sample: { name: "greeting" },
+      expect: /1 definition[^]*hello\.js:1/,
       run: (args, ctx) => findSymbol(ctx, args),
     },
     {
@@ -1774,7 +1775,7 @@ export default {
       input: { path: PLACE },
       reach: "folder",
       sample: {},
-      expect: /routes?/i,
+      expect: /GET +\/search +shop\.js:7/,
       run: ({ path = "." }, ctx) => mapRoutes(ctx, String(path || ".")),
     },
     {
@@ -1786,7 +1787,8 @@ export default {
       required: ["name"],
       reach: "folder",
       rare: true,
-      sample: { name: "main" },
+      sample: { name: "greeting" },
+      expect: /Called by:\n {2}hello +hello\.js:6/,
       run: (args, ctx) => traceCalls(ctx, args),
     },
   ],

@@ -44,7 +44,7 @@ export function ToolsPage() {
     await Promise.all(Array.from({ length: 4 }, async () => {
       while (next < list.length) {
         const { id } = list[next++];
-        const result = await api("checkTool", { id, cwd: state.suggestedFolder || undefined }).catch((error) => ({ ok: false, why: error.message }));
+        const result = await api("checkTool", { id }).catch((error) => ({ ok: false, why: error.message }));
         if (!result.ok) failed++;
         setProgress((now) => now && { ...now, done: now.done + 1 });
       }
@@ -115,7 +115,7 @@ const ToolRow = memo(
     const [busy, setBusy] = useState(false);
     const check = async () => {
       setBusy(true);
-      const result = await attempt("checkTool", { id: tool.id, cwd: state.suggestedFolder || undefined });
+      const result = await attempt("checkTool", { id: tool.id });
       setBusy(false);
       if (result) toast(result.ok ? `${tool.name} works.` : `${tool.name}: ${result.why}`, result.ok ? "ok" : "warn");
     };

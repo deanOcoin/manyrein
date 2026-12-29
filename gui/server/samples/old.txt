@@ -1,0 +1,3 @@
+Name: Practice shop
+Port: 3000
+Mode: test

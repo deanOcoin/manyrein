@@ -11,7 +11,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { cleanEnv } from "./engine.mjs";
-import { No } from "./reach.mjs";
+import { No, assertReadable } from "./reach.mjs";
 
 const run = promisify(execFile);
 const ANSWER_LIMIT = 15_000;
@@ -21,6 +21,8 @@ const HANDS_OFF = 1200; // milliseconds without you moving the mouse
 
 /** Programs that hold your passwords or ask for them, and this app itself: it could press "Allow" on its own questions. */
 const NEVER = /1password|bitwarden|lastpass|dashlane|keepass|enpass|nordpass|proton\.?pass|com\.apple\.(?:keychainaccess|passwords|securityagent|localauthentication|coreauth|loginwindow)|manyrein/i;
+/** In the version for the browser, this app is a page in it, where its own questions could be answered. */
+const isOwnPage = (title) => /^(?:\(\d+\) )?Manyrein(?: [-\u2013\u2014] .*)?$/.test(title ?? "");
 /** What is typed here runs with all your rights, or changes how the computer protects itself. */
 const CAREFUL = /terminal|iterm|warp|kitty|alacritty|ghostty|wezterm|hyper|scripteditor|automator|shortcuts|systempreferences|systemsettings|activitymonitor|diskutility|consol/i;
 
@@ -101,7 +103,7 @@ export class Computer {
   #next = 1;
   #open = new Map(); // question id -> { resolve, reject, timer }
   #looks = new Map(); // task id -> { app, list, lines }: what its numbers mean
-  #picture; // how to get from a place in the last picture to one on the screen
+  #pictures = new Map(); // task id -> how to get from a place in its last picture to one on the screen
   #cursor; // where we put the mouse, to notice when you take it
   #users = new Set(); // tasks that are using the computer now
   #busy = Promise.resolve(); // one action at a time, whoever asks
@@ -158,16 +160,40 @@ export class Computer {
 
   /**
    * You allow a program, and with "for this task" everything the model does in
-   * it. Some are never open to a model, and some ask every time.
+   * it. Some are never open to a model, and some ask every time. `text` is what
+   * would be typed.
    */
-  async #ask({ leave }, program, what) {
+  async #ask({ leave }, program, what, text) {
     const name = `${program.name} ${program.id}`;
-    if (NEVER.test(name) || program.pid === process.pid || program.pid === process.ppid) throw new No(`${program.name} is off limits: it holds passwords, or belongs to this app.`);
+    if (NEVER.test(name) || program.pid === process.pid || program.pid === process.ppid || isOwnPage(program.window)) throw new No(`${isOwnPage(program.window) ? "That window" : program.name} is off limits: it holds passwords, or belongs to this app.`);
     const isCareful = CAREFUL.test(name.replace(/\s/g, ""));
     const question = isCareful
-      ? { title: `May I ${what}?`, detail: `${program.name} can change anything on this computer, so you are asked every time.`, once: true }
-      : { key: `computer ${program.id || program.name}`, title: `May I use ${program.name}?`, detail: `See its windows, click and type there. Now: ${what}.` };
+      ? { title: `May I ${what}?`, detail: `${program.name} can change anything on this computer, so you are asked every time.${text === undefined ? "" : `\n\nThis would be typed:\n${assertReadable(text, "The text")}`}`, once: true }
+      : { key: `computer ${program.id || program.name}`, title: `May I use ${program.name}?`, detail: `See its windows, click and type there. Now: ${what}${text === undefined ? "" : `: ${short(oneLine(text), 200)}`}.` };
     if (!(await leave(question))) throw new No("The user did not allow that. Do not look for another way to do it.");
+  }
+
+  /**
+   * Keys go to whatever is in front, and answering a question brings this app
+   * there. So the program that was allowed comes back first, or nothing is done.
+   */
+  async #bring({ id, name, pid }, signal) {
+    for (let tries = 0; tries < 10; tries++) {
+      const front = await this.#drive("ahead");
+      if (front.pid === pid) return;
+      if (tries % 4 === 0) await this.#drive("front", { app: id || name });
+      await sleep(120, undefined, { signal });
+    }
+    throw new No(`${name} does not come to the front, so nothing was done.`);
+  }
+
+  /** The same program still has to lie at a place when the mouse gets there. */
+  async #assertThere(at, program, signal) {
+    for (const isLast of [false, true]) {
+      if ((await this.#drive("under", at)).pid === program.pid) return;
+      if (isLast) throw new No(`Something else covers that place in ${program.name} now. Look again.`);
+      await this.#bring(program, signal);
+    }
   }
 
   /** Runs one action after the other, and shows you that a model has the mouse. */
@@ -188,6 +214,7 @@ export class Computer {
   /** The task is done or stopped, so the panel goes away. */
   release(task) {
     this.#looks.delete(task.id);
+    this.#pictures.delete(task.id);
     if (!this.#users.delete(task.id) || this.#users.size) return;
     this.#cursor = undefined;
     this.#app.shell?.call("hands", { on: false }).catch(() => {});
@@ -201,14 +228,17 @@ export class Computer {
   /** While you move the mouse yourself, a model waits. */
   async #whenFree(signal) {
     const until = Date.now() + 60_000;
-    for (let still = 0; still < HANDS_OFF && Date.now() < until; ) {
-      const at = await this.#drive("where");
-      const isOurs = !this.#cursor || Math.hypot(at.x - this.#cursor.x, at.y - this.#cursor.y) < 4;
-      if (isOurs && !still) return; // nobody touched it since our last action
-      still = !still || at.x !== this.#cursor.x || at.y !== this.#cursor.y ? 1 : still + 200;
-      this.#cursor = at;
+    const isSame = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 4;
+    let at = await this.#drive("where");
+    if (this.#cursor && isSame(at, this.#cursor)) return; // nobody touched it since our last action
+    const enough = this.#cursor ? HANDS_OFF : 200;
+    for (let still = 0; still < enough && Date.now() < until; still += 200) {
       await sleep(200, undefined, { signal });
+      const now = await this.#drive("where");
+      if (!isSame(now, at)) still = -200;
+      at = now;
     }
+    this.#cursor = at;
   }
 
   // --------------------------------------------------------------- looking
@@ -216,11 +246,10 @@ export class Computer {
   async look(context, { app, menu, find } = {}) {
     await this.#assertAllowed("control");
     return this.#act(context, async () => {
-      const { front } = await this.status();
-      const program = app ? undefined : front;
-      if (program) await this.#ask(context, program, "look at its window");
-      const seen = await this.#drive("look", { app, menu });
-      if (!program) await this.#ask(context, seen.app, "look at its window");
+      const { app: program } = await this.#drive("window", { app });
+      await this.#ask(context, program, "look at its window");
+      const seen = await this.#drive("look", { app: program.id || program.name, menu });
+      if (isOwnPage(seen.app.window)) throw new No("That window is off limits: it belongs to this app.");
       const lines = outlineOf(seen.list);
       this.#looks.set(context.task.id, { ...seen, lines, menu });
       return this.#show(seen, lines, find);
@@ -269,24 +298,43 @@ export class Computer {
   async picture(context, { app, whole, x, y, width, height } = {}) {
     await this.#assertAllowed("screen");
     return this.#act(context, async () => {
-      const { front, screens } = await this.status();
+      const last = this.#pictures.get(context.task.id);
       let area;
-      if (x !== undefined && width) area = [...Object.values(this.#toScreen({ x, y })), width * (this.#picture?.scale ?? 1), height * (this.#picture?.scale ?? 1)];
-      else if (whole) {
-        if (!(await context.leave({ key: "computer the whole screen", title: "May I see the whole screen?", detail: "Everything that is visible now goes to the model's host." }))) throw new No("The user did not allow that.");
-        area = [0, 0, screens[0][2], screens[0][3]];
+      let source = last?.source; // the window that was allowed, or undefined for the whole screen
+      if (x !== undefined && width) {
+        if (!last) throw new No("Take a picture first, and then say which part of it.");
+        const from = this.#toScreen(context, { x, y });
+        const [left, top] = [Math.max(last.left, from.x), Math.max(last.top, from.y)];
+        area = [left, top, Math.min(last.left + last.wide, from.x + width * last.scale) - left, Math.min(last.top + last.high, from.y + (height ?? width) * last.scale) - top];
+        if (area[2] < 4 || area[3] < 4) throw new No("That part lies outside of the last picture.");
+      } else if (whole) source = undefined;
+      else {
+        source = await this.#drive("window", { app });
+        if (!source.frame) throw new No("That program has no window open.");
+        area = source.frame;
+      }
+      if (source) {
+        await this.#ask(context, source.app, "take a picture of its window");
+        const now = await this.#drive("window", { app: source.app.id || source.app.name });
+        if (now.id !== source.id || String(now.frame) !== String(source.frame) || isOwnPage(now.app.window)) throw new No("That window changed meanwhile. Take a new picture of it.");
       } else {
-        await this.#ask(context, app ? (await this.#drive("look", { app })).app : front, "take a picture of its window");
-        area = (await this.#drive("look", { app: app ?? front.id })).list[0]?.frame;
-        if (!area) throw new No("That program has no window open.");
+        if (!(await context.leave({ key: "computer the whole screen", title: "May I see the whole screen?", detail: "Everything that is visible now goes to the model's host." }))) throw new No("The user did not allow that.");
+        const [[, , width, height]] = (await this.status()).screens;
+        area ??= [0, 0, width, height];
       }
       const [left, top, wide, high] = area.map(Math.round);
       const file = path.join(os.tmpdir(), `look-${randomBytes(6).toString("hex")}.jpg`);
       try {
-        await run("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-R", `${left},${top},${wide},${high}`, file]);
-        await run("/usr/bin/sips", ["--resampleWidth", String(Math.min(WIDEST, wide * 2)), "-s", "formatOptions", "70", file]);
+        // Only the window itself, not what lies over it. For a part, the rest is cut away afterwards.
+        if (source?.id) {
+          await run("/usr/sbin/screencapture", ["-x", "-o", "-t", "jpg", "-l", String(source.id), file]);
+          const { stdout } = await run("/usr/bin/sips", ["-g", "pixelWidth", file]);
+          const dense = Number(stdout.match(/pixelWidth: (\d+)/)?.[1]) / source.frame[2]; // pixels for each point of the screen
+          if (wide < source.frame[2] || high < source.frame[3]) await run("/usr/bin/sips", ["-c", ...[high, wide].map((size) => String(Math.round(size * dense))), "--cropOffset", ...[top - source.frame[1], left - source.frame[0]].map((from) => String(Math.round(from * dense))), file]);
+        } else await run("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-R", `${left},${top},${wide},${high}`, file]);
         const pixels = Math.min(WIDEST, wide * 2);
-        this.#picture = { left, top, scale: wide / pixels };
+        await run("/usr/bin/sips", ["--resampleWidth", String(pixels), "-s", "formatOptions", "70", file]);
+        this.#pictures.set(context.task.id, { left, top, wide, high, scale: wide / pixels, source });
         return { text: `${wide} x ${high} points of the screen, shown as ${pixels} x ${Math.round((high * pixels) / wide)} pixels. Places are counted in these pixels.`, images: [`data:image/jpeg;base64,${fs.readFileSync(file).toString("base64")}`] };
       } finally {
         fs.rmSync(file, { force: true });
@@ -295,39 +343,40 @@ export class Computer {
   }
 
   /** Places are given in the last picture, or without one in points of the screen. */
-  #toScreen({ x, y }) {
-    const { left = 0, top = 0, scale = 1 } = this.#picture ?? {};
+  #toScreen({ task }, { x, y }) {
+    const { left = 0, top = 0, scale = 1 } = this.#pictures.get(task.id) ?? {};
     return { x: Math.round(left + Number(x) * scale), y: Math.round(top + Number(y) * scale) };
   }
 
   // ---------------------------------------------------------------- acting
 
   /** The place to use, and permission for the program that is really there. */
-  async #aim(context, { element, x, y }, what) {
+  async #aim(context, { element, x, y }, what, text) {
     await this.#assertAllowed("control");
     if (element == null && (x == null || y == null)) throw new No("Say what: the number of an element, or x and y in the last picture.");
     if (element != null) {
       const { seen, entry, name } = this.#entry(context, element);
-      await this.#ask(context, seen.app, `${what} ${name}`);
+      await this.#ask(context, seen.app, `${what} ${name}`, text);
       const [left, top, width, height] = entry.frame ?? [0, 0, 0, 0];
-      return { seen, entry, name, at: { x: Math.round(left + width / 2), y: Math.round(top + height / 2) } };
+      return { seen, entry, name, program: seen.app, at: { x: Math.round(left + width / 2), y: Math.round(top + height / 2) } };
     }
-    const at = this.#toScreen({ x, y });
+    const at = this.#toScreen(context, { x, y });
     const program = await this.#drive("under", at);
     await this.#ask(context, program, `${what} at ${x}, ${y}`);
-    return { at, name: `${x}, ${y} in ${program.name}` };
+    return { at, program, name: `${x}, ${y} in ${program.name}` };
   }
 
   async click(context, { element, x, y, button = "left", count = 1, hold = "", mouse }) {
     return this.#act(context, async () => {
-      const { seen, entry, at, name } = await this.#aim(context, { element, x, y }, "click");
+      const { entry, at, name, program } = await this.#aim(context, { element, x, y }, "click");
       if (entry && !entry.enabled) throw new No(`${name} is disabled.`);
       const flags = hold ? hold.split("+").reduce((sum, key) => sum | (FLAGS[key.trim().toLowerCase()] ?? 0), 0) : 0;
       // Pressing works without moving your mouse. Rows and fields only react to a real click.
       const canPress = entry && button === "left" && count === 1 && !flags && !mouse && !["AXRow", "AXTextField", "AXTextArea", "AXSecureTextField", "AXCell"].includes(entry.role);
       if (canPress && (await this.#drive("press", { number: Number(element) })).done) return this.#changes(context, `Pressed ${name}.`);
       await this.#whenFree(context.signal);
-      if (seen) await this.#drive("front", { app: seen.app.id || seen.app.name }), await sleep(120);
+      if (entry) await this.#bring(program, context.signal);
+      await this.#assertThere(at, program, context.signal);
       await this.#drive("mouse", { kind: "move", ...at });
       await this.#drive("mouse", { kind: "click", ...at, button, count: Math.min(3, Math.max(1, count)), flags });
       this.#cursor = at;
@@ -339,15 +388,18 @@ export class Computer {
     return this.#act(context, async () => {
       await this.#assertAllowed("control");
       if (element != null) {
-        const { entry, seen, name } = await this.#aim(context, { element }, "type into");
+        const { entry, seen, name } = await this.#aim(context, { element }, "type into", text);
         if (entry.role === "AXSecureTextField" && !(await context.leave({ title: `May I type a password into ${seen.app.name}?`, detail: name, once: true }))) throw new No("The user did not allow that.");
         if (!keep && (await this.#drive("fill", { number: Number(element), text })).done) return this.#changes(context, `Filled in ${name}.`);
-        await this.#drive("front", { app: seen.app.id || seen.app.name });
+        await this.#whenFree(context.signal);
+        await this.#bring(seen.app, context.signal);
         await this.#drive("focus", { number: Number(element) });
         if (!keep) await this.#drive("key", readKeys("cmd+a"));
       } else {
-        const { front } = await this.status();
-        await this.#ask(context, front, "type there");
+        const front = await this.#drive("ahead");
+        await this.#ask(context, front, "type there", text);
+        await this.#whenFree(context.signal);
+        await this.#bring(front, context.signal);
         if (!this.#looks.has(context.task.id)) this.#looks.set(context.task.id, { app: front, list: [], lines: [], menu: true });
       }
       await this.#paste(text);
@@ -357,18 +409,23 @@ export class Computer {
 
   /** Works in every program and for every letter. What you had copied is put back. */
   async #paste(text) {
-    const { text: mine } = await this.#drive("clipboard", { text });
-    await this.#drive("key", readKeys("cmd+v"));
-    await sleep(250);
-    await this.#drive("clipboard", { text: mine });
+    await this.#drive("lend", { text });
+    try {
+      await this.#drive("key", readKeys("cmd+v"));
+      await sleep(250);
+    } finally {
+      await this.#drive("giveBack");
+    }
   }
 
   async key(context, { keys, times = 1 }) {
     const wanted = readKeys(keys);
     return this.#act(context, async () => {
       await this.#assertAllowed("control");
-      const { front } = await this.status();
+      const front = await this.#drive("ahead");
       await this.#ask(context, front, `press ${keys}`);
+      await this.#whenFree(context.signal);
+      await this.#bring(front, context.signal);
       if (!this.#looks.has(context.task.id)) this.#looks.set(context.task.id, { app: front, list: [], lines: [], menu: true });
       await this.#drive("key", { ...wanted, times: Math.min(100, Math.max(1, Number(times) || 1)) });
       return this.#changes(context, `Pressed ${keys}${times > 1 ? ` ${times} times` : ""}.`);
@@ -379,8 +436,9 @@ export class Computer {
     const by = { up: { dy: 1 }, down: { dy: -1 }, left: { dx: 1 }, right: { dx: -1 } }[direction];
     if (!by) throw new No("Scroll up, down, left or right.");
     return this.#act(context, async () => {
-      const { at } = await this.#aim(context, { element: element ?? (x == null ? this.#lookOf(context).list[0]?.number : undefined), x, y }, "scroll");
+      const { at, program } = await this.#aim(context, { element: element ?? (x == null ? this.#lookOf(context).list[0]?.number : undefined), x, y }, "scroll");
       await this.#whenFree(context.signal);
+      await this.#assertThere(at, program, context.signal);
       const steps = Math.min(50, Math.max(1, Number(amount) || 5));
       await this.#drive("scroll", { ...at, dx: (by.dx ?? 0) * steps, dy: (by.dy ?? 0) * steps });
       this.#cursor = at;
@@ -390,10 +448,11 @@ export class Computer {
 
   async drag(context, { from_x, from_y, to_x, to_y }) {
     return this.#act(context, async () => {
-      const { at, name } = await this.#aim(context, { x: from_x, y: from_y }, "drag");
-      const to = this.#toScreen({ x: to_x, y: to_y });
+      const { at, name, program } = await this.#aim(context, { x: from_x, y: from_y }, "drag");
+      const to = this.#toScreen(context, { x: to_x, y: to_y });
       await this.#ask(context, await this.#drive("under", to), "drop something");
       await this.#whenFree(context.signal);
+      await this.#assertThere(at, program, context.signal);
       await this.#drive("mouse", { kind: "move", ...at });
       await this.#drive("mouse", { kind: "down", ...at });
       for (let step = 1; step <= 12; step++) await this.#drive("mouse", { kind: "drag", x: Math.round(at.x + ((to.x - at.x) * step) / 12), y: Math.round(at.y + ((to.y - at.y) * step) / 12) });
@@ -407,8 +466,8 @@ export class Computer {
   async menu(context, { app, path: words }) {
     return this.#act(context, async () => {
       await this.#assertAllowed("control");
-      const { front } = await this.status();
-      const seen = await this.#drive("look", { app: app ?? front.id, menu: true });
+      const { app: chosen } = await this.#drive("window", { app });
+      const seen = await this.#drive("look", { app: chosen.id || chosen.name, menu: true });
       await this.#ask(context, seen.app, `choose ${words} in its menu`);
       const wanted = String(words).split(">").map((word) => word.trim().toLowerCase().replace(/(?:\.\.\.|…)$/, ""));
       const same = (entry, word) => oneLine(entry.title).toLowerCase().replace(/(?:\.\.\.|…)$/, "") === word;
@@ -450,7 +509,7 @@ export class Computer {
       await run("/usr/bin/open", [program]).catch((error) => Promise.reject(new No(error.stderr.trim())));
       // A window can take a moment, or longer the first time.
       let seen;
-      for (let tries = 0; tries < 12 && !seen?.list.length; tries++) {
+      for (let tries = 0; tries < 26 && !seen?.list.length; tries++) {
         await sleep(tries ? 400 : 250, undefined, { signal: context.signal });
         seen = await this.#drive("look", { app: id }).catch(() => undefined);
       }

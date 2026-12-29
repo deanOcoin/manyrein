@@ -1,13 +1,13 @@
 // Using websites the way a person does. See server/browser.mjs for how it works.
-import { No } from "../reach.mjs";
+import { No, assertReadable } from "../reach.mjs";
 
 const number = { type: "integer", description: "The number in [brackets] from the page's outline" };
 const accept = { type: "boolean", description: "true: say yes if the page asks for a confirmation" };
 const reach = "browser";
 
-const pageOf = async ({ app, task }) => app.browsers.page(task);
-const openPage = ({ app, task }) => {
-  const page = app.browsers.of(task);
+const pageOf = async ({ app, task, lane }) => app.browsers.page(task, lane);
+const openPage = ({ app, task, lane }) => {
+  const page = app.browsers.of(task, lane);
   if (!page || page.url === "about:blank") throw new No("No page is open yet. Use browser_open first.");
   return page;
 };
@@ -17,32 +17,37 @@ async function mayOpen(context, url, page) {
   const { task, engagement, leave } = context;
   const { hostname, port, protocol } = url;
   if (!/^https?:$/.test(protocol)) throw new No("Only http:// and https:// addresses can be opened.");
-  if (engagement) return void (await context.target.addresses(hostname)); // throws if it is out of scope
+  if (engagement) return void (await context.target.addresses(hostname, port)); // throws if it is out of scope
   const isLocal = /^(?:.*\.)?localhost$|^127\.|^\[::1\]$|^10\.|^192\.168\.|^172\.(?:1[6-9]|2\d|3[01])\./i.test(hostname);
   if (Number(port) === context.app.port) throw new No("That is this app itself. It cannot be used from here.");
   if (isLocal) {
     const place = `${hostname.replace(/^\[|\]$/g, "")}:${port || (protocol === "https:" ? 443 : 80)}`;
     if (!(await leave({ key: `browse ${place}`, title: `May the browser open ${place}?`, detail: "It is a server on this computer or in your own network, such as a development server." }))) throw new No("The user does not want that address to be opened.");
-    return page.allowLocal(place);
+    return context.app.browsers.allowLocal(page, place);
   }
   if (["internet", "full", "bypass"].includes(task.access) || context.isKnown(url.href)) return;
   if (!(await leave({ key: `browse ${hostname}`, title: `May the browser open ${hostname}?`, detail: "This task has no internet access otherwise." }))) throw new No("The user does not want that website to be opened.");
 }
 
-/** Clicking and typing can have effects, so you allow it once for every website. */
-async function mayAct(context, page, what, always) {
-  const { engagement, leave, task, lane, app, signal } = context;
+/** Clicking and typing can have effects, so you allow it once for every website. `always` asks every time and shows `text` in full. */
+async function mayAct(context, page, what, { always, text } = {}) {
+  const { engagement, leave, mayRun } = context;
   const { host, href } = new URL(page.url);
   if (engagement) {
-    const { decision, reason } = await app.tasks.mayRun(task, `browser: ${what} on ${href}`, lane.cwd, signal);
+    const { decision, reason } = await mayRun(`browser: ${what}${text ? `: ${text}` : ""} on ${href}`);
     if (decision !== "allow") throw new No(`The app did not do that: ${reason}`);
     return;
   }
-  const question = always ? { title: `May I ${what}?`, detail: href, once: true } : { key: `use ${host}`, title: `May I use ${host}?`, detail: `Click, type and send forms there. Now: ${what}.` };
+  const question = always ? { title: `May I ${what}?`, detail: text ? `${text}\n\nPage: ${href}` : href, once: true } : { key: `use ${host}`, title: `May I use ${host}?`, detail: `Click, type and send forms there. Now: ${what}.` };
   if (!(await leave(question))) throw new No("The user did not allow that. Do not look for another way to do it.");
+  if (URL.parse(page.url)?.host !== host) throw new No("Meanwhile the page went to another website, so nothing was done. Look again with browser_read.");
 }
 
 const nameOf = ({ role, name }) => `${role} "${name}"`;
+
+// For the checks: the practice target, with a list that it does not have by itself.
+const OPEN = [["browser_open", { url: "PRACTICE/" }]];
+const WITH_LIST = [...OPEN, ["browser_run", { code: 'document.body.insertAdjacentHTML("beforeend", "<select aria-label=Order><option>Newest<option>Oldest</select>")' }], ["browser_read", {}]];
 
 export default {
   id: "browser",
@@ -84,6 +89,9 @@ export default {
       reach,
       after: "browser_open",
       passive: true,
+      before: OPEN,
+      sample: { find: "Search" },
+      expect: /\[7\] button "Search"/,
       shown: ({ find }) => find ?? "",
       run: async (args, context) => openPage(context).outline(args),
     },
@@ -96,6 +104,9 @@ export default {
       required: ["element"],
       reach,
       after: "browser_open",
+      before: OPEN,
+      sample: { element: 3 },
+      expect: /Clicked link "Hello"[^]*hello\?name=you/,
       shown: ({ element }) => `[${element}]`,
       async run({ element, ...how }, context) {
         const page = openPage(context);
@@ -113,12 +124,15 @@ export default {
       required: ["element", "text"],
       reach,
       after: "browser_open",
+      before: OPEN,
+      sample: { element: 6, text: "Shop", submit: true },
+      expect: /Typed into[^]*Results for Shop/,
       shown: ({ element, text }) => `[${element}] ${String(text).length} characters`,
       async run({ element, text, ...how }, context) {
         const page = openPage(context);
         const field = page.element(element);
         const isPassword = await page.isPassword(element);
-        await mayAct(context, page, isPassword ? `type a password into ${nameOf(field)}` : `type into ${nameOf(field)}`, isPassword);
+        await mayAct(context, page, isPassword ? `type a password into ${nameOf(field)}` : `type into ${nameOf(field)}`, { always: isPassword });
         await page.type(element, String(text), how);
         return page.changes(`Typed into ${nameOf(field)}.`, context.signal);
       },
@@ -132,6 +146,9 @@ export default {
       required: ["element", "option"],
       reach,
       after: "browser_open",
+      before: WITH_LIST,
+      sample: { element: 8, option: "Oldest" },
+      expect: /Chose "Oldest"/,
       shown: ({ element, option }) => `[${element}] ${option}`,
       async run({ element, option }, context) {
         const page = openPage(context);
@@ -148,6 +165,9 @@ export default {
       required: ["key"],
       reach,
       rare: true,
+      before: OPEN,
+      sample: { key: "Tab" },
+      expect: /Pressed Tab/,
       shown: ({ key }) => key,
       async run({ key }, context) {
         const page = openPage(context);
@@ -165,6 +185,9 @@ export default {
       reach,
       passive: true,
       rare: true,
+      before: OPEN,
+      sample: { direction: "bottom" },
+      expect: /Scrolled/,
       shown: ({ direction, element }) => direction ?? `[${element}]`,
       async run({ direction, element }, context) {
         const page = openPage(context);
@@ -180,6 +203,9 @@ export default {
       reach,
       after: "browser_open",
       passive: true,
+      before: [...OPEN, ["browser_open", { url: "PRACTICE/login" }]],
+      sample: {},
+      expect: /Practice notes/,
       async run(_args, context) {
         const page = openPage(context);
         await page.back(context.signal);
@@ -196,6 +222,9 @@ export default {
       after: "browser_open",
       passive: true,
       only: ({ model }) => !model || Boolean(model.vision),
+      before: OPEN,
+      sample: {},
+      expect: /picture/,
       shown: ({ element, whole }) => (element ? `[${element}]` : whole ? "whole page" : "view"),
       async run({ element, whole }, context) {
         const page = openPage(context);
@@ -211,10 +240,13 @@ export default {
       required: ["code"],
       reach,
       rare: true,
+      before: OPEN,
+      sample: { code: "document.title" },
+      expect: /Practice notes/,
       shown: ({ code }) => String(code).slice(0, 200),
       async run({ code }, context) {
         const page = openPage(context);
-        await mayAct(context, page, `run this in the page: ${String(code).slice(0, 600)}`, true);
+        await mayAct(context, page, "run this in the page", { always: true, text: assertReadable(String(code), "The code") });
         const value = await page.run(String(code));
         return `${value}\n\n${await page.changes("", context.signal)}`.trim();
       },
@@ -229,6 +261,9 @@ export default {
       reach,
       passive: true,
       rare: true,
+      before: OPEN,
+      sample: { what: "network" },
+      expect: /200 GET \S+\/ \(Document\)/,
       shown: ({ what }) => what,
       run({ what, find = "" }, context) {
         const page = openPage(context);

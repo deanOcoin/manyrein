@@ -216,6 +216,7 @@ export default {
       required: ["file"],
       reach: "folder",
       sample: { file: "picture.png" },
+      expect: /PNG picture[^]*TestCam 3000[^]*practice\{hidden/,
       run: onFile((source, _args, { pause }) => inspectFile(source, pause)),
     },
     {
@@ -232,6 +233,7 @@ export default {
       required: ["file"],
       reach: "folder",
       sample: { file: "program.bin", search: "http" },
+      expect: /0x800 http:\/\/updates\.practice\.example/,
       run: onFile((source, { search, min, encoding = "both" }, { pause }) => {
         if (!["both", "ascii", "utf16"].includes(encoding)) throw new No('"encoding" is both, ascii or utf16.');
         return findStrings(source, { search: search ? String(search).slice(0, 500) : undefined, min: Math.min(1000, Math.max(2, given(min, "min", 4))), encoding }, pause);
@@ -250,6 +252,7 @@ export default {
       required: ["file"],
       reach: "folder",
       sample: { file: "program.bin", start: "0x0", length: 256 },
+      expect: /7f 45 4c 46/,
       run: onFile(viewBytes),
     },
     {
@@ -261,6 +264,7 @@ export default {
       required: ["file"],
       reach: "folder",
       sample: { file: "program.bin" },
+      expect: /ELF 64-bit[^]*the stack is executable[^]*strcpy/,
       run: onFile((source, _args, { pause }) => describeBinary(source, pause)),
     },
     {
@@ -275,6 +279,7 @@ export default {
       required: ["file"],
       reach: "folder",
       sample: { file: "archive.zip" },
+      expect: /path traversal[^]*\.\.\/outside\.txt/,
       run(args, context) {
         const [name, wanted] = [String(args.file), String(args.entry ?? "")];
         if (context.folder.isFolder(name)) return describeApp(context.folder, name.replace(/\/+$/, ""));
@@ -292,6 +297,7 @@ export default {
       required: ["file"],
       reach: "folder",
       sample: { file: "document.pdf" },
+      expect: /JavaScript[^]*Practice invoice 1001/,
       run: onFile((source, { start }, { pause, memory }) => showDocument(source, Math.max(0, given(start, "start", 0)), pause, memory)),
     },
     {
@@ -307,6 +313,7 @@ export default {
       required: ["file"],
       reach: "folder",
       sample: { file: "traffic.pcap" },
+      expect: /user "alice"[^]*shop\.practice\.example TLS 1\.3/,
       run: onFile((source, { filter, stream }, { pause }) => describeCapture(source, { filter: String(filter ?? "").trim().slice(0, 500), stream: given(stream, "stream", undefined) }, pause)),
     },
     {
@@ -318,6 +325,7 @@ export default {
       required: ["file"],
       reach: "folder",
       sample: { file: "app.db" },
+      expect: /users \(3 rows\)[^]*notes \(2 rows\)/,
       run: onFile((source, { sql }, { folder, pause, signal }) => describeDatabase(source, beside(folder, `${source.name}-wal`), sql ? String(sql).slice(0, 20_000) : undefined, { pause, signal })),
     },
     {
@@ -328,7 +336,8 @@ export default {
       input: { file: FILE, about: { type: "string", description: "Only lines with this text, for example an address or a user. It also lists the lines" } },
       required: ["file"],
       reach: "folder",
-      sample: { file: "access.log" },
+      sample: { file: "access-log.txt" },
+      expect: /sqlmap[^]*SQL injection: 2 lines/,
       run: onFile((source, { about }, { pause }) => describeLogs(source, about ? String(about).slice(0, 300) : undefined, pause)),
     },
     {
@@ -341,6 +350,7 @@ export default {
       reach: "folder",
       rare: true,
       sample: { a: "old.txt", b: "new.txt" },
+      expect: /-Port: 3000\n\+Port: 8080/,
       run: ({ a, b }, { folder, signal }) => compareFiles(openFile(folder, a), openFile(folder, b), pauser(signal)),
     },
   ],

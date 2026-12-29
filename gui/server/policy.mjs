@@ -166,8 +166,8 @@ export function parseScope(scope, exclude = []) {
   return domains;
 }
 
-/** Same matching rules as the proxy, for tools that run in our own process. */
-export function inScope(domains, host) {
+/** Same matching rules as the proxy, for tools that run in our own process. -> the rules that fit a host */
+function rulesFor(domains, host) {
   const name = host.toLowerCase().replace(/\.$/, "");
   const matches = (pattern) => {
     if (pattern.startsWith("**.")) {
@@ -176,9 +176,14 @@ export function inScope(domains, host) {
     if (pattern.startsWith("*.")) return name.endsWith(pattern.slice(1));
     return name === pattern;
   };
-  const rules = Object.entries(domains).filter(([pattern]) => matches(pattern));
-  return rules.length > 0 && rules.every(([, rule]) => rule === "allow");
+  return Object.entries(domains).filter(([pattern]) => matches(pattern)).map(([, rule]) => rule);
 }
+export function inScope(domains, host) {
+  const rules = rulesFor(domains, host);
+  return rules.length > 0 && rules.every((rule) => rule === "allow");
+}
+/** A host that the engagement says never to touch, not even to read about it. */
+export const isExcluded = (domains, host) => rulesFor(domains, host).includes("deny");
 
 /**
  * Every profile a task might switch to is declared up front, because the

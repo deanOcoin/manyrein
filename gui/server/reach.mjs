@@ -6,15 +6,22 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
-import { homedir } from "node:os";
+import os, { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import tls from "node:tls";
 import zlib from "node:zlib";
-import { PRIVATE_PATHS, inScope, parseScope } from "./policy.mjs";
+import { PRIVATE_PATHS, inScope, isExcluded, parseScope } from "./policy.mjs";
 
 /** The call was wrong, not the tool: it goes back to the model, and the tool does not count as broken. */
 export class No extends Error {}
+
+const LONGEST_SHOWN = 6000; // characters that somebody can still read before saying yes
+/** A text that somebody has to agree to is shown in full, or refused. */
+export function assertReadable(text, what) {
+  if (text.length > LONGEST_SHOWN) throw new No(`${what} is ${text.length.toLocaleString("en")} characters long. The user has to be able to read it before saying yes, so make it shorter than ${LONGEST_SHOWN.toLocaleString("en")}, or do it in several steps.`);
+  return text;
+}
 
 /** Lets everything else in this process go on during a long job: `await breathe()` in its loop. */
 export function breather(ms = 12) {
@@ -31,6 +38,12 @@ export function breather(ms = 12) {
 const SKIPPED = new Set(["node_modules", "bower_components", ".git", ".hg", ".svn", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".next", ".nuxt", ".turbo", ".gradle", ".terraform", "Pods", "DerivedData"]);
 const MAX_READ = 8 * 1024 * 1024;
 
+// A Mac can refuse every link on the way while it opens a file; elsewhere only the last one, and the comparison afterwards has to do.
+const NO_LINKS = process.platform === "darwin" ? 0x20000000 : (fs.constants.O_NOFOLLOW ?? 0);
+/** On a Mac and on Windows, "Tests" and "tests" are the same folder. */
+const fold = ["darwin", "win32"].includes(process.platform) ? (name) => name.normalize("NFC").toLowerCase() : (name) => name;
+export const sameName = (a, b) => fold(a) === fold(b);
+
 const expand = (place) => place.replace(/^~(?=\/)/, homedir());
 const isIn = (place, dir) => place === dir || place.startsWith(dir + path.sep);
 
@@ -39,13 +52,71 @@ export class Folder {
   #denied;
 
   constructor(root, { denied = [] } = {}) {
-    this.root = fs.realpathSync(root);
+    this.root = fs.realpathSync.native(root);
     this.#denied = [...PRIVATE_PATHS, ...denied].map(expand);
   }
 
   /** The path as the user knows it, with "/" on every system. */
   relative(file) {
     return path.relative(this.root, file).split(path.sep).join("/");
+  }
+
+  /**
+   * Where a name leads, spelled as on the disk: { file, inside, exists }. It can be new,
+   * but no link may be on the way, and it may not lead out or to a private place.
+   */
+  place(name) {
+    if (typeof name !== "string" || !name || name.includes("\0")) throw new No("Say which file.");
+    const wanted = path.resolve(this.root, name);
+    if (!isIn(wanted, this.root)) throw new No(`"${name}" is outside the project folder.`);
+    let there = wanted;
+    while (!fs.lstatSync(there, { throwIfNoEntry: false })) there = path.dirname(there);
+    let real;
+    try {
+      real = fs.realpathSync.native(there);
+    } catch {
+      throw new No(`"${name}" is a link that leads nowhere.`);
+    }
+    if (!sameName(real, there)) throw new No(`"${name}" is reached through a link. Use its real path.`);
+    const file = path.join(real, path.relative(there, wanted));
+    if (this.#denied.some((dir) => isIn(file, dir))) throw new No(`"${name}" is outside the project folder.`);
+    return { file, inside: this.relative(file), exists: there === wanted };
+  }
+
+  /**
+   * Writes a whole file. What is open is compared with what lies there before
+   * anything is written, so a link that is swapped in meanwhile does not help.
+   */
+  write(name, content, { isNew } = {}) {
+    const { file } = this.place(name);
+    const { O_RDWR, O_CREAT, O_EXCL, O_NONBLOCK = 0 } = fs.constants;
+    let handle;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      handle = fs.openSync(file, O_RDWR | O_CREAT | O_NONBLOCK | NO_LINKS | (isNew ? O_EXCL : 0), 0o644);
+    } catch (error) {
+      throw new No({ EEXIST: `"${name}" exists already.`, ELOOP: `"${name}" is reached through a link. Use its real path.`, EISDIR: `"${name}" is a folder.` }[error.code] ?? `"${name}" cannot be written (${error.code}).`);
+    }
+    try {
+      const [opened, there] = [fs.fstatSync(handle), fs.lstatSync(file, { throwIfNoEntry: false })];
+      if (!opened.isFile()) throw new No(`"${name}" is not a file.`);
+      if (opened.ino !== there?.ino || opened.dev !== there.dev || !sameName(fs.realpathSync.native(file), file)) throw new No(`"${name}" changed while it was opened. Try again.`);
+      if (opened.nlink > 1) throw new No(`"${name}" is one file with several names (hard links), and all of them would change. Copy it first.`);
+      const put = (bytes) => {
+        for (let at = 0; at < bytes.length; ) at += fs.writeSync(handle, bytes, at, bytes.length - at, at);
+        fs.ftruncateSync(handle, bytes.length);
+      };
+      const before = Buffer.alloc(Math.min(opened.size, 64 * 1024 * 1024));
+      if (before.length) fs.readSync(handle, before, 0, before.length, 0);
+      try {
+        put(Buffer.from(content));
+      } catch (error) {
+        if (before.length === opened.size) put(before); // a full disk must not cost the file
+        throw error;
+      }
+    } finally {
+      fs.closeSync(handle);
+    }
   }
 
   /** An open, ordinary file. Comparing what is open with what lies there defeats a link that is swapped meanwhile. */
@@ -107,14 +178,17 @@ export class Folder {
   }
 
   isFolder(name = ".") {
-    const file = path.resolve(this.root, name);
-    return isIn(file, this.root) && Boolean(fs.lstatSync(file, { throwIfNoEntry: false })?.isDirectory());
+    try {
+      return Boolean(fs.lstatSync(this.place(name || ".").file, { throwIfNoEntry: false })?.isDirectory());
+    } catch (error) {
+      if (error instanceof No) return false;
+      throw error;
+    }
   }
 
   /** Every ordinary file below `from`, without links and without installed packages: { name, size }. */
   async *files({ from = ".", max = 50_000, skip = SKIPPED } = {}) {
-    const start = path.resolve(this.root, from);
-    if (!isIn(start, this.root)) throw new No(`"${from}" is outside the project folder.`);
+    const start = this.place(from).file;
     if (fs.lstatSync(start, { throwIfNoEntry: false })?.isFile()) return yield { name: this.relative(start), size: fs.lstatSync(start).size };
     if (!this.isFolder(start)) throw new No(`There is no folder "${from}".`);
     const breathe = breather();
@@ -147,12 +221,32 @@ export class Folder {
 const PRIVATE = new net.BlockList();
 for (const [address, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]]) PRIVATE.addSubnet(address, bits, "ipv4");
 for (const [address, bits] of [["::", 127], ["64:ff9b::", 96], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]]) PRIVATE.addSubnet(address, bits, "ipv6");
-export const isPrivate = (address) => PRIVATE.check(address, net.isIPv6(address) ? "ipv6" : "ipv4");
+
+// With IPv6, the devices at home have public addresses as well. So whatever this computer is connected to directly counts as private.
+let near;
+let nearAt = 0;
+function nearby() {
+  if (near && Date.now() - nearAt < 5000) return near;
+  near = new net.BlockList();
+  nearAt = Date.now();
+  for (const { address, cidr, family, internal } of Object.values(os.networkInterfaces()).flat()) {
+    const bits = Number(cidr?.split("/")[1]);
+    if (!internal && bits >= (family === "IPv6" ? 32 : 16)) near.addSubnet(address.split("%")[0], bits, family.toLowerCase());
+  }
+  return near;
+}
+export const isPrivate = (address) => [PRIVATE, nearby()].some((list) => list.check(address, net.isIPv6(address) ? "ipv6" : "ipv4"));
+
+const HERE = new net.BlockList();
+for (const [address, bits] of [["127.0.0.0", 8], ["0.0.0.0", 8]]) HERE.addSubnet(address, bits, "ipv4");
+HERE.addSubnet("::", 127, "ipv6");
+/** Whether an address leads to a program on this computer that listens only here. */
+export const isHere = (address) => HERE.check(address, net.isIPv6(address) ? "ipv6" : "ipv4");
 
 const bare = (host) => host.replace(/^\[|\]$/g, "").toLowerCase();
 
 /** The addresses of a name on the public internet. One private address among them is enough to refuse it. */
-async function publicAddresses(host) {
+export async function publicAddresses(host) {
   const name = bare(host);
   const list = net.isIP(name) ? [{ address: name, family: net.isIP(name) }] : await dns.lookup(name, { all: true }).catch(() => []);
   if (!list.length) throw new No(`${name} has no address. Check the spelling.`);
@@ -161,7 +255,7 @@ async function publicAddresses(host) {
 }
 
 /** Connects to exactly these addresses: asked again, a name could give another answer. */
-const pinned = (addresses) => (_host, options, callback) => (options.all ? callback(null, addresses) : callback(null, addresses[0].address, addresses[0].family));
+export const pinned = (addresses) => (_host, options, callback) => (options.all ? callback(null, addresses) : callback(null, addresses[0].address, addresses[0].family));
 
 // ------------------------------------------------------------------ http
 
@@ -217,7 +311,18 @@ function exchange(url, { addresses, method = "GET", headers = {}, body, timeout 
     const limit = setTimeout(() => request.destroy(new Error(`no complete answer within ${timeout / 1000} seconds`)), timeout);
     request.on("timeout", () => request.destroy(new Error(`no answer within ${timeout / 1000} seconds`)));
     request.on("error", (error) => (clearTimeout(limit), reject(error)));
+    // Some answers switch to another protocol. There is no body then, and nothing else would ever be heard of it.
+    request.on("upgrade", (response, socket) => {
+      const { remoteAddress: address } = socket;
+      clearTimeout(limit);
+      socket.destroy();
+      const ms = Math.round(performance.now() - started);
+      resolve({ status: response.statusCode, reason: response.statusMessage, headers: response.headers, raw: response.rawHeaders, body: Buffer.alloc(0), cut: false, wait: ms, ms, address });
+    });
+    let hasAnswer = false;
+    request.on("close", () => hasAnswer || (clearTimeout(limit), reject(new Error("the connection was closed without an answer"))));
     request.on("response", async (response) => {
+      hasAnswer = true;
       const wait = Math.round(performance.now() - started);
       const { socket } = response;
       const seen = { address: socket.remoteAddress, ...(isTls && { tls: { version: socket.getProtocol?.(), trusted: socket.authorized, why: socket.authorizationError ? String(socket.authorizationError) : undefined } }) };
@@ -269,9 +374,9 @@ async function travel(start, { addressesOf, follow, ...options }) {
 
 const withoutLogin = (headers = {}) => Object.fromEntries(Object.entries(headers).filter(([name]) => !/^(?:authorization|cookie|x-api-key|proxy-authorization)$/i.test(name)));
 
-/** The public internet. Never this computer or a private network. */
-export const openWeb = (url, { headers, follow = 5, ...options } = {}) =>
-  travel(url, { ...options, follow, headers: { "user-agent": AGENT, accept: "*/*", ...headers }, addressesOf: (next) => publicAddresses(next.hostname) });
+/** The public internet. Never this computer or a private network. `check(host)` can refuse more, at every redirect. */
+export const openWeb = (url, { headers, follow = 5, check, ...options } = {}) =>
+  travel(url, { ...options, follow, headers: { "user-agent": AGENT, accept: "*/*", ...headers }, addressesOf: (next) => (check?.(next.hostname), publicAddresses(next.hostname)) });
 
 /** A fixed public service that answers in JSON. `hosts` are the only ones this tool may ask. */
 export async function lookUp(hosts, url, { json, headers, ...options } = {}) {
@@ -329,8 +434,11 @@ const paces = new Map(); // engagement id -> Pace, shared by everything that wor
 export class Target {
   #domains;
   #agents = newAgents();
+  #ownPort;
 
-  constructor(engagement, { signal } = {}) {
+  /** `ownPort`: where this app itself listens. It is never part of a test, even if this computer is. */
+  constructor(engagement, { signal, ownPort } = {}) {
+    this.#ownPort = ownPort;
     this.engagement = engagement;
     this.signal = signal;
     this.#domains = parseScope(engagement.scope, engagement.exclude);
@@ -342,15 +450,17 @@ export class Target {
   includes(host) {
     return /^[\w.:-]+$/.test(bare(host)) && inScope(this.#domains, bare(host));
   }
+  excludes = (host) => isExcluded(this.#domains, bare(host));
 
   /** Where a name points, if it is in scope. A name in scope can still point somewhere that is not. */
-  async addresses(host) {
+  async addresses(host, port) {
     const name = bare(String(host));
     // A resolver may stop at a NUL byte or fold look-alike letters, and then ask for another host.
     if (!this.includes(name)) throw new No(`${name} is not in scope.`);
     const list = net.isIP(name) ? [{ address: name, family: net.isIP(name) }] : await dns.lookup(name, { all: true }).catch(() => []);
     if (!list.length) throw new No(`${name} has no address right now.`);
     for (const { address } of list) {
+      if (Number(port) === this.#ownPort && isHere(address)) throw new No(`Port ${port} is this app itself, which is never part of a test.`);
       if (this.#domains[address] === "deny") throw new No(`${name} points at ${address}, which is out of scope.`);
       if (isPrivate(address) && name !== "localhost" && this.#domains[address] !== "allow") throw new No(`${name} points at ${address}, a private address that the scope does not list.`);
     }
@@ -362,14 +472,14 @@ export class Target {
     if (this.engagement.passive && !READING.includes(method.toUpperCase())) throw new No("This engagement is look-only: only GET, HEAD and OPTIONS are allowed.");
     const framing = FRAMING.find((name) => hasHeader(headers ?? {}, name));
     if (framing) throw new No(`The header ${framing} is set by the app, because it decides where a request ends.`);
-    const send = () => travel(url, { ...options, method: method.toUpperCase(), follow, signal, trust: false, agents: this.#agents, headers: { ...(!hasHeader(headers ?? {}, "user-agent") && { "user-agent": "Manyrein/1.0 (authorized security test)" }), accept: "*/*", ...headers }, addressesOf: (next) => this.addresses(next.hostname) });
+    const send = () => travel(url, { ...options, method: method.toUpperCase(), follow, signal, trust: false, agents: this.#agents, headers: { ...(!hasHeader(headers ?? {}, "user-agent") && { "user-agent": "Manyrein/1.0 (authorized security test)" }), accept: "*/*", ...headers }, addressesOf: (next) => this.addresses(next.hostname, next.port) });
     return this.pace.run(send, signal);
   }
 
   /** A plain or encrypted connection to one port. The caller closes it. */
   async connect(host, port, { secure = false, servername, timeout = 4000, ...options } = {}) {
     if (this.engagement.passive) throw new No("This engagement is look-only. Connections other than web requests are not allowed.");
-    const addresses = await this.addresses(host);
+    const addresses = await this.addresses(host, port);
     const open = (address) =>
       new Promise((resolve, reject) => {
         const name = servername ?? (net.isIP(bare(host)) ? undefined : bare(host));

@@ -1,9 +1,9 @@
 // Searching and reading the web, and pictures. With a NanoGPT key this uses its
 // services; searching and reading also work without one.
-import fs from "node:fs";
 import path from "node:path";
 import { No, openWeb } from "../reach.mjs";
 import { piecesOf, readHtml } from "./html.mjs";
+import { placeFor } from "./work.mjs";
 
 const NANO = "https://api.nano-gpt.com";
 const PART = 14_000; // characters of a page at once
@@ -79,17 +79,6 @@ function pictureFrom({ folder }, file) {
   const { bytes, size } = folder.read(file, { max: 15_000_000 });
   if (size > bytes.length) throw new No("That picture is larger than 15 MB. Make it smaller first.");
   return `data:${type};base64,${bytes.toString("base64")}`;
-}
-
-/** Where a new file may go: below the folder, without following a link and without replacing anything. */
-function newFile(folder, name) {
-  const file = path.resolve(folder.root, name);
-  if (!file.startsWith(folder.root + path.sep)) throw new No("The file has to be inside the project folder.");
-  let place = path.dirname(file);
-  while (!fs.existsSync(place)) place = path.dirname(place);
-  if (!`${fs.realpathSync(place)}${path.sep}`.startsWith(folder.root + path.sep) || /(?:^|\/)\.(?:git|codex|agents)(?:\/|$)/i.test(folder.relative(file))) throw new No("The file has to be inside the project folder.");
-  if (fs.existsSync(file)) throw new No(`"${name}" exists already. Choose another name.`);
-  return file;
 }
 
 export default {
@@ -213,15 +202,14 @@ export default {
       sample: { description: "A small green leaf on white, flat icon", file: "leaf.png", size: "1024x1024" },
       async run({ description, file, size = "1024x1024" }, context) {
         if (!/\.png$/i.test(file)) throw new No("The file name has to end in .png.");
-        newFile(context.folder, String(file)); // before anything is paid
+        const { inside } = placeFor(context, file); // before anything is paid
+        if (context.folder.place(inside).exists) throw new No(`"${file}" exists already. Choose another name.`);
         context.affords(0.02);
         const { data: [made] = [], cost } = await nano(context, "/v1/images/generations", { model: PICTURE, prompt: String(description).slice(0, 3000), size, n: 1, response_format: "b64_json" }, 180_000);
         context.charge(Number(cost) || 0.005, "pictures");
         const bytes = made?.b64_json ? Buffer.from(made.b64_json, "base64") : made?.url ? (await openWeb(made.url, { max: 20_000_000 })).body : undefined;
         if (!bytes?.length) throw new Error("NanoGPT sent no picture back.");
-        const place = newFile(context.folder, String(file));
-        fs.mkdirSync(path.dirname(place), { recursive: true });
-        fs.writeFileSync(place, bytes, { flag: "wx" });
+        context.folder.write(inside, bytes, { isNew: true });
         return { text: `Saved as ${file} (${Math.round(bytes.length / 1000)} kB).`, images: bytes.length < 3_000_000 ? [`data:image/${bytes[0] === 0xff ? "jpeg" : "png"};base64,${bytes.toString("base64")}`] : [] };
       },
     },

@@ -3,13 +3,9 @@
 // from the app's page. The server steers it over the DevTools protocol; see
 // server/browser.mjs.
 import { BrowserWindow, WebContentsView, session } from "electron";
-import dns from "node:dns/promises";
-import net from "node:net";
-import { inScope } from "../server/policy.mjs";
-import { isPrivate } from "../server/reach.mjs";
+import { refusal } from "../server/gate.mjs";
 
 const SIZE = { width: 1280, height: 860 }; // what a page sees, however small it is shown
-const LOCAL = /^(?:localhost|.*\.localhost)$/i;
 
 export class Browser {
   #window;
@@ -39,9 +35,9 @@ export class Browser {
   }
 
   /**
-   * rules: { profile, domains, local }. `profile` keeps sign-ins apart; with
-   * `domains`, only the scope of an engagement can be reached; `local` lists the
-   * addresses on this computer that you allowed.
+   * rules: { profile, gate, … }. `profile` keeps sign-ins apart, `gate` is the
+   * proxy that everything goes through, and the rest is for refusal() in
+   * server/gate.mjs.
    */
   async #open(id, rules) {
     if (this.#views.has(id)) return void Object.assign(this.#views.get(id).rules, rules);
@@ -49,12 +45,17 @@ export class Browser {
     const view = new WebContentsView({ webPreferences: { partition: rules.profile, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, webviewTag: false } });
     const entry = { view, rules: { ...rules } };
     this.#views.set(id, entry);
-    this.#guard(view.webContents.session);
+    const { gate } = rules;
+    const own = view.webContents.session;
+    this.#guard(own);
+    await own.setProxy({ proxyRules: `127.0.0.1:${gate.port}`, proxyBypassRules: "<-loopback>" });
     this.#stage.contentView.addChildView(view);
     view.setBounds({ x: 0, y: 0, ...SIZE });
     view.setBackgroundColor("#ffffff");
     const page = view.webContents;
     page.setUserAgent(page.getUserAgent().replace(/ (?:manyrein[^ ]*|Electron)\/\S+/gi, "")); // sites turn unknown programs away
+    page.setWebRTCIPHandlingPolicy("disable_non_proxied_udp"); // calls between browsers would go around the gate
+    page.on("login", (event, _details, { isProxy }, answer) => (event.preventDefault(), isProxy ? answer(gate.name, gate.password) : answer()));
     page.setWindowOpenHandler(({ url }) => (page.loadURL(url).catch(() => {}), { action: "deny" })); // one page at a time
     page.on("will-prevent-unload", (event) => event.preventDefault()); // no "Leave this page?" that nobody answers
     await page.loadURL("about:blank"); // without a page, the protocol never answers
@@ -63,7 +64,7 @@ export class Browser {
     page.debugger.on("detach", () => this.#tell("browser", { id, method: "gone", params: {} }));
   }
 
-  /** Every request of a profile is looked at: its name, and where that name leads. */
+  /** Every request of a profile is looked at here, and where its name leads in the gate. */
   #guard(profile) {
     if (profile.isGuarded) return;
     profile.isGuarded = true;
@@ -74,27 +75,14 @@ export class Browser {
       const id = [...this.#views].find(([, { view }]) => view.webContents.session === profile)?.[0];
       this.#tell("browser", { id, method: "download", params: { url: item.getURL(), name: item.getFilename(), size: item.getTotalBytes() } });
     });
-    const seen = new Map(); // host -> whether it leads into a private network
-    const leadsInside = async (host) => {
-      if (LOCAL.test(host)) return true;
-      if (net.isIP(host)) return isPrivate(host);
-      if (!seen.has(host)) {
-        seen.set(host, dns.lookup(host, { all: true }).then((list) => list.some(({ address }) => isPrivate(address)), () => false));
-        setTimeout(() => seen.delete(host), 30_000).unref();
-      }
-      return seen.get(host);
-    };
-    profile.webRequest.onBeforeRequest(async ({ url, webContentsId }, decide) => {
-      const { protocol, hostname, host, port } = new URL(url);
-      if (["data:", "blob:", "about:", "chrome-extension:", "devtools:"].includes(protocol)) return decide({});
-      const [id, { rules } = {}] = [...this.#views].find(([, { view }]) => view.webContents.id === webContentsId) ?? [undefined];
-      const name = hostname.replace(/^\[|\]$/g, "");
-      const refuse = (why) => (this.#tell("browser", { id, method: "refused", params: { url: url.slice(0, 300), host, why } }), decide({ cancel: true }));
-      if (!["http:", "https:", "ws:", "wss:"].includes(protocol)) return refuse("Only web addresses can be opened.");
-      if (!rules) return decide({ cancel: true }); // a page that is gone
-      if (rules.domains) return inScope(rules.domains, name) ? decide({}) : refuse("It is not in the scope of the engagement.");
-      if (await leadsInside(name)) return rules.local?.includes(`${name}:${port || (protocol === "https:" ? 443 : 80)}`) ? decide({}) : refuse("It is on this computer or in your own network.");
-      decide({});
+    profile.webRequest.onBeforeRequest(({ url, method, webContentsId }, decide) => {
+      if (/^(?:chrome-extension|devtools):/.test(url)) return decide({});
+      const views = [...this.#views].filter(([, { view }]) => !view.webContents.isDestroyed() && view.webContents.session === profile);
+      const [id, entry] = views.find(([, { view }]) => view.webContents.id === webContentsId) ?? views[0] ?? []; // a page's worker has no number of its own
+      if (!entry) return decide({ cancel: true });
+      const why = refusal({ url, method }, entry.rules);
+      if (why) this.#tell("browser", { id, method: "refused", params: { host: URL.parse(url)?.host || url.slice(0, 100), why } });
+      decide({ cancel: Boolean(why) });
     });
   }
 

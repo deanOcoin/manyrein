@@ -40,6 +40,14 @@ export function Checklist({ engagement }) {
   `;
 }
 
+/** Models get a guide as plain text. For people: a heading, bold labels, and the examples as code. */
+const forPeople = (text) =>
+  text
+    .replace(/^.+/, "## $&")
+    .replace(/^([A-Z][^:\n.]{2,40}):$/gm, "**$1**")
+    .replace(/^([A-Z][^:\n.]{2,40}):(?= )/gm, "**$1.**")
+    .replace(/(?:^ {3}\S.*(?:\n|$))+/gm, (lines) => `\n\`\`\`\n${lines.replace(/^ {3}/gm, "").trimEnd()}\n\`\`\`\n`);
+
 export function KnowHow({ engagement }) {
   const [list, setList] = useState([]);
   const [topic, setTopic] = useState();
@@ -63,7 +71,7 @@ export function KnowHow({ engagement }) {
           return shown.length > 0 && html`<div key=${title}><div class="nav-heading">${title}</div>${shown.map((guide) => html`<button type="button" key=${guide.id} class="nav-item" aria-current=${guide.id === topic} onClick=${() => setTopic(guide.id)} ...${customTip(guide.name, guide.about)}><span class="clip">${guide.name}</span></button>`)}</div>`;
         })}</div>
       </div>
-      <article class="card">${text ? html`<${Prose} text=${text} />` : html`<p class="muted">Loading…</p>`}</article>
+      <article class="card">${text ? html`<${Prose} text=${forPeople(text)} />` : html`<p class="muted">Loading…</p>`}</article>
     </div>
   `;
 }

@@ -401,9 +401,8 @@ export function curl({ method, url, headers = {}, body: text = "", session }, sh
 }
 
 /** With only the number of an earlier request, `risky` cannot know what would be sent, so the question is asked from here. */
-export async function askFirst({ app, task, lane, signal }, command) {
-  if (task.id.startsWith("by-hand-")) return; // you use the tool yourself
-  const { decision, reason } = await app.tasks.mayRun(task, command, lane.cwd, signal);
+export async function askFirst({ mayRun }, command) {
+  const { decision, reason } = await mayRun(command);
   if (decision !== "allow") throw new No(`The app did not do that: ${reason} Do not look for another way to do the same thing.`);
 }
 

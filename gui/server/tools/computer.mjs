@@ -7,7 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { cleanEnv } from "../engine.mjs";
 import { PRIVATE_PATHS } from "../policy.mjs";
-import { No } from "../reach.mjs";
+import { No, assertReadable } from "../reach.mjs";
 
 const run = promisify(execFile);
 const reach = "computer";
@@ -209,7 +209,7 @@ export default {
       async run({ script, language = "applescript" }, { leave, signal }) {
         const text = String(script);
         if (/1password|bitwarden|keychain|lastpass|dashlane/i.test(text)) throw new No("Programs that hold passwords are off limits.");
-        if (!(await leave({ once: true, title: "May I run this script?", detail: text.slice(0, 4000) }))) throw new No("The user did not allow that.");
+        if (!(await leave({ once: true, title: "May I run this script?", detail: assertReadable(text, "The script") }))) throw new No("The user did not allow that.");
         const { stdout, stderr } = await program("/usr/bin/osascript", ["-l", language === "javascript" ? "JavaScript" : "AppleScript", "-e", text], { signal }).catch((error) => {
           throw new No(`The script failed: ${(error.stderr || error.message).trim().slice(0, 1000)}`);
         });
@@ -231,7 +231,7 @@ export default {
         const all = stdout.split("\n").filter(Boolean);
         if (!name) return all.length ? all.slice(0, 200).join("\n") : "There are no shortcuts.";
         if (!all.includes(name)) throw new No(`There is no shortcut "${name}".`);
-        if (!(await leave({ once: true, title: `May I run your shortcut "${name}"?`, detail: input ? `Input: ${String(input).slice(0, 500)}` : "Without input." }))) throw new No("The user did not allow that.");
+        if (!(await leave({ once: true, title: `May I run your shortcut "${name}"?`, detail: input ? `Input: ${assertReadable(String(input), "The input")}` : "Without input." }))) throw new No("The user did not allow that.");
         const file = path.join(os.tmpdir(), `shortcut-${process.pid}-${Date.now()}.txt`);
         try {
           if (input) fs.writeFileSync(file, String(input), { mode: 0o600 });
