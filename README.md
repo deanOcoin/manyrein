@@ -6,8 +6,8 @@
 
 <p align="center">
   A Mac app that runs the Codex agent engine with any model, for coding and pentesting.<br>
-  Chain models in a node editor, run tools in built-in Kali VMs, and let the app re-run<br>
-  the tests and exploits that a model says worked.
+  Chain models in a node editor, run tools in built-in Kali VMs, and see which<br>
+  of a model's test results and exploits really hold up.
 </p>
 
 <p align="center">
