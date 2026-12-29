@@ -1,12 +1,12 @@
-// What a file is, by its content and never by its name, and files that hide
-// inside of other files.
+// Detects the type of a file by its content, never by its name, and finds files embedded in
+// other files.
 import { X509Certificate } from "node:crypto";
 import { inflateSync, constants } from "node:zlib";
 import { count, decodeText, finder, isText, nameOf, numbersIn, textAt } from "./files-bytes.mjs";
 
 const at = (offset, text) => (source) => source.slice(offset, text.length).toString("latin1") === text;
 
-// [name, usual extensions, how it begins (latin1) or a test of the source]
+// [name, usual extensions, magic bytes (latin1) or a function that tests the source]
 const KINDS = {
   program: [
     [
@@ -337,17 +337,17 @@ const PLAIN = new Set(
   ),
 );
 
-// These names say nothing about what is inside.
+// Extensions that say nothing about the content.
 const NEUTRAL = new Set(
   "bin dat data img db raw dd out run key com pack tmp temp bak old orig rom fw cache file part".split(" "),
 );
-// A missing signature means something for these.
+// For these extensions a missing signature is suspicious.
 const WELL_KNOWN = new Set(
   "exe dll class dex wasm zip jar apk docx xlsx pptx odt gz bz2 xz 7z rar png jpg jpeg gif webp bmp tif tiff ico psd pdf doc xls ppt rtf wav avi mp3 ogg flac mid mp4 mkv webm flv iso qcow2 sqlite sqlite3 evtx lnk pcap pcapng ttf otf woff woff2 p12 pfx jks kdbx".split(
     " ",
   ),
 );
-// Of all kinds that are not text by nature, only these can look like text.
+// The only non-text formats that can look like text.
 const LOOKS_LIKE_TEXT =
   /^(?:PDF|RTF|PostScript|Mailbox|Radiance|Netpbm|BitTorrent|Ansible|age|VMware|OpenSSL|Android backup)/;
 
@@ -387,7 +387,7 @@ export function kindOf(source) {
 
 export const extensionOf = (name) => name.toLowerCase().match(/\.([a-z0-9_-]{1,14})$/)?.[1] ?? "";
 
-/** What is odd about a name for this content, or nothing. */
+/** Describes what is odd about a file name for this content, or returns undefined. */
 export function mismatch(name, { name: kind, group, extensions }) {
   const extension = extensionOf(name);
   if (!extension || NEUTRAL.has(extension) || extensions.includes(extension)) return undefined;
@@ -426,11 +426,11 @@ const MACHINES = {
 const PE_MACHINES = { 0x14c: "x86", 0x8664: "x86-64", 0xaa64: "ARM64", 0x1c4: "ARM" };
 const plausibleName = (bytes) => bytes.length > 0 && !/[\0-\x1f]/.test(bytes.toString("latin1"));
 
-// Some checks take time, and a file can be made of nothing but beginnings.
+// Some checks are slow, and a crafted file can contain nothing but signatures.
 const TRIES = { zlib: 4000, certificates: 400 };
 export const newTries = () => ({ ...TRIES });
 
-/** A stream that really unpacks, because two bytes prove nothing. */
+/** Checks that a stream really decompresses, because two magic bytes prove nothing. */
 function zlibStream({ source, from, tries }) {
   if (--tries.zlib < 0) return undefined;
   try {
@@ -455,7 +455,7 @@ function certificate({ source, from, tries }) {
   }
 }
 
-// [name, how it begins, a check that gives a detail, or undefined if it is a coincidence]
+// [name, magic bytes, a check that returns a detail, or undefined for a false match]
 const HIDDEN = [
   [
     "PNG picture",
@@ -640,7 +640,10 @@ const HIDDEN = [
 const findStarts = finder(HIDDEN.map(([, magic]) => magic));
 export const LONGEST_START = 16;
 
-/** Signatures in one piece of a file; `from` is where the piece begins. Calls `found({ name, at, detail })`. `tries` is shared by all pieces. */
+/**
+ * Finds signatures in one piece of a file. `from` is the offset of the piece. Calls `found({
+ * name, at, detail })`. `tries` is shared by all pieces.
+ */
 export function findHidden(source, bytes, from, end, tries, found) {
   findStarts(bytes, end, (n, i) => {
     const [name, , check, shift = 0] = HIDDEN[n];
@@ -658,7 +661,7 @@ export function findHidden(source, bytes, from, end, tries, found) {
   });
 }
 
-/** One line per kind of file that was found inside. */
+/** One line for each kind of embedded file. */
 export function hiddenLines(found, most = 12) {
   const groups = new Map();
   for (const hit of found) {

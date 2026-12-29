@@ -1,5 +1,5 @@
-// Guides about web pages and APIs: who may do what, and what the browser is
-// made to do. `also` are other names people use for the same thing.
+// Guides about web pages and APIs: who may do what, and what the browser can be made to do.
+// `also` holds other names for the same topic.
 export default [
   {
     id: "access-control",

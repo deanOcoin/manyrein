@@ -1,5 +1,5 @@
-// Using your computer: its screen, programs and files. Every action is one small
-// tool. See server/computer.mjs for what is asked and what is off limits.
+// Tools for using the user's computer: its screen, programs and files. Each action is one
+// small tool. See server/computer.mjs for what needs permission and what is off limits.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -22,7 +22,7 @@ const onMac = () => isMac;
 const program = (file, args, options) =>
   run(file, args, { timeout: 60_000, maxBuffer: 4_000_000, env: cleanEnv(process.env), ...options });
 const gigabytes = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
-/** Folders that hold passwords and keys stay out of every list, too. */
+/** Folders that hold passwords and keys are also left out of file lists. */
 const isClosed = (file) =>
   PRIVATE_PATHS.some((place) => `${file}/`.startsWith(`${place.replace(/^~/, os.homedir())}/`));
 

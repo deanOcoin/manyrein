@@ -1,11 +1,11 @@
-// Well-known scanners behind one simple tool: the right options, a time limit,
-// and a short list instead of pages of output. They run on this computer when
-// they are installed, and otherwise in the Kali machine.
+// Runs well-known scanners through one simple tool: the right options, a time limit, and a
+// short list instead of pages of output. They run on this computer if they are installed,
+// otherwise in the Kali machine.
 import fs from "node:fs";
 import path from "node:path";
 import { No, rateOf } from "../reach.mjs";
 
-const MOST = 60; // findings in one answer
+const MOST = 60; // max. findings in one answer
 const quote = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
 const clean = (text, limit = 300) =>
   String(text ?? "")
@@ -20,13 +20,13 @@ const json = (text) => {
     return undefined;
   }
 };
-/** One JSON value per line, as many scanners print them; other lines are skipped. */
+/** Parses one JSON value per line, the format of many scanners. Other lines are skipped. */
 const lines = (text) =>
   text
     .split("\n")
     .map((line) => (line.startsWith("{") ? json(line) : undefined))
     .filter(Boolean);
-/** The first complete JSON value in a text that also has other lines. */
+/** Parses the first JSON value in a text that also has other lines. */
 const within = (text) => json(text.slice(Math.max(0, text.search(/[[{]/)))) ?? {};
 const RANK = ["critical", "high", "error", "medium", "warning", "moderate", "low", "info", "note", "unknown"];
 const byRank = (list) =>
@@ -295,7 +295,10 @@ const SCANNERS = {
 const isHere = (name) =>
   (process.env.PATH ?? "").split(path.delimiter).some((dir) => dir && fs.existsSync(path.join(dir, name)));
 
-/** The context stays whole here: outside of an engagement, only asking for its target is an error already. */
+/**
+ * Do not destructure `context` in the parameters: outside of an engagement, just reading its
+ * `target` throws.
+ */
 function targetFor({ on, needs, withPort }, target, context) {
   if (on === "path") {
     const { folder } = context;
@@ -332,7 +335,7 @@ function targetFor({ on, needs, withPort }, target, context) {
       : host;
 }
 
-/** The whole command. You are asked about exactly the one that runs. */
+/** Builds the whole command. The user is asked about exactly the command that runs. */
 function commandFor(found, { target, extra }, context) {
   const at = quote(targetFor(found, target, context));
   const more = extra && found.needsExtra ? quote(targetFor({ on: "path" }, extra, context)) : extra;
@@ -385,7 +388,7 @@ export default {
         try {
           return commandFor(found, args, context);
         } catch {
-          return undefined; // `run` says what is wrong, and nothing is started
+          return undefined; // `run` reports the error, and nothing is started
         }
       },
       async run({ scanner, target, extra, seconds = 300 }, context) {
@@ -424,7 +427,7 @@ export default {
           }));
         }
         const result = found.read(output);
-        // A scan that was cut off, or never began, must not read like a clean result.
+        // A scan that was cut off or never started must not look like a clean result.
         const isCut = code === 124 || code === 137;
         const cut = isCut
           ? `Stopped after ${limit} seconds, so this is NOT complete. Give it more seconds, or less to do${scanner === "nuclei" ? ", for example with extra: cve,exposure" : ""}.\n`

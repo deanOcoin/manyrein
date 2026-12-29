@@ -1,6 +1,6 @@
-// What to look at, so that nothing is forgotten: [id, what, how to test it].
-// The web list follows the parts of the OWASP Web Security Testing Guide, the
-// API and LLM lists the OWASP lists of 2023 and 2025, all in own words.
+// Checklists for security tests: [id, what, how to test it]. The web list follows the parts
+// of the OWASP Web Security Testing Guide, the API and LLM lists follow the OWASP lists of
+// 2023 and 2025, all in our own words.
 export default {
   web: {
     name: "Web application",

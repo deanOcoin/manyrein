@@ -1,6 +1,6 @@
-// Two things that an ordinary web client does not do: sending one request many
-// times at the same moment, and talking to a WebSocket. Both run over connections
-// that Target opened, so they stay in scope.
+// Two things that an ordinary HTTP client cannot do: sending the same request many times at
+// the same moment, and using a WebSocket. Both use connections opened by Target, so they
+// stay in scope.
 import { createHash, randomBytes } from "node:crypto";
 import http from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -19,11 +19,11 @@ import {
 } from "./webapp-traffic.mjs";
 
 const PATIENCE = 20_000;
-const LARGEST = 1_000_000; // bytes of one answer or message
+const LARGEST = 1_000_000; // max. bytes of one response or message
 
 const isSecure = ({ protocol }) => protocol === "https:" || protocol === "wss:";
 
-/** A connection that Target checked, without its time limit for silence. */
+/** Opens a connection through Target, without its idle timeout. */
 async function open(ctx, url) {
   const socket = await ctx.target.connect(url.hostname, Number(url.port) || (isSecure(url) ? 443 : 80), {
     secure: isSecure(url),
@@ -35,7 +35,7 @@ async function open(ctx, url) {
   return socket;
 }
 
-/** Node writes and reads the HTTP, over our own connection. */
+/** Lets Node handle the HTTP, but over our own connection. */
 const requestOver = (socket, { method = "GET", url, headers, signal }) =>
   http.request({
     createConnection: () => socket,
@@ -55,14 +55,14 @@ async function readAll(response, most) {
       if (size > most) break;
     }
   } catch {
-    // Cut off. What came until then still counts.
+    // The connection was cut. Use what arrived until then.
   }
   return Buffer.concat(chunks).subarray(0, most);
 }
 
 // ---------------------------------------------------------------- race
 
-/** One request on its own connection, sent except for its last byte. -> { release, answer } */
+/** Sends a request on its own connection except for the last byte. -> { release, answer } */
 function hold(socket, { method, url, headers, body, signal }) {
   const own = Object.fromEntries(
     Object.entries(headers).filter(
@@ -99,7 +99,7 @@ function hold(socket, { method, url, headers, body, signal }) {
 }
 
 const TELLING = /^(?:error|message|status|code|result|reason|detail|state)$/i;
-/** What kind of answer it is: numbers and ids differ each time, the words of an error do not. */
+/** A key for grouping similar responses: numbers and ids are ignored, the words of an error are not. */
 function kindOf({ status, text }) {
   const plain = (key, value) =>
     typeof value === "number"
@@ -133,7 +133,7 @@ export async function race(ctx, request, times) {
           );
     const signal = AbortSignal.any([AbortSignal.timeout(PATIENCE), ...(ctx.signal ? [ctx.signal] : [])]);
     const held = ready.map((socket) => hold(socket, { method: request.method, url, headers, body, signal }));
-    await sleep(150, undefined, { signal }); // until all but the last byte has arrived everywhere
+    await sleep(150, undefined, { signal }); // until everything except the last byte has arrived
     for (const { release } of held) release();
     const answers = await Promise.all(held.map(({ answer }) => answer));
     ctx.signal?.throwIfAborted();
@@ -161,7 +161,7 @@ function describeRace({ method, url }, answers, after) {
   const show = ({ status, error, text }) =>
     error ? `no answer (${error})` : `${status} ${oneLine(text, 100) || "(empty)"}`;
   const groups = [...Map.groupBy(answers, kindOf).values()].sort((a, b) => b.length - a.length);
-  // One alone afterwards shows what the target says when the thing is used up.
+  // The single request sent afterwards shows how the target answers once the limit is used up.
   const early = answers.filter(
     (answer) => !answer.error && answer.status < 400 && kindOf(answer) !== kindOf(after),
   );
@@ -177,7 +177,7 @@ To confirm: look at the result behind it (the balance, the list, the counter) an
       return "No sign of a missing lock in these answers.";
     return "One alone afterwards gets the same answer, so nothing here limits how often it works. That shows no race. If it should work only once, start from a state where it was not used yet.";
   };
-  /** Two examples are enough to see whether they count up. */
+  /** Two examples are enough to see whether a number counts up. */
   const describe = (group) => {
     const shown = [...new Set(group.map(show))];
     return `${group.length} x ${shown.slice(0, 2).join(" | ")}${shown.length > 2 ? " | …" : ""}`;
@@ -207,7 +207,7 @@ function frame(kind, content) {
   return Buffer.concat([Buffer.from(head), mask, bytes.map((byte, i) => byte ^ mask[i % 4])]);
 }
 
-/** Takes the complete frames off the front. -> { frames: [{ isLast, kind, data }], rest } */
+/** Takes the complete frames from the start of the buffer. -> { frames: [{ isLast, kind, data }], rest } */
 export function takeFrames(bytes) {
   const frames = [];
   while (bytes.length >= 2) {
@@ -234,7 +234,7 @@ export function takeFrames(bytes) {
   return { frames, rest: bytes };
 }
 
-/** Listens until the time is over, enough came, or the other side ends it. -> why it ended */
+/** Listens until the time is over, enough messages arrived, or the other side closes. -> why it ended */
 function listen(stream, head, { until, signal, onMessage }) {
   return new Promise((resolve, reject) => {
     let [rest, pings, message] = [Buffer.alloc(0), 0, { isBinary: false, parts: [], size: 0 }];
@@ -289,7 +289,7 @@ export async function chat(
   if (messages.length > MOST_SENT || messages.some((text) => Buffer.byteLength(text) > LONGEST_SENT))
     throw new No(`At most ${MOST_SENT} messages with ${LONGEST_SENT.toLocaleString("en")} bytes each.`);
   const wait = Math.min(20_000, Math.max(100, wanted));
-  const web = new URL(url.href.replace(/^ws/, "http")); // cookies know http and https
+  const web = new URL(url.href.replace(/^ws/, "http")); // cookies are matched by http and https
   const headers = { origin: web.origin, ...withLogin(sessionOf(ctx, session), web, readHeaders(given)) };
   if (headers.host !== undefined) checkHost(headers.host, ctx.target);
 
@@ -365,7 +365,7 @@ export async function chat(
       await Promise.race([
         new Promise((resolve) => stream.end(frame(8, Buffer.from([3, 232])), resolve)),
         sleep(300),
-      ]); // 1000: done
+      ]); // 1000: normal closure
     const n = entry({
       status: 101,
       length: received.join("").length,

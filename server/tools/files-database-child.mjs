@@ -1,12 +1,12 @@
-// Runs one question on a copy of a database in a process of its own. A question
-// without an end, or a database made to break SQLite, then harms nobody.
+// Runs one query on a copy of a database in a separate process, so that an endless query or
+// a database crafted to crash SQLite does no harm to the app.
 import { DatabaseSync } from "node:sqlite";
 
-const LONGEST = 400; // characters of one cell
-const ENOUGH = 100_000; // characters of one answer
-const COLUMNS = 100; // that are named for one table
+const LONGEST = 400; // max. characters of one cell
+const ENOUGH = 100_000; // max. characters of one answer
+const COLUMNS = 100; // max. columns listed per table
 const MEMORY = 400 << 20;
-const COUNTING = 6000; // ms for counting rows
+const COUNTING = 6000; // max. ms for counting rows
 
 const cell = (value) => {
   if (value === null) return "NULL";
@@ -19,7 +19,7 @@ const cell = (value) => {
 };
 const quoted = (name) => `"${name.replaceAll('"', '""')}"`;
 
-/** Tables with their columns and how many rows they have. */
+/** Lists the tables with their columns and row counts. */
 function overview(db, most) {
   const until = Date.now() + COUNTING;
   const objects = db
@@ -63,7 +63,7 @@ function overview(db, most) {
 
 function answer(db, sql, most) {
   const statement = db.prepare(sql);
-  statement.setReadBigInts(true); // large numbers would be an error otherwise
+  statement.setReadBigInts(true); // integers beyond 2^53 would throw otherwise
   statement.setReturnArrays?.(true);
   const columns = statement.columns?.().map(({ name }) => cell(name));
   const rows = [];

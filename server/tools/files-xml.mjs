@@ -1,5 +1,5 @@
-// Walks through XML and HTML without building a tree. Entities of a document
-// type are never expanded and nothing outside is ever loaded.
+// A tokenizer for XML and HTML that builds no tree. Entities defined in a DOCTYPE are never
+// expanded and nothing external is ever loaded.
 const LONGEST_TAG = 200_000;
 
 const ENTITIES = {
@@ -99,7 +99,10 @@ export const decodeEntities = (text) =>
       )
     : text;
 
-/** Where a tag ends: a ">" inside of a quoted value does not count, and a "<" outside of one means that it never does. */
+/**
+ * Finds the end of a tag. A ">" inside a quoted value does not count. A "<" outside of
+ * quotes means the tag is never closed.
+ */
 function tagEnd(text, from) {
   const end = Math.min(text.length, from + LONGEST_TAG);
   for (let i = from; i < end; i++) {
@@ -126,8 +129,8 @@ function attributesOf(tag) {
 }
 
 /**
- * Yields { text } and { tag, full, close, empty, attributes }. `tag` has no
- * namespace prefix, `full` has. A comment is { comment }.
+ * Yields { text }, { comment } and { tag, full, close, empty, attributes }. `tag` is the
+ * name without its namespace prefix, `full` includes it.
  */
 export function* xmlTokens(text) {
   let at = 0;
@@ -144,7 +147,7 @@ export function* xmlTokens(text) {
           : [open + 2, ">"];
       let end = text.indexOf(stop, start);
       if (stop === ">") {
-        const inner = text.slice(start, Math.min(end, start + 2000)).indexOf("["); // a document type can hold its own list of entities, which is skipped
+        const inner = text.slice(start, Math.min(end, start + 2000)).indexOf("["); // a DOCTYPE can contain its own list of entities, which is skipped
         if (inner >= 0) end = text.indexOf("]>", start + inner) + 1 || text.length;
       }
       if (end < 0) end = text.length;
@@ -175,11 +178,11 @@ export function* xmlTokens(text) {
   }
 }
 
-/** The value of an attribute whatever its namespace prefix is. */
+/** The value of an attribute, ignoring its namespace prefix. */
 export const attribute = (attributes, name) =>
   attributes[name] ?? Object.entries(attributes).find(([key]) => key.endsWith(`:${name}`))?.[1];
 
-/** The text inside of the first element with this name. */
+/** The text inside the first element with this name. */
 export function textOf(xml, tag) {
   let inside = 0;
   let out = "";

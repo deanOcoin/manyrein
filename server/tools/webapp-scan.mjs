@@ -1,5 +1,5 @@
-// The tools that send many requests: walking through a site, looking for paths
-// that no link names, and trying many values in one place.
+// Tools that send many requests: crawling a site, finding paths that are not linked, and
+// trying many values in one place.
 import { randomBytes } from "node:crypto";
 import { No } from "../reach.mjs";
 import { DANGERS, LISTING, PATHS, isPasswordField, looksLikePasswords, valuesOf } from "./webapp-lists.mjs";
@@ -21,11 +21,14 @@ import {
   trySend,
 } from "./webapp-traffic.mjs";
 
-const PATIENCE = 10_000; // ms for one answer among many
+const PATIENCE = 10_000; // ms per request when sending many
 
 const rest = (list, most, what = "more") => (list.length > most ? [`… ${list.length - most} ${what}`] : []);
 const some = (list, most, what) => [...list.slice(0, most), ...rest(list, most, what)];
-/** The words of a text. What has digits in it is left out: tokens and times change by themselves. */
+/**
+ * The set of words in a text. Words with digits are left out, because tokens and times
+ * change by themselves.
+ */
 const plainWords = (text) =>
   new Set(
     text
@@ -35,7 +38,10 @@ const plainWords = (text) =>
   );
 const overlap = (a, b) => (a.size || b.size ? a.intersection(b).size / Math.max(a.size, b.size) : 1);
 const section = (title, lines) => (lines.length ? `\n${title}\n${lines.join("\n")}` : "");
-/** One entry for many requests, so the log does not fill up. FUZZ stands where they differ. */
+/**
+ * Writes a single log entry for many requests, so that the log does not fill up. FUZZ marks
+ * where they differ.
+ */
 const recordSummary = (ctx, tool, { method, url, headers = {}, body, session }, { status, length, text }) =>
   record(ctx, tool, {
     method,
@@ -52,28 +58,28 @@ const recordSummary = (ctx, tool, { method, url, headers = {}, body, session }, 
 
 // --------------------------------------------------------------- crawl
 
-const SAME_KIND = 3; // pages of one kind, or 1,000 products would use up the whole walk
+const SAME_KIND = 3; // pages of the same kind, otherwise 1,000 products would use up the whole crawl
 const MOST_LINKS = 5000;
-const MOST_KEPT = 500; // of anything a page can name without end
-const LONGEST_PAGE = 2_000_000; // characters that are read of one
+const MOST_KEPT = 500; // max. entries of anything a page can list without limit
+const LONGEST_PAGE = 2_000_000; // max. characters read per page
 
 const paramsOn = (map, path, names) =>
   names.length && map.set(path, new Set([...(map.get(path) ?? []), ...names].slice(0, 60)));
 
-/** One walk through a site: what is still to visit, and what was seen. */
+/** One crawl of a site: what is still to visit, and what was found. */
 class Walk {
   queue = [];
-  later = []; // calls from scripts and other hosts in scope: worth a look when the links are done
+  later = []; // calls from scripts and other hosts in scope, visited after the links
   scripts = [];
   pages = [];
   calls = new Map(); // "POST /x" -> { method, path }
   forms = new Set();
-  params = new Map(); // path -> names
-  comments = new Map(); // text -> page
-  others = new Map(); // host out of scope -> how often
-  kinds = new Map(); // folded address -> how many were seen
+  params = new Map(); // path -> parameter names
+  comments = new Map(); // text -> page where it was found
+  others = new Map(); // host out of scope -> number of links
+  kinds = new Map(); // folded address -> number of pages
   skipped = new Set();
-  named = []; // in robots.txt
+  named = []; // listed in robots.txt
   notes = new Set();
   sockets = new Set();
   tech = new Set();
@@ -84,12 +90,12 @@ class Walk {
     Object.assign(this, { ctx, start, session });
   }
 
-  /** The way an address is shown: without the host if that is the one of the walk. */
+  /** Shortens an address for display: without the host if it is the host of the crawl. */
   short(address) {
     return address.startsWith(`${this.start.origin}/`) ? address.slice(this.start.origin.length) : address;
   }
 
-  /** Whether an address may be asked at all. If not, its host is only counted. */
+  /** Whether an address may be requested. If not, only its host is counted. */
   #isInside(url) {
     const isInside = this.ctx.target.includes(url.hostname);
     if (!isInside && (this.others.has(url.host) || this.others.size < MOST_KEPT))
@@ -97,7 +103,7 @@ class Walk {
     return isInside;
   }
 
-  /** Puts an address on a list, once. `label`: what is written on the link. */
+  /** Adds an address to a list, once. `label`: the text of the link. */
   add(address, { list = this.queue, label = "" } = {}) {
     const url = address && URL.parse(address, this.start);
     if (!url || !/^https?:$/.test(url.protocol) || url.username || !this.#isInside(url)) return;
@@ -149,7 +155,7 @@ class Walk {
     return answer;
   }
 
-  /** Neither page nor script: a sitemap, a description of the API, or a source map. */
+  /** Reads files that are neither page nor script: a sitemap, an API description, or a source map. */
   #readData(text, address, n) {
     const start = text.slice(0, 2000);
     if (/<(?:urlset|sitemapindex)\b/i.test(start))
@@ -185,7 +191,8 @@ class Walk {
         path.split("?")[0],
         fields.map(({ name }) => name),
       );
-      // Without its fields this is an ordinary visit. A form with none would be sent off by it.
+      // Without its fields this is an ordinary page view. A form without fields would be submitted
+      // by it, so it is skipped.
       if (method === "GET" && fields.length) this.add(action);
     }
   }
@@ -207,7 +214,7 @@ class Walk {
       this.add(url.href, { list: this.later });
   }
 
-  /** What robots.txt would rather not have found. */
+  /** Reads the paths that robots.txt asks crawlers to avoid. */
   robots({ status, text }) {
     if (status !== 200 || /^\s*</.test(text)) return;
     for (const [, key, value] of text
@@ -346,7 +353,7 @@ function describeWalk(walk, why, most) {
 // ---------------------------------------------------------- find paths
 
 const MARK = "FUZZ";
-// Together with the first two, at most 400 requests.
+// At most 400 requests, together with the first two.
 const MOST_PATHS = 360;
 const MOST_TWINS = 38;
 const madeUp = () => `mr${randomBytes(6).toString("hex")}`;
@@ -367,7 +374,10 @@ function namesOf({ list: name, words = [], extensions = [] }) {
   };
 }
 
-/** A path like this one that cannot exist: the same folder and the same ending. Servers treat .x, x.php and x/ differently. */
+/**
+ * Builds a similar path that cannot exist, in the same folder and with the same extension,
+ * because servers treat .x, x.php and x/ differently.
+ */
 function twinOf(name) {
   const folders = name.replace(/\/$/, "").split("/");
   const last = folders.pop();
@@ -375,7 +385,7 @@ function twinOf(name) {
   return [...folders, like].join("/") + (name.endsWith("/") ? "/" : "");
 }
 
-/** What makes a page this page. `own` are the words of its address, which it may repeat. */
+/** What identifies a page. `own` holds the words of its address, which the page may repeat. */
 const gistOf = ({ status, text, headers, length, error }, name) => ({
   status,
   length,
@@ -387,17 +397,20 @@ const gistOf = ({ status, text, headers, length, error }, name) => ({
     .replaceAll(name, ""),
   isGone: Boolean(error) || status === 404 || status === 410,
 });
-/** Whether two paths got the same page, apart from their own names in it. `least`: how much of the words has to be the same. */
+/**
+ * Whether two paths returned the same page, ignoring their own names in it. `least`: the
+ * share of words that has to match.
+ */
 function isAlike(a, b, least) {
   if (a.status !== b.status || a.place !== b.place) return false;
   const own = a.own.union(b.own);
   if (overlap(a.title.difference(own), b.title.difference(own)) < 1) return false;
   const [one, two] = [a.words.difference(own), b.words.difference(own)];
-  const gap = one.size ? 200 + 0.2 * Math.max(a.length, b.length) : 64; // without words, the length has to say it
+  const gap = one.size ? 200 + 0.2 * Math.max(a.length, b.length) : 64; // without words, only the length can be compared
   return Math.abs(a.length - b.length) <= gap && overlap(one, two) >= least;
 }
 
-/** What is bad about a path that answered, if its content shows it. */
+/** Returns the entry of DANGERS for a path that answered, if its content confirms it. */
 function dangerOf(name, { status, bytes }) {
   if (status !== 200 && status !== 206) return undefined;
   const content = bytes.subarray(0, 5000).toString("latin1");
@@ -410,7 +423,7 @@ export async function findPaths(ctx, { url, list, words, extensions, session }) 
   const base = readAddress(url);
   base.search = "";
   const folder = base.pathname.slice(0, base.pathname.lastIndexOf("/") + 1);
-  if (base.pathname.slice(folder.length).includes(".")) base.pathname = folder; // it was a file, such as /app/index.php
+  if (base.pathname.slice(folder.length).includes(".")) base.pathname = folder; // the path is a file, such as /app/index.php
   if (!base.pathname.endsWith("/")) base.pathname += "/";
   const { names, from } = namesOf({ list, words, extensions });
   const address = (name) => new URL(`./${name}`, base).href;
@@ -432,8 +445,8 @@ export async function findPaths(ctx, { url, list, words, extensions, session }) 
     );
   };
   const missing = [];
-  for (const name of [madeUp(), madeUp() + madeUp()]) missing.push(gistOf(await ask(name, send), name)); // stops here if the target is out of scope or down
-  // Pages with random parts differ from themselves. That much difference says nothing.
+  for (const name of [madeUp(), madeUp() + madeUp()]) missing.push(gistOf(await ask(name, send), name)); // throws if the target is out of scope or down
+  // Pages with random parts differ between requests. Allow at least that much difference.
   const least = Math.max(0.5, Math.min(0.95, overlap(missing[0].words, missing[1].words) - 0.03));
   const twins = new Map();
   const isMissing = async (gist, name) => {
@@ -461,7 +474,7 @@ export async function findPaths(ctx, { url, list, words, extensions, session }) 
   });
   found.sort((a, b) => wanted.indexOf(a.name) - wanted.indexOf(b.name));
 
-  // Many paths with one and the same page are a catch-all, not many finds.
+  // Many paths with the same page are a catch-all route, not separate results.
   const groups = [];
   for (const one of found) {
     const group =
@@ -539,16 +552,16 @@ function describePaths(head, single, crowds, folder) {
 const MOST_EXAMPLES = 25;
 const MOST_MARKS = 20;
 
-/** Percent signs that already stand for something stay as they are. */
+/** Existing percent-encoding is kept as it is. */
 const forUrl = (value, isPath) => {
   const text = value
     .toWellFormed()
     .replace(/%(?![\da-f]{2})/gi, "%25")
     .replace(/[^\w.~!*'()%,;:@/$-]/gu, encodeURIComponent);
-  return isPath && text.includes("..") ? text.replaceAll("/", "%2f") : text; // or the address would be tidied up before it is sent
+  return isPath && text.includes("..") ? text.replaceAll("/", "%2f") : text; // otherwise URL normalization would remove the ".."
 };
 
-/** Whether a place in a JSON text is inside quotes. */
+/** Whether a position in a JSON text is inside a string. */
 function isQuoted(json, at) {
   let inside = false;
   for (let i = 0; i < at; i++) {
@@ -566,7 +579,10 @@ function fillBody(body, type, value) {
   return body.replaceAll(MARK, () => (/x-www-form-urlencoded/i.test(type) ? forUrl(value) : value));
 }
 
-/** The request with one value in every marked place, or nothing if it cannot stand there. */
+/**
+ * Puts one value in every marked place of the request, or returns undefined if the value is
+ * not allowed there.
+ */
 function fill({ method, url, headers, body, session }, value) {
   const [before, query] = [url.split("?")[0], url.split("?").slice(1).join("?")];
   const inHeaders = method.includes(MARK) || Object.values(headers).some((text) => text.includes(MARK));
@@ -586,9 +602,9 @@ function fill({ method, url, headers, body, session }, value) {
 }
 
 const UPLOAD_FIELD = /name="([^"]{1,100})"[^\n]{0,200}\r?\n\r?\n([^\r\n]{0,200})/g;
-const JSON_FIELD = /"([^"\\]{1,100})"\s{0,20}:\s{0,20}"?([^",}\]]{0,200})/g; // also where FUZZ without quotes makes it no JSON
+const JSON_FIELD = /"([^"\\]{1,100})"\s{0,20}:\s{0,20}"?([^",}\]]{0,200})/g; // a regex, because an unquoted FUZZ makes the JSON invalid
 
-/** The fields of a body as [name, value], however deep they are. */
+/** Yields the fields of a body as [name, value], at any depth. */
 function* fieldsIn(body) {
   let data;
   try {
@@ -613,9 +629,12 @@ function fieldsOf({ url, headers: { cookie = "", ...headers }, body = "" }) {
   return [...new URL(url).searchParams, ...Object.entries(headers), ...cookies, ...fieldsIn(body)];
 }
 const BESIDE_PASSWORD =
-  /(?:passw\w{0,10}|passphrase|passcode|pwd|\bpin|\botp)["'\]\\]{0,6}\s{0,5}[:=>]\s{0,5}["'\\]{0,4}FUZZ/i; // in GraphQL, XML and whatever else
+  /(?:passw\w{0,10}|passphrase|passcode|pwd|\bpin|\botp)["'\]\\]{0,6}\s{0,5}[:=>]\s{0,5}["'\\]{0,4}FUZZ/i; // for GraphQL, XML and other formats
 
-/** This tool finds weak spots in how values are handled. It is not for getting into accounts. */
+/**
+ * Refuses password guessing. This tool finds weaknesses in how values are handled and is not
+ * for getting into accounts.
+ */
 function assertNoGuessing(request, values) {
   const fields = fieldsOf(request);
   const marked = fields.filter(([, value = ""]) => value.includes(MARK)).map(([name]) => name);
@@ -634,7 +653,7 @@ function assertNoGuessing(request, values) {
   }
 }
 
-/** What a call asks for, with FUZZ where the values go. */
+/** Builds the request for a call, with FUZZ where the values go. */
 export function fuzzRequest(ctx, args) {
   const request = requestOf(ctx, args);
   const marks = () =>
@@ -653,7 +672,7 @@ export function fuzzRequest(ctx, args) {
   return { request, values, name, left };
 }
 
-/** What an answer says, from where it stops being like the usual one. */
+/** Returns the text of a response from the first word that differs from the usual one. */
 function saysElse(text, usual) {
   const [words, known] = [visibleText(text), visibleText(usual)].map((one) =>
     one.slice(0, 20_000).split(/\s+/),
@@ -682,7 +701,7 @@ function kindOf({ status, text, headers }, value) {
   };
 }
 
-/** "Unknown user" and "Wrong password" are as good as equally long, so the words themselves count, too. */
+/** "Unknown user" and "Wrong password" have almost the same length, so the words are compared as well. */
 const isSameKind = (a, b) =>
   a.status === b.status &&
   a.place === b.place &&

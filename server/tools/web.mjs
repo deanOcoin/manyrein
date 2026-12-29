@@ -1,4 +1,4 @@
-// Searching and reading the web, and pictures. With a NanoGPT key this uses its
+// Tools for searching and reading the web, and for pictures. With a NanoGPT key they use its
 // services; searching and reading also work without one.
 import path from "node:path";
 import { No, openWeb } from "../reach.mjs";
@@ -6,7 +6,7 @@ import { piecesOf, readHtml } from "./html.mjs";
 import { placeFor } from "./work.mjs";
 
 const NANO = "https://api.nano-gpt.com";
-const PART = 14_000; // characters of a page at once
+const PART = 14_000; // max. characters of a page per answer
 const PICTURE = "z-image-turbo";
 const PICTURE_TYPES = {
   ".png": "image/png",
@@ -16,7 +16,7 @@ const PICTURE_TYPES = {
   ".gif": "image/gif",
 };
 
-/** One of NanoGPT's own services, paid with the same key as its models. */
+/** Calls one of NanoGPT's own services, paid with the same key as its models. */
 async function nano({ app, signal }, where, body, timeout = 60_000) {
   const response = await fetch(NANO + where, {
     method: "POST",
@@ -60,7 +60,10 @@ async function searchNano(context, { query, site, since, results }) {
     .map(({ title, url, content }) => ({ title: clean(title), url, text: clean(content).slice(0, 700) }));
 }
 
-/** DuckDuckGo's page for simple browsers. It answers without a key, but not without end. */
+/**
+ * Searches with the DuckDuckGo page for simple browsers. It needs no key, but refuses after
+ * too many searches.
+ */
 async function searchFree(_context, { query, site, results }) {
   const answer = await openWeb("https://html.duckduckgo.com/html/", {
     method: "POST",
@@ -89,7 +92,7 @@ async function searchFree(_context, { query, site, results }) {
     .map((entry) => ({ ...entry, title: clean(entry.title), text: clean(entry.text) }));
 }
 
-/** A page as text. If it only works with JavaScript or turns us away, NanoGPT's reader gets a try. */
+/** Returns a page as text. If it needs JavaScript or refuses the request, NanoGPT's reader is tried. */
 async function readPage(context, url) {
   const answer = await context.openWeb(url, { max: 6_000_000 }).catch((error) => {
     if (error instanceof No || !hasNano(context)) throw error;
@@ -304,7 +307,7 @@ export default {
       sample: { description: "A small green leaf on white, flat icon", file: "leaf.png", size: "1024x1024" },
       async run({ description, file, size = "1024x1024" }, context) {
         if (!/\.png$/i.test(file)) throw new No("The file name has to end in .png.");
-        const { inside } = placeFor(context, file); // before anything is paid
+        const { inside } = placeFor(context, file); // fails before anything is paid
         if (context.folder.place(inside).exists)
           throw new No(`"${file}" exists already. Choose another name.`);
         context.affords(0.02);

@@ -1,4 +1,4 @@
-// Programs and libraries of macOS and iOS (Mach-O), also for several processors in one file.
+// Programs and libraries for macOS and iOS (Mach-O), including universal binaries.
 import {
   certificatesIn,
   count,
@@ -65,7 +65,7 @@ const FLAGS = [
   [0x200, "killed if invalid"],
   [0x20000, "signed by the linker"],
 ];
-// Each of these switches off a protection.
+// Entitlements that switch off a protection.
 const RISKY =
   /get-task-allow|disable-library-validation|allow-dyld-environment-variables|allow-unsigned-executable-memory|disable-executable-page-protection|allow-jit|cs\.debugger|private\.|temporary-exception|platform-application|no-sandbox/;
 const MOST_SYMBOLS = 150_000;
@@ -82,7 +82,7 @@ function readSignature(source, offset, size) {
   for (let i = 0; i < Math.min(u32(8), 50); i++) {
     const at = u32(16 + i * 8);
     const blob = bytes.subarray(at, at + Math.max(8, u32(at + 4)));
-    if (seen.has(u32(at))) continue; // the first of each kind counts
+    if (seen.has(u32(at))) continue; // only the first of each kind counts
     seen.add(u32(at));
     if (u32(at) === 0xfade0c02) {
       found.id = line(textAt(blob, u32(at + 20), 200), 200);
@@ -104,7 +104,7 @@ function readSymbols(source, { offset, total, strings, stringSize }, { wide, lit
   const out = { imports: [], exports: [], functions: [] };
   for (let at = 0; at + step <= bytes.length; at += step) {
     const type = u8(at + 4);
-    if (type & 0xe0) continue; // only for debuggers
+    if (type & 0xe0) continue; // debugging symbol
     const name = textAt(names, u32(at), 300, "latin1").replace(/^_/, "");
     if (!name) continue;
     if ((type & 0x0e) === 0 && type & 1) out.imports.push(name);
@@ -323,7 +323,7 @@ function describeSlice(source, slice, measure) {
               ),
           )
         : [],
-    // Sections of these kinds only exist in memory.
+    // Sections of these types have no data in the file.
     sections: sections.map((one) => ({
       name: `${one.segment},${one.name}`,
       address: one.address,
@@ -335,9 +335,9 @@ function describeSlice(source, slice, measure) {
   };
 }
 
-/** One description for each processor. */
+/** Returns one description per processor architecture. */
 export function readMacho(source) {
-  const measure = measurer(); // all parts share it, because they can all name the same place
+  const measure = measurer(); // shared by all slices, because they can all point to the same place
   const head = source.slice(0, 8);
   const n = numbersIn(head, false);
   if (n.u32(0) !== 0xcafebabe && n.u32(0) !== 0xcafebabf) {

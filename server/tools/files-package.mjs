@@ -1,5 +1,5 @@
-// What kind of package an archive is and what it may do once installed: Android
-// and iOS apps, Java archives, packages of npm, Python and NuGet, browser extensions.
+// Detects the kind of package in an archive and what it may do once installed: Android and
+// iOS apps, Java archives, packages of npm, Python and NuGet, browser extensions.
 import {
   count,
   certificatesIn,
@@ -14,11 +14,14 @@ import {
 } from "./files-bytes.mjs";
 import { textOf, xmlTokens } from "./files-xml.mjs";
 
-const TEXT = 4 << 20; // bytes of one description that are read
-const LONGEST = 100_000; // characters of one text in it
+const TEXT = 4 << 20; // max. bytes read of one metadata file
+const LONGEST = 100_000; // max. characters of one string in it
 
 const isDate = (value) => value instanceof Date;
-/** One value as text. Lists are only named, because a file can give them a "toString" that breaks. */
+/**
+ * One value as text. Lists and objects are not converted, because a file can give them a
+ * "toString" that throws.
+ */
 const word = (value) =>
   Buffer.isBuffer(value)
     ? `(${many(value.length, "byte")})`
@@ -36,7 +39,7 @@ const json = (value) => {
 
 // ------------------------------------------------------- property lists
 
-/** A binary property list as plain values. Limits stop lists that contain themselves. */
+/** Parses a binary property list. The limits stop lists that contain themselves. */
 function readBinaryPlist(bytes) {
   if (bytes.toString("latin1", 0, 7) !== "bplist0" || bytes.length < 40) return undefined;
   const { u8, u16, u32, u64, double } = numbersIn(bytes, false);
@@ -75,9 +78,9 @@ function readBinaryPlist(bytes) {
           ? Number(at + 9 <= end ? bytes.readBigInt64BE(at + 1) : 0)
           : whole(at + 1, 2 ** low);
     if (kind === 2) return low === 2 ? (at + 5 <= end ? bytes.readFloatBE(at + 1) : 0) : double(at + 1);
-    if (kind === 3) return new Date(Math.min(8e15, (double(at + 1) + 978_307_200) * 1000)); // counted from 2001
+    if (kind === 3) return new Date(Math.min(8e15, (double(at + 1) + 978_307_200) * 1000)); // seconds since 2001-01-01
     if (kind === 4) return bytes.subarray(start, start + size);
-    left -= size >> 5; // many places can point at the same long text
+    left -= size >> 5; // many references can point to the same long text
     if (kind === 5) return bytes.toString("latin1", start, start + Math.min(size, LONGEST));
     if (kind === 6) return wideTextAt(bytes, start, Math.min(size, LONGEST), false);
     if (kind === 8) return u32(at + 1) || u16(at + 1) || u8(at + 1);
@@ -137,14 +140,14 @@ function readXmlPlist(xml) {
   return root[0];
 }
 
-/** Any property list, or nothing if it is something else. */
+/** Parses a binary or XML property list, or returns undefined. */
 export function readPlist(bytes) {
   if (bytes.toString("latin1", 0, 7) === "bplist0") return readBinaryPlist(bytes);
   const text = decodeText(bytes.subarray(0, TEXT));
   return text.includes("<plist") ? readXmlPlist(text) : undefined;
 }
 
-/** Plain values as indented lines. */
+/** Formats plain values as indented lines. */
 export function plainLines(value, indent = "") {
   if (Buffer.isBuffer(value)) return [`${indent}(${many(value.length, "byte")})`];
   if (value === null || typeof value !== "object" || isDate(value))
@@ -168,7 +171,7 @@ export function plainLines(value, indent = "") {
 
 // ----------------------------------------------------- binary Android XML
 
-// The system goes by these numbers, not by the names in the file.
+// Android uses these resource ids, not the attribute names in the file.
 const ATTRIBUTES = {
   0x01010000: "theme",
   0x01010001: "label",
@@ -259,7 +262,7 @@ function readAxml(bytes) {
   return root.children[0];
 }
 
-/** Strings are only decoded when somebody asks for them, and thousands of them can lie in the same place. */
+/** Strings are decoded on demand, because thousands of them can point to the same place. */
 function stringPool(bytes, budget) {
   const { u8, u16, u32 } = numbersIn(bytes);
   const [total, isUtf8, start] = [u32(8), Boolean(u32(16) & 0x100), u32(20)];
@@ -283,7 +286,7 @@ function stringPool(bytes, budget) {
   };
   return (index) => {
     if (!(index < total)) return "";
-    if (!known.has(index)) known.set(index, read(index)); // many nodes can point at the same long text
+    if (!known.has(index)) known.set(index, read(index)); // cached, because many nodes can refer to the same long text
     return known.get(index);
   };
 }
@@ -303,7 +306,7 @@ function axmlText(node, indent = "", budget = { left: 1_000_000 }) {
   return `${indent}<${line(node.name, 100)}${attributes}${inside ? `>\n${inside}${indent}</${line(node.name, 100)}>` : "/>"}\n`;
 }
 
-/** Binary formats that have a readable form. */
+/** Converts binary formats that have a text form, or returns undefined. */
 export function readable(bytes) {
   const xml = readAxml(bytes);
   if (xml) return axmlText(xml);
@@ -348,7 +351,7 @@ function manifestFacts(root) {
     .filter(({ name }) => /^(?:activity|activity-alias|service|receiver|provider)$/.test(name ?? ""))
     .map(({ name, attributes, children }) => {
       const filters = children.filter((child) => child.name === "intent-filter");
-      const byDefault = name === "provider" ? target < 17 : filters.length > 0; // from Android 12 on it has to be written out
+      const byDefault = name === "provider" ? target < 17 : filters.length > 0; // from Android 12 on `exported` has to be set explicitly
       const links = filters.flatMap((filter) => {
         const data = filter.children
           .filter((child) => child.name === "data")
@@ -437,7 +440,7 @@ function manifestFacts(root) {
 
 const SIGNATURES = { 0x7109871a: "v2", 0xf05368c0: "v3", 0x1b93ad61: "v3.1" };
 
-/** Newer signatures lie between the entries and the list. */
+/** Signatures from v2 on are stored between the entries and the central directory. */
 function signatureBlock(source, listStart) {
   const foot = source.slice(listStart - 24, 24);
   if (foot.toString("latin1", 8) !== "APK Sig Block 42") return [];
@@ -499,7 +502,7 @@ async function describeApk(entries, read, { source, listStart }) {
 
 // ------------------------------------------------------------------ iOS
 
-/** What an Info.plist says about an app. */
+/** Describes an app by its Info.plist. */
 function appFacts(info) {
   if (!info || typeof info !== "object") return { facts: [], leads: ["Info.plist cannot be read."] };
   const text = (key) => (info[key] === undefined ? undefined : line(word(info[key]), 200));
@@ -566,7 +569,7 @@ async function describeIpa(entries, read) {
 
 // ------------------------------------------------------------- packages
 
-/** The first part of a Java manifest; long lines go on in the next one. */
+/** The main section of a Java manifest. Long lines continue on the next line. */
 const readManifest = (text) =>
   Object.fromEntries(
     text
@@ -717,7 +720,8 @@ const mailFields = (text, names) =>
     .filter(([, value]) => value)
     .map(([name, value]) => `${name}: ${line(value, 200)}`);
 
-// [name, usual extensions, a file that only this kind has, what to say about it]
+// [name, usual extensions, a file that only this kind contains, a function that describes
+// it]
 const PACKAGES = [
   ["Android app (APK)", "apk", /^AndroidManifest\.xml$/, describeApk],
   ["Android app bundle", "aab", /^base\/manifest\/AndroidManifest\.xml$/],
@@ -858,7 +862,7 @@ const PACKAGES = [
   ],
 ];
 
-/** Browser extensions only have a manifest.json, as many other archives do. */
+/** The only sign of a browser extension is its manifest.json, which many other archives also have. */
 async function describeExtension(entries, read) {
   const entry = entries.find(({ name }) => name === "manifest.json");
   const info = entry && parseJson((await read(entry, TEXT)).bytes);
@@ -873,13 +877,13 @@ function office(entries) {
   };
 }
 
-/** -> { name, extensions } for the usual kinds of archives, or nothing */
+/** -> { name, extensions } for the usual kinds of packages, or undefined */
 export function packageKind(entries) {
   const found = PACKAGES.find(([, , pattern]) => entries.some(({ name }) => pattern.test(name)));
   return found && { name: found[0], extensions: found[1].split(" ") };
 }
 
-/** `read(entry, most)` -> { bytes }. -> { name, facts, leads } or nothing */
+/** `read(entry, most)` -> { bytes }. -> { name, facts, leads }, or undefined */
 export async function describePackage(entries, read, place) {
   for (const [name, , pattern, describe] of PACKAGES) {
     const found = entries.find((entry) => pattern.test(entry.name));
@@ -890,7 +894,7 @@ export async function describePackage(entries, read, place) {
   return describeExtension(entries, read);
 }
 
-/** An app folder of macOS or iOS, or a property list on its own. */
+/** Describes an app folder of macOS or iOS, or a standalone property list. */
 export function describePlist(bytes, name) {
   const info = readPlist(bytes);
   if (info === undefined) return undefined;

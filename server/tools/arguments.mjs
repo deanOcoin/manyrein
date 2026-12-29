@@ -1,6 +1,6 @@
-// What a model sends to a tool is checked against the tool's own schema here. A
-// near miss with only one possible meaning is put right; for everything else the
-// model hears exactly what to change, all at once instead of one error per try.
+// Validates the arguments a model sends against the tool's own schema. A near miss with only
+// one possible meaning is corrected. For anything else the model gets one error message that
+// lists everything to change, instead of one error per attempt.
 import { No } from "../reach.mjs";
 
 const KIND = {
@@ -12,7 +12,7 @@ const KIND = {
   object: "an object",
 };
 
-/** Names that models mix up, because other harnesses use them. */
+/** Argument names that models mix up because other harnesses use them. */
 const SAME = [
   ["file", "path", "filename", "file_path", "filepath", "file_name"],
   ["files", "paths", "file_paths"],
@@ -47,7 +47,7 @@ const shown = (value) => {
   return text.length > 60 ? `${text.slice(0, 57)}…` : text;
 };
 
-/** The value as the schema wants it, or undefined if it cannot be read that way. */
+/** Converts a value to the type in the schema, or returns undefined if that is not possible. */
 function fit(value, schema) {
   const { type, enum: options, items = {} } = schema;
   if (options)
@@ -101,8 +101,8 @@ function fit(value, schema) {
 }
 
 /**
- * -> { args, ignored }, or throws what the model should change. `ignored` are
- * names that this tool does not have.
+ * -> { args, ignored }, or throws an error that lists what the model should change.
+ * `ignored` holds the argument names this tool does not have.
  */
 export function fitArguments({ input = {}, required = [] }, given) {
   const sent = isObject(given) ? given : (isObject(parse(given)) && parse(given)) || {};
@@ -110,7 +110,8 @@ export function fitArguments({ input = {}, required = [] }, given) {
   const unknown = [];
   const problems = [];
   const take = (name, value) => {
-    // An empty text can be meant, for example to delete a line. Nothing at all is not.
+    // An empty string can be intended, for example to delete a line. null and undefined count as
+    // missing.
     if (value == null) return;
     const fitted = fit(value, input[name]);
     if (fitted !== undefined) args[name] = fitted;

@@ -1,16 +1,16 @@
-// What keys, tokens and passwords look like. Most services mark theirs with a
-// fixed beginning, which makes them easy to recognize and hard to confuse.
+// What keys, tokens and passwords look like. Most services give theirs a fixed prefix, so
+// they are easy to recognize and rarely confused with other text.
 //
 // [kind, severity, what the text has to contain, pattern]
-//   One look for all these marks together tells which patterns are worth a try.
-//   Where the list is empty, no mark is rare enough, and the pattern always runs.
-//   The secret itself is group 1. A pattern without a fixed beginning needs a
-//   word beside it that says what it is. Every repeat has an upper limit.
+//   A single search for all of these strings decides which patterns are worth running. If
+//   the list is empty, no string is distinctive enough and the pattern always runs.
+//   The secret itself is group 1. A pattern without a fixed prefix needs a word next to it
+//   that says what it is. Every repeat has an upper limit.
 
 const begin = "(?<![A-Za-z0-9_-])";
 const end = "(?![A-Za-z0-9_-])";
 const token = (text, flags = "g") => new RegExp(`${begin}(${text})${end}`, flags);
-/** A value without a mark of its own, behind a word that names it: cloudflare_token = "…" */
+/** A value without a prefix of its own, assigned to a name that says what it is: cloudflare_token = "…" */
 const named = (word, text) =>
   new RegExp(`${word}[\\w .:-]{0,30}["']?\\s{0,3}(?:=|:|=>|,)\\s{0,3}["']?(${text})${end}`, "gi");
 
@@ -543,16 +543,16 @@ export const SECRETS = [
   ],
 ];
 
-/** A word that stands for a secret and the value behind it. What stands before the word belongs to its name. */
+/** A name that stands for a secret, and its value. Anything before the keyword is part of the name. */
 export const NAMED =
   /(?:passw(?:or)?d|passwd|passphrase|(?<![a-z])pwd|secret|token|api[_-]?key|access[_-]?key|auth[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|credential)s?(?:[_-]?(?:key|value|base64|hash|string|prod|production|live|default))?["'\]]{0,2}\s{0,3}(?::=|=>|=(?!=)|:(?!:)|,(?=\s{0,2}["']))\s{0,3}(?:["'`]([^"'`\s]{8,200})["'`]|([^\s"'`,;(){}[\]<>$]{12,200})(?=[\s,;]|$))/gi;
 
-// Values that people write where a real one will go later.
+// Placeholders that people write until the real value is filled in.
 export const PLACEHOLDER =
   /\{\w{1,40}\}|example|sample|placeholder|changeme|change[_-]me|change[_-]?this|replace|your[_-]?|my[_-]?(?:secret|token|key|api)|<[^>]{0,60}>|\$\{|\{\{|%\(|%s|xxx|\*\*\*|\.\.\.|…|dummy|fake|mock|lorem|todo|insert|redacted|masked|hidden|none|null|undefined|secret[_-]?(?:key|here|value)|abcdefgh|deadbeef|0123456|not[_-]?(?:a[_-]?)?(?:real|secret|used)|invalid|process\.env|os\.environ|getenv|env\(|config\.|settings\./i;
-/** Words of test values and of bad passwords. Which of the two it is depends on the rest. */
+/** Words used in test values and in bad passwords. The rest of the value decides which of the two it is. */
 export const WEAK_WORD =
   /foobar|foo_?bar|test|demo|default|password|passwort|12345678|qwerty|letmein|hunter2|s3cr3t/i;
-/** Names that end like a secret but hold something else: tokenizer, max_tokens, password_field. */
+/** Names that contain a secret keyword but hold something else: tokenizer, max_tokens, password_field. */
 export const NOT_SECRET_NAME =
   /(?:max|min|num|count|total|input|output|prompt|completion|cached|per|used|limit|budget)[_-]?tokens?|tokens?[_-]?(?:count|limit|budget|usage|type|name|url|uri|endpoint|id|field|file|path|env|header|expir\w*|ttl|address|symbol|list|izer|ize|s?_per)|(?:secret|password|key|credential)s?[_-]?(?:name|field|file|path|url|uri|env|id|ref|arn|label|hint|length|policy|reset|form|input|placeholder|prompt|type|error|manager|store|provider|version|rotation|regex|pattern)|public[_-]?key|key[_-]?(?:id|name|code|press|down|up|board)|csrf|next[_-]?token|page[_-]?token|cancel|tokenize|primary[_-]?key|foreign[_-]?key|cache[_-]?key|sort[_-]?key|partition[_-]?key|integrity|checksum|mock|fake|dummy|sample|example/i;

@@ -1,5 +1,4 @@
-// Finds out how a project is tested and checked, and boils long output down to
-// what went wrong.
+// Detects how a project is tested and checked, and shortens long output to what went wrong.
 import path from "node:path";
 
 const parse = (text) => {
@@ -10,7 +9,6 @@ const parse = (text) => {
   }
 };
 
-/** The package manager a project uses, by its lock file. */
 const managerOf = (folder) => {
   const has = (name) => folder.has(name);
   return has("pnpm-lock.yaml")
@@ -49,7 +47,7 @@ export function detectTests(folder) {
 
 /**
  * -> [{ name, command, all, each, fits(file) }]: the checkers this project has.
- * `all`: it always looks at everything, and the answer is filtered afterwards.
+ * `all`: it always checks everything, and the output is filtered afterwards.
  * `each`: it takes one file at a time.
  */
 export function detectChecks(folder, files) {
@@ -107,7 +105,7 @@ export function detectChecks(folder, files) {
   ]
     .filter(Boolean)
     .filter(({ fits }) => !files.length || files.some(fits));
-  // Without a checker of the project's own, at least the syntax.
+  // For files that no checker of the project covers, at least check the syntax.
   const uncovered = (fits) =>
     files.some((file) => fits(file)) &&
     !checks.some((check) => files.some((file) => fits(file) && check.fits(file)));
@@ -137,8 +135,8 @@ const SUMMARY =
   /\b\d+ (?:passed|failed|failing|passing|skipped|errors?|tests?|failures?|pending|todo)\b|^(?:Tests?|Test Suites|Test Files|Snapshots|Time|Duration):?\s|^test result:|^ℹ (?:tests|pass|fail)|^(?:ok|FAIL|PASS)\s+\S+\s|^Ran \d+ tests|^OK\b|^FAILED \(|BUILD (?:SUCCESS|FAILURE)/;
 
 /**
- * Failures with a few lines around them, and the summary. Passing tests and
- * progress say nothing that the summary does not.
+ * Keeps failures with a few lines around them, and the summary. Passing tests and progress
+ * output add nothing to that.
  */
 export function condense(output, exitCode, most = 110) {
   const lines = output
@@ -157,7 +155,7 @@ export function condense(output, exitCode, most = 110) {
   });
   mark(real.length - 12, real.length - 1);
   const order = [...keep].sort((a, b) => a - b);
-  // The first failures explain more than the last ones, but the end has the result.
+  // The first failures usually explain more than the last ones, but the result is at the end.
   const shown = order.length <= most ? order : [...order.slice(0, most - 25), ...order.slice(-25)];
   const out = [];
   let last = -1;

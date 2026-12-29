@@ -1,5 +1,5 @@
-// What the headers of an answer protect from, what they leave open, and what
-// they give away. Every point is a lead: a header alone proves no hole.
+// Checks which protections the headers of a response set, which are missing, and what they
+// reveal. Every point is a lead: a header alone does not prove a vulnerability.
 import { readPage } from "./webapp-page.mjs";
 import {
   SIGNED_OUT,
@@ -14,7 +14,7 @@ import {
 } from "./webapp-traffic.mjs";
 
 const RANK = ["high", "medium", "low", "info"];
-const STRANGER = "https://manyrein-check.example"; // nobody can own a name that ends in .example
+const STRANGER = "https://manyrein-check.example"; // .example is reserved, so nobody can own this name
 const NAMES_SOFTWARE = [
   "server",
   "x-powered-by",
@@ -42,7 +42,7 @@ const DIRECTIVES = new Set(
     /\s+/,
   ),
 );
-/** Hosts where anybody can put a script, or that make one on request. */
+/** Hosts where anybody can publish a script, or that generate one on request. */
 const SHARED = new RegExp(
   `(?:^|[/.])(?:${`jsdelivr.net unpkg.com cdnjs.cloudflare.com googleapis.com google.com gstatic.com googleusercontent.com cloudfront.net amazonaws.com
   azureedge.net blob.core.windows.net github.io githubusercontent.com gitlab.io herokuapp.com netlify.app vercel.app pages.dev workers.dev firebaseapp.com
@@ -61,7 +61,7 @@ function readPolicy(policy) {
   const rules = new Map();
   for (const part of policy.toLowerCase().split(";")) {
     const [name, ...sources] = part.trim().split(/\s+/);
-    if (name && !rules.has(name)) rules.set(name, sources); // browsers take the first of two
+    if (name && !rules.has(name)) rules.set(name, sources); // browsers use the first of two duplicates
   }
   return rules;
 }
@@ -84,7 +84,7 @@ function* gapsOf(policy) {
     );
 
   const isMarked = scripts.some((source) => /^'(?:nonce-|sha\d{3}-)/.test(source));
-  const isStrict = isMarked && scripts.includes("'strict-dynamic'"); // then names of hosts no longer count
+  const isStrict = isMarked && scripts.includes("'strict-dynamic'"); // host names are ignored then
   const anywhere = isStrict
     ? []
     : scripts.filter((source) => /^(?:\*|https?:|https?:\/\/\*|data:|blob:|filesystem:)$/.test(source));
@@ -122,9 +122,9 @@ function* gapsOf(policy) {
 }
 
 /**
- * The ways past a Content-Security-Policy. -> [{ how, what, why }]
- * Several policies all count, so a gap is only one if each of them has it. A
- * policy cannot hold a comma, so commas part them.
+ * Finds ways to bypass a Content-Security-Policy. -> [{ how, what, why }]
+ * If there are several policies, all of them apply, so a gap only counts if every one has
+ * it. Policies are separated by commas, which cannot occur inside one.
  */
 export function weakSpots(value) {
   const [first = [], ...others] = value
@@ -146,7 +146,7 @@ function* cookieGaps(cookie, isSafe) {
       .map((part) => part.split("="))
       .map(([key, ...more]) => [key.trim().toLowerCase(), more.join("=").trim()]),
   );
-  if (!value || flags.get("max-age") === "0") return; // it takes a cookie away
+  if (!value || flags.get("max-age") === "0") return; // this deletes a cookie
   const shown = `Cookie "${oneLine(name, 60)}"`;
   const isLogin =
     /sess|sid\b|auth|token|jwt|login|remember|user|sso|identity/i.test(name) || value.length >= 20;
@@ -215,7 +215,7 @@ function* pageGaps({ headers, text, url }) {
   else yield gap("low", "No Content-Security-Policy", "an injected script runs without hindrance");
 
   const framed = headers["x-frame-options"];
-  const limitsFrames = policy.split(",").some((one) => readPolicy(one).has("frame-ancestors")); // inside a page it does not count
+  const limitsFrames = policy.split(",").some((one) => readPolicy(one).has("frame-ancestors")); // frame-ancestors is ignored in a meta tag
   if (!framed && !limitsFrames)
     yield gap(
       "low",
@@ -247,7 +247,7 @@ function* pageGaps({ headers, text, url }) {
     );
 }
 
-/** What other websites may do with this answer, judged by what it said to three made-up ones. */
+/** Checks what other websites may do with this response, based on requests with three made-up origins. */
 function* corsGaps(answers, hasSession) {
   const allowedBy = ({ headers }) => headers["access-control-allow-origin"];
   const [stranger] = answers;
@@ -257,7 +257,7 @@ function* corsGaps(answers, hasSession) {
       `Access-Control-Allow-Origin: * (#${stranger.n})`,
       "any website may read this, though without the visitor's login",
     );
-  // Whoever lets everybody in lets the others in, too.
+  // If any origin is allowed, the other two are as well.
   for (const answer of allowedBy(stranger) === STRANGER ? [stranger] : answers) {
     const { origin, headers, n, status } = answer;
     if (allowedBy(answer) !== origin) continue;

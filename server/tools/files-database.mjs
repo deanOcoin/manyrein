@@ -1,5 +1,5 @@
-// Looks into SQLite databases without changing them: a copy is opened for
-// reading, in a process of its own that can be stopped at any time.
+// Reads SQLite databases without changing them: a copy is opened read-only in a separate
+// process that can be stopped at any time.
 import { fork } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,7 +14,7 @@ const MOST_TABLES = 80;
 const MOST_TIME = 10_000;
 const CHILD = path.join(import.meta.dirname, "files-database-child.mjs");
 
-/** The statement without texts, names and comments, so that a word inside of them means nothing. */
+/** Removes strings, quoted names and comments from a statement, so that keywords inside them do not count. */
 function bare(sql) {
   return sql.replace(
     /'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g,
@@ -25,7 +25,10 @@ function bare(sql) {
 const PRAGMAS =
   "table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|database_list|collation_list|function_list|user_version|application_id|encoding|page_size|page_count|freelist_count|journal_mode|schema_version|auto_vacuum|integrity_check|quick_check|compile_options";
 
-/** One statement that only reads. The copy could not be changed anyway, but a clear answer helps. */
+/**
+ * Allows only a single read-only statement. The copy cannot be changed anyway, but this
+ * gives a clear error message.
+ */
 export function checkSql(sql) {
   const text = bare(sql).trim().replace(/;\s*$/, "");
   if (text.includes(";")) throw new No("Only one statement at a time.");
@@ -43,10 +46,10 @@ export function checkSql(sql) {
   throw new No("This tool only reads. Use one SELECT, WITH or a statement like PRAGMA table_info(name).");
 }
 
-/** Asks the other process, and ends it if it takes too long. */
+/** Sends a query to the child process and kills it if it takes too long. */
 function ask(question, signal, time) {
   return new Promise((resolve, reject) => {
-    // The program that runs this may be Electron, which only behaves like Node when it is told so.
+    // process.execPath may be Electron, which only behaves like Node with this variable.
     const env = {
       ELECTRON_RUN_AS_NODE: "1",
       ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }),
@@ -104,7 +107,7 @@ async function copy(source, file, pause) {
 
 const showRow = (cells) => cells.map((cell) => line(cell, 420)).join(" | ");
 
-/** `log`: the write-ahead log next to the file, which holds the newest changes. */
+/** `log`: the write-ahead log next to the database, which holds the latest changes. */
 export async function describeDatabase(source, log, sql, { pause, signal, time = MOST_TIME }) {
   const kind = kindOf(source);
   if (kind.name !== "SQLite database")

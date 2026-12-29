@@ -1,7 +1,7 @@
-// Understanding a code base: what it is made of, where things are defined, who
-// calls whom, and which addresses it answers. Everything here recognizes
-// patterns in text. That works at once for many languages and never runs the
-// code, but it is not a compiler, and the answers say so.
+// Answers questions about a code base: what it is made of, where things are defined, who
+// calls whom, and which routes it serves. Everything here is based on regexes. That works
+// for many languages without setup and never runs the code, but it is not a compiler, and
+// the answers say so.
 import path from "node:path";
 import { No, breather } from "../reach.mjs";
 import { asksFor, readJsonc, readToml, readYaml } from "./lockfiles.mjs";
@@ -88,7 +88,7 @@ const BY_SHEBANG = [
   [/elixir/, "ex"],
 ];
 
-/** "src/app.ts" -> "ts". Files without an ending tell it in their first line. */
+/** "src/app.ts" -> "ts". Files without an extension are recognized by their first line. */
 export function languageOf(name, start = "") {
   const file = name.slice(name.lastIndexOf("/") + 1);
   if (/^\.env\b/.test(file)) return "ini";
@@ -107,13 +107,13 @@ export function languageOf(name, start = "") {
   );
 }
 export const languageName = (id) => LANGUAGES[id]?.[0] ?? id;
-/** Languages that share their patterns: TypeScript and Vue are read like JavaScript. */
+/** Languages that share their patterns: TypeScript and Vue are handled like JavaScript. */
 export const familyOf = (id) => LANGUAGES[id]?.[3] ?? id;
 export const isProgram = (id) => Boolean(LANGUAGES[id]) && !LANGUAGES[id][2].includes("d");
 
 // ------------------------------------------------- comments and strings
 
-// How code begins inside a string: `${name}`, "#{name}", "\(name)".
+// How embedded code starts inside a string: `${name}`, "#{name}", "\(name)".
 const INSIDE = {
   js: "${",
   ts: "${",
@@ -133,7 +133,7 @@ const LUA_TEXT = /\[(={0,5})\[/y;
 const HERE_WORD = /<<[<~-]?[ \t]{0,3}(["'`]?)([A-Za-z_]\w{0,60})\1/y;
 const RUST_LETTER = /'(?:\\[^\n]{1,10}?|[^\\'\n]{1,2})'/y;
 
-// The letters at which a comment or string can begin, besides quotes.
+// The characters that can start a comment or string, besides quotes.
 const BEGINS = { "/": "/", "<": "</{", "#": "#", "-": "\\-", "`": "`", h: "<" };
 const ALSO = { php: "?", rb: "%", lua: "\\[" };
 const STYLES = Object.fromEntries(
@@ -157,7 +157,10 @@ const endOfLine = (text, i) => {
   return end < 0 ? text.length : end;
 };
 
-/** Where a string ends that was opened just before `i`. The code inside it may hold strings of its own. */
+/**
+ * Finds the end of a string that was opened just before `i`. Code embedded in it may contain
+ * strings of its own.
+ */
 function endOfString(text, i, quote, inside, spans, depth = 0, escape = "\\") {
   for (; i < text.length; i++) {
     const c = text[i];
@@ -187,7 +190,7 @@ function endOfInside(text, i, inside, depth) {
   return i;
 }
 
-/** Whether a slash in JavaScript begins a pattern. After a value it divides. */
+/** Whether a slash in JavaScript starts a regex. After a value it is a division. */
 const isPattern = (text, i) => JS_BEFORE_PATTERN.test(text.slice(Math.max(0, i - 60), i));
 
 function endOfPattern(text, i, spans = false) {
@@ -217,8 +220,8 @@ const JS_WORDS =
   /\b(?:return|case|typeof|in|of|from|import|else|default|void|delete|throw|new|yield|await|extends)$/;
 
 /**
- * What begins at `i`: [end, isComment, start], or undefined if it is neither a comment nor a string.
- * An end of -1 means that it looked like one but never ends.
+ * Reads the comment or string at `i`: [end, isComment, start], or undefined if there is
+ * none. An end of -1 means that it looked like one but is never closed.
  */
 function readMark(text, i, { id, has }) {
   const [c, d] = [text[i], text[i + 1]];
@@ -254,7 +257,7 @@ function readMark(text, i, { id, has }) {
         return undefined;
       return [endOfPattern(text, i + 1, id === "rb"), false];
     case "#":
-      if (id === "php" && d === "[") return undefined; // an attribute, not a comment
+      if (id === "php" && d === "[") return undefined; // a PHP attribute, not a comment
       if (id === "ps1" && text[i - 1] === "<") return until("#>", i + 1, true);
       if ((id === "sh" || id === "yaml") && i && !/[\s;(&|]/.test(text[i - 1])) return undefined; // $# and ${#name}
       return line();
@@ -278,7 +281,7 @@ function readMark(text, i, { id, has }) {
     }
     case "=":
       return until(id === "rb" ? "\n=end" : "\n=cut", i, true);
-    case "?": // the page goes on after ?>
+    case "?": // page text continues after ?>
       return d === ">" ? [endOfPage(text, i + 2), false] : undefined;
     case "<": {
       HERE_WORD.lastIndex = i;
@@ -308,7 +311,7 @@ function readMark(text, i, { id, has }) {
       /[^\\]\\$/.test(text.slice(text.indexOf(c.repeat(3), from) - 2, text.indexOf(c.repeat(3), from)))
     )
       from = text.indexOf(c.repeat(3), from) + 1;
-    // A text that stands alone at the start of a statement documents the code.
+    // A string that stands alone at the start of a statement is a docstring.
     return until(
       c.repeat(3),
       from,
@@ -322,7 +325,7 @@ function readMark(text, i, { id, has }) {
   if (id === "cs" && /@\$?$/.test(before)) return [endOfVerbatim(text, i + 1), false];
   if (id === "sql") return [endOfVerbatim(text, i + 1, c), false];
   if (id === "ps1" && before.endsWith("@") && /\s/.test(d)) return until(`\n${c}@`, i + 1, false);
-  if (has.r && id !== "rb" && c === "'" && /\w$/.test(before) && !JS_WORDS.test(before)) return undefined; // Don't, in the text of a page
+  if (has.r && id !== "rb" && c === "'" && /\w$/.test(before) && !JS_WORDS.test(before)) return undefined; // an apostrophe in the text of a page, as in "Don't"
   const spans = Boolean(has["~"]);
   const end = endOfString(
     text,
@@ -336,7 +339,7 @@ function readMark(text, i, { id, has }) {
   return [spans && end - i > 20_000 ? -1 : end, false]; // a stray apostrophe must not swallow the rest of the file
 }
 
-/** "" stands for one quote here, and a backslash is only a backslash. */
+/** In these strings "" stands for one quote, and a backslash is not an escape. */
 function endOfVerbatim(text, i, quote = '"') {
   for (;;) {
     const at = text.indexOf(quote, i);
@@ -346,13 +349,13 @@ function endOfVerbatim(text, i, quote = '"') {
   }
 }
 
-/** Where PHP goes on after a piece of page: behind <?php, or before <?= because that prints. */
+/** Where PHP continues after a piece of page: after <?php, or at <?= because that prints. */
 function endOfPage(text, from) {
   const open = text.indexOf("<?", from);
   return open < 0 ? text.length : text.startsWith("<?php", open) ? open + 5 : open;
 }
 
-/** Examples of code in a Markdown text. Their lines are not headings. */
+/** Finds code blocks in Markdown. Their lines are not headings. */
 function examplesIn(text) {
   const marks = [];
   let open = -1;
@@ -372,7 +375,7 @@ export function marksOf(text, language) {
   const { next } = style;
   next.lastIndex = language === "php" && text.includes("<?") ? endOfPage(text, 0) : 0;
   if (next.lastIndex) marks.push([0, next.lastIndex, false]); // page text before the first line of PHP
-  let unclosed = -1; // on this line, no pattern can be closed any more
+  let unclosed = -1; // no regex can be closed on this line before this position
   let misses = 0;
   for (let hit; (hit = next.exec(text));) {
     const i = hit.index;
@@ -381,7 +384,7 @@ export function marksOf(text, language) {
     if (!mark) continue;
     if (mark[0] < 0) {
       if (hit[0] === "/") unclosed = endOfLine(text, i);
-      if (++misses > 5000 || (hit[0] !== "/" && misses > 20)) break; // made to be slow, or not this language at all
+      if (++misses > 5000 || (hit[0] !== "/" && misses > 20)) break; // crafted to be slow, or a different language
       continue;
     }
     marks.push([mark[2] ?? i, mark[0], mark[1]]);
@@ -390,7 +393,7 @@ export function marksOf(text, language) {
   return marks;
 }
 
-/** The comment or string around a position. */
+/** Returns the comment or string around a position. */
 export function markAt(marks, at) {
   let [low, high] = [0, marks.length - 1];
   while (low <= high) {
@@ -401,9 +404,12 @@ export function markAt(marks, at) {
   }
 }
 
-const quote = (c) => (/["'`/\n]/.test(c) ? c : c === "?" ? ";" : " "); // ?> ends a statement of PHP
+const quote = (c) => (/["'`/\n]/.test(c) ? c : c === "?" ? ";" : " "); // ?> ends a PHP statement
 const blank = (text) => text.replace(/[^\n]{1,5000}/g, (part) => " ".repeat(part.length));
-/** The same text at the same positions, with comments blanked out and, if asked, what strings say. */
+/**
+ * Replaces comments with spaces, and with `strings` also the contents of strings. All
+ * positions stay the same.
+ */
 export function hide(text, marks, strings = false) {
   const parts = [];
   let at = 0;
@@ -421,7 +427,7 @@ export function hide(text, marks, strings = false) {
   return parts.length ? parts.join("") + text.slice(at) : text;
 }
 
-/** Turns positions into lines. */
+/** Converts positions to line numbers. */
 export function linesOf(text) {
   const starts = [0];
   for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
@@ -446,7 +452,10 @@ export function linesOf(text) {
 
 const WORDS =
   "(?:(?:public|private|protected|internal|static|final|abstract|sealed|partial|open|override|virtual|async|readonly|unsafe|extern|inline|data|inner|value|annotation|case|implicit|lazy|fileprivate|indirect|export|default|declare|non-sealed|strictfp|companion|suspend|operator|infix|tailrec|expect|actual|external|mutating|nonmutating|new|required|convenience|dynamic|optional|synchronized|native|covariant|factory|const|get|set|class|accessor|template)[ \\t]{1,40}){0,8}";
-/** In these patterns a blank stands for any blanks, "_+" for at least one, and WORDS for words such as "public static". */
+/**
+ * In these patterns a space stands for any whitespace, "_+" for at least one, and WORDS for
+ * modifiers such as "public static".
+ */
 const pattern = (text, flags = "gm") =>
   new RegExp(
     text.replace(
@@ -462,7 +471,10 @@ const CALL_SHAPE = pattern(
   "^ (?:\\[[^\\]\\n]{0,200}\\] |@\\w+(?:\\([^)\\n]{0,200}\\))?_+){0,4}[\\w$<>\\[\\],.?&*:~@\\x20\\t]{0,160}\\(",
 );
 
-/** What defines a name, for each family of languages. "call" stands for every line that has the shape of a call and is looked at more closely. */
+/**
+ * Patterns for definitions, for each family of languages. "call" matches every line that
+ * looks like a call; nameInCall() then checks it.
+ */
 const DEFINITIONS = {
   js: [
     ["class", pattern("^ (?:export_+)?(?:default_+)?(?:declare_+)?(?:abstract_+)?class_+([\\w$]+)")],
@@ -669,7 +681,7 @@ const BY_INDENT = {
   lua: /^(?:end|else|elseif|until)\b/,
   jl: /^(?:end|else|elseif|catch|finally)\b/,
 };
-/** Here a definition is its line, and names can stand in quotes. */
+/** In these languages a definition is a single line, and names can be quoted. */
 const BY_LINE = new Set(["make", "just", "md", "sql", "toml", "ini", "yaml", "json", "r", "hs", "erl"]);
 const NO_NAME = new Set(
   "if for foreach while switch catch return new throw else do sizeof typeof await yield case assert synchronized function defined alignof decltype static_assert void int char bool float double long short unsigned signed".split(
@@ -679,7 +691,7 @@ const NO_NAME = new Set(
 const JS_CONTROL = /^(?:if|for|while|switch|catch|with|function|return|do|else|super|await)$/;
 const ENDS_LINE = new Set(["js", "go", "kt", "swift", "scala", "groovy", "graphql"]);
 
-/** For each bracket the position of its partner, or 0 if it has none. */
+/** Maps each bracket to the position of its partner, or to 0 if it has none. */
 export function partnersOf(bare) {
   const partner = new Int32Array(bare.length);
   const open = [];
@@ -692,7 +704,7 @@ export function partnersOf(bare) {
     } else if (c === 41 || c === 93 || c === 125) {
       const opener = c === 41 ? 40 : c - 2;
       if (c === 125 && !braces) continue;
-      // What is still open inside braces when they end was never closed.
+      // Drop brackets inside the braces that were never closed.
       while (c === 125 && bare.charCodeAt(open.at(-1)) !== 123) open.pop();
       if (!open.length || bare.charCodeAt(open.at(-1)) !== opener) continue;
       if (c === 125) braces--;
@@ -704,14 +716,14 @@ export function partnersOf(bare) {
   return partner;
 }
 
-/** Whether a statement can be over at this line break, in languages without semicolons. */
+/** Whether a statement can end at this line break, in languages without semicolons. */
 export const isWhole = (bare, from, at) =>
   !/(?:[,(=+\-*/&|<>:?.\\]|\b(?:extends|implements|where|with))\s{0,20}$/.test(
     bare.slice(Math.max(from, at - 40), at),
   ) &&
   !/^\s{0,80}(?:[{.?:&|=+]|->|where\b|throws\b|extends\b|implements\b|with\b)/.test(bare.slice(at, at + 100));
 
-/** The braces that belong to what begins at `from`, or at least where it ends: [open, end]. */
+/** Finds the braces of the definition that starts at `from`, or at least its end: [open, end]. */
 function bodyOf(bare, partner, from, family) {
   const last = Math.min(bare.length, from + 6000);
   for (let i = from; i < last; i++) {
@@ -721,7 +733,7 @@ function bodyOf(bare, partner, from, family) {
       i = partner[i];
     } else if (c === "{") {
       const end = partner[i] > i ? partner[i] + 1 : bare.length;
-      // In TypeScript a type can stand where the body is expected: (): { a: string } {
+      // In TypeScript an object type can come before the body: (): { a: string } {
       if (family !== "js" || !/^\s{0,20}\{/.test(bare.slice(end, end + 24))) return [i, end];
       i = end - 1;
     } else if (c === "`" && family === "js") i = Math.max(i, bare.indexOf("`", i + 1));
@@ -731,7 +743,7 @@ function bodyOf(bare, partner, from, family) {
   return [undefined, endOfLine(bare, from)];
 }
 
-/** A line shaped like `public List<T> name(` can define something or only use it. -> its name, if it defines */
+/** A line like `public List<T> name(` can be a definition or a call. -> the name if it is a definition */
 function nameInCall(bare, partner, paren, start, family, isHeader) {
   const before = bare.slice(start, paren);
   const name = before.match(/((?:[\w$]{1,80}::){0,4}~?[\w$]{1,80})\s{0,20}$/)?.[1];
@@ -746,7 +758,7 @@ function nameInCall(bare, partner, paren, start, family, isHeader) {
   const after = bare.slice(partner[paren] + 1, partner[paren] + 400);
   const between = after.match(/^[^{;}=]{0,300}/)[0];
   const stop = after[between.length];
-  const isAlone = family === "c" && bare[start - 1] !== " " && bare[start - 1] !== "\t"; // in C the type may stand on the line above
+  const isAlone = family === "c" && bare[start - 1] !== " " && bare[start - 1] !== "\t"; // in C the type may be on the line above
   if (stop === "{")
     return (words || isAlone || name.includes("::") || name.startsWith("~") || /^[A-Z]\w+$/.test(name)) &&
       /^\s*(?:$|const\b|noexcept|override|final|throws\b|where\b|:|->|async|sync|&|try\b|[A-Z_]{3,}\b)/.test(
@@ -765,13 +777,13 @@ function nameInCall(bare, partner, paren, start, family, isHeader) {
 }
 
 /**
- * What a file defines, in order: { kind, name, start, open, end, up }. `open` is
- * where the body begins, `up` the definition around it. It reads patterns, not
+ * Lists the definitions of a file in order: { kind, name, start, open, end, up }. `open` is
+ * where the body starts, `up` the enclosing definition. This uses patterns and not a
  * grammar, so a few may be missing or wrong.
  */
 export function definitionsOf(bare, language, partner = partnersOf(bare), name = "") {
   const family = DEFINITIONS[language] ? language : familyOf(language);
-  const found = new Map(); // by where it starts; the first pattern wins
+  const found = new Map(); // keyed by start position; the first pattern wins
   const lines = family in BY_INDENT ? linesOf(bare) : undefined;
   for (const [kind, shape] of DEFINITIONS[family] ?? []) {
     for (const hit of bare.matchAll(shape)) {
@@ -840,7 +852,7 @@ export function definitionsOf(bare, language, partner = partnersOf(bare), name =
   return all;
 }
 
-/** A block that is held together by its indentation ends before the first line that is not deeper. */
+/** A block defined by indentation ends before the first line that is not indented deeper. */
 function endByIndent(lines, line, closes) {
   const depth = (text) => text.match(/^[ \t]*/)[0].length;
   const own = depth(lines.text(line));
@@ -859,9 +871,9 @@ function endByIndent(lines, line, closes) {
 
 // ---------------------------------------------------------------- files
 
-const LARGEST = 1_500_000; // bytes; a bigger file is data, or a program wrote it
+const LARGEST = 1_500_000; // bytes; bigger files are data or generated
 const LONGEST_LINE = 2000;
-const PATIENCE = 40_000; // milliseconds for one question
+const PATIENCE = 40_000; // ms per question
 
 const PLACES = [
   [
@@ -881,12 +893,12 @@ const PLACES = [
     /(?:^|\/)(?:examples?|samples?|demos?|docs?|documentation|tutorials?|bench(?:es|marks?)?|playgrounds?|templates?\/examples?)\//i,
   ],
 ];
-/** "test", "example", "vendored", "generated" or "", judged by the name of a file. */
+/** Classifies a file by its name: "test", "example", "vendored", "generated" or "". */
 export const placeOf = (name) => PLACES.find(([, shape]) => shape.test(name))?.[0] ?? "";
-/** Whether nobody of the project writes this code: packages and built copies. */
+/** Whether the code was not written in this project: packages and build output. */
 const isForeign = (place) => place === "vendored" || place === "generated";
 
-/** Text of any common encoding, or undefined for binary data. */
+/** Decodes text in any common encoding. Returns undefined for binary data. */
 function decode(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
@@ -894,7 +906,10 @@ function decode(bytes) {
   return bytes.toString("utf8").replace(/^\ufeff/, "");
 }
 
-/** Cuts lines that no person wrote. They make patterns slow, and nobody can read them in an answer. */
+/**
+ * Truncates very long lines, which are usually generated. They make regexes slow and are of
+ * no use in an answer.
+ */
 function cutLines(text) {
   const parts = [];
   let from = 0;
@@ -909,7 +924,7 @@ function cutLines(text) {
   return parts.length ? parts.join("") + text.slice(from) : text;
 }
 
-/** A source file, taken apart only as far as a tool needs it. */
+/** A source file. Its parts are only computed when a tool needs them. */
 export class Source {
   #parts = {};
 
@@ -925,12 +940,12 @@ export class Source {
     return this.#once("marks", () => marksOf(this.text, this.language));
   }
 
-  /** Without comments. */
+  /** The text without comments. */
   get code() {
     return this.#once("code", () => hide(this.text, this.marks));
   }
 
-  /** Without comments and without what strings say. */
+  /** The text without comments and without the contents of strings. */
   get bare() {
     return this.#once("bare", () => hide(this.text, this.marks, true));
   }
@@ -969,7 +984,7 @@ export class Source {
     return this.lines.at(at);
   }
 
-  /** Like `place`, but Rust keeps its tests inside the file they test. */
+  /** Like `place`, but also detects Rust tests, which are in the same file as the code. */
   placeAt(at) {
     return this.place !== "test" &&
       this.language === "rs" &&
@@ -978,7 +993,7 @@ export class Source {
       : this.place;
   }
 
-  /** The function around a position, the innermost first. */
+  /** The innermost function around a position. */
   functionAt(at) {
     return this.definitions.findLast((item) => item.start <= at && at < item.end && isFunction(item));
   }
@@ -991,8 +1006,8 @@ export const oneLine = (text, most = 160) => {
 };
 
 /**
- * The readable files below a path, one at a time, without holding up the rest of
- * the app. `seen` collects what was read and what was left out.
+ * Yields the readable files below a path one at a time, without blocking the rest of the
+ * app. `seen` counts what was read and what was skipped.
  */
 export async function* sourcesIn(
   { folder, signal },
@@ -1020,7 +1035,7 @@ export async function* sourcesIn(
       text = decode(folder.read(name, { max }).bytes);
     } catch (error) {
       if (!(error instanceof No)) throw error;
-      seen.closed++; // gone meanwhile, or not ours to read
+      seen.closed++; // deleted in the meantime, or no permission to read it
     }
     const language = text === undefined ? undefined : (guess ?? languageOf(name, text));
     if (text !== undefined && wants(language ?? "", name)) {
@@ -1031,7 +1046,7 @@ export async function* sourcesIn(
   }
 }
 
-/** What a tool did not look at, for the end of its answer. */
+/** Lists what a tool did not look at, for the end of its answer. */
 export const leftOut = (seen) =>
   [
     seen.stopped &&
@@ -1044,7 +1059,10 @@ export const leftOut = (seen) =>
 
 // ------------------------------------------------------- project facts
 
-/** What well-known packages tell about a project: "package=Label". Without a label the name says it. */
+/**
+ * What well-known packages say about a project: "package=Label". Without a label the package
+ * name is shown.
+ */
 const KNOWN = {
   "Built with":
     "next=Next.js nuxt=Nuxt react=React react-native=React_Native expo=Expo vue=Vue svelte=Svelte @sveltejs/kit=SvelteKit @angular/core=Angular solid-js=Solid preact=Preact astro=Astro @remix-run/react=Remix react-router=React_Router express=Express fastify=Fastify koa=Koa hono=Hono @nestjs/core=NestJS @hapi/hapi=hapi elysia=Elysia graphql=GraphQL @trpc/server=tRPC socket.io=Socket.IO electron=Electron @tauri-apps/api=Tauri three=three.js django=Django djangorestframework=Django_REST flask=Flask fastapi=FastAPI starlette=Starlette tornado=Tornado aiohttp celery=Celery pydantic=Pydantic streamlit=Streamlit numpy=NumPy pandas=pandas torch=PyTorch tensorflow=TensorFlow scrapy=Scrapy pyqt5=PyQt pyside6=PySide axum=Axum actix-web=Actix rocket=Rocket warp tokio=Tokio tonic=tonic_(gRPC) ratatui=Ratatui clap=clap bevy=Bevy tauri=Tauri leptos=Leptos rails=Rails sinatra=Sinatra sidekiq=Sidekiq grape=Grape laravel/framework=Laravel symfony/framework-bundle=Symfony symfony/http-kernel=Symfony slim/slim=Slim yiisoft/yii2=Yii cakephp/cakephp=CakePHP github.com/gin-gonic/gin=Gin github.com/labstack/echo/v4=Echo github.com/gofiber/fiber/v2=Fiber github.com/gofiber/fiber/v3=Fiber github.com/go-chi/chi/v5=chi github.com/gorilla/mux=gorilla/mux google.golang.org/grpc=gRPC github.com/spf13/cobra=Cobra org.springframework.boot:spring-boot-starter-web=Spring_Boot org.springframework.boot:spring-boot-starter-webflux=Spring_WebFlux org.springframework.boot:spring-boot-starter-parent=Spring_Boot io.quarkus:quarkus-core=Quarkus io.micronaut:micronaut-http-server-netty=Micronaut io.ktor:ktor-server-core=Ktor androidx.compose.ui:ui=Jetpack_Compose androidx.core:core-ktx=Android phoenix=Phoenix phoenix_live_view=LiveView flutter=Flutter vapor/vapor=Vapor Microsoft.AspNetCore.OpenApi=ASP.NET Microsoft.Maui.Controls=MAUI",
@@ -1097,7 +1115,7 @@ const LOCKS = [
   ["WORKSPACE", "Bazel"],
   ["CMakeLists.txt", "CMake"],
 ];
-/** Commands that follow from a file being there. */
+/** Usual commands for projects that contain a certain file. */
 const USUAL = [
   ["Cargo.toml", "cargo build, cargo test"],
   ["go.mod", "go build ./..., go test ./..."],
@@ -1170,7 +1188,7 @@ const bareVersion = (version) =>
 const some = (names, most = 6) =>
   `${names.slice(0, most).join(", ")}${names.length > most ? ` and ${names.length - most} more` : ""}`;
 
-/** Names of all files, and the lines of everything that is written in a language. */
+/** Collects the names of all files and counts the lines per language. */
 async function survey({ folder, signal }, place) {
   const found = {
     names: [],
@@ -1191,7 +1209,7 @@ async function survey({ folder, signal }, place) {
     const where = placeOf(name);
     if (where === "test") found.tests++;
     if (!language || !isProgram(language) || size > LARGEST || isForeign(where)) continue;
-    let lines = Math.ceil(size / 38); // what a line has on average, for when time is up
+    let lines = Math.ceil(size / 38); // estimate from the average line length, used when time is up
     if (Date.now() < until) {
       const { bytes } = folder.read(name, { max: LARGEST });
       lines = 0;
@@ -1209,7 +1227,7 @@ async function survey({ folder, signal }, place) {
   return found;
 }
 
-/** How this project is built, tested and started, from the files that say so. */
+/** Finds out how this project is built, tested and started, from its config files. */
 async function commandsOf(folder, names, at) {
   const has = new Set(names);
   const rows = [];
@@ -1303,7 +1321,7 @@ function parsed(folder, name) {
   }
 }
 
-/** The first paragraph of a readme that is made of sentences. */
+/** The first paragraph of a readme that consists of sentences. */
 function firstWords(readme) {
   const plain = readme
     .slice(0, 20_000)
@@ -1364,7 +1382,7 @@ async function projectFacts(ctx, place) {
       const [group, label] = LABELS.get(own) ?? [];
       if (!group) continue;
       if (!groups.has(group)) groups.set(group, new Map());
-      // For a database, the number is that of the package that talks to it.
+      // For a database, the version is that of its client package.
       const [name, number] = IS_SERVER.test(label)
         ? [`${label} (${own} ${bareVersion(version)})`.replace(" )", ")"), ""]
         : [label, bareVersion(version)];
@@ -1518,10 +1536,10 @@ async function projectFacts(ctx, place) {
 // -------------------------------------------------------------- outline
 
 const ROUGH = "Found by patterns, not by a compiler: something may be missing.";
-const FILE_BUDGET = 12_000; // characters of an outline
+const FILE_BUDGET = 12_000; // max. characters of an outline
 const FOLDER_BUDGET = 14_000;
 
-/** The first line or lines of a definition: its name, arguments and result. */
+/** The first lines of a definition: its name, parameters and return type. */
 function headOf({ text, bare, partner }, { start, open }) {
   const line = endOfLine(bare, start);
   const paren = bare.indexOf("(", start);
@@ -1559,14 +1577,14 @@ function outlineFile(source) {
   ].join("\n");
 }
 
-/** As many entries as fit, and how many are missing. */
+/** Returns as many entries as fit, and how many are missing. */
 function shorten(entries, budget, more) {
   let size = 0;
   const fits = entries.filter((entry) => (size += entry.length + 2) <= budget);
   return `${fits.join(", ")}${fits.length < entries.length ? ` … and ${entries.length - fits.length} more. ${more}` : ""}`;
 }
 
-/** What other files may use, as far as the text at its start tells. */
+/** Whether other files can use a definition, as far as its first characters show. */
 function isPublic({ text, language }, { name, start }) {
   if (language === "py") return !name.startsWith("_");
   if (language === "go") return /^[A-Z]/.test(name);
@@ -1624,7 +1642,7 @@ async function outlineFolder(ctx, place, seen) {
   ].join("\n");
 }
 
-/** Sums per folder, joined upwards until few enough are left. */
+/** Totals per folder. Folders are merged into their parents until the table is short enough. */
 function folderTable(folders, most = 70) {
   for (let depth = 12; ; depth--) {
     const sums = new Map();
@@ -1666,7 +1684,7 @@ function readName(value) {
 }
 const wholeWord = (name) => new RegExp(`(?<![\\w$])${escape(name)}(?![\\w$])`, "g");
 
-// Variables and settings are not in the outline, but they are defined somewhere too.
+// Variables and settings are not in the outline, but find_symbol should find them too.
 const VARIABLE = (word) =>
   new RegExp(
     `(?:\\b(?:const|let|var|val|static|final|my|our|local|readonly|export|define|type|typedef)\\s{1,4}(?:[\\w<>\\[\\],.?*&]{1,60}\\s{1,4}){0,3}|^\\s{0,40}(?:self\\.|this\\.|@)?)${word}\\s{0,4}(?::[^=\\n]{1,80})?(?:=(?![=>])|:=)|^\\s{0,40}["']?${word}["']?\\s{0,4}:(?!:)|#\\s{0,4}define\\s{1,4}${word}\\b`,
@@ -1741,7 +1759,8 @@ function showSymbol({ name, defined, used, uses, mentions, kind, seen }) {
       `"${name}" is not in this folder${mentions ? `, except in ${mentions} comments` : ""}. Check the spelling and the upper and lower case.`,
       ...leftOut(seen),
     ].join("\n");
-  // A name that is defined as a function or type is only set, not defined, where a variable of that name appears.
+  // If the name is also defined as a function or type, places that look like variables of that
+  // name are only assignments.
   const real = defined.filter((item) => item.kind !== "variable");
   const wanted = (
     KINDS[kind] ? defined.filter((item) => KINDS[kind].includes(item.kind)) : real.length ? real : defined
@@ -1802,15 +1821,15 @@ const NOT_CALLED = new Set(
 );
 const ANY_CALL =
   /(\.|->)?(?<![\w$])([A-Za-z_$][\w$]{0,80})\s{0,3}(?:::<[^<>()\n]{0,60}>|<[^<>()\n]{0,60}>|!|\?\.)?\(/g;
-// Called on a value, these say nothing: nearly every language has them ready-made.
+// Method names that are ignored because nearly every language has them built in.
 const READY_MADE = new Set(
   "push pop shift map filter forEach reduce find findIndex some every includes indexOf slice splice concat join split trim replace replaceAll match matchAll test exec toString valueOf keys values entries get set has add delete clear then catch finally apply call bind log error warn info debug append extend insert remove sort reverse copy update items format strip lower upper startswith endswith encode decode read write close open iter into_iter collect clone unwrap expect unwrap_or unwrap_or_else unwrap_or_default ok err is_some is_none is_ok is_err as_ref as_mut as_str as_deref as_bytes to_string to_owned to_vec into from try_into try_from len is_empty contains push_str and_then map_err ok_or ok_or_else next take skip chain zip enumerate fold any all min max sum count first last get_mut entry or_insert or_default lock borrow borrow_mut cloned copied iter_mut drain retain extend_from_slice starts_with ends_with parse chars bytes lines size isEmpty equals hashCode stream addAll put containsKey println printf print display path name id send recv flush join_all context with_context".split(
     " ",
   ),
 );
-const AFTER_DOT = new Set(["js", "py", "rs", "go", "php"]); // here a method is never called by its bare name
+const AFTER_DOT = new Set(["js", "py", "rs", "go", "php"]); // languages that never call a method by its bare name
 const MOST_CALLERS = 12;
-const COMMON = 8; // functions with the same name, from which on a call says nothing any more
+const COMMON = 8; // with this many functions of the same name, a call can no longer be matched to one
 
 const callOf = (name) =>
   new RegExp(
@@ -1823,7 +1842,7 @@ const passedOn = (name, owned) =>
     "g",
   );
 const IMPORT = /(?:^|\n)\s{0,20}(?:import|export|from|use|pub use|using|require)\b[^;=()]{0,400}$/;
-/** What one definition is, for the call tree. */
+/** Describes one definition for the call tree. */
 const placeIn = (source, item) => ({
   name: item.name,
   file: source.name,
@@ -1836,7 +1855,7 @@ const placeIn = (source, item) => ({
   place: source.placeAt(item.start),
 });
 
-/** One walk through the project: who calls `callees`, and where the functions called `wanted` are. */
+/** One pass over the project: finds the callers of `callees` and the definitions of the names in `wanted`. */
 async function lookForCalls(ctx, callees, wanted, families, seen, withForeign = true) {
   const breathe = breather();
   const callers = new Map(callees.map(({ name }) => [name, new Map()]));
@@ -1902,10 +1921,13 @@ async function lookForCalls(ctx, callees, wanted, families, seen, withForeign = 
   return { callers, places };
 }
 
-/** The names of what a function calls, in order; those after a dot only if the project defines them. */
+/**
+ * The names of the functions that a function calls, in order. Names after a dot are only
+ * included if the project defines them.
+ */
 function callsIn(folder, { file, start, end }) {
   const { bare } = new Source(file, cutLines(decode(folder.read(file, { max: LARGEST }).bytes) ?? ""));
-  const calls = new Map(); // name -> whether it stands after a dot
+  const calls = new Map(); // name -> whether it comes after a dot
   for (const { 1: dot, 2: name, index } of bare.slice(start, end).matchAll(ANY_CALL)) {
     if (
       NOT_CALLED.has(name) ||
@@ -1924,7 +1946,7 @@ async function traceCalls(ctx, { name: given, depth }) {
   const deep = Math.min(3, Math.max(1, Math.trunc(Number(depth)) || 1));
   const seen = {};
   const everywhere = (await lookForCalls(ctx, [], [name], new Set(), seen)).places.get(name);
-  const withForeign = everywhere.every(({ place }) => isForeign(place)); // a built copy would only show everything twice
+  const withForeign = everywhere.every(({ place }) => isForeign(place)); // use vendored and built copies only if there is nothing else, they would show everything twice
   const all = everywhere.filter(({ place }) => withForeign || !isForeign(place));
   const targets = all
     .filter((item) => !owner || item.up?.split(/[\s<(]/).includes(owner))
@@ -2021,7 +2043,7 @@ async function traceCalls(ctx, { name: given, depth }) {
   ].join("\n");
 }
 
-/** Whole lines up to a size, and a word about the rest. */
+/** Cuts a list of lines to a size and adds how many are missing. */
 export function cutRows(rows, budget) {
   let size = 0;
   const fits = rows.findIndex((row) => (size += row.length + 1) > budget);
@@ -2033,15 +2055,15 @@ export function cutRows(rows, budget) {
 // -------------------------------------------------------------- routes
 
 const VERBS = "get|post|put|patch|delete|options|head";
-// Words that tell of a login or role check: requireAuth, @login_required, Depends(get_current_user), …
+// Matches login and role checks: requireAuth, @login_required, Depends(get_current_user), …
 const GUARD =
   /(?<![\w$])@?[\w$.:]{0,40}?(?:auth(?!or(?!i[sz])|enticity)|log(?:ged)?_?in(?!dex|e|g|t)|sign(?:ed)?_?in(?!g)|current_?user|require_?(?:user|role|session|admin)|is_?admin|admin_?(?:only|required)|permission|guard|protect(?!ion)|jwt|(?<!pa)roles?(?!play)|verify_?token|check_?token|api_?key|bearer|principal|identity|acl(?![aeio])|policy)[\w$!?]{0,40}/i;
-// The same inside a handler, where "token" or "login" alone would say nothing.
+// The same inside a handler, where "token" or "login" alone would match too much.
 const CHECK =
   /\b(?:req|request|ctx|c|locals|context|session|this)\??\.(?:user|auth|currentUser|state\.user|session\??\.user)\b|\b(?:getServerSession|getSession|getUser|currentUser|current_user|requireUser|require[A-Z]?\w{0,20}Auth\w{0,20}|requireRole\w{0,20}|assertAuth\w{0,20}|ensure(?:Auth|LoggedIn|Admin)\w{0,20}|check(?:Auth|Permission|Access|Role)\w{0,20}|has_?(?:Permission|perm|Role)\w{0,20}|is_?(?:Authenticated|Authorized|Admin)|verify_?(?:Token|Jwt|Session|Signature|IdToken)|jwt_?(?:\.verify|Verify|_required)|validateRequest|constructEvent|timingSafeEqual|denyAccessUnlessGranted|authenticate!?|authorize!?|protected!)(?![\w$])|\bauth\(\)|\b40[13]\b|\b(?:Unauthorized|Forbidden|UNAUTHORIZED|FORBIDDEN|StatusUnauthorized|StatusForbidden)\b/i;
 const OPEN_TO_ALL =
   /@(?:Public|SkipAuth|PermitAll|Anonymous|AllowAnonymous|csrf_exempt)\b|\bAllowAny\b|\[AllowAnonymous\]|AllowAnonymous\(\)|\bauth\s{0,3}:\s{0,3}false\b|__return_true|permitAll\(\)/;
-// Anybody has to reach these, so a missing check is no surprise.
+// These paths have to be public, so a missing check is expected.
 const USUALLY_OPEN =
   /(?:^|[/._ -])(?:log-?in|log-?out|sign-?(?:in|up|out)|register|forgot|reset-?password|verify-?email|callback|oauth2?|health(?:z|check)?|live(?:z|ness)?|ready(?:z|ness)?|status|ping|metrics|favicon[\w.]*|robots\.txt|sitemap[\w.]*|webhooks?|csrf|openapi(?:\.json)?|docs|swagger[\w.-]*|\.well-known|static|assets|public)(?:$|[/.?:_ -])/i;
 const SENSITIVE =
@@ -2062,19 +2084,22 @@ const joinPath = (...parts) =>
   `/${parts.filter(Boolean).join("/")}`.replace(/\/{2,20}/g, "/").replace(/(?<=.)\/$/, "");
 const stringsIn = (code) =>
   [...code.matchAll(/(["'`])((?:(?!\1)[^\\\n]|\\.){0,300})\1/g)].map(([, , text]) => text);
-/** The code between the parentheses that open at `paren`. */
+/** The code inside the parentheses that open at `paren`. */
 const inside = (source, paren) =>
   source.partner[paren] > paren
     ? source.code.slice(paren + 1, Math.min(source.partner[paren], paren + 8000))
     : "";
-/** Decorators and annotations that stand directly before a position. */
+/** The decorators and annotations directly before a position. */
 const before = (source, at) => {
   const text = source.code.slice(Math.max(0, at - 1500), at);
   return text.slice(
     Math.max(source.bare.slice(Math.max(0, at - 1500), at).search(/[;{}][^;{}]{0,1500}$/) + 1, 0),
   );
 };
-/** The heads of the blocks around a position, the innermost first: "authenticate(\"jwt\")", "Route::middleware('auth')->group(function ()". */
+/**
+ * The code in front of each enclosing block of a position, innermost first:
+ * "authenticate(\"jwt\")", "Route::middleware('auth')->group(function ()".
+ */
 export function headsAround(source, at) {
   const heads = [];
   const { bare, partner, code } = source;
@@ -2091,7 +2116,7 @@ export function headsAround(source, at) {
   }
   return heads;
 }
-/** The same for languages that show their blocks by indentation. */
+/** The same for languages with indentation-based blocks. */
 export function linesAround(source, at) {
   const { lines } = source;
   const heads = [];
@@ -2106,7 +2131,7 @@ export function linesAround(source, at) {
   }
   return heads;
 }
-/** The bracket that is open around a position. */
+/** The position of the innermost open bracket around `at`, or -1. */
 function openerOf({ bare, partner }, at) {
   for (let i = at - 1; i >= 0; i--) {
     if (")]}".includes(bare[i]) && partner[i] > 0 && partner[i] < i) i = partner[i];
@@ -2132,7 +2157,7 @@ const JS_ROUTE = new RegExp(
   "g",
 );
 
-/** The module that a name was imported from. */
+/** The module from which a name was imported. */
 const importOf = (code, name) =>
   name &&
   code.match(
@@ -2182,7 +2207,7 @@ function jsRouters(source) {
       continue;
     const handler = /=>|\bfunction\b/.test(rest) ? "" : lastWord(rest);
     const whole = rest.split(/=>|\bfunction\b/)[0];
-    const parts = isMount && handler ? whole.slice(0, whole.lastIndexOf(handler)) : whole; // "authRouter" is what is mounted, not a check
+    const parts = isMount && handler ? whole.slice(0, whole.lastIndexOf(handler)) : whole; // "authRouter" is the router being mounted, not a check
     const mounts = isMount && {
       name: handler,
       from:
@@ -2250,7 +2275,10 @@ function jsRouters(source) {
   return routes;
 }
 
-/** Decorated classes: NestJS, Spring, JAX-RS, Micronaut and ASP.NET all name the path at the class and at the method. */
+/**
+ * Decorated classes: NestJS, Spring, JAX-RS, Micronaut and ASP.NET all set the path on the
+ * class and on the method.
+ */
 function decorated(source, { classPath, method: shape, kind }) {
   const { code } = source;
   const routes = [];
@@ -2259,7 +2287,7 @@ function decorated(source, { classPath, method: shape, kind }) {
     if (!item || markAt(source.marks, hit.index)) continue;
     const paren = code[hit.index + hit[0].length - 1] === "(" ? hit.index + hit[0].length - 1 : -1;
     const args = paren < 0 ? "" : inside(source, paren);
-    if (!isFunction(item)) continue; // it stands at the class
+    if (!isFunction(item)) continue; // the decorator belongs to the class
     const owner = item.up;
     const near = before(source, hit.index) + code.slice(hit.index, item.open ?? item.end);
     const atClass = owner ? before(source, owner.start) : "";
@@ -2301,7 +2329,7 @@ function decorated(source, { classPath, method: shape, kind }) {
 const JAVA_PATH =
   /@(?:RequestMapping|Path|Controller)\(\s{0,9}(?:(?:value|path)\s{0,3}=\s{0,3})?\{?\s{0,9}"([^"\n]{0,200})"/;
 
-/** Routes that are files: Next.js, Remix, SvelteKit, Nuxt, Astro. */
+/** File-based routes: Next.js, Remix, SvelteKit, Nuxt, Astro. */
 function fileRoutes(source) {
   const { name, code, definitions } = source;
   const exported = (names) =>
@@ -2407,7 +2435,7 @@ function fileRoutes(source) {
   return [];
 }
 
-/** Functions that a browser may call by themselves: server actions, tRPC and GraphQL. */
+/** Functions that a browser can call directly: server actions, tRPC and GraphQL. */
 function jsRemote(source) {
   const { code, definitions } = source;
   const routes = [];
@@ -2486,7 +2514,7 @@ function jsRemote(source) {
   }
   return routes;
 }
-/** Where the next entry of an object begins. */
+/** The position of the next comma at this level of an object or list. */
 function nextComma({ bare, partner }, from, last) {
   for (let i = from; i < last; i++) {
     if ("([{".includes(bare[i]) && partner[i] > i) i = partner[i];
@@ -2495,7 +2523,7 @@ function nextComma({ bare, partner }, from, last) {
   return last;
 }
 
-/** Servers that compare the path themselves. */
+/** Servers without a router, which compare the path themselves. */
 function plainServer(source) {
   const { code } = source;
   if (
@@ -2520,7 +2548,11 @@ function plainServer(source) {
   return routes;
 }
 
-/** What include_router(items.router) means: { module: "app.routers.items", name: "router" }; without a module, it is in the same file. */
+/**
+ * Resolves the argument of include_router(items.router):
+ * { module: "app.routers.items", name: "router" }. Without a module, the router is in the
+ * same file.
+ */
 function pythonTarget(code, target) {
   const [first, ...rest] = target.split(".");
   const [, module, own] =
@@ -3145,7 +3177,7 @@ function elixirRoutes(source) {
   });
 }
 
-/** Services described in a language of their own: gRPC and GraphQL schemas. */
+/** Services described in a schema language: gRPC and GraphQL. */
 function schemaRoutes(source) {
   if (source.language === "proto")
     return source.definitions
@@ -3176,7 +3208,7 @@ function schemaRoutes(source) {
     );
 }
 
-/** Which files can hold routes, told by one quick look, and who reads them. */
+/** Which files can contain routes, detected with one quick regex, and the function that reads them. */
 const ROUTE_READERS = [
   [
     ["js"],
@@ -3245,7 +3277,7 @@ const ROUTE_READERS = [
   [["proto", "graphql"], /./, schemaRoutes],
 ];
 
-/** Checks that stand where the handler is defined, not where the route is. */
+/** Looks for checks in the handler itself, for routes that have none where they are declared. */
 async function lookAtHandlers(ctx, routes, seen) {
   const open = routes.filter(
     (route) =>
@@ -3259,7 +3291,7 @@ async function lookAtHandlers(ctx, routes, seen) {
     `(?<![\\w$])(?:${[...wanted.keys()].filter(Boolean).slice(0, 400).map(escape).join("|") || "(?!)"})(?![\\w$])`,
   );
   const railsOf = (route) => (route.kind === "Rails" ? route.handler.split(/[./]/).filter(Boolean) : []);
-  let everywhere; // what the parent of all controllers asks for
+  let everywhere; // the check that the base controller requires
   for await (const source of sourcesIn(ctx, ".", { seen })) {
     if (source.place === "test") continue;
     const isController = source.language === "rb" && /_controller\.rb$/.test(source.name);
@@ -3337,10 +3369,10 @@ const GLOBAL = [
 ];
 
 const parentOf = (name) => (name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "");
-/** The file that an import means, out of those that have routes. */
+/** Finds the file that an import refers to, among those that have routes. */
 function fileOf(files, { file, mounts: { from, module } }) {
   if (from) {
-    if (!/^\.{1,2}(?:\/|$)|^[@~]\//.test(from)) return undefined; // a package
+    if (!/^\.{1,2}(?:\/|$)|^[@~]\//.test(from)) return undefined; // imported from a package
     const bare = from.replace(/\.[mc]?[jt]sx?$/, "");
     const isAlias = /^[@~]\//.test(bare);
     const wanted = isAlias
@@ -3363,10 +3395,13 @@ function fileOf(files, { file, mounts: { from, module } }) {
   );
 }
 
-/** A router often gets its address, and its check, where it is mounted: app.use("/api/orders", requireAuth, orders). */
+/**
+ * A router often gets its path and its check where it is mounted: app.use("/api/orders",
+ * requireAuth, orders).
+ */
 function applyMounts(routes) {
   const files = [...new Set(routes.map(({ file }) => file))];
-  const mounted = new Map(); // "file\0router" -> where it is mounted. "*" is whatever a module exports
+  const mounted = new Map(); // "file\0router" -> where it is mounted; "*" is the module's export
   for (const mount of routes) {
     if (!mount.mounts) continue;
     const { from, module, name } = mount.mounts;
@@ -3395,7 +3430,7 @@ function applyMounts(routes) {
   }
 }
 
-/** Every route below a place: { method, path, file, line, handler, guard, body, open, kind, place }. */
+/** Lists every route below a path: { method, path, file, line, handler, guard, body, open, kind, place }. */
 async function routesOf(ctx, place, { seen = {}, general = [] } = {}) {
   const routes = [];
   const wants = (language) => isProgram(language) || language === "proto";

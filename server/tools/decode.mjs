@@ -1,5 +1,5 @@
-// Encodings, hashes, tokens, certificates and simple ciphers. Everything here
-// is worked out on this computer; nothing is sent anywhere.
+// Encodings, hashes, tokens, certificates and simple ciphers. Everything here is computed
+// locally; nothing is sent anywhere.
 import { isUtf8 } from "node:buffer";
 import {
   X509Certificate,
@@ -12,9 +12,9 @@ import {
 import zlib from "node:zlib";
 import { No, breather } from "../reach.mjs";
 
-const MOST = 4_000_000; // bytes that unpacking may produce
-const PIECE = 8 * 1024 * 1024; // bytes of a file that are read at once
-const LONGEST = 2_000_000; // bytes that go into a step: some make nine times as much of it
+const MOST = 4_000_000; // max. bytes a decompression step may produce
+const PIECE = 8 * 1024 * 1024; // bytes of a file read at once
+const LONGEST = 2_000_000; // max. input bytes of a step: some produce nine times as much
 
 const printable = (bytes) => {
   const text = bytes.toString("utf8");
@@ -89,7 +89,7 @@ const keyBytes = (key) =>
   /^0x/i.test(key) && isHex(key.slice(2)) ? Buffer.from(key.slice(2), "hex") : Buffer.from(key);
 const unpack = (how) => (bytes) => how(bytes, { maxOutputLength: MOST });
 
-/** Each step takes bytes and an optional argument, and gives back bytes or text. */
+/** Each step takes bytes and an optional argument, and returns bytes or text. */
 const STEPS = {
   "from-base64": (bytes) => Buffer.from(String(bytes).replaceAll("-", "+").replaceAll("_", "/"), "base64"),
   "to-base64": (bytes) => bytes.toString("base64"),
@@ -130,12 +130,13 @@ const STEPS = {
   "html-encode": (bytes) => String(bytes).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`),
   unescape: (bytes) =>
     String(bytes)
-      // Bytes written one by one are often the UTF-8 form of a letter: \xc3\xa9 is é.
+      // Consecutive \x escapes are often the UTF-8 bytes of one character: \xc3\xa9 is é.
       .replace(/(?:\\x[0-9a-fA-F]{2})+/g, (run) => {
         const list = Buffer.from(run.replaceAll("\\x", ""), "hex");
         return isUtf8(list) ? list.toString() : list.toString("latin1");
       })
-      // Exactly four digits, or six in braces, or eight after a capital U. Two halves of an emoji find each other by themselves.
+      // \u takes exactly four digits or up to six in braces, \U takes eight. Surrogate pairs need
+      // no special handling, the two halves join by themselves.
       .replace(
         /\\U([0-9a-fA-F]{8})|\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\([0-7]{3})/g,
         (_, long, braces, unit, octal) =>
@@ -197,7 +198,7 @@ function apply(bytes, step) {
   }
 }
 
-/** What the text looks like it was wrapped in, one layer at a time. */
+/** Detects which encoding the text seems to be wrapped in, one layer at a time. */
 const LAYERS = [
   ["gunzip", (bytes) => bytes[0] === 0x1f && bytes[1] === 0x8b],
   ["inflate", (bytes) => bytes[0] === 0x78 && [0x01, 0x5e, 0x9c, 0xda].includes(bytes[1])],
@@ -277,7 +278,7 @@ const KINDS = [
   [/^-----BEGIN ([A-Z ]+)-----/, "PEM block. Use inspect_certificate"],
 ];
 
-/** Times that hide in ids tell when something was created, and how to guess the next one. */
+/** Finds timestamps inside ids. They show when something was created and help to guess the next id. */
 function timesIn(text) {
   const out = [];
   const time = (ms, what) => ms > 9e11 && ms < 4e12 && out.push(`${what}: ${new Date(ms).toISOString()}`);
@@ -305,7 +306,8 @@ function timesIn(text) {
 
 // --------------------------------------------------------------- tokens
 
-// The keys that tutorials and frameworks ship with. Finding one of them needs no guessing against a server.
+// Example keys from tutorials and frameworks. Trying them works offline, without guessing
+// against a server.
 const COMMON_KEYS = [
   "",
   "secret",
@@ -436,7 +438,10 @@ function describeKey(key) {
   return `${key.asymmetricKeyType.toUpperCase()}${modulusLength ? ` ${modulusLength} bits` : ""}${namedCurve ? ` ${namedCurve}` : ""}${publicExponent ? `, exponent ${publicExponent}` : ""}${weak ? " (WEAK)" : ""}`;
 }
 
-/** The first blocks of a PEM text. Step by step, because one pattern for all of it is slow on a file made for that. */
+/**
+ * Returns the first blocks of a PEM text. Done in steps, because a single regex for the
+ * whole block is slow on a file crafted for that.
+ */
 function pemBlocks(text, most) {
   const blocks = [];
   for (const { 0: head, 1: label, index } of text.matchAll(/-----BEGIN ([A-Z0-9 ]{1,40})-----/g)) {
@@ -502,7 +507,10 @@ const LETTERS = {
   z: 0.07,
 };
 
-/** What each byte adds: letters by how common they are, blanks a lot, and signs that no text has take away. */
+/**
+ * Score of each byte: letters by frequency, a high score for spaces, and a penalty for bytes
+ * that do not occur in normal text.
+ */
 const POINTS = Float64Array.from({ length: 256 }, (_, byte) => {
   const letter = String.fromCharCode(byte | 32);
   if (byte < 128 && letter >= "a" && letter <= "z") return LETTERS[letter] - (byte < 97 ? 1 : 0);
@@ -510,16 +518,19 @@ const POINTS = Float64Array.from({ length: 256 }, (_, byte) => {
   if ([10, 13, 39, 44, 46].includes(byte) || (byte >= 48 && byte <= 57)) return 1;
   return byte < 32 || byte > 126 ? -40 : -3;
 });
-/** How much a text looks like written language: higher is better, about 6.5 for English. */
+/** How much a text looks like natural language: higher is better, about 6.5 for English. */
 const likeText = (bytes) => bytes.reduce((sum, byte) => sum + POINTS[byte], 0) / bytes.length;
 
-/** How often each byte is in every `size`th place. Trying keys on the counts takes the same time for a line and for a book. */
+/**
+ * Counts each byte value for every position modulo `size`. Trying keys on these counts takes
+ * the same time no matter how long the text is.
+ */
 function countsOf(bytes, size, kinds) {
   const counts = Array.from({ length: size }, () => new Uint32Array(kinds));
   bytes.forEach((byte, i) => counts[i % size][byte]++);
   return counts;
 }
-/** The key from 0 to `keys` that gives the bytes behind `counts` the most points. */
+/** Returns the key below `keys` that gives the bytes in `counts` the highest score. */
 function bestKey(keys, counts, pointsOf) {
   const there = Uint8Array.from(counts.keys()).filter((kind) => counts[kind]);
   let best = [-Infinity, 0];
@@ -544,7 +555,10 @@ function xorWith(bytes, size) {
 }
 
 const COMMON = Object.values(LETTERS);
-/** `only`: the letters of the text as numbers from 0 to 25. */
+/**
+ * Solves a Vigenère cipher with a key of `size` letters. `only`: the letters of the text as
+ * numbers from 0 to 25.
+ */
 function vigenereWith(text, only, size) {
   const shifts = countsOf(only, size, 26).map((counts) =>
     bestKey(26, counts, (letter, by) => COMMON[(letter - by + 26) % 26]),
@@ -558,7 +572,7 @@ function vigenereWith(text, only, size) {
   };
 }
 
-/** The three most readable results. The rest of the app goes on meanwhile. */
+/** Returns the three most readable results. Yields in between so that the app stays responsive. */
 async function breakCipher(bytes) {
   const breathe = breather();
   const text = printable(bytes);
@@ -621,7 +635,10 @@ function root(value, k) {
   return low;
 }
 
-/** The two primes of a weak modulus. Gives up after about three seconds, and lets the rest of the app work meanwhile. */
+/**
+ * Finds the two primes of a weak modulus. Gives up after about three seconds and yields in
+ * between so that the app stays responsive.
+ */
 async function factor(n) {
   const breathe = breather();
   const until = Date.now() + 3000;
@@ -651,7 +668,7 @@ async function factor(n) {
   return undefined;
 }
 
-/** A private exponent that is far too small shows in the fractions of e/n. */
+/** Wiener's attack: a private exponent that is far too small shows up in the continued fraction of e/n. */
 function wiener(e, n) {
   let [a, b] = [e, n];
   let [h0, h1, k0, k1] = [0n, 1n, 1n, 0n];

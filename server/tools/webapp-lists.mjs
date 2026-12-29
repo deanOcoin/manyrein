@@ -1,5 +1,5 @@
-// The words and values that find_paths and fuzz_request try, and what makes a
-// found path dangerous. No word may do something when it is opened.
+// The words and values that find_paths and fuzz_request try, and what makes a found path
+// dangerous. Requesting any of these words must not trigger an action.
 import { No } from "../reach.mjs";
 
 const words = (text) => text.trim().split(/\s+/);
@@ -75,7 +75,10 @@ const ARCHIVE = /^(?:PK\x03\x04|\x1f\x8b|BZh|7z\xbc\xaf|Rar!|\xfd7zXZ)|^.{257}us
 const DUMP =
   /\b(?:INSERT INTO|CREATE TABLE|DROP TABLE|CREATE DATABASE)\b|^(?:-- MySQL dump|--\s{1,5}PostgreSQL database dump)/i;
 
-/** What is bad about an open path: [its name, how bad, why, what its content has to look like to be sure]. */
+/**
+ * Why an exposed path is a problem: [name pattern, severity, why, what its content has to
+ * look like to be sure].
+ */
 export const DANGERS = [
   [
     /(?:^|\/)\.git\/(?:HEAD|config|index|logs\/HEAD|packed-refs)$/,
@@ -245,7 +248,7 @@ export const DANGERS = [
   ],
   [/wp-json\/wp\/v2\/users$/, "low", "It lists the user names of WordPress", /"slug"\s{0,5}:/],
 ];
-/** A folder that shows its files, whatever it is called. */
+/** Directory listings, whatever the folder is called. */
 export const LISTING = [
   /(?:)/,
   "medium",
@@ -255,7 +258,7 @@ export const LISTING = [
 
 // -------------------------------------------------------------- values
 
-const SUM = "1337*1337"; // 1787569, which nothing else on a page is likely to be
+const SUM = "1337*1337"; // = 1787569, which is unlikely to appear on a page otherwise
 const UP = "../../../../../../../..";
 
 export const VALUES = {
@@ -357,7 +360,8 @@ export const VALUES = {
     "~",
     "CON",
   ],
-  // Only conditions that narrow a query down. "OR 1=1" inside an UPDATE or DELETE would hit every row.
+  // Only conditions that narrow a query. "OR 1=1" inside an UPDATE or DELETE would affect
+  // every row.
   sql: [
     "'",
     "''",
@@ -464,7 +468,7 @@ export const VALUES = {
     "#{",
     SUM,
   ],
-  methods: ["GET", "HEAD", "OPTIONS", "POST", "TRACE", "PROPFIND", "MADEUP"], // the others would change something
+  methods: ["GET", "HEAD", "OPTIONS", "POST", "TRACE", "PROPFIND", "MADEUP"], // other methods could change something
   "content types": [
     "application/json",
     "application/x-www-form-urlencoded",
@@ -541,7 +545,7 @@ export const VALUES = {
 
 const MOST_VALUES = 300;
 
-/** The values of one use, without doubles. -> { values, name, left } */
+/** Collects the values of one call without duplicates. -> { values, name, left } */
 export function valuesOf({ payloads, set, range }) {
   if (payloads != null) {
     if (!payloads.length) throw new No("The list of payloads is empty.");
@@ -591,7 +595,7 @@ const COMMON = new Set(
 );
 const SEASONAL =
   /^(?:spring|summer|autumn|fall|winter|welcome|passw(?:or|0r)d|p@ssw(?:or|0r)d|qwerty|letmein|admin|company|january|monday)[\W_]?\d{1,4}[\W_]?$/i;
-/** Three of the best-known passwords in one list are no accident. */
+/** A list with three of the most common passwords is a password list. */
 export const looksLikePasswords = (values) =>
   values.filter((value) => COMMON.has(value.toLowerCase()) || SEASONAL.test(value)).length >=
   Math.min(3, Math.max(2, values.length));

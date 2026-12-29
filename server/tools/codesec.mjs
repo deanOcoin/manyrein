@@ -1,6 +1,6 @@
-// Weaknesses in code, settings and packages, found by reading them. Patterns
-// see much and understand little, so every answer calls its results leads.
-// Nothing is run, and only names and versions of packages leave the computer.
+// Finds weaknesses in code, settings and packages by reading them. Regexes find a lot but
+// understand little, so every answer calls its results leads. Nothing is executed, and only
+// the names and versions of packages leave the computer.
 import { randomUUID } from "node:crypto";
 import { scoreVector, severityOf } from "../cvss.mjs";
 import { No, breather } from "../reach.mjs";
@@ -32,7 +32,8 @@ const LEVELS = ["info", "low", "medium", "high", "critical"];
 
 // ---------------------------------------------------------- user input
 
-// Where a program receives what somebody else wrote. The second list is typed by who runs the program.
+// Where a program receives input from others. The second list is input typed by the person
+// who runs the program.
 const INPUT = {
   js: /\b(?:req|request|ctx\.request|ctx\.req|ctx|c\.req|event|this\.request)\??\.(?:query|params?|body|headers|cookies|(?<!,\s{0,9}\w{1,9}\.)url|url(?!\s{0,3}\))|originalUrl|hostname|files?\b|rawBody|queryStringParameters|pathParameters|multiValueQueryStringParameters|nextUrl|header\(|json\(\)|formData\(\)|text\(\))|\bsearchParams\??\.(?:(?:get|getAll)\(|\w{1,40}(?![\w(]))|\bawait\s{1,3}(?:props\.)?(?:searchParams|params)\b|\bnew URLSearchParams\(|\b(?:window\.|document\.)?location\.(?:hash|search|href)\b(?!\s{0,3}=[^=])|\bdocument\.(?:URL|documentURI|referrer|cookie)\b(?!\s{0,3}=[^=])|\bwindow\.name\b|\b(?:e|ev|evt|event|msg|message)\.data\b|\bformData\.get\(|\brequest\.params\.arguments\b|\buse(?:SearchParams|Params)\(/,
   py: /\b(?:flask\.)?request\.(?:args|forms?|values|json|data|files|cookies|headers|GET|POST|FILES|META|query_params|path_params|get_json\(|get_data\(|body\b|stream|url\b|path\b|full_path|query_string|query\b|params|match_info|rel_url|json\(\)|form\(\))|\bself\.get_(?:query_|body_)?arguments?\(|\bparse_qs\(|\bself\.(?:rfile|kwargs)\b|\bevent\[|\bws\.receive|\bwebsocket\.receive/,
@@ -58,7 +59,10 @@ const TYPED = {
   rb: /\bARGV\b/,
   rs: /\benv::args\(/,
 };
-/** Parameters that a framework fills with input: [what the head of the function has to look like, the names in it]. */
+/**
+ * Parameters that a framework fills with input: [what the function's signature has to look
+ * like, the parameter names].
+ */
 const PARAMETERS = {
   java: [
     [
@@ -98,14 +102,17 @@ const PARAMETERS = {
     [/\.(?:tool|registerTool|addTool)\(/, /\(\s{0,9}(\{[^{}]{1,300}\})[^()]{0,100}\)\s{0,3}=>\s{0,3}$/g],
   ],
 };
-/** Calls in Go that write what was sent into a variable: Decode(&user) */
+/** Calls in Go that write input into a variable: Decode(&user) */
 const FILLS =
   /\.(?:Decode|Unmarshal\w{0,6}|ReadJSON|(?:Should|Must)?Bind\w{0,12}|BodyParser|QueryParser|ParamsParser)\((?:[^()\n]{0,100},)?\s{0,9}&?([A-Za-z_]\w{0,60})\s{0,9}\)/;
 
-/** Functions in Python that answer requests, or the calls of a model. */
+/** Python functions that handle requests or tool calls of a model. */
 const ANSWERS = /@[\w.]{1,60}\.(?:route|get|post|put|patch|delete|api_route|websocket|tool)\b/;
 
-/** What makes a value harmless, and against what. "all" turns it into a number or the like. */
+/**
+ * Calls that make a value safe, by the kind of attack. "all" converts it to a number or
+ * something similar.
+ */
 const CLEANING = {
   all: /(?<![\w$])(?:parseInt|parseFloat|Number|BigInt|Boolean|z\.number|z\.coerce\.number|int|float|bool|len|UUID|uuid\.UUID|Decimal|intval|floatval|boolval|count|sizeof|Integer|(?:Integer|Long|Double|UUID|Boolean)\.(?:parse\w{0,10}|valueOf|fromString)|strconv\.(?:Atoi|Parse\w{2,8})|uuid\.(?:Parse|validate)|(?:int|long|Guid|double|decimal)\.(?:Parse|TryParse)|Convert\.ToInt\d{2}|crypto\.\w{5,20}|createHash|etag|hashlib\.\w{3,10}|md5|sha1|hash|password_hash|bcrypt\.\w{4,20})\(/g,
   xss: /(?<![\w$])(?:escapeHtml|escapeHTML|escape_html|html\.escape|htmlspecialchars|htmlentities|DOMPurify\.sanitize|sanitizeHtml|sanitize\w{0,12}|encodeURIComponent|strip_tags|esc_html|esc_attr|esc_url|urlencode|Encode\.for\w{3,20}|HtmlUtils\.htmlEscape|StringEscapeUtils\.escape\w{3,12}|template\.HTMLEscapeString|html\.EscapeString|h|CGI\.escapeHTML|ERB::Util\.html_escape|markupsafe\.escape|escape|conditional_escape|bleach\.clean|JSON\.stringify|json_encode|json\.dumps|jsonify|HttpUtility\.HtmlEncode|WebUtility\.HtmlEncode)\(/g,
@@ -122,7 +129,7 @@ const CLEANING = {
 };
 const TO_NUMBER =
   /^\s{0,9}\(\s{0,3}(?:int|integer|float|double|bool|boolean|long)\s{0,3}\)|\.(?:to_i|to_f|toInt\(\)|toLong\(\)|toIntOrNull\(\)|toDouble\(\))\s{0,3}$/;
-/** Calls after which the answer is no longer what somebody sent. Query builders hand their values over separately. */
+/** Calls whose result is no longer the user's input. Query builders pass their values separately. */
 const OTHER_VALUE =
   /(?:\b|\.)(?:where|filter_by|filter|having|values|order_by|returning|scalars?|query|execute|exec\w{0,8}|find\w{0,20}|fetch\w{0,12}|select\w{0,8}|first|one|count\w{0,8}|exists\w{0,8}|save|create\w{0,12}|update\w{0,12}|delete\w{0,12}|insert\w{0,12}|authenticate\w{0,10}|login|verify\w{0,12}|compare\w{0,10}|check\w{0,12}|validate\w{0,12}|includes|has|test|startsWith|endsWith|indexOf|in_array|isset|empty|is_\w{2,12}|send|write|log|info|warn|error|debug|print\w{0,3}|echo|status|setHeader)\(/g;
 const CHECKS_VALUE =
@@ -149,7 +156,7 @@ INSIDE.scala = INSIDE.kt;
 INSIDE.dart = INSIDE.kt;
 INSIDE.groovy = INSIDE.kt;
 
-/** The code that stands inside a string, such as ${name}: [start, end]. */
+/** Yields the ranges of code embedded in a string, such as ${name}: [start, end]. */
 function* codeInside(source, [start, end]) {
   const family = familyOf(source.language);
   const quote = source.text[start];
@@ -164,7 +171,7 @@ function* codeInside(source, [start, end]) {
     yield [start + index, start + index + code.length];
 }
 
-const lives = new WeakMap(); // source -> its text with only the code: strings are blank, but not ${…} in them
+const lives = new WeakMap(); // source -> its code with blanked strings, except for ${…} in them
 function liveOf(source) {
   if (lives.has(source)) return lives.get(source);
   const parts = [];
@@ -174,7 +181,7 @@ function liveOf(source) {
     for (const [start, end] of codeInside(source, mark)) {
       const code = source.text
         .slice(start, end)
-        .replace(familyOf(source.language) === "php" ? /(?!)/ : /^[$#](?=[\w{])/, " "); // "$name" stands for name, and #{ is no comment
+        .replace(familyOf(source.language) === "php" ? /(?!)/ : /^[$#](?=[\w{])/, " "); // "$name" is a variable, and #{ does not start a comment
       parts.push(source.bare.slice(at, start), hide(code, marksOf(code, source.language), true));
       at = end;
     }
@@ -202,7 +209,8 @@ const HAS_BRACES = new Set([
 ]);
 const BLOCK_HEAD =
   /^\s{0,200}(?:\}\s{0,20})?(?:if|else|for|foreach|while|do|switch|select|match|try|catch|finally|func|fn|function|class|struct|interface|enum|impl|trait|loop|unsafe|pub|export|public|private|protected|static|async|abstract|declare|namespace|module|when|with|using|lock|synchronized|return\s{1,5}(?:async\s{1,5})?function|return\s{1,5}func)\b/;
-// What stands before a { that belongs to a value. In these languages every other { opens a block.
+// What comes before a { that belongs to a value. In these languages every other { opens a
+// block.
 const BEFORE_VALUE = {
   java: /[=,([\]]$/,
   cs: /[=,([\]]$|\b(?:is|with|switch|and|or|not)$|\bnew\b[\w.<>[\], ?]{0,100}(?:\([^(){}]{0,200}\))?$/,
@@ -213,7 +221,10 @@ const BEFORE_VALUE = {
 };
 for (const family of ["kt", "scala", "groovy", "swift"]) BEFORE_VALUE[family] = /(?!)/;
 
-/** Whether { opens a block of statements, not an object or a list. `depth` counts the brackets that are open. */
+/**
+ * Whether { opens a block of statements and not an object or a list. `depth` is the number
+ * of open brackets.
+ */
 function opensBlock(bare, start, i, family, depth) {
   const before = bare.slice(Math.max(start, i - 300), i).trimEnd();
   if (!before) return true;
@@ -232,26 +243,29 @@ function opensBlock(bare, start, i, family, depth) {
     );
   if (/[)>]$/.test(before) || /^\s{0,200}(?:case\b[^;{}]{1,200}|default\s{0,3}):$/.test(before)) return true;
   if (/[(,:=[?&|!+]$|\b(?:return|default|in|of|yield|await)$/.test(before)) return false;
-  if (/\)\s{0,3}:\s{0,3}[\w$.<>[\]|&"' ,]{1,200}$/.test(before)) return true; // a method and the type it gives back
+  if (/\)\s{0,3}:\s{0,3}[\w$.<>[\]|&"' ,]{1,200}$/.test(before)) return true; // a method with its return type
   return (
     BLOCK_HEAD.test(bare.slice(start, i)) ||
     /\b(?:else|do|try|finally|async|then|object|static|unsafe|loop)$|[;{}]$/.test(before)
   );
 }
 
-/** Whether a statement is over at this line break. */
+/** Whether a statement ends at this line break. */
 function endsAt(bare, start, i, family) {
   const before = bare.slice(Math.max(start, i - 120), i);
   if (family === "py") return !/\\\s{0,20}$/.test(before);
-  if (/\bdo\s{0,5}(?:\|[^|\n]{0,100}\|)?\s{0,20}$/.test(before)) return true; // a block of Ruby or Elixir begins
+  if (/\bdo\s{0,5}(?:\|[^|\n]{0,100}\|)?\s{0,20}$/.test(before)) return true; // start of a Ruby or Elixir block
   return isWhole(bare, start, i);
 }
 
-/** The statements of a part of a file in order, with the blocks they stand in: ["statement" | "open" | "close", start, end]. */
+/**
+ * Yields the statements of a range in order, and where blocks open and close: ["statement" |
+ * "open" | "close", start, end].
+ */
 function* statementsOf({ bare, language }, from, to) {
   const family = familyOf(language);
   const braces = HAS_BRACES.has(family);
-  const blocks = []; // how deep in brackets each open block stands
+  const blocks = []; // bracket depth at the start of each open block
   let [depth, start] = [0, from];
   for (let i = from; i < to; i++) {
     const c = bare[i];
@@ -259,7 +273,7 @@ function* statementsOf({ bare, language }, from, to) {
       depth++;
     else if (c === "{") {
       yield ["open", start, i];
-      if (blocks.push(depth) > 300) return; // made to be deep
+      if (blocks.push(depth) > 300) return; // crafted to nest too deeply
       [depth, start] = [0, i + 1];
     } else if (c === "}" && depth === 0 && blocks.length) {
       yield ["statement", start, i];
@@ -299,7 +313,7 @@ const ADDS =
   /^\s{0,200}([$@]?[\w$.>-]{1,80}?)(?:\.|->)(?:push|append|add|concat|unshift|extend|update|put|set|insert|WriteString|Append|<<)\(/;
 const NAME = /[$@]{0,2}[A-Za-z_][\w$]{0,80}(?:(?:\??\.|->)[A-Za-z_][\w$]{0,80}){0,6}/g;
 
-/** The names that an assignment gives a value: "{ a, b: c, ...d }" -> a, c, d */
+/** The names that an assignment sets: "{ a, b: c, ...d }" -> a, c, d */
 const namesIn = (target) =>
   /^[{[(]|,/.test(target) || target.startsWith("list(")
     ? (target
@@ -310,15 +324,15 @@ const namesIn = (target) =>
     : [target.replace(/\[[^\]]{0,80}\]$/, "").replace(/(?:\??\.|->)/g, ".")];
 
 /**
- * Follows what somebody sent through the names of a program: which names hold it
- * at which place. It understands one file and simple statements, not functions
- * that call each other. After read(), reads() tells it for any part of the file.
+ * Taint tracking: follows user input through variables and knows which names hold it at
+ * which position. It covers one file and simple statements, not calls between functions.
+ * After read(), use reads() for any range of the file.
  */
 class Trail {
   #source;
   #family;
   #live;
-  #partner; // of the live text, where the brackets inside ${…} count too
+  #partner; // bracket partners of the live text, including brackets inside ${…}
   #changes = new Map(); // name -> [{ at, value }], in order; without a value, the name is clean again
 
   constructor(source) {
@@ -327,7 +341,6 @@ class Trail {
     this.#live = liveOf(source);
   }
 
-  /** Walks through the whole file once. */
   async read(breathe) {
     if (!this.hasInput) return this;
     this.#partner = partnersOf(this.#live);
@@ -346,7 +359,10 @@ class Trail {
     return shapes.some((shape) => shape && this.#source.code.search(shape) >= 0);
   }
 
-  /** Python and Ruby have one scope per function; the others are walked as a whole, block by block. */
+  /**
+   * Python and Ruby have one scope per function. For the other languages the file is processed
+   * as a whole, block by block.
+   */
   #regions() {
     if (HAS_BRACES.has(this.#family)) return [[0, this.#live.length, false]];
     const functions = this.#source.definitions
@@ -354,7 +370,7 @@ class Trail {
       .slice(0, 20_000)
       .map((item) => [item.start, item.end, true]);
     const regions = [];
-    let at = 0; // what stands outside of all functions, piece by piece
+    let at = 0; // the parts outside of all functions
     for (const [start, end] of functions) {
       if (start > at) regions.push([at, start, false]);
       at = Math.max(at, end);
@@ -378,7 +394,7 @@ class Trail {
   async #walk(from, to, isFunction, breathe) {
     const { code } = this.#source;
     const family = this.#family;
-    const region = new Map(); // what the names of this function held before it
+    const region = new Map(); // the values these names had before the function
     const scopes = isFunction ? [{ own: region }] : [];
     for (const [name, value] of isFunction ? this.#parameters(from) : []) {
       region.set(name, this.#now(name, from));
@@ -414,7 +430,10 @@ class Trail {
     for (const [name, before] of region) this.#change(name, to, before);
   }
 
-  /** A block begins. Its own names, and what they held outside; PHP has such names only in functions. */
+  /**
+   * Enters a block and records its own names with their outer values. PHP has local names only
+   * in functions.
+   */
   #enter(text, start, end) {
     const family = this.#family;
     const own = new Map();
@@ -440,7 +459,7 @@ class Trail {
     return own;
   }
 
-  /** Parameters that a framework fills in, such as @RequestParam String name. */
+  /** Parameters that a framework fills with input, such as @RequestParam String name. */
   #given(text, start) {
     const code = this.#source.code.slice(start, start + text.length);
     return (PARAMETERS[this.#family] ?? [])
@@ -452,7 +471,7 @@ class Trail {
       );
   }
 
-  /** The arguments of a Python function that answers requests. */
+  /** The parameters of a Python function that handles requests. */
   #parameters(from) {
     if (this.#family !== "py") return [];
     const { code, lines } = this.#source;
@@ -489,7 +508,7 @@ class Trail {
     return { line, steps: [line], clean: new Set(), typed };
   }
 
-  /** One statement of a block that is over at `block.end`, in a part of the file that is over at `to`. */
+  /** Processes one statement. Its block ends at `block.end`, and the range being read ends at `to`. */
   #assign(live, code, start, end, own, isLocal, block, to) {
     const family = this.#family;
     const each = live.match(EACH[family] ?? /(?!)/);
@@ -530,7 +549,7 @@ class Trail {
     const [text, declares, target, operator] = set;
     const from = start + (head?.length ?? 0) + text.length;
     const taint = this.reads(from, end, undefined, true);
-    const keeps = operator && operator !== ":"; // += and the like
+    const keeps = operator && operator !== ":"; // += and similar
     const isNew = Boolean(isLocal || declares?.trim() || operator === ":");
     for (const name of namesIn(target)) {
       const before = this.#now(name, start);
@@ -538,7 +557,8 @@ class Trail {
       const isCleaner =
         before && (!taint || taint.clean.size > before.clean.size || (taint.typed && !before.typed));
       const isMaybe = isCleaner && (head || (family === "rb" && /\s(?:if|unless)\s/.test(live)));
-      // What replaces it in one branch does not count for the others: quote(name) is some protection there, "x" only a default.
+      // An assignment in one branch does not clean the value for the others. quote(name) still
+      // counts as a possible check, a fixed default such as "x" does not.
       const elsewhere =
         isCleaner && this.#live.slice(from, end).includes(name)
           ? { ...before, checked: before.checked ?? this.#source.lineAt(end - 1) }
@@ -551,7 +571,7 @@ class Trail {
     }
   }
 
-  /** Where the indented block around a statement is over, in Python and Ruby. */
+  /** Finds the end of the indented block around a statement, in Python and Ruby. */
   #dedent(start) {
     const { lines } = this.#source;
     if (HAS_BRACES.has(this.#family)) return undefined;
@@ -566,13 +586,13 @@ class Trail {
     if (own && declares && !own.has(name)) own.set(name, this.#now(name, at));
     const line = this.#source.lineAt(at - 1);
     this.#change(name, at, taint && { ...taint, steps: [...taint.steps, line].slice(-6) });
-    // A field that holds input makes the whole object suspicious.
+    // If a field holds input, the whole object is tainted.
     const parent =
       name.includes(".") && !/^(?:this|self|@)/.test(name) ? name.slice(0, name.lastIndexOf(".")) : undefined;
     if (taint && parent) this.#change(parent, at, { ...taint, steps: [...taint.steps, line].slice(-6) });
   }
 
-  /** An if that looks at a name may let only good values through. */
+  /** An `if` that uses a name may be a check that only lets good values through. */
   #checked(start, end) {
     const line = this.#source.lineAt(start + this.#live.slice(start, end).search(/\S/));
     for (const { 0: name } of this.#live.slice(start, end).matchAll(NAME)) {
@@ -585,10 +605,7 @@ class Trail {
     }
   }
 
-  /**
-   * Parts of a range that decide which value is taken, but are not the value: the
-   * condition of a ? b : c, and the key in COLUMNS[key].
-   */
+  /** Parts of a range that only select a value: the condition of a ? b : c, and the key in COLUMNS[key]. */
   #choices(from, to) {
     const live = this.#live.slice(from, to);
     const found = [];
@@ -604,7 +621,8 @@ class Trail {
       return found;
     }
     for (const { index } of live.matchAll(/(?<!\?)\?(?![.?:])/g)) {
-      // Back to where this expression begins: an open bracket, a comma, or the "=" of an assignment.
+      // Go back to the start of this expression: an open bracket, a comma, or the "=" of an
+      // assignment.
       let at = index - 1;
       for (let depth = 0; at >= 0 && index - at < 400; at--) {
         const sign = live[at];
@@ -623,7 +641,10 @@ class Trail {
     return found;
   }
 
-  /** Only how many there are, not what is in them: list.length, list.map((_, i) => …), for _ in list. */
+  /**
+   * Whether only the number of items is used and not their content: list.length, list.map((_,
+   * i) => …), for _ in list.
+   */
   #isCounted(live, index, name) {
     return (
       /^[\w$.?[\]]{1,200}?(?:\.length\b|\.map\(\s{0,3}(?:\(\s{0,3}\)|\(?\s{0,3}_\w{0,10}\s{0,3}[,)=]))/.test(
@@ -632,7 +653,7 @@ class Trail {
     );
   }
 
-  /** Parts of a range whose value is harmless: the inside of calls such as parseInt(…). */
+  /** Parts of a range whose value is safe, such as the arguments of parseInt(…). */
   #without(from, to, shapes) {
     const skipped = this.#choices(from, to);
     for (const shape of shapes) {
@@ -646,12 +667,12 @@ class Trail {
   }
 
   /**
-   * Whether a range uses something that was sent: { line, steps, checked, direct },
-   * or undefined. With a group ("sql"), what is cleaned for it does not count. For
-   * an assignment, answers of databases and the like do not count either.
+   * Whether a range uses user input: { line, steps, checked, direct }, or undefined. With a
+   * group ("sql"), values cleaned for that group do not count. For an assignment, results of
+   * database queries and similar calls do not count either.
    */
   reads(from, to, group, isAssignment = false) {
-    if (to <= from || !this.#partner) return undefined; // nothing is sent to this file
+    if (to <= from || !this.#partner) return undefined; // this file receives no input
     const live = this.#live.slice(from, to);
     if (TO_NUMBER.test(live)) return undefined;
     const skipped = this.#without(from, to, [
@@ -660,7 +681,7 @@ class Trail {
       ...(isAssignment ? [OTHER_VALUE] : []),
     ]);
     const isFree = (at) => !skipped.some(([start, end]) => at > start && at < end);
-    let byHand; // typed by who runs the program: counts only if nothing else is there
+    let byHand; // typed by the person who runs the program: only used if there is no other input
     for (const [{ [this.#family]: shape }, typed] of INPUTS) {
       if (!shape || live.search(shape) < 0) continue;
       const hit = [...live.matchAll(shape)].find(
@@ -697,7 +718,7 @@ class Trail {
     return byHand;
   }
 
-  /** The kinds of harm that a cleaning call in this range takes away. */
+  /** The groups that the cleaning calls in this range cover. */
   #cleaned(from, to) {
     const live = this.#live.slice(from, to);
     return new Set(
@@ -705,7 +726,7 @@ class Trail {
     );
   }
 
-  /** { id: 5 } and f(id=5) name something of their own. */
+  /** In { id: 5 } and f(id=5) the name is only a key. */
   #isKey(live, index, name) {
     const after = live.slice(index + name.length, index + name.length + 3);
     if (this.#family === "py" && /^\s{0,2}=(?!=)/.test(after)) return true;
@@ -734,7 +755,10 @@ function argumentsAt({ bare, partner }, paren) {
   return bare.slice(start, last).trim() || found.length ? [...found, [start, last]] : found;
 }
 
-/** Where a statement ends that goes on at `from`, or only the argument or the like in it. */
+/**
+ * Finds the end of a statement that continues at `from`. With `isPart`, stops at the end of
+ * the current argument.
+ */
 function endOfStatement({ bare, partner, language }, from, isPart = false) {
   const byLine = BY_LINE.has(familyOf(language));
   for (let i = from; i < Math.min(bare.length, from + 4000); i++) {
@@ -756,7 +780,8 @@ const parenOf = ({ bare }, { index, 0: text }) => {
   return first >= 0 && first < index + text.length ? first : -1;
 };
 
-// Names that do not make a value unknown: words of the language, and helpers that only move text around.
+// Names that do not make a value dynamic: keywords, and helpers that only convert or join
+// text.
 const PLAIN = new Set(
   "true false null undefined None True False nil NULL nullptr new const let var final String str bytes r b f u rb R L u8 raw __dirname __filename __file__ __DIR__ __FILE__ format string char int as in and or not is typeof sizeof function return async await vec String.raw path.join path.resolve path.dirname os.path.join os.path.dirname import.meta.dirname import.meta.url import.meta.filename textwrap.dedent fileURLToPath".split(
     " ",
@@ -768,7 +793,8 @@ const FORMATTED =
 
 const NUMBER_TYPE =
   "(?:u?int(?:8|16|32|64)?|[iu](?:8|16|32|64|size)|long|short|byte|float(?:32|64)?|f(?:32|64)|double|decimal|number|bool(?:ean)?|Int(?:eger)?|Long|Short|Double|Float|Boolean|BigDecimal|BigInteger|UUID|Guid|DateTime|LocalDate|Duration)";
-// What stands before and after a name that becomes a number, and after one that becomes anything.
+// The code before and after a name that is set to a number, and after one that is set to any
+// value.
 const TYPE_NOTE = "(?::(?:[^=\\n,()<>[\\]]|<[^=\\n()<>]{0,60}>|\\[[^=\\n()[\\]]{0,60}\\]){1,60})?";
 const TYPE_BEFORE = new RegExp(`(?<![\\w$.])${NUMBER_TYPE}\\??\\s{1,3}$`);
 const NUMBER_AFTER = new RegExp(
@@ -781,7 +807,10 @@ const SET_AFTER = new RegExp(
 const DECLARED =
   /(?:^|[^\w$.])(?!(?:return|case|in|of|and|or|not|else|await|yield|throw|new|typeof)\s)[\w$.<>[\]?]{1,60}\s{1,3}$/;
 
-/** Whether a name holds a number or the like here, judged by its type and by where it comes from. The nearest place counts. */
+/**
+ * Whether a name holds a number or a similar type here, judged by its declared type and its
+ * assignments. The nearest one counts.
+ */
 function isNumber(source, name, at) {
   const { bare } = source;
   const from = Math.max(0, source.functionAt(at)?.start ?? 0, at - 6000);
@@ -805,13 +834,14 @@ function isNumber(source, name, at) {
   return false;
 }
 
-/** Whether a name that is declared at one place is still known at a later one. */
+/** Whether a name declared at one position is still in scope at a later one. */
 function reaches({ bare, partner, language }, declared, at) {
   if (!HAS_BRACES.has(familyOf(language))) return true;
   for (let i = declared; i < at; i++) {
     if ("([{".includes(bare[i]) && partner[i] > i) i = partner[i];
     else if (")]}".includes(bare[i])) {
-      // What stands around it is over. Only a parameter counts for the function that follows.
+      // The enclosing scope ends here. Only a parameter is still visible in the function body that
+      // follows.
       const body = bare[i] === ")" ? bare.slice(i, i + 200).indexOf("{") : -1;
       return body >= 0 && partner[i + body] >= at;
     }
@@ -819,11 +849,11 @@ function reaches({ bare, partner, language }, declared, at) {
   return true;
 }
 
-/** Whether a range holds more than fixed texts, numbers and constants. */
+/** Whether a range contains more than string literals, numbers and constants. */
 function isDynamic(source, [start, end], depth = 0) {
   const live = liveOf(source).slice(start, end);
   for (const { 0: name, index } of live.matchAll(NAME)) {
-    if (isPlain(name) || live[index - 1] === ".") continue; // "a".trim() stays as fixed as "a"
+    if (isPlain(name) || live[index - 1] === ".") continue; // "a".trim() is as constant as "a"
     if (
       depth < 3 &&
       /^[\w$]+$/.test(name) &&
@@ -835,13 +865,13 @@ function isDynamic(source, [start, end], depth = 0) {
   return false;
 }
 
-const constants = new WeakMap(); // source -> name -> where it holds a fixed value: [from, to]
-/** Whether a name gets one fixed value and nothing else, in the block around this place. */
+const constants = new WeakMap(); // source -> name -> range where it has a constant value: [from, to]
+/** Whether a name is set exactly once, to a constant, in the block around this position. */
 function isConstant(source, name, at, depth) {
   if (!constants.has(source)) constants.set(source, new Map());
   const known = constants.get(source);
   if (!known.has(name)) {
-    known.set(name, [0, 0]); // until it is worked out, and for names that explain themselves
+    known.set(name, [0, 0]); // placeholder while it is computed, also stops recursion for names that refer to themselves
     const [first, second] = setsOf(source.bare, name);
     if (
       first?.isPlain &&
@@ -854,7 +884,7 @@ function isConstant(source, name, at, depth) {
   return at >= from && at < to;
 }
 
-/** The first two places where a name gets a value or more of it. Of a name that is everywhere nothing is known. */
+/** The first two places where a name is assigned or extended. Gives up on names that occur too often. */
 function setsOf(bare, name) {
   const found = [];
   let left = 3000;
@@ -867,13 +897,13 @@ function setsOf(bare, name) {
   return found;
 }
 
-/** The block or function in which a name is known that is declared here. */
+/** The block or function in which a name declared here is visible. */
 function scopeAt(source, at) {
   const around = HAS_BRACES.has(familyOf(source.language)) ? blockAt(source, at) : source.functionAt(at);
   return around ? [around.open ?? around.start, around.end] : [0, Infinity];
 }
 
-const blocks = new WeakMap(); // source -> its blocks in order, each with the one around it
+const blocks = new WeakMap(); // source -> its blocks in order, each with its outer block
 function blockAt(source, at) {
   if (!blocks.has(source)) blocks.set(source, blocksOf(source));
   const list = blocks.get(source);
@@ -883,7 +913,7 @@ function blockAt(source, at) {
     if (list[middle].open < at) low = middle + 1;
     else high = middle;
   }
-  let block = list[low - 1]; // the last one that opens before this place
+  let block = list[low - 1]; // the last block that opens before this position
   while (block && block.end < at) block = block.outer;
   return block;
 }
@@ -899,7 +929,7 @@ function blocksOf({ bare, partner }) {
   return list;
 }
 
-/** The whole expression around a text that is put together at run time, or undefined if the text is fixed. */
+/** The whole expression around a string that is built at run time, or undefined if the string is constant. */
 function builtText(source, at) {
   const { bare, text, partner } = source;
   const mark = markAt(source.marks, at);
@@ -912,14 +942,14 @@ function builtText(source, at) {
     /[\w$)\]>]$/.test(before) &&
     !/\b(?:return|case|in|of|typeof|await|yield)$/.test(before)
   )
-    return undefined; // sql`…` binds its values
+    return undefined; // sql`…` binds its values as parameters
   if ([...codeInside(source, mark)].length) return [mark[0], endOfStatement(source, mark[1], true)];
   const inner = text.slice(mark[0], mark[1]);
   if (FORMATTED.test(before) && /%(?:\d{1,2}\$)?[-+\d.]{0,6}[svq@]|\{[\w:?#]{0,40}\}/.test(inner)) {
     const paren = bare.lastIndexOf("(", mark[0]);
     return partner[paren] > mark[1] ? [paren + 1, partner[paren]] : undefined;
   }
-  // What follows the text: + name, . $name, .. name, <> name, % (…), .format(…)
+  // What can follow the string: + name, . $name, .. name, <> name, % (…), .format(…)
   let end = mark[1];
   for (let n = 0; n < 60; n++) {
     const next = bare
@@ -928,7 +958,7 @@ function builtText(source, at) {
         /^\s{0,160}(?:\+|\.\.|<>|&(?!&)|\|\||\.(?=\s{0,9}[$"'])|%(?=\s{0,3}[\w({])|\.(?:format|formatted|concat)(?=\())\s{0,30}/,
       )?.[0];
     if (next === undefined || (next.trim() === "%" && !/%(?:\(\w{1,60}\))?[-+\d.]{0,6}[sra]/.test(inner)))
-      return undefined; // %d takes no text
+      return undefined; // %d does not accept text
     const following = markAt(source.marks, end + next.length);
     if (
       following &&
@@ -945,7 +975,7 @@ function builtText(source, at) {
   return undefined;
 }
 
-/** Names of columns, tables and marks are written by programmers more often than by visitors. */
+/** Names for columns, tables and placeholders. These usually come from the code and not from users. */
 const OWN_NAMES =
   /^[\w$.]*(?:table|column|cols?|field|placeholder|marks?|clause|where|order|sort|schema|index|limit|offset|join|set|condition|filter|quer|sql|select|prefix|suffix|types?|count|length|map|keys|fill|repeat|values|direction|asc|desc|cte|view|database|db)[\w$]*$/i;
 const REVIEWED =
@@ -968,7 +998,7 @@ export function rulesOf(language) {
   return rulesFor.get(language);
 }
 
-/** The part of the file in which a rule looks for what must or must not be there. */
+/** The range in which a rule looks for text that must or must not be there. */
 function windowOf(source, hit, paren, { lines, back, block, chain, function: whole }) {
   const { partner, bare } = source;
   const line = source.lineAt(hit.index);
@@ -990,16 +1020,17 @@ function windowOf(source, hit, paren, { lines, back, block, chain, function: who
   return source.code.slice(start, Math.min(Math.max(end, hit.index + hit[0].length), start + 6000));
 }
 
-// A first argument that says where, not what: the context of Go, the connection of PHP.
+// A first argument that is only a handle: the context in Go, the connection in PHP.
 const PASSED_ALONG = {
   go: /^\s{0,99}(?:\w{0,20}[cC]tx|[\w.]{0,60}(?:Context|Background|TODO)\(\))\s{0,99}$/,
   php: /^\s{0,99}\$(?:this->)?\w{0,20}(?:conn?|connection|link|dbh?|mysqli)\s{0,99}$/i,
 };
 
-/** The range into which user input must not get, for one hit of a rule. */
+/** The range that user input must not reach, for one match of a rule. */
 function targetOf(source, hit, paren, flow) {
   if (flow === "text") return builtText(source, hit.index);
-  // After "x.href =" only the new value counts, but the hit of "echo $_GET" holds the value itself.
+  // After "x.href =" only the new value counts, but a match of "echo $_GET" contains the value
+  // itself.
   if (flow === "line" || paren < 0)
     return [
       /[=(:,]\s{0,60}$/.test(hit[0]) ? hit.index + hit[0].length : hit.index,
@@ -1010,11 +1041,11 @@ function targetOf(source, hit, paren, flow) {
   if (flow === 0) return [paren + 1, Math.max(paren + 1, source.partner[paren])];
   const chosen = list.at(flow < 0 ? flow : flow - 1);
   const wrapped =
-    chosen && source.bare.slice(...chosen).match(/^\s{0,99}new\s{1,3}(?:\w{1,20}\.)?Request\(/)?.[0]; // of new Request(address, options), only the address matters
+    chosen && source.bare.slice(...chosen).match(/^\s{0,99}new\s{1,3}(?:\w{1,20}\.)?Request\(/)?.[0]; // in new Request(url, options) only the URL matters
   return wrapped ? argumentsAt(source, chosen[0] + wrapped.length - 1)[0] : chosen;
 }
 
-/** function exec(command) { … } gives a name to something, it does not call it. */
+/** function exec(command) { … } is a definition, not a call. */
 const definesHere = ({ bare, partner, language }, at, paren, isLoose) =>
   /\b(?:def|function|func|fn|fun|sub)\s{1,5}$/.test(bare.slice(Math.max(0, at - 20), at)) ||
   (isLoose &&
@@ -1025,10 +1056,13 @@ const definesHere = ({ bare, partner, language }, at, paren, isLoose) =>
     ) &&
     /(?:^|[\n;{}])\s{0,200}(?:[\w<>[\], ]{1,80}\s)?$/.test(bare.slice(Math.max(0, at - 300), at)));
 
-const PIECE = 60_000; // characters that a pattern gets at once, so that the slowest text cannot hold up the app
+const PIECE = 60_000; // characters per regex run, so that even the slowest text cannot block the app
 const OVERLAP = 4000;
 
-/** A text in pieces that end with a line where they can: [start, end, the piece and a bit of the next one]. */
+/**
+ * Splits a text into pieces, at line ends where possible: [start, end, the piece plus a
+ * little of the next one].
+ */
 function* piecesOf(text) {
   for (let from = 0; from < text.length;) {
     const line = text.indexOf("\n", from + PIECE);
@@ -1038,13 +1072,13 @@ function* piecesOf(text) {
   }
 }
 
-/** What a pattern finds in a text of any size, with a pause after every piece. */
+/** Finds all matches in a text of any size, with a pause after every piece. */
 async function findAll(text, shape, breathe) {
   if (text.length <= PIECE) return text.matchAll(shape);
   const hits = [];
   for (const [from, to, piece] of piecesOf(text)) {
     for (const hit of piece.matchAll(shape)) {
-      if (from + hit.index >= to) break; // the next piece finds it again
+      if (from + hit.index >= to) break; // found again in the next piece
       hit.index += from;
       hits.push(hit);
     }
@@ -1053,7 +1087,7 @@ async function findAll(text, shape, breathe) {
   return hits;
 }
 
-/** Lets the rest of the app go on, and stops when nobody waits for the answer any more. */
+/** Yields to the event loop, and throws when the request was cancelled. */
 function pauser(signal) {
   const breathe = breather();
   return () => {
@@ -1062,7 +1096,7 @@ function pauser(signal) {
   };
 }
 
-/** All places of one file that a rule fits. -> [{ rule, at, line, level, input, silenced }] */
+/** Finds all matches of the rules in one file. -> [{ rule, at, line, level, input, silenced }] */
 export async function lookInto(source, rules, breathe) {
   const found = [];
   const isBig = source.text.length > PIECE;
@@ -1076,7 +1110,7 @@ export async function lookInto(source, rules, breathe) {
       (more.near && !more.near.test(source.text))
     )
       continue;
-    let left = 5000; // places of one rule in one file; more of them were made to keep this busy
+    let left = 5000; // max. matches of one rule per file; more than that is a file crafted to be slow
     for (const hit of await findAll(source.code, shape, breathe)) {
       await breathe();
       if (!left--) break;
@@ -1184,7 +1218,7 @@ const ALONE = new Set([
   "header",
   "random",
 ]);
-/** Several rules can see the same mistake; the one that knows most is kept. */
+/** Several rules can match the same mistake. Only the most severe match is kept. */
 function onePerLine(found) {
   const best = new Map();
   for (const hit of found) {
@@ -1200,7 +1234,7 @@ function onePerLine(found) {
 const PLACES_SHOWN = 40;
 const PER_RULE = { critical: 10, high: 8, medium: 5, low: 2, info: 1 };
 const LEAD = "These are leads, not findings: read the code around each one before you report it.";
-/** A line of code for the answer. Of a secret that `hit` found in it, only the beginning is shown. */
+/** A line of code for the answer. If `hit` found a secret in it, only its beginning is shown. */
 function lineOf(source, line, hit) {
   let text = oneLine(source.lines.text(line), hit ? 1000 : 150);
   if (!hit) return text;
@@ -1215,7 +1249,7 @@ function lineOf(source, line, hit) {
 }
 const HIDES = new Set(["jwt-fixed-key", "fixed-app-key"]);
 
-/** The words of `only` as rules and languages: "injection, python, js-eval". */
+/** Parses `only` into rules and languages: "injection, python, js-eval". */
 function chosenRules(only) {
   const words = [only ?? []]
     .flat()
@@ -1348,11 +1382,11 @@ async function scanCode(ctx, { path = ".", only, severity }) {
   ].join("\n");
 }
 
-/** Judged after the longest lines were cut, so a file of one line is never larger than such a line. */
+/** Called after long lines were cut, so a file with a single line is never longer than that limit. */
 const isMinified = (text) =>
   text.length > 1500 && text.length / (text.match(/\n/g)?.length || 1) > (text.length < 5000 ? 500 : 300);
 
-/** Places grouped by rule, the most dangerous first, and the rest as numbers. */
+/** Matches grouped by rule, the most severe first, and the rest as counts. */
 function showHits(hits) {
   const groups = new Map();
   for (const hit of hits) groups.set(hit.rule, [...(groups.get(hit.rule) ?? []), hit]);
@@ -1399,7 +1433,10 @@ const FLOW_LANGUAGES = new Set(["js", "py", "php", "java", "kt", "go", "rb", "cs
 const FLOW_LIMITS =
   "Only names inside one file are followed, through simple statements. Paths through other functions and files are missed, and whether a check in between is good enough is for you to judge.";
 
-/** A statement that is built in one line and run in another is one path: the first tells what is wrong, the second where it ends. */
+/**
+ * If a statement is built in one line and run in another, both are one finding: the first
+ * line shows the mistake, the second where it is used.
+ */
 function joinSteps(hits) {
   const joined = [];
   for (const hit of hits.toSorted((a, b) => a.line - b.line)) {
@@ -1539,7 +1576,7 @@ const KIND_NAMES = {
   plist: "property list",
 };
 
-/** Whether a line of a workflow belongs to a script, not to env: or with:. */
+/** Whether a line of a workflow is part of a script and not of env: or with:. */
 function inScript(source, at) {
   if (/^\s{0,100}-?\s{0,3}(?:run|script)\s{0,3}:/.test(source.lines.text(source.lineAt(at)))) return true;
   const key = linesAround(source, at).find(({ head }) =>
@@ -1548,7 +1585,7 @@ function inScript(source, at) {
   return Boolean(key && /^(?:-\s{1,3})?(?:run|script):/.test(key.head));
 }
 
-/** The block of braces around a place, or the lines around it where there are none: { heads, text } */
+/** The braces block around a position, or the lines around it if there are no braces: { heads, text } */
 function blockAround(source, at) {
   const heads = source.language === "yaml" ? linesAround(source, at) : headsAround(source, at);
   const [first] = heads;
@@ -1561,7 +1598,7 @@ function blockAround(source, at) {
   };
 }
 
-/** One entry of a YAML list: its line and the deeper ones below it. */
+/** One item of a YAML list: its line and the more deeply indented lines below it. */
 function itemAt({ lines, code }, line) {
   const depth = lines.text(line).search(/\S/);
   let last = line;
@@ -1574,7 +1611,7 @@ function itemAt({ lines, code }, line) {
   return code.slice(lines.start(line), lines.start(last + 1));
 }
 
-/** All places of one settings file that a rule fits. */
+/** Finds all matches of a rule in one settings file. */
 export async function lookIntoSettings(source, rule, breathe) {
   const [, , , severity, , shape, , , more = {}] = rule;
   const { code } = source;
@@ -1652,7 +1689,7 @@ async function checkConfig(ctx, { path = "." }) {
   })) {
     const own = KINDS.filter(([, , is]) => is(file.name, file.text));
     for (const [kind] of own) kinds.set(KIND_NAMES[kind], (kinds.get(KIND_NAMES[kind]) ?? 0) + 1);
-    const read = new Map(); // language -> the file read with its comments
+    const read = new Map(); // language -> the file parsed with its comments
     for (const rule of CONFIG_RULES) {
       const kind = own.find(([name]) => rule[2].split(" ").includes(name));
       if (!kind || file.text.search(rule[5]) < 0) continue;
@@ -1701,16 +1738,16 @@ const IS_LOCK =
   /(?:^|\/)(?:[\w.-]{0,60}[.-]lock(?:\.\w{1,5})?|package-lock\.json|npm-shrinkwrap\.json|go\.sum|[\w.-]{0,60}\.sum)$/;
 const SETTINGS = new Set(["ini", "yaml", "toml", "docker", "tf", "make", ""]);
 
-/** How many bits one character of a text carries: about 1 for "aaaa", 4 for hex, 5 to 6 for random letters. */
+/** Shannon entropy in bits per character: 0 for "aaaa", at most 4 for hex, 5 to 6 for random letters. */
 function randomness(text) {
   const counts = new Map();
   for (const letter of text) counts.set(letter, (counts.get(letter) ?? 0) + 1);
   return -[...counts.values()].reduce((sum, n) => sum + (n / text.length) * Math.log2(n / text.length), 0);
 }
 const RISING = /0123456|1234567|abcdefg|bcdefgh|ABCDEFG|qwerty|(.)\1{5}|(..)\2{4}|(.{4})\3{2}/;
-/** Whether a marked token is one that somebody made up for a manual or a test. */
+/** Whether a token with a known prefix was made up for documentation or a test. */
 const isMadeUp = (given) => {
-  const value = given.replace(/^A{20,}/, ""); // tokens of Twitter begin so
+  const value = given.replace(/^A{20,}/, ""); // Twitter tokens start with many A's
   const body = value.replace(/^[A-Za-z-]{2,12}[_.-]/, "").slice(0, 300);
   return (
     /example|xxxx|your[_-]?|placeholder|\.{3}|\*{3}|fake|dummy|sample|changeme|redacted|notreal|not_real/i.test(
@@ -1722,11 +1759,11 @@ const isMadeUp = (given) => {
 };
 
 const kindsIn = (value) => [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((kind) => kind.test(value)).length;
-/** Something that stands where a secret will go. "MyPassword2024!" is a bad password, and still a real one. */
+/** Whether a value is a placeholder. "MyPassword2024!" is a bad password, but still a real one. */
 const isPlaceholder = (value) =>
   PLACEHOLDER.test(value) || (WEAK_WORD.test(value) && (kindsIn(value) < 3 || value.length > 40));
 
-/** Whether a value after a name such as "password" is a real one. */
+/** Whether the value of a name such as "password" is a real secret. */
 function isRealValue(name, value) {
   if (
     NOT_SECRET_NAME.test(name) ||
@@ -1754,11 +1791,11 @@ function isRealValue(name, value) {
   );
 }
 
-/** Secrets in a text: [{ kind, severity, value, at, note }], and where the made-up ones are. */
+/** Finds secrets in a text: [{ kind, severity, value, at, note }], and the positions of made-up ones. */
 export function secretsIn(text, { language = "", name = "" } = {}) {
   const found = [];
   const madeUp = [];
-  const judged = []; // [start, end] of what a pattern has dealt with
+  const judged = []; // [start, end] of ranges that a pattern already covered
   const isNew = (at, length) =>
     !judged.some(([start, end]) => at < end && start < at + length) && judged.push([at, at + length]);
   const present = [...new Set(text.match(SECRET_MARKS))];
@@ -1785,7 +1822,7 @@ export function secretsIn(text, { language = "", name = "" } = {}) {
         kind === "JSON Web Token" &&
         /John Doe|"sub":"1234567890"/.test(Buffer.from(value.split(".")[1], "base64url").toString("latin1"))
       ) {
-        madeUp.push(at); // the token of every tutorial
+        madeUp.push(at); // the example token used in tutorials
         continue;
       }
       if (
@@ -1821,7 +1858,7 @@ export function secretsIn(text, { language = "", name = "" } = {}) {
   return { found, madeUp };
 }
 
-/** Until when a token is good, which decides how urgent it is. */
+/** Says until when a token is valid, which decides how urgent it is. */
 function tokenNote(value) {
   try {
     const { exp, iss } = JSON.parse(Buffer.from(value.split(".")[1], "base64url").toString("utf8"));
@@ -1840,10 +1877,10 @@ function tokenNote(value) {
   }
 }
 
-/** What git does with these files: name -> "in git", "ignored by git" or "not in git yet". */
+/** The git state of these files: name -> "in git", "ignored by git" or "not in git yet". */
 async function gitStates(ctx, names) {
   const states = new Map();
-  // Only names that mean nothing to a shell or to git are ever put into the command.
+  // Only names without special characters for the shell or git are put into the command.
   const plain = [...new Set(names)]
     .filter((name) => /^[\w.][\w./@+=-]{0,250}$/.test(name) && !name.includes(".."))
     .slice(0, 60);
@@ -1856,14 +1893,14 @@ async function gitStates(ctx, names) {
     )
     .catch(() => undefined);
   const [tracked, ignored] = (answer?.stdout ?? "").split(/^::$/m).map((part) => new Set(part.split("\n")));
-  if (!ignored) return states; // no git here, or no way to ask
+  if (!ignored) return states; // not a git repository, or git cannot be run
   for (const name of plain)
     states.set(name, tracked.has(name) ? "in git" : ignored.has(name) ? "ignored by git" : "not in git yet");
   return states;
 }
 
 const HISTORY = 400; // commits
-/** Short marks say little alone, so there has to be a token behind them. */
+/** Short prefixes match too much on their own, so the rest of a token has to follow. */
 const token = (mark) => `${mark}[A-Za-z0-9_-]${"[A-Za-z0-9_.-]".repeat(11)}`;
 const SHORT_MARKS = MARKS.filter(
   (mark) => mark.length <= 3 && /^[\w:.-]+$/.test(mark) && !["eyJ", "00D"].includes(mark),
@@ -1879,7 +1916,6 @@ const HISTORY_MARKS = MARKS.filter(
  */
 const HISTORY_COMMAND = `env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none git --no-pager -c core.fsmonitor=false log -p --all --no-color --no-ext-diff --no-textconv --no-show-signature --diff-filter=AM --unified=0 -n ${HISTORY} --format='commit %h %as' | env LC_ALL=C awk '/^commit /{c=$2 " " $3;next} /^[+][+][+] /{f=substr($0,7);next} /^[+]/ && /${[...HISTORY_MARKS, ...SHORT_MARKS].join("|")}|:\\/\\/[^ ]*:[^ ]*@|([Pp]assw|PASSW|[Ss]ecret|SECRET|[Tt]oken|TOKEN|[Aa]pi_?[Kk]ey|API_?KEY)[A-Za-z_]*["]? *[:=] *["]?[^" ][^" ][^" ][^" ][^" ][^" ][^" ][^" ]/{print c "\t" f "\t" substr($0,2,700)}' | head -c 900000`;
 
-/** Secrets that were written into earlier commits. */
 async function historySecrets(ctx, current) {
   const { exitCode, stdout, stderr } = await ctx.run(HISTORY_COMMAND, { timeoutMs: 100_000 });
   if (!stdout && exitCode)
@@ -1887,7 +1923,7 @@ async function historySecrets(ctx, current) {
       `The git history cannot be read here: ${oneLine(stderr || `git ended with ${exitCode}`, 200)}`,
     );
   const known = new Set(current.map(({ value }) => value));
-  const found = new Map(); // value -> where it was first seen, which is the newest commit
+  const found = new Map(); // value -> where it was first found, which is the newest commit
   const breathe = pauser(ctx.signal);
   let lines = 0;
   for (const row of stdout.split("\n")) {
@@ -1913,7 +1949,7 @@ async function historySecrets(ctx, current) {
 const secretRow = ({ kind, value, file, line, commit, note, state, place, also }) =>
   `  ${file}${line ? `:${line}` : ""}  ${kind}${value.startsWith("-----") ? "" : `, ${value.slice(0, 4)}… (${value.length} characters)`}${note ? `, ${note}` : ""}${commit ? `, commit ${commit}` : state ? `, ${state}` : ""}${place ? `  [${place}]` : ""}${also?.length ? `, also ${also.slice(0, 2).join(", ")}${also.length > 2 ? ` and ${also.length - 2} more places` : ""}` : ""}`;
 
-/** The same secret in several places is one secret. */
+/** Merges the places of a secret that occurs more than once. */
 function onceEach(secrets) {
   const known = new Map();
   for (const secret of secrets) {
@@ -1964,7 +2000,7 @@ async function scanSecrets(ctx, { path = ".", history = false }) {
         (a.state === "in git" ? 0 : 1) - (b.state === "in git" ? 0 : 1) ||
         (a.file < b.file ? -1 : 1),
     );
-    const minor = sorted.filter((secret) => secret.place && secret.level < 2); // made for tests, most of them
+    const minor = sorted.filter((secret) => secret.place && secret.level < 2); // mostly made for tests
     const shown = sorted
       .filter((secret) => !minor.includes(secret) || minor.indexOf(secret) < 10)
       .slice(0, most);
@@ -1999,7 +2035,7 @@ async function scanSecrets(ctx, { path = ".", history = false }) {
         "Not all of it could be read: it is very large, or this is a partial clone without its older files. Older commits may hold more.",
       );
   }
-  // Where they are, because the guess can be wrong.
+  // Show where they are, because the guess can be wrong.
   const places = [...new Set(madeUp)];
   if (places.length)
     rows.push(
@@ -2016,10 +2052,10 @@ async function scanSecrets(ctx, { path = ".", history = false }) {
 const OSV = "https://api.osv.dev/v1";
 const AT_ONCE = 8;
 const MOST_DETAILS = 600;
-const CACHE = "cache/osv.json"; // what was learned about single weaknesses; they seldom change
+const CACHE = "cache/osv.json"; // cached details of single vulnerabilities, which rarely change
 const CACHED = 4000;
 
-/** The base score of a CVSS 3 vector, as the specification calculates it. */
+/** The base score of a CVSS 3 vector, calculated as in the specification. */
 function scoreOld(vector) {
   const has = Object.fromEntries(
     vector
@@ -2052,13 +2088,13 @@ function severityIn({ database_specific: own, severity = [] }) {
       if (type === "CVSS_V4") return scoreVector(score).severity;
       if (type === "CVSS_V3") return severityOf(scoreOld(score));
     } catch {
-      // A vector that cannot be read says nothing.
+      // Not a valid vector.
     }
   }
   return undefined;
 }
 
-/** What is worth keeping of one entry of the database. */
+/** The fields of a database entry that are kept. */
 const shortEntry = (entry) => ({
   id: entry.id,
   names: [entry.id, ...(entry.aliases ?? [])],
@@ -2079,7 +2115,7 @@ const shortEntry = (entry) => ({
     })),
 });
 
-/** Which known weaknesses each package has. -> key -> [id], and id -> when it last changed */
+/** Asks which known vulnerabilities each package has. -> key -> [id], and id -> when it was last changed */
 async function askForPackages(ctx, packages) {
   const found = new Map();
   const changed = new Map();
@@ -2110,14 +2146,14 @@ async function askForPackages(ctx, packages) {
   return { found, changed };
 }
 
-/** The entries of the database, from what is kept here or freshly asked for. */
+/** The details of each vulnerability, from the cache or from the database. */
 async function entriesOf(ctx, changed) {
   const { store } = ctx.app;
   let kept = {};
   try {
     kept = store.read(CACHE, {});
   } catch {
-    // A damaged cache is only slower.
+    // A damaged cache only means more requests.
   }
   const entries = new Map();
   const missing = [];
@@ -2128,7 +2164,8 @@ async function entriesOf(ctx, changed) {
     const answers = await Promise.all(
       asked.slice(i, i + AT_ONCE).map((id) => ctx.lookUp(`${OSV}/vulns/${encodeURIComponent(id)}`)),
     );
-    // The list and the entry do not always agree on the date. The one of the list is what gets compared next time.
+    // The date in the list and in the entry can differ. Keep the one from the list, because it
+    // is compared next time.
     for (const answer of answers)
       if (answer?.id) entries.set(answer.id, { ...shortEntry(answer), modified: changed.get(answer.id) });
   }
@@ -2142,7 +2179,7 @@ async function entriesOf(ctx, changed) {
   return { entries, skipped: missing.length - asked.length };
 }
 
-/** The first version after the installed one that repairs this weakness. */
+/** The first version after the installed one that fixes this vulnerability. */
 function fixFor(entry, { name, ecosystem, version }) {
   const same = (other) =>
     other?.toLowerCase().replace(/[-_.]{1,9}/g, "-") === name.toLowerCase().replace(/[-_.]{1,9}/g, "-");
@@ -2153,7 +2190,7 @@ function fixFor(entry, { name, ecosystem, version }) {
   return fixes.sort(compareVersions)[0];
 }
 
-/** Several databases describe the same weakness; those that name each other are one. */
+/** Several databases describe the same vulnerability. Entries that share an id are merged. */
 function joinSame(entries) {
   const groups = [];
   for (const entry of entries) {
@@ -2190,7 +2227,7 @@ const pathOf = ({ direct, via }) =>
         ? "indirect"
         : "";
 
-/** What the lockfiles could not tell, for the end of an answer. */
+/** What the lockfiles did not tell, for the end of an answer. */
 const gapsOf = ({ loose, failed, without, inTests }) =>
   [
     failed.length && `Could not read: ${failed.slice(0, 8).join("; ")}.`,
@@ -2213,7 +2250,7 @@ const readLocks = (ctx, path) =>
 async function checkDependencies(ctx, { path = ".", include_dev: withDev = false }) {
   const read = await readLocks(ctx, path);
   const wanted = read.packages.filter((entry) => withDev || !entry.dev);
-  const unique = new Map(); // the same version in several files is asked for once
+  const unique = new Map(); // the same version in several files is only requested once
   for (const entry of wanted) {
     if (entry.foreign) continue;
     const key = `${entry.ecosystem} ${entry.name} ${entry.version}`;
@@ -2294,7 +2331,7 @@ async function checkDependencies(ctx, { path = ".", include_dev: withDev = false
             .slice(0, 3)
             .map(({ label }) => label)
             .join(", ")}${issues.length > 3 ? ` and ${issues.length - 3} more` : ""}`,
-        ]; // the worst get their story, the rest a line
+        ]; // details for the most severe ones, one line for the rest
       return [
         head,
         ...issues
@@ -2336,7 +2373,7 @@ async function checkDependencies(ctx, { path = ".", include_dev: withDev = false
     .trimEnd();
 }
 
-const LARGEST_SBOM = 26_000; // characters that still fit into one answer
+const LARGEST_SBOM = 26_000; // max. characters that fit into one answer
 const GENERATORS = {
   npm: "npm sbom --sbom-format cyclonedx",
   "crates.io": "cargo cyclonedx",
@@ -2401,7 +2438,7 @@ async function makeSbom(ctx, { path = ".", format = "cyclonedx" }) {
       version,
       purl,
       ...(dev && { scope: "excluded" }),
-    })), // the word of the standard for what only development needs
+    })), // "excluded" is the CycloneDX scope for development dependencies
     dependencies: [
       { ref: "root", dependsOn: all.filter(({ direct }) => direct).map(({ purl }) => purl) },
       ...all

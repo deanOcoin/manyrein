@@ -1,4 +1,4 @@
-// Findings of an engagement: recording them with evidence, and reading what others found.
+// Findings of an engagement: recording them with evidence, and reading those of others.
 import { No } from "../reach.mjs";
 import { scoreVector } from "../cvss.mjs";
 import { readWeakness } from "../cwe.mjs";

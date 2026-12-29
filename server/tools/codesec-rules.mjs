@@ -1,26 +1,28 @@
-// What to look for in code and in settings. One line per rule, so that a rule
-// is quick to read, to add and to doubt.
+// Rules for what to look for in code and in settings. Each rule is one entry:
 //
 // [id, group, languages, severity, CWE, pattern, why it matters, what to do instead, more]
-//   languages  families as code.mjs names them; "*" is every program
-//   severity   as it is without knowing where the value comes from; user input raises it, tests lower it
-//   more       arg: 1       this argument has to be put together at run time, a fixed text is fine; 0 is any,
-//                           -1 the last, "line" the rest of the statement
-//              built: true  the text that begins here has to be put together at run time
-//              with, also, without  must, or must not, appear in the call. lines and back look that many
-//                           lines further or before, block: to the end of the braces, chain: of the statement,
-//                           function: of the function
-//              names        one of the names in the call has to look like this
-//              later        this has to follow soon; NAME stands for group 1 of the pattern
-//              file, near   must match the file's name, or its text
-//              hint         a cheap first look: without it in the text, the slow pattern cannot fit
-//              input: true  only counts when user input reaches it
-//              flow: 1      find_risky_flows follows input into this argument; 0 means any of them,
-//                           "line" the rest of the statement, "text" the text that begins here
-//              text: true   also counts inside a string
-//              method: true the pattern is about the body of a method, not about a call
+//
+// languages: families as named in code.mjs; "*" means every programming language
+// severity: without knowing where the value comes from; user input raises it, tests lower it
+//
+// Options in `more`:
+// `arg: 1`: this argument has to be built at run time, a constant is fine. 0 is any
+// argument, -1 the last, "line" the rest of the statement
+// `built: true`: the string that starts here has to be built at run time
+// `with`, `also`, `without`: must, or must not, appear in the call. `lines` and `back` look
+// that many lines further or before, `block` to the end of the braces, `chain` to the end of
+// the statement, `function` in the whole function
+// `names`: one of the names in the call has to match this
+// `later`: this has to follow soon; NAME stands for group 1 of the pattern
+// `file`, `near`: must match the file's name, or its text
+// `hint`: a cheap first check; if the text does not contain it, the slow pattern is skipped
+// `input: true`: only counts if user input reaches it
+// `flow: 1`: find_risky_flows follows input into this argument. 0 means any argument, "line"
+// the rest of the statement, "text" the string that starts here
+// `text: true`: also counts inside a string
+// `method: true`: the pattern is about the body of a method, not about a call
 
-// A real statement, not a sentence with "select" in it.
+// Matches a real statement, not a sentence that contains "select".
 const SQL =
   /["'`]{1,3}\s{0,80}(?:WITH\s[^"'`]{1,200}?\sAS\s{0,3}\(\s{0,40})?(?:SELECT\s[^"'`]{1,400}?\sFROM\b|INSERT\s{1,9}(?:OR\s{1,3}\w{1,10}\s{1,3}|IGNORE\s{1,3})?INTO\s|REPLACE\s{1,9}INTO\s|UPDATE\s{1,9}[^\s"']{1,120}\s{1,40}SET\s|DELETE\s{1,9}FROM\s|(?:DROP|CREATE|ALTER|TRUNCATE)\s{1,9}(?:TABLE|DATABASE|USER|ROLE|VIEW|SCHEMA)\s|CALL\s{1,3}\w|EXEC(?:UTE)?\s{1,3}\w{1,60}\s|select\s[^"'`]{1,400}?\sfrom\s{1,9}[\w."`$[{%]{1,80}(?:\s{1,40}(?:as|where|order|group|limit|join|inner|left)\b|\s{0,9}["'`$])|insert\s{1,9}into\s{1,9}\S{1,80}\s{0,9}(?:\(|values)|update\s{1,9}\S{1,80}\s{1,9}set\s{1,9}\S{1,80}\s{0,3}=|delete\s{1,9}from\s{1,9}\S{1,80})/g;
 
@@ -4949,7 +4951,7 @@ export const CONFIG_RULES = [
 ];
 
 const inName = (shape) => (name) => shape.test(name);
-/** What a settings file is, by its name or by what stands in it; and how its comments look. */
+/** The kinds of settings files, recognized by name or content, and their comment syntax. */
 export const KINDS = [
   [
     "gha",

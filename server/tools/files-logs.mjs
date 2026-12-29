@@ -1,5 +1,5 @@
-// Log files of any size: what happened when, who stands out, and what looks
-// like an attack. Everything that is only a guess is called a lead.
+// Log files of any size: what happened when, who stands out, and what looks like an attack.
+// Anything that is only a guess is called a lead.
 import { No } from "../reach.mjs";
 import { count, decodeText, isText, line, many, piecesOf, sizeText, some } from "./files-bytes.mjs";
 import { kindOf } from "./files-kinds.mjs";
@@ -8,28 +8,27 @@ import { gunzipping } from "./files-zip.mjs";
 
 const MOST_BYTES = 2 * 2 ** 30;
 const MOST_TIME = 45_000;
-const LONGEST = 16_384; // characters of one line that are looked at
-const WHOLE = 48 << 20; // a JSON file that is one large value has to be read at once
-const KEPT = 100_000; // different values that are counted
-const MOST_RECORDS = 500_000; // of a JSON file that is one large value
-const MOST_LISTS = 2_000_000; // lists and objects in it; reading them all at once stops everything else meanwhile
+const LONGEST = 16_384; // max. characters read per line
+const WHOLE = 48 << 20; // max. bytes of a file with a single JSON value, which has to be read at once
+const KEPT = 100_000; // max. different values that are counted
+const MOST_RECORDS = 500_000; // max. records in a single JSON value
+const MOST_LISTS = 2_000_000; // max. lists and objects in it, because JSON.parse blocks the event loop
 
 // ---------------------------------------------------------------- lines
 
 /**
- * Many lines at a time, each as [number, text], also from a GZIP file. Every
- * text is a copy of its own: a part of a longer one would keep that in memory.
- * `state` learns how far it got.
+ * Yields batches of lines as [number, text], also from a GZIP file. Each text is a copy,
+ * because a slice would keep the whole string in memory. `state` records how far it got.
  */
 async function* linesOf(source, pause, state) {
   const until = Date.now() + MOST_TIME;
   const isPacked = kindOf(source).name === "GZIP";
-  const isWide = source.slice(0, 2).toString("hex") === "fffe"; // UTF-16, as Windows exports it
+  const isWide = source.slice(0, 2).toString("hex") === "fffe"; // UTF-16 as exported by Windows
   const pieces = isPacked
     ? gunzipping(source, {})
     : piecesOf(source, { start: isWide ? 2 : 0 }).map(([, bytes]) => bytes);
   let [rest, number, seen, isSkipping] = [Buffer.alloc(0), 0, 0, false];
-  const text = (bytes, from, to) => bytes.toString("latin1", from, Math.min(to, from + LONGEST)); // fast, and put right when a line is shown
+  const text = (bytes, from, to) => bytes.toString("latin1", from, Math.min(to, from + LONGEST)); // latin1 is fast; decoded properly when a line is shown
   for await (const piece of pieces) {
     seen += piece.length;
     const bytes = Buffer.concat([rest, isWide ? Buffer.from(piece.toString("utf16le")) : piece]);
@@ -43,7 +42,7 @@ async function* linesOf(source, pause, state) {
     }
     rest = bytes.subarray(at);
     if (rest.length > LONGEST) {
-      if (!isSkipping) found.push([++number, text(rest, 0, LONGEST)]); // the remainder of an endless line is left out
+      if (!isSkipping) found.push([++number, text(rest, 0, LONGEST)]); // drop the rest of an overlong line
       [rest, isSkipping] = [Buffer.alloc(0), true];
     }
     yield found;
@@ -56,18 +55,21 @@ async function* linesOf(source, pause, state) {
   if (rest.length && !isSkipping) yield [[++number, text(rest, 0, rest.length)]];
 }
 
-/** Log texts are bytes, one per letter, until they are shown. */
+/** Log lines are kept as latin1, one character per byte, and only decoded when shown. */
 const readable = (text, most = 220) => line(decodeText(Buffer.from(String(text), "latin1")), most);
 const asBytes = (text) => Buffer.from(text).toString("latin1");
-/** A short copy for what is remembered: a part of a line would keep the whole line in memory. */
+/** A short copy for values that are kept, because a slice would keep the whole line in memory. */
 const own = (text) => Buffer.from(text.slice(0, 300), "latin1").toString("latin1");
-/** A value of a JSON record as text. Objects are not asked, because a record can give them a "toString" that breaks. */
+/**
+ * A value of a JSON record as text. Objects are skipped, because a record can contain a
+ * "toString" that throws.
+ */
 const said = (value) =>
   value === undefined || value === null || typeof value === "object" ? "" : String(value);
 
 // ------------------------------------------------------------- counting
 
-/** Counts values, but not endlessly many different ones. */
+/** Counts values, with a limit on the number of different ones. */
 class Tally {
   #seen = new Map();
   more = 0;
@@ -92,7 +94,7 @@ class Tally {
   ];
 }
 
-/** Something that happened several times: how often, from whom, and the first few lines. */
+/** A repeated event: how often, from whom, and the first few lines. */
 class Signs {
   #found = new Map();
   #unit;
@@ -188,7 +190,7 @@ const SCANNERS =
 const HAS_SIGN =
   /[%'"<>{}$;|`(\\]|\.\.|\/\.|=|\/(?:wp-|etc|proc|php|cgi|admin|owa|solr|man|boa|HNAP|act|server|heap|debug|c99|r57|shell|cmd)|\.(?:bak|old|sql|swp|pem|key|p12|tf|ph|jsp|asp)/i;
 
-/** Attackers encode their input once or twice. */
+/** Decodes a request up to two times, because attackers encode their input once or twice. */
 function plainRequest(text) {
   if (!text.includes("%") && !text.includes("+")) return text;
   let out = text.replaceAll("+", " ");
@@ -217,7 +219,7 @@ function studyWeb() {
     new Tally(),
   ];
   const signs = new Signs();
-  const visitors = new Map(); // address -> what it did
+  const visitors = new Map(); // address -> its activity
   let sent = 0;
   return {
     name: "web access log",
@@ -309,7 +311,7 @@ function readAccess(text) {
   const match = ACCESS.exec(text);
   if (!match) {
     const broken =
-      /^(\S{1,100}) \S{1,100} \S{1,100} \[([^\]]{10,40})\] "((?:[^"\\]|\\.){0,8000})" (\d{3}) /.exec(text); // not even HTTP
+      /^(\S{1,100}) \S{1,100} \S{1,100} \[([^\]]{10,40})\] "((?:[^"\\]|\\.){0,8000})" (\d{3}) /.exec(text); // not even an HTTP request
     return (
       broken && {
         address: broken[1],
@@ -335,7 +337,7 @@ function readAccess(text) {
   };
 }
 
-/** The log of IIS names its own columns. */
+/** IIS logs name their columns in a header line. */
 function readerOfW3c(first) {
   let columns = first.slice(9).trim().split(/\s+/);
   const at = (parts, name) => parts[columns.indexOf(name)]?.replace(/^-$/, "");
@@ -393,7 +395,7 @@ function studySyslog() {
   const signs = new Signs();
   const tries = new Map(); // address -> { failed, users }
   const [accepted, after] = [[], []];
-  let names = 0; // user names that are remembered for all addresses
+  let names = 0; // user names remembered for all addresses together
   const failed = (address, user) => {
     failedBy.add(address);
     failedUsers.add(user);
@@ -675,7 +677,7 @@ function readEventXml(xml) {
   return { id, time, minute: time.slice(0, 16), computer: inTag(xml, "Computer").slice(0, 100), data };
 }
 
-/** The readable message of an exported event says the same in words. */
+/** The same fields in the readable message of an exported event. */
 const MESSAGE = {
   TargetUserName:
     /(?:New Logon|Account For Which Logon Failed|Target Account|New Account|Member|Account That Was Locked Out):[\s\S]{0,400}?Account Name:\s{1,10}([^\r\n]{1,100})/,
@@ -837,7 +839,7 @@ function studyCloud() {
 
 // ------------------------------------------------------------------ JSON
 
-/** A record as text again; one with too many lists inside each other cannot be written. */
+/** Converts a record back to text. JSON.stringify throws if it is nested too deeply. */
 const written = (value) => {
   try {
     return JSON.stringify(value) ?? "";
@@ -854,7 +856,7 @@ const pick = (record, names) => {
   return undefined;
 };
 
-/** Web servers and proxies name the same things in many ways. */
+/** Web servers and proxies use many different names for the same fields. */
 function webOf(record) {
   const status = Number(
     pick(record, [
@@ -1010,7 +1012,7 @@ function studyText() {
 
 // --------------------------------------------------------------- choosing
 
-/** Looks at the first lines and says how to read the rest. */
+/** Detects the format by the first lines and returns a reader for it. */
 function choose(first) {
   const texts = first.map(([, text]) => text).filter((text) => text.trim());
   const share = (read) => texts.filter((text) => read(text)).length / (texts.length || 1);
@@ -1044,7 +1046,7 @@ function choose(first) {
   };
 }
 
-/** Puts events back together that go over several lines. */
+/** Joins events that span several lines. */
 function joiner({ whole, isCsv, skip }) {
   let [start, held, size, isOpen] = [0, [], 0, false];
   const take = () => {
@@ -1054,17 +1056,17 @@ function joiner({ whole, isCsv, skip }) {
   };
   return function* (rows) {
     for (const [number, row] of rows) {
-      if (number <= skip) continue; // the names of the columns
+      if (number <= skip) continue; // the header with the column names
       if (!held.length) start = number;
       held.push(row);
       size += row.length;
       if (isCsv) {
-        if (row.split('"').length % 2 === 0) isOpen = !isOpen; // a quoted cell goes on in the next line
+        if (row.split('"').length % 2 === 0) isOpen = !isOpen; // an open quote means that the cell continues on the next line
         if (isOpen && size < 64_000) continue;
         isOpen = false;
         yield [start, take()];
       } else if (row.includes(whole[1])) {
-        // One line can hold many events, and one event can go over many lines.
+        // One line can contain many events, and one event can span many lines.
         let rest = take();
         for (let end = rest.indexOf(whole[1]); end >= 0; end = rest.indexOf(whole[1])) {
           yield [start, rest.slice(Math.max(0, rest.search(whole[0])), end + whole[1].length)];
@@ -1081,7 +1083,7 @@ const listIn = (value) =>
     ? value
     : [value?.Records, value?.records, value?.events, value?.Events].find(Array.isArray);
 
-/** CloudTrail and others write all records as one value. */
+/** For CloudTrail and others, which write all records as a single JSON value. */
 async function readWhole(source, pause) {
   const { name } = kindOf(source);
   const parts = [];

@@ -1,10 +1,9 @@
-// Which packages a project uses, read from the lockfiles and manifests of the
-// common package managers. The small readers for TOML, YAML, JSON and XML know
-// what such files contain, not the whole languages. A broken file costs its own
-// entries, never more.
+// Reads which packages a project uses from the lockfiles and manifests of the common package
+// managers. The small parsers for TOML, YAML, JSON and XML only support what such files
+// contain, not the whole languages. A broken file only affects its own entries.
 import path from "node:path";
 
-const plain = () => Object.create(null); // so that a key called __proto__ is only a key
+const plain = () => Object.create(null); // so that a key named __proto__ is just a key
 const endOfLine = (text, i) => {
   const end = text.indexOf("\n", i);
   return end < 0 ? text.length : end;
@@ -21,7 +20,10 @@ const TOML_WORD = /[^\s,\]}#=]{1,200}/y;
 const ESCAPES = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", e: "\x1b" };
 const DEEPEST = 40;
 
-/** Reads TOML: tables, lists of tables, text, lists and inline tables. A line it does not understand is skipped. */
+/**
+ * Parses TOML: tables, arrays of tables, strings, arrays and inline tables. Lines it does
+ * not understand are skipped.
+ */
 export async function readToml(text, breathe = async () => {}) {
   let i = 0;
   const root = plain();
@@ -131,7 +133,7 @@ export async function readToml(text, breathe = async () => {}) {
 
 const YAML_ITEM = /^-(?:\s|$)/;
 
-/** Reads YAML: maps and lists by indentation, quoted text, {…} and […] on one line. */
+/** Parses YAML: maps and lists by indentation, quoted strings, and {…} and […] on one line. */
 export async function readYaml(text, breathe = async () => {}) {
   const lines = text.split("\n").map((line) => line.replace(/\s{1,200}$/, ""));
   let n = 0;
@@ -157,7 +159,7 @@ export async function readYaml(text, breathe = async () => {}) {
       if (isList) {
         const rest = row.slice(1).trimStart();
         if (rest && keyOf(rest)[0] !== undefined && depth < DEEPEST) {
-          lines[n] = " ".repeat(lines[n].length - rest.length) + rest; // its first key stands beside the dash
+          lines[n] = " ".repeat(lines[n].length - rest.length) + rest; // the first key is on the same line as the dash
           found.push(await block(depth + 1));
         } else {
           n++;
@@ -243,7 +245,7 @@ function scalar(text) {
   return read(0);
 }
 
-/** JSON with comments and commas too many, as bun and many settings have it. */
+/** Parses JSON with comments and trailing commas, as used by bun and many config files. */
 export function readJsonc(text) {
   const parts = [];
   let from = 0;
@@ -270,7 +272,7 @@ const json = (text) => {
   }
 };
 
-/** The elements called `name` in an XML text: what stands inside each, and its attributes. */
+/** Finds the elements called `name` in an XML text and returns their content and attributes. */
 function xmlElements(text, name) {
   const found = [];
   const opens = new RegExp(`<${name}(?=[\\s/>])([^<>]{0,2000})>`, "g");
@@ -316,7 +318,7 @@ function packageLock(text, near) {
   const found = graph();
   const lock = JSON.parse(text);
   const entries = map(lock.packages);
-  /** Looks for a package the way Node does: beside the one that asks, then further out. */
+  /** Resolves a package the way Node does: next to the one that requires it, then in the folders above. */
   const resolve = (from, name) => {
     for (
       let at = from;
@@ -385,7 +387,7 @@ async function yarnLock(text, near, breathe) {
     kinds.flatMap((kind) => Object.entries(map(manifest[kind])).map(([name, range]) => `${name}@${range}`));
   if (/^__metadata:/m.test(text)) {
     const lock = await readYaml(text, breathe);
-    const inside = []; // what the workspaces of this project ask for
+    const inside = []; // the dependencies of this project's workspaces
     for (const [specs, entry] of Object.entries(lock)) {
       if (!isMap(entry) || !word(entry.resolution)) continue;
       const needs = Object.entries({ ...map(entry.dependencies) }).map(([name, range]) => `${name}@${range}`);
@@ -469,7 +471,7 @@ async function pnpmLock(text, near, breathe) {
   for (const [key, entry] of Object.entries({ ...map(lock.packages), ...map(lock.snapshots) })) {
     const [name, version] = pnpmName(key);
     if (!name || !version) continue;
-    if (lock.snapshots && !(key in lock.snapshots)) continue; // the same package stands there again with its needs
+    if (lock.snapshots && !(key in lock.snapshots)) continue; // `snapshots` lists the same package again, with its dependencies
     add(
       found,
       name,
@@ -528,8 +530,8 @@ function requirements(text, near, breathe, name) {
   const found = graph();
   const isDev = /(?:^|[-_.])(?:dev|develop|development|tests?|testing|lint|ci|docs?)(?:[-_.]|$)/i.test(
     base(name),
-  ); // "latest" is none of these
-  // A list can take in others. Those with a usual name are read by themselves.
+  ); // the boundaries keep "latest" from matching "test"
+  // A requirements file can include others. Those with a usual name are read separately.
   const whole = (list, depth) =>
     list.replace(/^\s{0,20}(?:-r|--requirement)[ =]{1,9}([^\s#]{1,200}).{0,200}$/gm, (_, other) =>
       depth > 3 || lockFormat(path.posix.join(folderOf(name), other)) ? "" : whole(near(other), depth + 1),
@@ -585,7 +587,7 @@ async function pipfileLock(text, near, breathe) {
   return found;
 }
 
-/** What a pyproject.toml asks for itself: [names, names for development] */
+/** The direct dependencies in a pyproject.toml: [names, names for development] */
 async function pythonAsks(near, breathe) {
   const { project, tool, "dependency-groups": groups } = await readToml(near("pyproject.toml"), breathe);
   const poetry = map(map(tool).poetry);
@@ -633,7 +635,7 @@ async function pythonLock(text, near, breathe) {
     const isDev =
       entry.category === "dev" ||
       (Array.isArray(entry.groups) && !entry.groups.some((group) => group === "main" || group === "default"));
-    const known = found.packages.has(name) ? `${name}@${word(entry.version)}` : name; // the same package can be there for two versions of Python
+    const known = found.packages.has(name) ? `${name}@${word(entry.version)}` : name; // the same package can be listed once per Python version
     if (word(entry.version))
       add(found, name, word(entry.version), needs, {
         key: known,
@@ -657,7 +659,7 @@ async function cargoLock(text, near, breathe, name, manifests = []) {
     const [own, version] = word(need).split(" ");
     return `${own}@${version ?? versions.get(own)?.[0]}`;
   };
-  // Cargo.lock does not say what only tests and builds need, but the manifests do.
+  // Cargo.lock does not show what is only needed for tests, but the manifests do.
   const [normal, dev] = [new Set(), new Set()];
   for (const manifest of manifests) {
     const read = await readToml(manifest, breathe);
@@ -707,9 +709,9 @@ function goMod(text, near) {
   for (const [name, [other, version]] of replaced) {
     if (!found.packages.has(name)) continue;
     if (version) Object.assign(found.packages.get(name), { name: other, version: version.replace(/^v/, "") });
-    else found.packages.delete(name); // a folder of this project
+    else found.packages.delete(name); // replaced by a local folder
   }
-  // Before Go 1.17 the manifest named only the direct ones; the sums know the rest.
+  // Before Go 1.17, go.mod listed only the direct dependencies. go.sum has the others.
   const [, minor] = text.match(/^go 1\.(\d+)/m) ?? [];
   if (!minor || +minor < 17) {
     for (const row of near("go.sum").split("\n")) {
@@ -976,7 +978,10 @@ function swiftResolved(text) {
   return found;
 }
 
-/** File names, the ecosystem as OSV calls it, and how to read them. Manifests count only where no lockfile lies beside them. */
+/**
+ * File names, the ecosystem as OSV calls it, and the parser. A manifest is only used if
+ * there is no lockfile next to it.
+ */
 const FORMATS = [
   [/^(?:package-lock|npm-shrinkwrap)\.json$/, "npm", packageLock],
   [/^yarn\.lock$/, "npm", yarnLock],
@@ -1011,7 +1016,7 @@ const lockFormat = (name) =>
   (/(?:^|\/)requirements\/[\w.-]{1,60}\.txt$/.test(name)
     ? FORMATS.find(([, , read]) => read === requirements)
     : undefined);
-/** Manifests whose versions are only known with a lockfile: what to say if there is none. */
+/** Manifests that need a lockfile to know the versions, and the names of these lockfiles. */
 const NEEDS_LOCK = [
   [
     "package.json",
@@ -1026,8 +1031,9 @@ const NEEDS_LOCK = [
 ];
 
 /**
- * All packages below a place. -> { files: [{ name, count }], packages: [{ ecosystem,
- * name, version, direct, dev, via, file, foreign }], loose, failed, without }
+ * All packages below a path.
+ * -> { files: [{ name, count }], packages: [{ ecosystem, name, version, direct, dev, via,
+ * file, foreign }], loose, failed, without }
  */
 export async function readPackages(
   folder,
@@ -1050,7 +1056,7 @@ export async function readPackages(
     }
     if (!read) {
       const locks = NEEDS_LOCK.find(([manifest]) => manifest === base(name))[1];
-      // In a workspace, the lockfile lies in a folder further up.
+      // In a workspace, the lockfile is in a folder further up.
       const isLocked = [...parents(folderOf(name))].some((dir) =>
         locks.some((lock) => names.has(dir + lock)),
       );
@@ -1092,7 +1098,10 @@ export async function readPackages(
   return result;
 }
 
-/** What a manifest asks for by itself: [{ name, version, dev }]. The versions are ranges as they stand there. */
+/**
+ * The direct dependencies in a manifest: [{ name, version, dev }]. The versions are ranges
+ * as written there.
+ */
 export async function asksFor(name, text, breathe) {
   const own = base(name);
   const take = (entries, dev = false) =>
@@ -1176,7 +1185,10 @@ function* parents(dir) {
   }
 }
 
-/** Works out what is direct, what only development needs, and through what the rest came in. */
+/**
+ * Determines which packages are direct, which are only for development, and which package
+ * pulled in the others.
+ */
 function settle({ packages, roots, devRoots, loose }) {
   const seen = new Map(); // key -> { via, dev }
   for (const [start, dev] of [
@@ -1232,11 +1244,11 @@ const PURL = {
   Pub: "pub",
   SwiftURL: "swift",
 };
-/** The address of a package version that all tools understand: pkg:npm/lodash@4.17.21 */
+/** The package URL (purl), a format that all tools understand: pkg:npm/lodash@4.17.21 */
 export const purlOf = ({ ecosystem, name, version }) =>
   `pkg:${PURL[ecosystem]}/${encode(ecosystem === "Maven" ? name.replace(":", "/") : name)}@${encode(version)}`;
 
-/** Which of two versions is newer: below 0 if it is `b`. Good enough for the numbers in real versions. */
+/** Compares two versions: below 0 if `b` is newer. Good enough for real version numbers. */
 export function compareVersions(a, b) {
   const [left, right] = [a, b].map(
     (version) =>

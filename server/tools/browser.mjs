@@ -1,4 +1,5 @@
-// Using websites the way a person does. See server/browser.mjs for how it works.
+// Tools for using websites the way a person does. See server/browser.mjs for the
+// implementation.
 import { No, assertReadable } from "../reach.mjs";
 
 const number = { type: "integer", description: "The number in [brackets] from the page's outline" };
@@ -12,7 +13,10 @@ const openPage = ({ app, task, lane }) => {
   return page;
 };
 
-/** Opening a page. Without internet access, and for this computer's own servers, you are asked first. */
+/**
+ * Checks whether a page may be opened. Without internet access, and for servers on this
+ * computer, the user is asked first.
+ */
 async function mayOpen(context, url, page) {
   const { task, engagement, leave } = context;
   const { hostname, port, protocol } = url;
@@ -46,7 +50,10 @@ async function mayOpen(context, url, page) {
     throw new No("The user does not want that website to be opened.");
 }
 
-/** Clicking and typing can have effects, so you allow it once for every website. `always` asks every time and shows `text` in full. */
+/**
+ * Clicking and typing can have effects, so the user allows it once per website. With
+ * `always` they are asked every time and see `text` in full.
+ */
 async function mayAct(context, page, what, { always, text } = {}) {
   const { engagement, leave, mayRun } = context;
   const { host, href } = new URL(page.url);
@@ -72,7 +79,7 @@ async function mayAct(context, page, what, { always, text } = {}) {
 
 const nameOf = ({ role, name }) => `${role} "${name}"`;
 
-// For the checks: the practice target, with a list that it does not have by itself.
+// For the tool checks: the practice target, and the same page with a dropdown list added.
 const OPEN = [["browser_open", { url: "PRACTICE/" }]];
 const WITH_LIST = [
   ...OPEN,

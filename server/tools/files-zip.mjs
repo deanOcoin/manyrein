@@ -1,5 +1,5 @@
-// ZIP, TAR and GZIP: what is in them, what is odd about them, and single
-// entries. Nothing is written anywhere, so no name in an archive can do harm.
+// ZIP, TAR and GZIP: lists their entries, finds what is suspicious, and reads single
+// entries. Nothing is written to disk, so unsafe names in an archive do no harm.
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import { No } from "../reach.mjs";
@@ -28,10 +28,10 @@ import { kindOf } from "./files-kinds.mjs";
 import { describePackage, readable } from "./files-package.mjs";
 
 const MOST_ENTRIES = 50_000;
-const MOST_PARTS = 20_000; // GZIP files that were put behind each other
-const ENTRY_MOST = 64 << 20; // bytes of one entry that are unpacked
-const STREAM_MOST = 4 * 2 ** 30; // bytes of a packed TAR that are walked through
-const NAME_MOST = 4096; // characters of one name
+const MOST_PARTS = 20_000; // max. concatenated members in a GZIP file
+const ENTRY_MOST = 64 << 20; // max. bytes of one entry after decompression
+const STREAM_MOST = 4 * 2 ** 30; // max. bytes read from a compressed TAR
+const NAME_MOST = 4096; // max. characters of one name
 const SHOWN = 80;
 const TEXT_SHOWN = 20_000;
 const [LOCAL, CENTRAL] = [0x04034b50, 0x02014b50];
@@ -49,7 +49,7 @@ const METHODS = {
 
 // ------------------------------------------------------------------- ZIP
 
-/** The end mark of a ZIP file sits at its end, unless something was appended. */
+/** Finds the end record of a ZIP file. It is at the end of the file unless something was appended. */
 function findEnd(source) {
   const mark = Buffer.from("PK\x05\x06", "latin1");
   let tries = 10_000;
@@ -62,7 +62,7 @@ function findEnd(source) {
       at = at ? bytes.lastIndexOf(mark, at - 1) : -1
     ) {
       if (last < 0) last = at;
-      if (start + at + 22 + numbersIn(bytes).u16(at + 20) === source.size) return start + at; // fits exactly
+      if (start + at + 22 + numbersIn(bytes).u16(at + 20) === source.size) return start + at; // ends exactly at the end of the file
     }
     if (last >= 0) return start + last;
     if (!start || source.size - start > 256 * PAGE) return undefined;
@@ -85,13 +85,13 @@ function centralEntry(bytes, at, shift) {
     crc: u32(at + 16),
     packed: u32(at + 20),
     size: u32(at + 24),
-    mode: bytes[at + 5] === 3 || bytes[at + 5] === 19 ? u32(at + 38) >>> 16 : 0, // only Unix and macOS store one
+    mode: bytes[at + 5] === 3 || bytes[at + 5] === 19 ? u32(at + 38) >>> 16 : 0, // only Unix and macOS store a mode
     at: u32(at + 42),
     next: at + 46 + nameSize + extraSize + commentSize,
   };
   for (let from = at + 46 + nameSize; from + 4 <= at + 46 + nameSize + extraSize; from += 4 + u16(from + 2)) {
     if (u16(from) === 1) {
-      let value = from + 4; // only the numbers that did not fit are here, in this order
+      let value = from + 4; // only the values that did not fit are here, in this order
       for (const key of ["size", "packed", "at"])
         if (entry[key] === 0xffffffff) [entry[key], value] = [u64(value), value + 8];
     }
@@ -106,7 +106,7 @@ function centralEntry(bytes, at, shift) {
   });
 }
 
-/** Without the list at the end, the entries can still be found one after the other. */
+/** If the central directory is missing, the entries can still be found one after another. */
 async function walkLocal(source, pause) {
   const entries = [];
   const mark = Buffer.from("PK\x03\x04", "latin1");
@@ -125,7 +125,7 @@ async function walkLocal(source, pause) {
     const start = at + 30 + u16(26) + u16(28);
     let packed = u32(18);
     if (!packed || start + packed > source.size) {
-      let from = start; // the size follows the data, so the next mark has to tell
+      let from = start; // the size comes after the data, so search for the next signature
       let next = -1;
       while (from < source.size && next < 0) {
         const bytes = source.slice(from, 1 << 16);
@@ -159,7 +159,10 @@ async function walkLocal(source, pause) {
 const LOST =
   "The list at the end of the archive is missing, so it is cut off or damaged. These entries were found by walking through the file.";
 
-/** -> { entries, comment, start, end, leads }: `start` and `end` say where in the file the archive lies. */
+/**
+ * -> { entries, comment, start, end, leads }: `start` and `end` are the offsets of the
+ * archive in the file.
+ */
 export async function readZip(source, pause) {
   const end = findEnd(source);
   const leads = [];
@@ -191,7 +194,7 @@ export async function readZip(source, pause) {
   const start = [listEnd - size, offset].find((at) => at >= 0 && isList(at));
   const entries = [];
   if (start !== undefined) {
-    const shift = Math.max(0, start - offset); // something was put in front of the archive
+    const shift = Math.max(0, start - offset); // something was prepended to the archive
     const list = source.slice(start, listEnd - start);
     for (
       let at = 0;
@@ -214,7 +217,7 @@ export async function readZip(source, pause) {
   const comment = decodeText(source.slice(end + 22, u16(20)));
   const first = entries.reduce((lowest, entry) => Math.min(lowest, entry.at), start ?? end);
   if (first > 0 && numbersIn(source.slice(0, 4)).u32(0) === LOCAL) {
-    // The list belongs to an archive inside of this one, whose own list is gone.
+    // The central directory belongs to a nested archive, and the one of this archive is missing.
     const own = await walkLocal(source, pause);
     if (own.length)
       return { entries: own, comment: "", start: 0, listStart: source.size, end: source.size, leads: [LOST] };
@@ -222,7 +225,7 @@ export async function readZip(source, pause) {
   return { entries, comment, start: first, listStart: start ?? end, end: end + 22 + u16(20), leads };
 }
 
-/** -> { bytes, cut, broken }: the unpacked content of one entry. */
+/** Decompresses one entry. -> { bytes, cut, broken } */
 export async function zipBytes(source, entry, most = ENTRY_MOST) {
   const { u16, u32 } = numbersIn(source.slice(entry.at, 30));
   if (u32(0) !== LOCAL) return { bytes: Buffer.alloc(0), broken: "there is no entry where the list says" };
@@ -255,7 +258,7 @@ const TRAVERSAL = /(?:^|[\\/])\.\.(?:[\\/]|$)|^[\\/]|^[A-Za-z]:[\\/]?|\0/;
 const DISGUISE =
   /\.(?:pdf|docx?|xlsx?|jpe?g|png|txt|mp[34]|html?)[\s._-]{0,200}\.(?:exe|scr|com|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|ps1|jar|msi|pif|app|command)$/i;
 
-/** What is unsafe or unusual about a list of entries, whatever the archive. */
+/** Finds what is unsafe or unusual in a list of entries, for any archive format. */
 function oddities(entries, packedTotal) {
   const leads = [];
   const tell = (list, one, what) =>
@@ -304,7 +307,7 @@ function oddities(entries, packedTotal) {
   return leads;
 }
 
-/** Oddities that only a ZIP file can have: its two lists can contradict each other. */
+/** Checks that only apply to ZIP: the local headers and the central directory can contradict each other. */
 async function zipOddities(source, zip, pause) {
   const leads = [];
   const { entries } = zip;
@@ -401,7 +404,7 @@ function isTarHeader(bytes) {
   return sum === octal(bytes.subarray(148, 156));
 }
 
-/** A plain file as something that can be taken from piece by piece. */
+/** A reader for an uncompressed file, with take() and skip(). */
 const fromFile = (source) => {
   let at = 0;
   return {
@@ -416,12 +419,12 @@ const fromFile = (source) => {
   };
 };
 
-/** The same for what comes out of a packed file. */
+/** The same for a decompressed stream. */
 function fromStream(pieces) {
   const stream = pieces[Symbol.asyncIterator]();
   let [rest, passed] = [Buffer.alloc(0), 0];
   const isOver = () => passed > STREAM_MOST;
-  /** What is there at the moment, at most `size` bytes; nothing at the end. */
+  /** Returns the bytes that are available, at most `size`, or undefined at the end. */
   const next = async (size) => {
     if (isOver()) return undefined;
     while (!rest.length) {
@@ -453,7 +456,7 @@ function fromStream(pieces) {
   };
 }
 
-/** What a PAX header says about the next entry: "23 path=some/long/name" */
+/** Parses a PAX header with fields for the next entry: "23 path=some/long/name" */
 function paxFields(bytes) {
   const fields = {};
   for (let at = 0; at < bytes.length;) {
@@ -546,7 +549,10 @@ function tarOddities(entries) {
 
 // ------------------------------------------------------------------ GZIP
 
-/** -> { start, name, comment, time, system }: where the packed data of a GZIP member begins. */
+/**
+ * Parses the header of a GZIP member. `start` is where the compressed data begins.
+ * -> { start, name, comment, time, system }
+ */
 function gzipHeader(source, at = 0) {
   const bytes = source.slice(at, 65_536);
   if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return undefined;
@@ -571,7 +577,7 @@ function gzipHeader(source, at = 0) {
   };
 }
 
-/** All unpacked pieces of a GZIP file, member by member. `state.end` learns where the last one ends. */
+/** Decompresses a GZIP file member by member. `state.end` is set to the end of the last one. */
 export async function* gunzipping(source, state = {}) {
   let header = gzipHeader(source);
   for (let parts = 0; header; parts++) {
@@ -593,13 +599,13 @@ export async function* gunzipping(source, state = {}) {
 
 // --------------------------------------------------------------- showing
 
-/** The end of a long name matters most. */
+/** Shortens a long name but keeps its end, which matters most. */
 const shortName = (name) =>
   name.length > 200 ? `${line(name.slice(0, 120), 120)}…${line(name.slice(-79), 80)}` : line(name, 200);
 const entryLine = ({ name, size, isFolder, encrypted, link, type, isLink }) =>
   `${isFolder ? "folder" : count(size)}  ${shortName(name)}${encrypted ? " (encrypted)" : ""}${link ? ` -> ${line(link, 100)}` : isLink ? " (link)" : ""}${type === "device" || type === "pipe" || type === "hard link" ? ` (${type})` : ""}`;
 
-/** Small archives in full; large ones by folder, because nobody reads thousands of names. */
+/** Lists small archives in full and large ones by folder, because nobody reads thousands of names. */
 function listing(entries, folder) {
   const inside = folder ? entries.filter(({ name }) => name.startsWith(folder)) : entries;
   const files = inside.filter((entry) => !entry.isFolder || entry.link);
@@ -628,7 +634,7 @@ function listing(entries, folder) {
   ].join("\n\n");
 }
 
-/** One entry as text if it can be read, otherwise what it is. */
+/** Shows an entry as text if it is readable, otherwise what it is. */
 function showContent(name, { bytes, cut, broken }, size = bytes.length) {
   const head = `${line(name, 200)}: ${sizeText(size)}${cut ? `, only the first ${sizeText(bytes.length)} unpacked` : ""}${broken ? `. Not everything could be read: ${broken}` : ""}`;
   if (!bytes.length) return head;
@@ -724,7 +730,7 @@ function report(source, name, facts, leads, list) {
 
 async function describeTar(source, open, kind, wanted, pause) {
   const entries = [];
-  const kept = new Map(); // small text files that say what kind of package this is
+  const kept = new Map(); // small text files that show which kind of package this is
   let found;
   const from = open();
   const { broken, more } = await walkTar(
@@ -857,7 +863,7 @@ const HOW = {
   "CPIO archive": "cpio -tv",
 };
 
-/** `wanted` may lead into archives inside the archive: "lib/inner.zip!/readme.txt" */
+/** `wanted` may point into nested archives: "lib/inner.zip!/readme.txt" */
 export async function describeArchive(source, wanted = "", pause, depth = 0) {
   const kind = kindOf(source);
   const [outer, ...inner] = wanted.split("!/");
@@ -884,7 +890,7 @@ export async function describeArchive(source, wanted = "", pause, depth = 0) {
   );
 }
 
-/** The bytes of one entry, whatever the archive. */
+/** Reads the bytes of one entry from any kind of archive. */
 async function contentOf(source, wanted, pause) {
   const kind = kindOf(source).name;
   if (kind === "GZIP") {

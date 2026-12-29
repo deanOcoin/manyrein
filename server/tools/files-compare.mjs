@@ -1,5 +1,5 @@
-// What differs between two files: lines of texts, bytes of everything else,
-// and what the headers of programs, archives and pictures say.
+// Compares two files: lines for texts, bytes for everything else, and the headers of
+// programs, archives and pictures.
 import { createHash } from "node:crypto";
 import { No } from "../reach.mjs";
 import {
@@ -20,21 +20,24 @@ import { describePicture } from "./files-picture.mjs";
 import { describeArchive } from "./files-zip.mjs";
 
 const MOST_TEXT = 16 << 20;
-const MOST_LINES = 2_000_000; // of both texts
+const MOST_LINES = 2_000_000; // both texts together
 const MOST_BYTES = 2 * 2 ** 30;
-const MOST_EDITS = 1500; // in one part between two lines that are the same
-const AROUND = 3; // unchanged lines that are shown around a change
-const SHOWN = 400; // lines of the answer
+const MOST_EDITS = 1500; // per section between two matching lines
+const AROUND = 3; // unchanged lines shown around a change
+const SHOWN = 400; // max. lines in the answer
 
 // ----------------------------------------------------------------- lines
 
-/** The shortest way from a to b (Myers). -> [[i, j], …] of lines that stay, or nothing if it is too long. */
+/**
+ * Shortest edit script from a to b (Myers). -> [[i, j], …] of the unchanged lines, or
+ * undefined if there are too many edits.
+ */
 function shortest(a, b) {
   const most = Math.min(MOST_EDITS, a.length + b.length);
   const reach = new Int32Array(2 * most + 3);
   const trail = [];
   for (let d = 0; d <= most; d++) {
-    trail.push(reach.slice(most - d, most + d + 3)); // only the part that this step can use
+    trail.push(reach.slice(most - d, most + d + 3)); // only the part this step can reach
     for (let k = -d; k <= d; k += 2) {
       const at = k + most + 1;
       let i = k === -d || (k !== d && reach[at - 1] < reach[at + 1]) ? reach[at + 1] : reach[at - 1] + 1;
@@ -63,8 +66,9 @@ function walkBack(trail, i, j) {
 }
 
 /**
- * What is the same in both: [line of a, line of b, how many]. Lines that appear
- * once in both texts are safe marks; the parts between them are compared on their own.
+ * Finds the matching runs of lines: [line in a, line in b, how many]. Lines that appear
+ * exactly once in both texts are used as anchors, and the sections between them are compared
+ * separately (patience diff).
  */
 async function matching(a, b, pause, startA = 0, startB = 0, depth = 0) {
   await pause();
@@ -97,7 +101,7 @@ async function matching(a, b, pause, startA = 0, startB = 0, depth = 0) {
   return found;
 }
 
-/** The longest list of such marks that is in the same order in both. */
+/** The longest list of such anchors that has the same order in both texts. */
 function uniqueMarks(a, b) {
   const places = (list) => {
     const seen = new Map();
@@ -108,7 +112,7 @@ function uniqueMarks(a, b) {
   const pairs = [...inA]
     .filter(([text, i]) => i >= 0 && inB.get(text) >= 0)
     .map(([text, i]) => [i, inB.get(text)]);
-  const piles = []; // the smallest end of a list of each length
+  const piles = []; // for each length, the list with the smallest end
   const before = new Int32Array(pairs.length).fill(-1);
   pairs.forEach(([, y], n) => {
     let [low, high] = [0, piles.length];
@@ -125,7 +129,7 @@ function uniqueMarks(a, b) {
   return chosen.reverse();
 }
 
-/** Like diff -u. Very long lines only show the place where they differ. */
+/** Like diff -u. Very long lines are cut to the place where they differ. */
 export async function unifiedDiff(textA, textB, pause) {
   const split = (text) => (text === "" ? [] : text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n"));
   const [a, b] = [split(textA), split(textB)];
@@ -190,7 +194,7 @@ const plain = (text) =>
 
 // ----------------------------------------------------------------- bytes
 
-/** The places where bytes differ, put together when they are close. */
+/** Finds the places where the bytes differ and merges those that are close together. */
 async function differences(a, b, pause) {
   const end = Math.min(a.size, b.size, MOST_BYTES);
   const places = [];
@@ -212,7 +216,7 @@ async function differences(a, b, pause) {
   return { total, places, end };
 }
 
-/** Texts about both files, so that the differences between them can be named. */
+/** Describes both files as text, so that the descriptions can be compared. */
 async function descriptions(a, b, kind, pause) {
   const describe = async (source) => {
     const own = { ...source, name: "file" };
@@ -227,7 +231,7 @@ async function descriptions(a, b, kind, pause) {
   try {
     return [await describe(a), await describe(b)];
   } catch (error) {
-    if (error instanceof No) return ["", ""]; // damaged or of a kind without a description
+    if (error instanceof No) return ["", ""]; // damaged, or a kind without a description
     throw error;
   }
 }

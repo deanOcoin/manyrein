@@ -1,5 +1,5 @@
-// What pictures and sound files say about themselves besides what they show:
-// camera, software, place, comments, and data behind the end of the picture.
+// Metadata of pictures and sound files: camera, software, place, comments, and data after
+// the end of the picture.
 import { crc32 } from "node:zlib";
 import { decodeBytes } from "./charset.mjs";
 import {
@@ -17,8 +17,8 @@ import {
   wideTextAt,
 } from "./files-bytes.mjs";
 
-const MOST = 64 << 20; // bytes of one picture that are read
-const TEXT = 1 << 20; // bytes of one text that is packed inside
+const MOST = 64 << 20; // max. bytes read of one picture
+const TEXT = 1 << 20; // max. bytes of one compressed text
 const FACTS = 40;
 
 // ----------------------------------------------------------------- EXIF
@@ -54,7 +54,7 @@ const TAGS = {
 const SIZES = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8]; // bytes per value of each TIFF type
 const [EXIF, GPS] = [0x8769, 0x8825];
 
-/** One directory of a TIFF structure: tag -> { type, bytes, numbers } */
+/** Reads one directory (IFD) of a TIFF structure: tag -> { type, bytes, numbers } */
 function readDirectory(bytes, at, little) {
   const { u16, u32, i32, double } = numbersIn(bytes, little);
   const tags = new Map();
@@ -94,7 +94,7 @@ function tagText(tag, { type, bytes, numbers }, little) {
   return numbers.map((number) => +number.toFixed(4)).join(" ");
 }
 
-/** Degrees, minutes and seconds as one number with a sign. */
+/** Converts degrees, minutes and seconds to a signed decimal number. */
 function degrees(value, side) {
   const [d = NaN, m = 0, s = 0] = value?.numbers ?? [];
   const sum = d + (m || 0) / 60 + (s || 0) / 3600;
@@ -122,7 +122,7 @@ function positionOf(tags) {
     .join("")}`;
 }
 
-/** What a TIFF structure tells; EXIF data is one too. */
+/** Reads the metadata of a TIFF structure, which is also the format of EXIF data. */
 function readTiff(bytes) {
   const mark = bytes.toString("latin1", 0, 2);
   if (mark !== "II" && mark !== "MM") return [];
@@ -203,7 +203,7 @@ function iptcFacts(bytes) {
   return facts.filter(Boolean);
 }
 
-/** Photoshop keeps its own list of blocks in a JPEG; one of them is IPTC. */
+/** Photoshop stores its own list of blocks in a JPEG. One of them is IPTC. */
 function photoshopFacts(bytes) {
   const { u16, u32 } = numbersIn(bytes, false);
   for (let at = 0; bytes.toString("latin1", at, at + 4) === "8BIM";) {
@@ -218,7 +218,7 @@ function photoshopFacts(bytes) {
 
 // ----------------------------------------------------------------- JPEG
 
-/** What one of the blocks in front of the picture tells. */
+/** Describes one of the segments before the picture data. */
 function extraFacts(marker, data) {
   const start = data.toString("latin1", 0, 40);
   if (marker === 0xfe) return [named("Comment", line(untilZeros(decodeText(data)), 2000))];
@@ -260,7 +260,10 @@ function readJpeg(source) {
   return { size, facts, leads, end };
 }
 
-/** The packed picture runs up to the next real marker: restarts and stuffed zeros belong to it. */
+/**
+ * Finds the end of the compressed picture data: the next marker that is not a restart marker
+ * or a stuffed zero byte.
+ */
 function afterScan(bytes, start) {
   for (let at = bytes.indexOf(0xff, start); at >= 0; at = bytes.indexOf(0xff, at)) {
     const next = bytes[at + 1];
@@ -283,7 +286,7 @@ async function pngText(type, data) {
   const name = line(data.toString("latin1", 0, zero), 80);
   const packed = type === "zTXt" || (type === "iTXt" && data[zero + 1] === 1);
   let start = zero + (type === "tEXt" ? 1 : type === "zTXt" ? 2 : 3);
-  if (type === "iTXt") for (let i = 0; i < 2; i++) start = data.indexOf(0, start) + 1 || data.length; // language and translated name
+  if (type === "iTXt") for (let i = 0; i < 2; i++) start = data.indexOf(0, start) + 1 || data.length; // skip the language and the translated keyword
   const bytes = packed ? (await unpack("zlib", data.subarray(start), TEXT)).bytes : data.subarray(start);
   if (/^XML:com\.adobe\.xmp$/.test(name)) return xmpFacts(bytes.toString("utf8"));
   if (/^Raw profile type (?:exif|APP1)$/i.test(name))
@@ -307,7 +310,10 @@ function crcOn(state, bytes) {
   return state;
 }
 
-/** A changed width or height no longer fits the checksum of the header; the old one can be found again. */
+/**
+ * If the width or height was changed, the checksum of the header no longer matches. The
+ * original value can be found by trying.
+ */
 function trueSize(header, sum) {
   for (const [at, name] of [
     [8, "height"],
@@ -369,7 +375,10 @@ async function readPng(source, pause) {
   return { size, facts, leads, end };
 }
 
-/** Unpacks the pixels once: is there more than the header says, and do the lowest bits spell something? */
+/**
+ * Decompresses the pixels once and checks whether there is more data than the header says,
+ * and whether the lowest bits contain a message.
+ */
 async function lookIntoPixels(source, { width, height, depth, color, interlaced }, data, pause) {
   const bits = (CHANNELS[color] ?? 0) * depth;
   const row = Math.ceil((width * bits) / 8) + 1;
@@ -418,7 +427,10 @@ const ORDERS = {
   4: [[0, 1, 2], [2, 1, 0], [0, 1, 2, 3], [0], [1], [2], [3]],
 };
 
-/** Text or a file in the lowest bit of each color. A lead: real photos do not spell words there. */
+/**
+ * Finds text or a file hidden in the lowest bit of each color. Only a lead, but real photos
+ * do not contain words there.
+ */
 function lowBits(samples, names, sampleSize = 1) {
   const step = names.length * sampleSize;
   const found = [];
@@ -502,7 +514,7 @@ function readBmp(source) {
       `The file holds ${many((source.size - start) / row - height, "more row")} of pixels than its height says.`,
     );
   if (isPlain && bits >= 24 && row <= 1 << 20) {
-    // Rows are stored from the bottom up, and programs that hide something begin at either end.
+    // Rows are stored from the bottom up, and tools that hide data start at either end.
     const rows = Array.from({ length: Math.min(height, Math.ceil(9000 / width)) }, (_, y) => y);
     for (const order of [rows, rows.map((y) => height - 1 - y)])
       leads.push(
@@ -523,7 +535,7 @@ function readTiffFile(source) {
   return { size: width && height ? `${width} x ${height}` : "", facts: readTiff(bytes), leads: [] };
 }
 
-/** WebP keeps its extras in blocks behind the picture. */
+/** WebP stores its metadata in chunks after the picture. */
 function readWebp(source) {
   const facts = [];
   let size = "";
@@ -632,7 +644,7 @@ function readMp3(source) {
   return { facts: [...new Set(facts)], leads: [] };
 }
 
-/** Pictures of other kinds: EXIF and XMP look the same wherever they are. */
+/** For other picture formats: EXIF and XMP look the same in all of them. */
 function readOther(source) {
   const bytes = source.slice(0, 16 << 20);
   const exif = bytes.indexOf("Exif\0\0", 0, "latin1");
@@ -656,7 +668,7 @@ const READERS = [
   [/^MP3/, readMp3],
 ];
 
-/** -> { size, facts, leads, end }: `end` is where the picture ends, if that can be told. */
+/** -> { size, facts, leads, end }: `end` is the offset where the picture ends, if known. */
 export async function describePicture(source, kind, pause) {
   const read = READERS.find(([pattern]) => pattern.test(kind.name))?.[1] ?? readOther;
   const found = await read(source, pause);

@@ -1,4 +1,4 @@
-// Know-how for security work: short guides, checklists that remember what was
+// Reference material for security work: short guides, checklists that remember what was
 // done, and questions for a threat model. Nothing here touches a target.
 import { createHash } from "node:crypto";
 import { readWeakness } from "../cwe.mjs";
@@ -28,7 +28,7 @@ const plain = (text) =>
 const namesOf = ({ id, name, also }) =>
   [id, name, ...name.split(/[(),]/), ...also.split(",")].map(plain).filter(Boolean);
 
-/** How alike two words are, by the pairs of letters they share: 0 to 1. A typo costs little. */
+/** Similarity of two words from 0 to 1, by the letter pairs they share, so that a typo matters little. */
 function alike(a, b) {
   const pairs = (word) =>
     Array.from({ length: Math.max(0, word.length - 1) }, (_, i) => word.slice(i, i + 2));
@@ -43,7 +43,7 @@ const FILLING = new Set(
   ),
 );
 
-/** The guide that is meant, or the ones that come closest. -> { guide, near } */
+/** Finds the guide for a topic, or the closest ones. -> { guide, near } */
 export function findGuide(topic) {
   const wanted = plain(topic).slice(0, 200);
   const exact = GUIDES.find((guide) => namesOf(guide).includes(wanted));
@@ -64,7 +64,8 @@ export function findGuide(topic) {
     return fits + Math.max(...names.map((name) => alike(words.join(" "), name)));
   };
   const near = GUIDES.map((guide) => [score(guide), guide]).sort((a, b) => b[0] - a[0]);
-  // One that is clearly ahead was meant: "sql injecton", "how do I test an upload".
+  // Accept the best match only if it is clearly ahead: "sql injecton", "how do I test an
+  // upload".
   return near[0][0] > 1.6 && near[0][0] > near[1][0] * 1.35
     ? { guide: near[0][1] }
     : { near: near.slice(0, 5).map(([, guide]) => guide) };
@@ -97,12 +98,12 @@ const listed = ({ id, about }) => `- ${id}: ${about}`;
 
 const AREAS = Object.keys(CHECKLISTS);
 const RESULTS = ["clean", "found", "not applicable", "open"];
-/** One set of marks per engagement, or per project folder. */
+/** One file per engagement or project folder. */
 const placeOf = ({ engagementId, cwd = "" }) =>
   `checklists/${engagementId ?? createHash("sha256").update(cwd).digest("hex").slice(0, 16)}.json`;
 const itemsOf = (area) => CHECKLISTS[area].groups.flatMap(([, items]) => items);
 
-/** What was looked at so far, for the app's screens: { area: { item: { result, note, at, by } } } */
+/** Checklist progress for the app's screens: { area: { item: { result, note, at, by } } } */
 export const checklistOf = (store, task) => store.read(placeOf(task), {});
 
 function readArea(value) {
@@ -126,7 +127,7 @@ const counted = (area, marks = {}) => {
   return `${done} of ${items.length} done${found ? `, ${found} with a finding` : ""}`;
 };
 
-/** Open points with their advice, and in short what is done. */
+/** Lists the open items with their advice, and the finished ones in short. */
 function showChecklist(area, marks = {}) {
   const { name, groups } = CHECKLISTS[area];
   const open = groups

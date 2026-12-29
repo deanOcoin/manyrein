@@ -1,11 +1,11 @@
-// Old Office files are a small file system of their own (OLE, compound file).
-// Macros of new Office files are kept in one as well.
+// Old Office files are a small file system of their own (OLE, compound file). New Office
+// files also store their macros in one.
 import { No } from "../reach.mjs";
 import { count, decodeText, line, lines, many, numbersIn, some, textAt } from "./files-bytes.mjs";
 
 const MOST_ENTRIES = 20_000;
-const MOST_CODE = 5_000_000; // characters of all macros together
-const CHUNK = 4096; // bytes that one packed piece of a macro may become
+const MOST_CODE = 5_000_000; // max. characters of all macros together
+const CHUNK = 4096; // max. bytes of one macro chunk after decompression
 const FREE = 0xfffffff0; // sector numbers from here on have a special meaning
 
 /** -> [{ path, size, isFolder, read(most) }] */
@@ -30,7 +30,7 @@ export function readOle(source) {
     n = more.u32(size - 4);
   }
   const fat = table(own);
-  /** The sectors of one stream in order; a chain that bites its own tail ends. */
+  /** Follows the sector chain of a stream and stops if it loops. */
   const chain = (first, links, most) => {
     const seen = new Set();
     for (
@@ -58,7 +58,7 @@ export function readOle(source) {
   };
   const root = entry(0);
   const shortFat = numbersIn(join(chain(head.u32(60), fat, 8192), Infinity));
-  let shared; // short streams share one long stream
+  let shared; // short streams are stored inside one long stream
   const read = ({ start, size: length }, most = 16 << 20) => {
     const want = Math.min(length, most);
     if (length >= head.u32(56)) return join(chain(start, fat, Math.ceil(want / size)), want);
@@ -84,7 +84,7 @@ export function readOle(source) {
   return found;
 }
 
-/** The packing of macro source code. */
+/** Decompresses macro source code. */
 function unpackMacro(bytes) {
   const out = [];
   const { u8, u16 } = numbersIn(bytes);
@@ -141,7 +141,7 @@ const DOES = [
   [/Environ\b|Application\.UserName|Win32_/i, "asks about the computer"],
 ];
 
-/** Macros in an OLE file: { modules: [{ name, code }], leads } or nothing. */
+/** Reads the macros of an OLE file: { modules: [{ name, code }], leads }, or undefined. */
 export function readMacros(entries) {
   const inside = entries.filter(
     ({ path, isFolder }) =>
@@ -152,7 +152,7 @@ export function readMacros(entries) {
   const modules = inside.slice(0, 200).map(({ path, read }) => {
     const bytes = read(Math.min(8 << 20, Math.max(0, left)));
     left -= bytes.length;
-    const at = bytes.indexOf("\0Attribut", 0, "latin1"); // source code always begins with this word
+    const at = bytes.indexOf("\0Attribut", 0, "latin1"); // the source code always starts with "Attribut"
     const code =
       at < 3 ? undefined : decodeText(unpackMacro(bytes.subarray(at - 3))).slice(0, Math.max(0, room));
     room -= code?.length ?? 0;
@@ -185,11 +185,11 @@ export const macroText = (macros) =>
     .map(({ name, code }) => `--- Macro module ${line(name, 80)} ---\n${lines(code)}`)
     .join("\n\n");
 
-/** What an object that was put into a document really is. */
+/** Returns the original file name and path of an embedded object. */
 export function packedObject(bytes) {
   const { u32 } = numbersIn(bytes);
   const size = u32(0);
-  const inner = size > 8 && size <= bytes.length ? bytes.subarray(4) : bytes; // some have their size in front
+  const inner = size > 8 && size <= bytes.length ? bytes.subarray(4) : bytes; // some start with their size
   if (numbersIn(inner).u16(0) !== 2) return undefined;
   const label = textAt(inner, 2, 260, "latin1");
   const source = textAt(inner, 3 + label.length, 260, "latin1");
@@ -206,7 +206,6 @@ const KINDS = [
   [/^\u0005SummaryInformation$/, "OLE file"],
 ];
 
-/** What an OLE file is and what is risky in it. */
 export function describeOle(source) {
   const entries = readOle(source);
   const streams = entries.filter(({ isFolder }) => !isFolder);

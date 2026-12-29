@@ -1,5 +1,5 @@
-// Recorded network traffic (pcap and pcapng): who talked to whom, about what,
-// and what looks odd. Passwords in it are never shown in full.
+// Network captures (pcap and pcapng): who talked to whom, about what, and what looks
+// suspicious. Passwords are never shown in full.
 import { X509Certificate } from "node:crypto";
 import { No } from "../reach.mjs";
 import {
@@ -23,14 +23,14 @@ import { kindOf } from "./files-kinds.mjs";
 const MOST_BYTES = 200 << 20;
 const MOST_PACKETS = 500_000;
 const MOST_FLOWS = 100_000;
-const HELD = 1 << 20; // bytes of one direction that may wait for a missing piece
-const HEAD = 65_536; // bytes of one HTTP header or TLS greeting
-const STREAM_SHOWN = 24_000; // characters of one conversation
+const HELD = 1 << 20; // max. bytes per direction held while waiting for a missing segment
+const HEAD = 65_536; // max. bytes of an HTTP header or TLS handshake
+const STREAM_SHOWN = 24_000; // max. characters shown of one conversation
 const EMPTY = Buffer.alloc(0);
 
 // --------------------------------------------------------------- packets
 
-/** Every packet as { at: ms, link, bytes, size }, whatever the format of the file. */
+/** Yields every packet as { at: ms, link, bytes, size } for both file formats. */
 async function* packetsOf(source, about, pause) {
   const head = source.slice(0, 24);
   const magic = head.toString("hex", 0, 4);
@@ -116,7 +116,7 @@ const LINKS = {
   227: "CAN bus",
 };
 
-/** Where the network packet begins and of which kind it is. */
+/** Finds where the network packet starts and which protocol it has. */
 function unwrap(link, bytes) {
   const { u16, u32 } = numbersIn(bytes, false);
   if (link === 1) {
@@ -147,13 +147,13 @@ function ipv6(bytes, at) {
   return `${full.slice(0, longest.index).replace(/:$/, "")}::${full.slice(longest.index + longest[0].length).replace(/^:/, "")}`;
 }
 
-/** -> { from, to, protocol, body } or nothing for fragments and damaged packets */
+/** -> { from, to, protocol, body }, or undefined for fragments and damaged packets */
 function readIp(type, bytes, start) {
   const { u16 } = numbersIn(bytes, false);
   if (type === 0x800) {
     const head = (bytes[start] & 15) * 4;
     if (bytes[start] >> 4 !== 4 || head < 20 || start + head > bytes.length) return undefined;
-    const end = u16(start + 2) >= head ? Math.min(bytes.length, start + u16(start + 2)) : bytes.length; // short frames are filled up with zeros
+    const end = u16(start + 2) >= head ? Math.min(bytes.length, start + u16(start + 2)) : bytes.length; // short frames are padded with zeros
     return {
       from: ipv4(bytes, start + 12),
       to: ipv4(bytes, start + 16),
@@ -183,11 +183,14 @@ function readIp(type, bytes, start) {
 
 // ------------------------------------------------------------ TCP order
 
-/** One direction of a TCP connection: pieces come late, twice or never. Numbers wrap at 2^32. */
+/**
+ * Reassembles one direction of a TCP connection. Segments can arrive late, twice or never,
+ * and sequence numbers wrap at 2^32.
+ */
 class Side {
   lost = 0;
   #next;
-  #waiting = new Map(); // number of the first byte -> bytes
+  #waiting = new Map(); // sequence number of the first byte -> bytes
   #held = 0;
   #deliver;
 
@@ -204,7 +207,7 @@ class Side {
     if (ahead <= 0) return (this.#take(first, bytes), this.#catchUp());
     const before = this.#waiting.get(first);
     if (before && before.length >= bytes.length) return;
-    this.#waiting.set(first, Buffer.from(bytes)); // a copy, or it would keep a whole page of the file in memory
+    this.#waiting.set(first, Buffer.from(bytes)); // a copy, because a slice would keep a whole page of the file in memory
     this.#held += bytes.length - (before?.length ?? 0);
     if (this.#held > HELD || this.#waiting.size > 300) this.#skipGap();
   }
@@ -249,7 +252,7 @@ const headerOf = (head, name) =>
 const secretName = /pass(?:w(?:or)?d|phrase)?|pwd|^pw$|secret|kennwort/i;
 const userName = /user|login|e?mail|account|^name$|^uid$|benutzer/i;
 
-/** Where the empty line behind a header begins and ends, or nothing. */
+/** Returns the start and end of the empty line after a header, or undefined. */
 function headEnd(bytes) {
   for (let at = bytes.indexOf(10); at >= 0 && at < HEAD; at = bytes.indexOf(10, at + 1)) {
     if (bytes[at + 1] === 10) return [at, at + 2];
@@ -258,7 +261,7 @@ function headEnd(bytes) {
   return undefined;
 }
 
-/** Follows the messages of one direction. Only headers and the beginning of a body are kept. */
+/** Parses the messages of one direction. Only headers and the beginning of each body are kept. */
 function httpSide(onHead, onBody) {
   let [mode, buffer, need, waits] = ["head", Buffer.alloc(0), 0, 0];
   const line_ = (most) => {
@@ -280,8 +283,8 @@ function httpSide(onHead, onBody) {
         if (start) buffer = buffer.subarray(start);
         const found = headEnd(buffer);
         if (!found) {
-          const isOther = buffer.length > 16 && !(buffer[0] >= 65 && buffer[0] <= 90); // a header begins with A to Z
-          if (buffer.length >= HEAD || ++waits > 300 || isOther) mode = "off"; // tiny pieces without an end only cost time
+          const isOther = buffer.length > 16 && !(buffer[0] >= 65 && buffer[0] <= 90); // a header starts with A to Z
+          if (buffer.length >= HEAD || ++waits > 300 || isOther) mode = "off"; // give up on many tiny pieces without an end, they only cost time
           break;
         }
         const head = buffer.toString("latin1", 0, found[0]).trimEnd();
@@ -317,9 +320,9 @@ function httpSide(onHead, onBody) {
 }
 
 function httpFlow(flow, found) {
-  const waiting = []; // requests without an answer yet
+  const waiting = []; // requests that have no response yet
   let [current, answer] = [undefined, undefined];
-  /** Looks for a login in what a request brought, once it is complete. */
+  /** Checks a complete request for login data. */
   const study = () => {
     if (!current?.pieces) return;
     const { body, type, url } = current;
@@ -417,10 +420,13 @@ const VERSIONS = {
   0x0304: "TLS 1.3",
 };
 
-/** The greetings of a TLS connection are readable: server name, version, and up to TLS 1.2 the certificate. */
+/**
+ * Reads the TLS handshake, which is not encrypted: server name, version, and the certificate
+ * up to TLS 1.2.
+ */
 function tlsFlow(flow, found) {
   const sides = [EMPTY, EMPTY];
-  const tries = [0, 0]; // pieces that were looked at; more than 100 mean that nothing is to be learned any more
+  const tries = [0, 0]; // segments looked at per side; after 100 there is nothing more to learn
   const record = { flow, name: "", version: "" };
   found.tls.push(record);
   const read = (bytes, isServer) => {
@@ -457,7 +463,7 @@ function tlsFlow(flow, found) {
             self: certificate.issuer === certificate.subject,
           };
         } catch {
-          // Not all of it was recorded.
+          // The certificate was not recorded completely.
         }
       }
     }
@@ -475,7 +481,7 @@ function tlsFlow(flow, found) {
 
 // ------------------------------------------------- line by line protocols
 
-/** FTP, POP3, IMAP and SMTP send what people type as it is. */
+/** FTP, POP3, IMAP and SMTP send logins in plain text. */
 function textFlow(flow, found) {
   const rest = ["", ""];
   let [user, step] = ["", ""];
@@ -574,7 +580,7 @@ const PORTS = {
   51820: "WireGuard",
 };
 
-/** Goes by what is said first, and by the port only if that tells nothing. */
+/** Detects the protocol by the first bytes, and falls back to the port. */
 function recognize(flow, side, bytes, found) {
   const text = bytes.toString("latin1", 0, 300);
   if (bytes[0] === 22 && bytes[1] === 3 && bytes[2] <= 4) {
@@ -623,7 +629,7 @@ function dnsName(bytes, start) {
     if (!size) return [parts.join("."), end ?? at + 1];
     if ((size & 0xc0) === 0xc0) {
       end ??= at + 2;
-      if (++jumps > 20) break; // names may point at each other
+      if (++jumps > 20) break; // compression pointers can form a loop
       at = ((size & 0x3f) << 8) | bytes[at + 1];
     } else {
       parts.push(bytes.toString("latin1", at + 1, at + 1 + size));
@@ -701,7 +707,7 @@ const isLocal = (address) =>
   );
 const isShared = (address) => /^(?:2(?:2[4-9]|3\d)\.|255\.|ff)|\.255$/.test(address);
 
-/** Reads all packets. With `only`, just the conversation with that number is put together. */
+/** Reads all packets. With `only`, just the conversation with that number is reassembled. */
 async function readAll(source, pause, only) {
   const about = {
     packets: 0,
@@ -777,7 +783,7 @@ async function readAll(source, pause, only) {
   const open = (flow) => {
     const start = (side) => (bytes) => {
       if (only) return flow.id === only ? keep(side, bytes) : undefined;
-      // The first two pieces decide; a server may speak first.
+      // The first segments decide which protocol it is. The server may send first.
       if (!flow.read && (flow.looked ?? 0) < 4) {
         flow.looked = (flow.looked ?? 0) + 1;
         flow.read = recognize(flow, side, bytes, found);
@@ -897,7 +903,7 @@ async function readAll(source, pause, only) {
   return { about, found, flows: [...flows.values()], hosts: [...hosts.values()] };
 }
 
-/** "192.168.1.5 port 443 tls example" -> a test for conversations */
+/** "192.168.1.5 port 443 tls example" -> a filter function for conversations */
 function filterOf(text) {
   const words = [...text.toLowerCase().matchAll(/\bport\s{1,3}(\d{1,5})|(\S{1,200})/g)].slice(0, 12);
   return (flow) =>
@@ -923,7 +929,7 @@ const span = (ms) =>
         : `${(ms / 3_600_000).toFixed(1)} h`;
 const total = (flow) => flow.bytes[0] + flow.bytes[1];
 
-/** Connections that begin again and again after the same time look like a program that reports home. */
+/** Connections that repeat at regular intervals may come from a program that reports home (beaconing). */
 function beaconLeads(flows) {
   const groups = new Map();
   for (const flow of flows) {
@@ -1199,7 +1205,7 @@ function summary(source, all, filter) {
     .join("\n\n");
 }
 
-/** Passwords in what a client typed. */
+/** Masks passwords in what a client sent. */
 const hideTyped = (text) =>
   text
     .replace(/^(PASS )(.{1,300})$/gim, (_, word, secret) => word + masked(secret.trim(), 2))
@@ -1223,7 +1229,7 @@ function conversation(source, { flows, found }, number) {
   const readable = (bytes) => {
     if (!bytes.length) return "";
     if (isText(bytes)) return lines(decodeText(bytes));
-    const end = bytes.subarray(0, 16_384).indexOf("\r\n\r\n"); // a readable header in front of a picture or a program
+    const end = bytes.subarray(0, 16_384).indexOf("\r\n\r\n"); // a readable header before binary content
     if (end > 0 && isText(bytes.subarray(0, end)))
       return `${lines(decodeText(bytes.subarray(0, end)))}\n\n${readable(bytes.subarray(end + 4))}`;
     const kind = kindOf(inMemory(bytes));

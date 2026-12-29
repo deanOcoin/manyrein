@@ -1,5 +1,5 @@
-// Web pages as text a model can read. A page is hostile input: this is a small
-// scanner that goes through it once, so no page can make it slow.
+// Converts web pages to text a model can read. Pages are untrusted input, so this is a small
+// single-pass scanner that no page can slow down.
 const SKIP = new Set([
   "script",
   "style",
@@ -102,7 +102,7 @@ export const decodeEntities = (text) =>
       : "";
   });
 
-/** The pieces of a page in order: { text } or { tag, attrs, close }. */
+/** Yields the parts of a page in order: { text } or { tag, attrs, close }. */
 export function* piecesOf(html) {
   let at = 0;
   while (at < html.length) {
@@ -123,7 +123,7 @@ export function* piecesOf(html) {
       at = end < 0 ? html.length : end + 1;
       continue;
     }
-    // The end of the tag, past any ">" inside quotes.
+    // Find the end of the tag, ignoring any ">" inside quotes.
     let end = open + name[0].length;
     for (let quote = ""; end < html.length; end++) {
       const c = html[end];
@@ -141,7 +141,8 @@ export function* piecesOf(html) {
     yield { tag, attrs, close: Boolean(name[1]) };
     at = end + 1;
     if (!name[1] && RAW.has(tag)) {
-      // From here on, not in a lower-case copy: made at every tag, that would take minutes on a hostile page.
+      // Search from here instead of in a lower-case copy of the page: a copy at every tag would
+      // take minutes on a hostile page.
       const ends = new RegExp(`</${tag}`, "gi");
       ends.lastIndex = at;
       const stop = ends.exec(html)?.index ?? -1;
@@ -151,7 +152,7 @@ export function* piecesOf(html) {
   }
 }
 
-/** -> { title, text, links }: headings, lists, code and tables in Markdown, without menus and forms. */
+/** -> { title, text, links }: headings, lists, code and tables as Markdown, without menus and forms. */
 export function readHtml(html, base) {
   const lower = html.slice(0, 3_000_000);
   const main = /<(main|article)[\s>]/i.exec(lower);
@@ -175,7 +176,7 @@ function convert(html, base) {
   const links = [];
   const lists = [];
   let title = "";
-  let hidden = 0; // depth inside parts nobody reads
+  let hidden = 0; // nesting depth inside skipped elements
   let hiddenBy = "";
   let pre = 0;
   let link;
@@ -232,7 +233,7 @@ function convert(html, base) {
     else if (BLOCK.has(tag)) line(tag === "p" || tag === "table" || tag === "blockquote" ? 2 : 1);
   }
   if (link) out.push(link.text);
-  // Line by line, because a pattern for "blanks before the end of a line" is slow on a page full of blanks.
+  // Line by line, because a regex for trailing spaces is slow on a page full of spaces.
   let isCode = false;
   const lines = out
     .join("")

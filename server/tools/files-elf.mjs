@@ -1,5 +1,5 @@
-// ELF programs and libraries (Linux, BSD, firmware). The loader goes by the
-// program headers, so these are believed first; section headers can be missing or lie.
+// ELF programs and libraries (Linux, BSD, firmware). The loader only uses the program
+// headers, so these are preferred. Section headers can be missing or wrong.
 import { hex, line, measurer, numbersIn, sizeText, textAt } from "./files-bytes.mjs";
 
 const TYPES = { 1: "object file", 2: "program", 3: "library or program", 4: "core dump" };
@@ -31,7 +31,7 @@ const MACHINES = {
 const SYSTEMS = { 1: "HP-UX", 2: "NetBSD", 6: "Solaris", 9: "FreeBSD", 12: "OpenBSD", 97: "ARM" };
 const [MOST_SECTIONS, MOST_SYMBOLS] = [5000, 100_000];
 
-/** Addresses and sizes have 4 or 8 bytes, and the fields around them move. */
+/** Reads the file header. Addresses and sizes have 4 or 8 bytes, which also moves the fields after them. */
 function layout(source) {
   const head = source.slice(0, 64);
   const wide = head[4] === 2;
@@ -108,7 +108,7 @@ function readSections(source, { sections, sectionSize, sectionCount, names, wide
         };
   };
   if (!sections) return [];
-  const count = sectionCount || read(source.slice(sections, size), 0).size; // more than 65,000 are counted elsewhere
+  const count = sectionCount || read(source.slice(sections, size), 0).size; // above 65,000 the count is stored in the first section
   const bytes = source.slice(sections, Math.min(count, MOST_SECTIONS) * size);
   const list = Array.from({ length: Math.floor(bytes.length / size) }, (_, i) => read(bytes, i * size));
   const texts = list[names === 0xffff ? list[0]?.link : names];
@@ -119,7 +119,7 @@ function readSections(source, { sections, sectionSize, sectionCount, names, wide
   }));
 }
 
-/** Symbols that come from elsewhere, that are offered to others, and the program's own functions. */
+/** Splits symbols into imports, exports and the program's own functions. */
 function readSymbols(source, { offset, size }, strings, { wide, little }) {
   const step = wide ? 24 : 16;
   const bytes = source.slice(offset, Math.min(size, MOST_SYMBOLS * step));
@@ -127,7 +127,7 @@ function readSymbols(source, { offset, size }, strings, { wide, little }) {
   const { u8, u16, u32 } = numbersIn(bytes, little);
   const out = { imports: [], exports: [], functions: [] };
   for (let at = step; at + step <= bytes.length; at += step) {
-    const name = textAt(names, u32(at), 300, "latin1").replace(/@.*$/, ""); // the part behind @ is a version
+    const name = textAt(names, u32(at), 300, "latin1").replace(/@.*$/, ""); // the part after @ is a version
     if (!name) continue;
     const [info, other, section] = wide
       ? [u8(at + 4), u8(at + 5), u16(at + 6)]
@@ -204,7 +204,8 @@ function readDynamic(source, segment, { wide, little }, toOffset) {
     at === undefined ? undefined : line(textAt(source.slice(strings.offset + at, 512), 0, 512), 200);
   const hash = found.hash && numbersIn(source.slice(toOffset(found.hash), 8), little).u32(4);
   const symbolSize = wide ? 24 : 16;
-  // Nothing says how many symbols there are, but their names usually follow right behind them.
+  // The number of symbols is not stored, but the string table usually follows directly after
+  // them.
   const symbols = found.symbols && {
     offset: toOffset(found.symbols),
     size: (hash || Math.max(0, (found.strings - found.symbols) / symbolSize)) * symbolSize,

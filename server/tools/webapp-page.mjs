@@ -1,8 +1,8 @@
-// Reads pages and scripts of a target: links, forms, calls, and where in a page
-// a piece of text ended up. Pages are hostile input. The scanner goes through a
-// page once, from start to end like a browser, so none can make it slow.
+// Reads pages and scripts of a target: links, forms, API calls, and where in a page a piece
+// of text ended up. Pages are untrusted input. The scanner makes a single pass from start to
+// end like a browser, so no page can slow it down.
 
-// Their content is text up to the end tag, whatever is written in it.
+// The content of these elements is plain text up to the end tag.
 const RAW = new Map(
   ["script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes"].map((name) => [
     name,
@@ -23,7 +23,10 @@ const decodeEntities = (text) =>
 
 const isSpace = (c) => c === " " || c === "\n" || c === "\t" || c === "\r" || c === "\f";
 
-/** The values in a tag, from just behind its name. -> { attributes: [{ name, start, end, quote }], end } */
+/**
+ * Reads the attributes of a tag, starting right after its name.
+ * -> { attributes: [{ name, start, end, quote }], end }
+ */
 function readTag(html, at) {
   const attributes = [];
   let i = at;
@@ -57,7 +60,10 @@ function readTag(html, at) {
   return { attributes, end: Math.min(i + 1, html.length) };
 }
 
-/** The pieces of a page in order, each with its place: { kind: "text" | "comment" | "tag" | "raw" | "markup", start, end, … } */
+/**
+ * Yields the parts of a page in order with their positions:
+ * { kind: "text" | "comment" | "tag" | "raw" | "markup", start, end, … }
+ */
 function* piecesOf(html) {
   let at = 0;
   while (at < html.length) {
@@ -98,7 +104,7 @@ const valuesOf = (html, attributes) =>
     attributes
       .map(({ name, start, end }) => [name, decodeEntities(html.slice(start, Math.min(end, start + 5000)))])
       .reverse(),
-  ); // the first of two counts
+  ); // the first of two duplicates counts
 
 const resolve = (href, base) => {
   const url = href && URL.parse(href.trim(), base);
@@ -111,7 +117,11 @@ const resolve = (href, base) => {
 const TELLS =
   /\b(?:to-?do|fix-?me|hack|bug|passw(?:or)?d|secret|credentials?|api[ _-]?key|token|admin|debug|staging|internal|removed?|backup|disabled|deprecated|temporary|version|sql|database)\b|(?:^|[\s"'=(])\/[\w-]{2,40}|https?:\/\//i;
 
-/** -> { title, generator, policy, links: address -> what is written on it, scripts, code, forms: [{ method, action, fields }], calls: [{ method, path }], comments } */
+/**
+ * Collects everything of interest on a page.
+ * -> { title, generator, policy, links: URL -> link text, scripts, code,
+ *   forms: [{ method, action, fields }], calls: [{ method, path }], comments }
+ */
 export function readPage(html, address) {
   const page = {
     title: "",
@@ -145,7 +155,7 @@ export function readPage(html, address) {
         .replace(/\s+/g, " ")
         .trim();
     if (kind === "raw" && name === "script" && end > start) page.code.push(html.slice(start, end));
-    if (kind === "text" && open && end - start < 30) link(open, html.slice(start, end)); // short words on a link say what it does
+    if (kind === "text" && open && end - start < 30) link(open, html.slice(start, end)); // a short link text says what the link does
     if (kind !== "tag") continue;
     if (isEnd) {
       if (name === "form") form = undefined;
@@ -164,7 +174,7 @@ export function readPage(html, address) {
       );
     }
     if (name === "iframe" || name === "frame" || name === "embed") link(has.get("src"));
-    if (name === "img" && has.get("src")?.includes("?")) link(has.get("src")); // made by a program, so it takes parameters
+    if (name === "img" && has.get("src")?.includes("?")) link(has.get("src")); // a generated image, so its URL takes parameters
     if (
       name === "link" &&
       !/stylesheet|icon|preconnect|dns-prefetch|preload|prefetch|preinit/i.test(has.get("rel") ?? "")
@@ -199,7 +209,7 @@ export function readPage(html, address) {
         type: name === "input" ? (has.get("type") || "text").slice(0, 20) : name,
       });
     }
-    // Pages made with htmx keep their calls in the tags.
+    // htmx declares its requests in attributes.
     for (const method of ["get", "post", "put", "patch", "delete"])
       if (has.has(`hx-${method}`))
         page.calls.push({ method: method.toUpperCase(), path: has.get(`hx-${method}`) });
@@ -207,7 +217,7 @@ export function readPage(html, address) {
   return page;
 }
 
-/** What a person would read on a page, or the text itself if it is none. */
+/** Returns the text a person would read on a page, or the input itself if it is not HTML. */
 export function visibleText(text) {
   if (!/^\s*</.test(text)) return text;
   let out = "";
@@ -219,7 +229,7 @@ export function visibleText(text) {
 // -------------------------------------------------------------- scripts
 
 const STRING = "[\"'`]([^\"'`\\s<>]{1,300})[\"'`]";
-/** Ways to write a call -> [method, path]. An unknown method stays empty. */
+/** Patterns for API calls -> [method, path]. The method is empty if it is unknown. */
 const CALLS = [
   [
     new RegExp(`\\bfetch\\(\\s{0,20}${STRING}(?:\\s{0,20},\\s{0,20}\\{([^}]{0,400}))?`, "g"),
@@ -251,7 +261,7 @@ export const isAsset = (address) =>
     address.split(/[?#]/)[0],
   );
 
-/** `/notes/${note.id}` -> /notes/{id}, or nothing if it is no address. */
+/** `/notes/${note.id}` -> /notes/{id}, or undefined if it is not a path. */
 function asRoute(text) {
   const path = text.replace(/\$?\{[^{}]{0,80}?(\w{1,40})[^\w{}]{0,40}\}/g, "{$1}");
   if (!/^(?:https?:\/\/[^/]+)?\/[\w.~{$@:%-]/.test(path) || !/[a-z]/i.test(path) || path.includes("/>"))
@@ -259,10 +269,13 @@ function asRoute(text) {
   return isAsset(path) || /\.m?js(?:\?|$)/.test(path) ? undefined : path;
 }
 
-/** What a script talks to. -> { calls: [{ method, path }], sockets: [addresses], map: "app.js.map" } */
+/**
+ * Finds the endpoints that a script uses.
+ * -> { calls: [{ method, path }], sockets: [addresses], map: "app.js.map" }
+ */
 export function readScript(code) {
   const text = code.slice(0, 4_000_000);
-  const calls = new Map(); // path -> methods, "" while nobody knows which
+  const calls = new Map(); // path -> methods, "" if unknown
   const add = (method, path) => {
     const route = asRoute(path);
     if (!route || (calls.size >= 1000 && !calls.has(route))) return;
@@ -286,7 +299,7 @@ export const isApi = (path) =>
     path,
   );
 
-/** The mail addresses in a text, to count them. */
+/** Finds the e-mail addresses in a text, to count them. */
 export function mailsIn(text) {
   const found = new Set();
   for (
@@ -303,9 +316,12 @@ export function mailsIn(text) {
 
 // ---------------------------------------------------- where a text ended up
 
-/** A text without the value that was sent, however the page wrote it. Then two answers can be compared. */
+/**
+ * Removes the value that was sent from a text, in every encoding a page may use for it, so
+ * that two answers can be compared.
+ */
 export function without(text, value) {
-  if (value.length < 4) return text; // too short to tell from the rest
+  if (value.length < 4) return text; // too short to be found reliably
   const html = value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   const forms = [
     value,
@@ -326,7 +342,7 @@ export function without(text, value) {
   return text;
 }
 
-/** Inside which kind of quotes a place in a script is, "" for none, "comment" for a comment. */
+/** Returns the kind of quote around a position in a script, "" if there is none, or "comment". */
 function quoteAt(code, at) {
   let quote = "";
   for (let i = 0; i < at; i++) {
@@ -343,7 +359,7 @@ function quoteAt(code, at) {
       c === "/" &&
       /(?:^|[(,=:[!&|?{};+*~^<>%-]|\breturn)\s{0,10}$/.test(code.slice(Math.max(0, i - 20), i))
     ) {
-      // A pattern such as /["']/ may hold quotes that open nothing.
+      // A regex such as /["']/ can contain quotes that do not start a string.
       const pattern = /^\/(?:[^\\/[\n]|\\.|\[(?:[^\]\\\n]|\\.){0,100}\]){1,200}\//.exec(
         code.slice(i, i + 200),
       );
@@ -361,7 +377,11 @@ const ADDRESSES = {
   data: ["object"],
 };
 
-/** Where in a page a place is. -> { where: "text" | "comment" | "script" | "attribute" | "tag" | the name of a raw element, … } */
+/**
+ * Describes the context of a position in a page.
+ * -> { where: "text" | "comment" | "script" | "attribute" | "tag" | the name of a raw
+ * element, … }
+ */
 export function placeOf(html, at) {
   for (const { kind, name, attributes, start, end } of piecesOf(html)) {
     if (at >= end) continue;

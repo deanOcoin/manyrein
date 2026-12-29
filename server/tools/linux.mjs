@@ -1,4 +1,4 @@
-// Programs that need Linux, in a machine inside the app. See server/linux.mjs.
+// Tools for programs that need Linux, in a machine inside the app. See server/linux.mjs.
 import { MACHINES } from "../linux.mjs";
 import { No, breather } from "../reach.mjs";
 
@@ -16,12 +16,12 @@ const chosen = (context, id) => {
     throw new No(`There is no machine "${id}". There are: ${MACHINES.map((entry) => entry.id).join(", ")}.`);
   return id || usual(context);
 };
-/** The end of a long output usually says the most. */
+/** Shortens long output. Most of what is kept is from the end, which usually says the most. */
 const fit = (text) =>
   text.length <= LONGEST
     ? text
     : `${text.slice(0, LONGEST * 0.3)}\n\n… (${text.length - LONGEST} characters left out; write to a file and read parts of it) …\n\n${text.slice(-LONGEST * 0.7)}`;
-/** What a command could and could not reach, where that may surprise. */
+/** Notes about hosts and ports the command could not reach, and about what was restored. */
 const reached = ({ refused, here, restored = [] }) =>
   `${restored.map((what) => `\n(${what})`).join("")}${refused.length ? `\n(Not in scope, so unreachable: ${refused.slice(0, 8).join(", ")})` : ""}${here.length ? `\n(${here.map((port) => `127.0.0.1:${port}`).join(", ")} is what runs on the user's computer, not in this machine)` : ""}`;
 
@@ -50,7 +50,7 @@ export default {
       reach,
       shown: ({ command, machine: id }) => `${id ? `(${id}) ` : ""}${command}`,
       risky: ({ command }) => String(command),
-      sample: { command: "cat /etc/os-release | head -2; id -un", machine: "alpine" }, // a check takes one that is set up
+      sample: { command: "cat /etc/os-release | head -2; id -un", machine: "alpine" }, // replaced by a machine that is already set up
       expect: /NAME=[\s\S]*worker/,
       async run({ command, machine: wanted, seconds = 120, background }, context) {
         const { app, task, lane, signal, leave } = context;

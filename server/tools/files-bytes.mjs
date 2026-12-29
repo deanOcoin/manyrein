@@ -1,6 +1,6 @@
-// What every reader of the "files" pack stands on. Offsets and lengths in a file
-// are only claims of whoever made it, so nothing here reads outside of a file,
-// and nothing is unpacked without a limit.
+// Shared helpers for all readers of the "files" pack. Offsets and lengths in a file cannot
+// be trusted, so nothing here reads outside of the file, and nothing is decompressed without
+// a limit.
 import { X509Certificate } from "node:crypto";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
@@ -10,24 +10,27 @@ import { decodeBytes } from "./charset.mjs";
 
 export const PAGE = 1 << 20;
 const PAGES_KEPT = 16;
-const AT_ONCE = 128 << 20; // the most that one slice may hold
+const AT_ONCE = 128 << 20; // max. bytes in one slice
 
 const EMPTY = Buffer.alloc(0);
 
-/** The part of start + length that exists, or nothing. */
+/** Clamps start + length to the part that exists, or returns undefined. */
 function within(size, start, length) {
   if (!(start >= 0 && start < size && length > 0)) return undefined;
   return [Math.trunc(start), Math.min(size, Math.trunc(start) + Math.min(Math.trunc(length), AT_ONCE))];
 }
 
-/** A file that is read piece by piece, so its size does not matter: { name, size, slice(start, length) } */
+/**
+ * Opens a file that is read page by page, so its size does not matter:
+ * { name, size, slice(start, length) }
+ */
 export function openFile(folder, name) {
   const { size } = folder.read(name, { max: 0 });
   const pages = new Map();
   const page = (n) => {
     const bytes = pages.get(n) ?? folder.read(name, { start: n * PAGE, max: PAGE }).bytes;
     pages.delete(n);
-    pages.set(n, bytes); // the one that was used last stays longest
+    pages.set(n, bytes); // re-inserted last, so the least recently used page is dropped first
     if (pages.size > PAGES_KEPT) pages.delete(pages.keys().next().value);
     return bytes;
   };
@@ -45,7 +48,7 @@ export function openFile(folder, name) {
   };
 }
 
-/** Bytes that are in memory already, as if they were a file. */
+/** Wraps bytes that are already in memory in the same interface as a file. */
 export const inMemory = (bytes, name = "") => ({
   name,
   size: bytes.length,
@@ -55,7 +58,7 @@ export const inMemory = (bytes, name = "") => ({
   },
 });
 
-/** A part of a file, as if it were a file of its own. */
+/** Wraps a part of a file as if it were a file of its own. */
 export function part(source, start, length = Infinity) {
   const from = Math.max(0, Math.min(source.size, Math.trunc(start) || 0));
   const size = Math.max(0, Math.min(length, source.size - from));
@@ -66,12 +69,15 @@ export function part(source, start, length = Infinity) {
   };
 }
 
-/** The whole file or a part of it in pieces: [offset, bytes] */
+/** Yields a file, or a part of it, in pieces: [offset, bytes] */
 export function* piecesOf(source, { start = 0, end = source.size, size = PAGE, overlap = 0 } = {}) {
   for (let at = start; at < end; at += size) yield [at, source.slice(at, Math.min(size + overlap, end - at))];
 }
 
-/** Numbers in a buffer. What lies outside reads as 0, so a lying offset ends a loop and not the process. */
+/**
+ * Reads numbers from a buffer. Anything outside the buffer reads as 0, so a bogus offset
+ * ends a loop instead of crashing the process.
+ */
 export function numbersIn(bytes, little = true) {
   const has = (at, size) => Number.isInteger(at) && at >= 0 && at + size <= bytes.length;
   return {
@@ -85,7 +91,7 @@ export function numbersIn(bytes, little = true) {
   };
 }
 
-/** Text up to the next zero byte. */
+/** Reads text up to the next zero byte. */
 export function textAt(bytes, at, most = 512, encoding = "utf8") {
   if (!(at >= 0 && at < bytes.length)) return "";
   const field = bytes.subarray(at, at + most);
@@ -93,7 +99,7 @@ export function textAt(bytes, at, most = 512, encoding = "utf8") {
   return field.toString(encoding, 0, end < 0 ? field.length : end);
 }
 
-/** UTF-16 text up to the next zero character. */
+/** Reads UTF-16 text up to the next zero character. */
 export function wideTextAt(bytes, at, most = 512, little = true) {
   let text = "";
   const { u16 } = numbersIn(bytes, little);
@@ -102,7 +108,7 @@ export function wideTextAt(bytes, at, most = 512, little = true) {
   return text;
 }
 
-/** `await pause()` in a loop lets the app go on, and ends the job when somebody stopped it. */
+/** `await pause()` in a loop yields to the event loop, and throws once the job was cancelled. */
 export function pauser(signal) {
   const breathe = breather();
   return () => (signal?.throwIfAborted(), breathe());
@@ -110,18 +116,21 @@ export function pauser(signal) {
 
 // ------------------------------------------------------------- unpacking
 
-const LENIENT = { finishFlush: zlib.constants.Z_SYNC_FLUSH, chunkSize: 1 << 16 }; // a cut-off stream still gives what it holds
+const LENIENT = { finishFlush: zlib.constants.Z_SYNC_FLUSH, chunkSize: 1 << 16 }; // a truncated stream still returns what it contains
 const UNPACKERS = {
   raw: () => zlib.createInflateRaw(LENIENT),
   zlib: () => zlib.createInflate(LENIENT),
   ...(zlib.createZstdDecompress && { zstd: () => zlib.createZstdDecompress() }),
 };
 
-/** Unpacks as it is read. `state` learns how many packed bytes it took (`used`) and what went wrong (`broken`). */
+/**
+ * Decompresses as a stream. Afterwards `state.used` is the number of compressed bytes read
+ * and `state.broken` the error message, if there was one.
+ */
 export async function* unpacking(kind, pieces, state = {}) {
   const input = Readable.from(pieces);
   const stream = input.pipe(UNPACKERS[kind]());
-  input.on("error", (error) => stream.destroy(error)); // the file is gone: without this, nobody would ever hear of it
+  input.on("error", (error) => stream.destroy(error)); // pipe() does not forward errors, for example when the file is gone
   try {
     for await (const piece of stream) yield piece;
   } catch (error) {
@@ -133,7 +142,7 @@ export async function* unpacking(kind, pieces, state = {}) {
   }
 }
 
-/** -> { bytes, used, cut, broken }: at most `most` bytes, also from a damaged stream. */
+/** -> { bytes, used, cut, broken }: at most `most` bytes, even from a damaged stream. */
 export async function unpack(kind, pieces, most) {
   const state = {};
   const parts = [];
@@ -147,8 +156,9 @@ export async function unpack(kind, pieces, most) {
 }
 
 /**
- * PNG and PDF store rows as differences to the bytes on the left and above.
- * Each row begins with the way it was done, unless it is `always` the same.
+ * Reverses the row filters of PNG and PDF, which store differences to the bytes on the left
+ * and above. Each row starts with a byte for its filter type, unless `always` sets one for
+ * all rows.
  */
 export function undoDifferences(bytes, width, step, always) {
   const row = always === undefined ? width + 1 : width;
@@ -188,7 +198,7 @@ export function sizeText(size) {
   return `${(size / 1024 ** step).toFixed(1)} ${["", "KB", "MB", "GB", "TB"][step]}`;
 }
 
-/** Text out of a file, for one line: nothing in it can hide, reorder or break the line. */
+/** Text from a file, made safe for one line: nothing in it can hide, reorder or break the line. */
 export function line(text, most = 200) {
   const flat = visible(
     String(text)
@@ -198,27 +208,27 @@ export function line(text, most = 200) {
   return flat.length > most ? `${flat.slice(0, most)}…` : flat;
 }
 
-/** The same for text of several lines. */
+/** The same for multi-line text. */
 export const lines = (text) => visible(text.replace(/\r\n?/g, "\n"));
 
-// Patterns such as / +$/ look simple, but on a long run of blanks in the middle
-// of a hostile text they try every start again. These two go through it once.
+// A regex such as / +$/ looks harmless, but takes quadratic time on a long run of spaces in
+// the middle of a hostile text. The next two functions need only one pass.
 
-/** Without the zeros at its end. */
+/** Removes trailing zero characters. */
 export function untilZeros(text) {
   let end = text.length;
   while (end && text.charCodeAt(end - 1) === 0) end--;
   return text.slice(0, end);
 }
 
-/** Every line without the blanks at its end. */
+/** Removes trailing spaces from every line. */
 export const trimLines = (text) =>
   text
     .split("\n")
     .map((row) => row.trimEnd())
     .join("\n");
 
-/** The first entries of a list, and how many more there are. */
+/** Returns the first entries of a list, and how many more there are. */
 export const some = (list, most, more = "") => [
   ...list.slice(0, most),
   ...(list.length > most ? [`… ${count(list.length - most)} more${more}`] : []),
@@ -229,13 +239,13 @@ export const time = (ms) =>
     ? new Date(ms).toISOString().replace(/\.000Z$/, "Z")
     : "an impossible date";
 
-/** Never the secret itself: how it begins, and how long it is. */
+/** Shows only how a secret begins and how long it is, never the secret itself. */
 export const masked = (secret, shown = 4) =>
   `${line(secret.slice(0, secret.length > shown * 2 ? shown : 1), 20)}… (${secret.length} characters)`;
 
 const ascii = (bytes) => bytes.toString("latin1").replace(/[^ -~]/g, ".");
 
-/** Like hexdump -C; lines that repeat the one before become a "*". */
+/** Like hexdump -C: lines that repeat the previous one are replaced by a "*". */
 export function hexDump(bytes, start = 0) {
   const width = Math.max(8, (start + bytes.length).toString(16).length);
   const out = [];
@@ -256,14 +266,14 @@ export function hexDump(bytes, start = 0) {
   return out.join("\n");
 }
 
-/** Bytes for one line: "50 4b 03 04 (PK..)" */
+/** A few bytes for one line: "50 4b 03 04 (PK..)" */
 export const glimpse = (bytes, most = 16) =>
   `${bytes
     .subarray(0, most)
     .toString("hex")
     .replace(/..(?=.)/g, "$& ")} (${ascii(bytes.subarray(0, most))})`;
 
-/** Text if it is text, in the encoding it seems to be in. */
+/** Decodes the bytes in the encoding they seem to be in. */
 export function decodeText(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
@@ -275,13 +285,16 @@ export function decodeText(bytes) {
     text
       .slice(0, 4000)
       .replace(/\ufffd$/, "")
-      .split("\ufffd").length - 1; // the last one may only be a letter that was cut in two
+      .split("\ufffd").length - 1; // the last one may just be a character that was cut in two
   return broken > Math.min(4000, text.length) / 200 ? decodeBytes(bytes, "windows-1252") : text;
 }
 
 const ODD = /[\0-\x08\x0e-\x1a\x1c-\x1f\x7f\ufffd]/g;
 
-/** Whether a person could read it. A strange start is enough to say no, because formats announce themselves there. */
+/**
+ * Whether the bytes are readable text. Control characters at the very start are enough to
+ * say no, because that is where file formats have their signature.
+ */
 export function isText(bytes) {
   const head = bytes.subarray(0, 4096);
   if (!head.length) return true;
@@ -289,7 +302,10 @@ export function isText(bytes) {
   return text.slice(0, 8).search(ODD) < 0 && (text.match(ODD)?.length ?? 0) <= text.length / 50;
 }
 
-/** Looks for many patterns in one pass: find(bytes, end, (n, at) => …) tells which pattern begins where, up to `end`. */
+/**
+ * Searches for many patterns in one pass: find(bytes, end, (n, at) => …) reports which
+ * pattern starts at which offset, up to `end`.
+ */
 export function finder(patterns) {
   const isStart = new Uint8Array(1 << 16);
   const byStart = new Map();
@@ -328,10 +344,16 @@ export function entropy(bytes) {
   return entropyOf(histogram, bytes.length || 1);
 }
 
-/** Packed or encrypted bytes look like noise. Small pieces of noise measure less than 8. */
+/**
+ * Compressed or encrypted bytes look like random noise. Small samples of noise measure less
+ * than 8 bits, so they are not judged.
+ */
 export const isDense = (bits, size, from = 7.2) => size >= 1024 && bits > from;
 
-/** Measures parts of a file until `left` bytes are used up, because a thousand sections can all claim the same place. */
+/**
+ * Measures the entropy of parts of a file until `left` bytes are used up. The limit is
+ * needed because a thousand sections can all point to the same place.
+ */
 export const measurer =
   (left = 256 << 20) =>
   (source, start, size) => {
@@ -340,7 +362,7 @@ export const measurer =
     return { entropy: entropy(bytes), stored: bytes.length };
   };
 
-/** X.509 certificates anywhere in a signature, without taking its outer layers apart. */
+/** Finds X.509 certificates anywhere in a signature, without parsing its outer structure. */
 export function certificatesIn(bytes, most = 12) {
   const found = [];
   let tries = 0;
@@ -356,13 +378,13 @@ export function certificatesIn(bytes, most = 12) {
       found.push(new X509Certificate(bytes.subarray(at, at + size)));
       at += size - 1;
     } catch {
-      // Something else that begins the same way.
+      // Not a certificate, only the same first bytes.
     }
   }
   return found;
 }
 
-/** The person or company that a certificate names. */
+/** Returns the person or company named in a certificate. */
 export const nameOf = (certificate) => {
   const subject = certificate.subject ?? "";
   return line(

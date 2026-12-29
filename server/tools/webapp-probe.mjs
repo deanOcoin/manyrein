@@ -1,12 +1,12 @@
-// Harmless probes of one input. A lead needs something in an answer that is
-// there because of the probe, so each answer is compared with what the target
-// says to an ordinary value. Nothing here widens a query, writes, or waits long.
+// Harmless probes of a single input. A lead requires something in a response that is only
+// there because of the probe, so each response is compared with the one to an ordinary
+// value. No probe widens a query, writes data or causes long delays.
 import { randomBytes, randomInt } from "node:crypto";
 import { No } from "../reach.mjs";
 import { placeOf, without } from "./webapp-page.mjs";
 import { LONGEST_RUN, count, numbers, oneLine, send, trySend } from "./webapp-traffic.mjs";
 
-const MOST = 1_000_000; // bytes that are read of one answer
+const MOST = 1_000_000; // max. bytes read of one response
 const RANK = ["high", "medium"];
 
 const lead = (how, what, seen, confirm) => ({ how, what, seen, confirm });
@@ -24,7 +24,7 @@ const decode = (text) => {
   }
 };
 
-/** Puts another value into "a=1&b=2" and leaves the rest as it was written. */
+/** Replaces one value in "a=1&b=2" and leaves the rest exactly as it was written. */
 function swapPair(text, name, value) {
   const pair = (key) => `${key}=${encodeURIComponent(String(value).toWellFormed())}`;
   const pairs = text.split("&").filter(Boolean);
@@ -36,7 +36,7 @@ function swapPair(text, name, value) {
   ).join("&");
 }
 
-/** The way to a field of a JSON body: "user.name", or the first field called that. */
+/** Finds the path to a field of a JSON body: "user.name", or the first field with that name. */
 function findField(data, name) {
   const open = [[[], data]];
   let first;
@@ -105,7 +105,7 @@ function inForm(request, name) {
   };
 }
 
-/** One input of a request: { place, value, isNew, put(value) -> the request with that value in it }. */
+/** Finds one input of a request: { place, value, isNew, put(value) -> the request with that value }. */
 function inputOf(request, name) {
   const isRead = ["GET", "HEAD"].includes(request.method) && !request.body;
   if (isRead || new URL(request.url).searchParams.has(name)) return inQuery(request, name);
@@ -115,7 +115,7 @@ function inputOf(request, name) {
 
 // --------------------------------------------------- comparing answers
 
-/** How often each word occurs, without what the probe added, because a page may repeat it. */
+/** Counts how often each word occurs, leaving out the text of the probe, because a page may repeat it. */
 function wordsOf({ text, headers }, added) {
   const counts = new Map();
   for (const [word] of without(`${text}\n${headers.location ?? ""}`, added).matchAll(/[\p{L}\p{N}_]{1,60}/gu))
@@ -123,12 +123,16 @@ function wordsOf({ text, headers }, added) {
   return counts;
 }
 
-/** -> whether two answers differ by more than the page does by itself. Each comes with the text that its probe added. */
+/**
+ * Compares two ordinary responses to learn what changes by itself. -> a function that tells
+ * whether two responses differ by more than that. Each is passed with the text that its
+ * probe added.
+ */
 function comparer(first, again) {
   const changed = (a, b) =>
     [...new Set([...a.keys(), ...b.keys()])].filter((word) => a.get(word) !== b.get(word));
   const restless = new Set(changed(wordsOf(first, ""), wordsOf(again, "")));
-  const counts = (word) => !restless.size || !(restless.has(word) || /\d/.test(word) || word.length > 20); // times and tokens change on their own
+  const counts = (word) => !restless.size || !(restless.has(word) || /\d/.test(word) || word.length > 20); // timestamps and tokens change on their own
   return ([a, addedA], [b, addedB]) =>
     Boolean(a.error) !== Boolean(b.error) ||
     a.status !== b.status ||
@@ -137,7 +141,7 @@ function comparer(first, again) {
 
 // ---------------------------------------------------------- reflection
 
-const RUNS = /html|xml|^$/i; // a browser treats these as a page
+const RUNS = /html|xml|^$/i; // content types that a browser renders as a page
 
 function describePlace({ where, tag, attribute, quote }) {
   if (where === "attribute") return `in the attribute ${attribute} of <${tag}>`;
@@ -149,7 +153,7 @@ function describePlace({ where, tag, attribute, quote }) {
   );
 }
 
-/** Whether a quote comes back without a backslash that disarms it. */
+/** Whether a quote comes back without a backslash that escapes it. */
 const isBare = (got, quote) =>
   [...got.matchAll(/(\\*)(["'`])/g)].some(
     ([, slashes, found]) => found === quote && slashes.length % 2 === 0,
@@ -163,7 +167,10 @@ const AS_ENTITY = {
 };
 const IMAGE = "<img src=x onerror=alert(1)>";
 
-/** What a value could do from where it ended up, judged by the characters that came back unchanged. -> a value to confirm it with */
+/**
+ * Decides whether a value could break out of the place where it ended up, based on the
+ * characters that came back unchanged. -> a value to confirm it with
+ */
 function wayOut({ where, quote, inner }, got) {
   if (where === "script") {
     if (got.includes("<") && got.includes(">")) return `</script>${IMAGE}`;
@@ -172,7 +179,7 @@ function wayOut({ where, quote, inner }, got) {
   }
   if (where === "attribute") {
     const isCode = inner !== undefined && inner !== "comment";
-    if (isCode && (!inner || AS_ENTITY[inner].test(got))) return `${inner};alert(1)//`; // the browser decodes it before the script runs
+    if (isCode && (!inner || AS_ENTITY[inner].test(got))) return `${inner};alert(1)//`; // the browser decodes the entity before the script runs
     if (!quote) return got.includes(">") ? `x>${IMAGE}` : undefined;
     return got.includes(quote) ? `${quote} autofocus onfocus=alert(1) x=${quote}` : undefined;
   }
@@ -183,7 +190,7 @@ function wayOut({ where, quote, inner }, got) {
 
 async function reflection({ ask, seen, state }) {
   const [start, end] = [mark("mr"), mark("rm")];
-  const between = new RegExp(`${start}([^]{0,300}?)${end}`, "gi"); // some pages change small letters to capitals
+  const between = new RegExp(`${start}([^]{0,300}?)${end}`, "gi"); // case-insensitive, because some pages convert text to upper case
   const plain = (state.marked = await ask(start + end));
   state.inHeader = Object.entries(plain.headers).find(([, value]) => String(value).includes(start))?.[0];
   if (plain.text.search(between) < 0) return seen.push("the value does not come back in the page");
@@ -196,7 +203,10 @@ async function reflection({ ask, seen, state }) {
       "the value comes back in the text of a redirect or a download, which no browser shows as a page",
     );
 
-  /** Every place where the value came back, and what was left of the characters between its two ends. */
+  /**
+   * Finds every place where the value came back, and what was left of the characters between
+   * its two markers.
+   */
   const back = (answer) => {
     const list = [];
     for (const { 0: whole, 1: got, index } of answer.text.matchAll(between)) {
@@ -213,11 +223,12 @@ async function reflection({ ask, seen, state }) {
     return list;
   };
   const list = back(await ask(`${start}<>"'\`${end}`));
-  // All at once can break a query behind the page, and then the value no longer comes back.
+  // All characters together can break a query behind the page, and then the value does not
+  // come back. So try them separately.
   if (!list.length)
     for (const chars of ["<>", '"', "'", "`"]) list.push(...back(await ask(start + chars + end)));
 
-  const leads = new Map(); // one for each kind of place
+  const leads = new Map(); // one per kind of place
   const add = ({ answer, place, quote }, value, why) => {
     const where = describePlace(place);
     const policy = /script-src|default-src/.test(answer.headers["content-security-policy"] ?? "")
@@ -248,7 +259,7 @@ async function reflection({ ask, seen, state }) {
       );
   }
 
-  // Places where other characters than these five decide get a question of their own.
+  // Some places depend on characters other than these five and need a request of their own.
   const isLeft = (fits) => list.some(({ place }) => fits(place) && !leads.has(describePlace(place)));
   if (isLeft(({ where, quote }) => where === "attribute" && !quote)) {
     const one = back(await ask(`${start} x=${end}`)).find(
@@ -312,10 +323,13 @@ const DATABASES = [
     /\bSQL syntax\b|SQLSTATE\[\w{5}\]|\bODBC [\w ]{0,40}Driver\b|DB2 SQL error|JDBCException|HibernateException|QuerySyntaxException|SequelizeDatabaseError|PDOException|unterminated string literal/i,
   ],
 ];
-/** One wait of two seconds, once for the whole query and not for each row. */
+/** Waits two seconds once per query and not once per row. */
 const WAITS = { MySQL: "(SELECT 1 FROM (SELECT SLEEP(2))x)=1", PostgreSQL: "(SELECT 1 FROM PG_SLEEP(2))=1" };
 
-/** Conditions that leave a query as it is, and the same ones false: [where they fit, true, false]. Only AND, because OR could hit every row. */
+/**
+ * Conditions that do not change the result of a query, and the same ones made false: [where
+ * they fit, true, false]. Only AND, because OR could affect every row.
+ */
 const conditions = (n) => [
   ["between single quotes", `' AND '${n}'='${n}`, `' AND '${n}'='${n + 1}`],
   ["between single quotes, in a LIKE", `%' AND '${n}%'='${n}`, `%' AND '${n}%'='${n + 1}`],
@@ -332,9 +346,12 @@ function databaseError({ text }) {
   return undefined;
 }
 
-/** What a single quote does: an error of a database, or at least an error that a second quote takes back. */
+/**
+ * Tests what a single quote does: a database error, or at least an error that disappears
+ * with a second quote.
+ */
 async function lookForErrors({ ask, input, first, again, state }) {
-  const isNoisy = [first, again, state.marked].some((answer) => answer && databaseError(answer)); // it always shows an error, so one proves nothing
+  const isNoisy = [first, again, state.marked].some((answer) => answer && databaseError(answer)); // it always contains an error message, so one proves nothing
   for (const quote of ["'", '"']) {
     const answer = await ask(input.value + quote);
     const error = !isNoisy && databaseError(answer);
@@ -354,7 +371,10 @@ async function lookForErrors({ ask, input, first, again, state }) {
   return undefined;
 }
 
-/** Whether a condition in the value decides what comes back, five times out of five: some pages change by themselves. */
+/**
+ * Tests whether a condition in the value controls the response. It has to work five times
+ * out of five, because some pages change by themselves.
+ */
 async function lookForConditions({ ask, input, first, again }) {
   const base = input.value;
   const differs = comparer(first, again);
@@ -430,7 +450,7 @@ async function templates({ ask, seen }) {
     if (!holds(answer, one)) continue;
     const other = await ask(write(two.join("*")));
     const bare = await ask(three.join("*"));
-    if (!holds(other, two) || holds(bare, three)) continue; // a calculator works it out without the brackets, too
+    if (!holds(other, two) || holds(bare, three)) continue; // without the brackets it still calculates, so this is not a template
     const result = String(one[0] * one[1]);
     const quote = around(answer.text, answer.text.indexOf(result), result.length);
     const proof = `${value} comes back as ${result} (#${answer.n}: "${quote}"), other numbers work, too (#${other.n}), and without the brackets nothing happens (#${bare.n})`;
@@ -485,7 +505,7 @@ async function files({ ask, seen, input, first }) {
 // ------------------------------------------------ redirects and headers
 
 const PLACE = String.raw`(?:https?:)?\/\/(?:[\w.:-]{1,200}\.)?example\.com`;
-/** A page that moves on by itself: by a meta tag or by its script. */
+/** A page that redirects by itself, with a meta tag or a script. */
 const AWAY = new RegExp(
   String.raw`<meta[^>]{1,100}refresh[^>]{1,100}url\s{0,3}=\s{0,3}["']?${PLACE}|location(?:\.href)?\s{0,5}=\s{0,5}["']${PLACE}|location\.(?:replace|assign)\(\s{0,5}["']${PLACE}`,
   "i",
@@ -504,7 +524,7 @@ async function redirects({ ask, seen, first, input }) {
   ];
   let moves = isMove(first);
   for (const [i, value] of values.entries()) {
-    if (i && !moves) break; // it never sends anybody anywhere
+    if (i && !moves) break; // it never redirects
     const answer = await ask(value);
     moves ||= isMove(answer);
     const place = String(answer.headers.location ?? "");
@@ -526,7 +546,7 @@ async function redirects({ ask, seen, first, input }) {
   return seen.push("it does not send visitors to another site");
 }
 
-/** Only where the value comes back in a header, because some servers fall over a line break there. */
+/** Only tested if the value comes back in a header, because some servers crash on a line break there. */
 async function lineBreaks({ ask, seen, input, state }) {
   if (!state.inHeader) return seen.push("the value does not come back in a header");
   const proof = mark();
@@ -548,7 +568,7 @@ async function lineBreaks({ ask, seen, input, state }) {
   );
 }
 
-/** Databases such as MongoDB take {"$ne": 1} in JSON for a condition. */
+/** Databases such as MongoDB interpret {"$ne": 1} in JSON as a condition. */
 async function operators({ ask, seen, input, first, again }) {
   if (input.place !== "JSON") return undefined;
   const differs = comparer(first, again);
@@ -576,10 +596,10 @@ async function operators({ ask, seen, input, first, again }) {
 export async function probe(ctx, request, name) {
   const input = inputOf(request, name);
   const options = { max: MOST, learn: false };
-  const first = await send(ctx, "probe_input", input.put(input.value), options); // stops here if the target is out of scope or down
+  const first = await send(ctx, "probe_input", input.put(input.value), options); // throws if the target is out of scope or down
   const sent = [first];
-  let silent = 0; // requests in a row without a usable answer
-  /** One value in the input. After three requests without an answer there is no point in going on. */
+  let silent = 0; // consecutive requests without a usable response
+  /** Sends one value in the input. Stops sending after three requests without a usable response. */
   const ask = async (value) => {
     if (silent >= 3) return sent.at(-1);
     ctx.signal?.throwIfAborted();
@@ -600,10 +620,10 @@ export async function probe(ctx, request, name) {
     const found = await test(tools);
     if (Array.isArray(found)) leads.push(...found);
     if (silent < 3) continue;
-    seen.length = before; // without answers, this test saw nothing
+    seen.length = before; // this test had no responses to judge
     break;
   }
-  const isDown = silent >= 3 || (silent > 0 && Boolean((await ask(input.value)).error)); // did the last probe bring it down?
+  const isDown = silent >= 3 || (silent > 0 && Boolean((await ask(input.value)).error)); // check whether the last probe made the target unavailable
   const { status } = sent.at(-1);
   const down = status
     ? `The target asks for a pause (status ${status}), so not everything was tried. Go on later, or with fewer requests per second.`

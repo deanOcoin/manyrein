@@ -77,7 +77,7 @@ const PACKER_SECTIONS = [
 ];
 const MOST_FUNCTIONS = 20_000;
 
-/** Reads through addresses as Windows would map them. */
+/** Reads the headers and gives access by virtual address, as Windows would map the file. */
 function open(source) {
   const start = numbersIn(source.slice(0, 64)).u32(60);
   const head = source.slice(start, 24 + 240);
@@ -135,7 +135,7 @@ function open(source) {
   };
 }
 
-/** One list of functions that a library has to provide. */
+/** Reads one list of functions imported from a library. */
 function readNames(pe, address, names) {
   const step = pe.wide ? 8 : 4;
   const top = pe.wide ? 2 ** 63 : 2 ** 31;
@@ -168,7 +168,10 @@ function readImports(pe) {
   return found;
 }
 
-/** The usual fingerprint of the import list. Two libraries are often used by number only, which needs tables that are not here. */
+/**
+ * The imphash, the usual fingerprint of the import list. Some libraries are often imported
+ * by number only, and resolving these would need tables that are not included here.
+ */
 function importHash(imports) {
   const listed = imports.filter(({ delayed }) => !delayed);
   if (
@@ -207,7 +210,7 @@ function readExports(pe) {
   };
 }
 
-/** The tree of resources has three levels: type, name, language. */
+/** The resource tree has three levels: type, name, language. */
 function readResources(pe) {
   const base = pe.directories[RESOURCES]?.address;
   if (!base) return [];
@@ -257,7 +260,7 @@ function versionFacts(bytes) {
   return VERSION.map((key) => {
     const at = bytes.indexOf(Buffer.from(`${key}\0`, "utf16le"));
     if (at < 0) return undefined;
-    const start = (at + (key.length + 1) * 2 + 3) & ~3; // values begin at a multiple of four
+    const start = (at + (key.length + 1) * 2 + 3) & ~3; // values are aligned to four bytes
     const text = line(wideTextAt(bytes, start, 200), 160);
     return text && `${key} ${JSON.stringify(text)}`;
   }).filter(Boolean);
@@ -279,7 +282,7 @@ function debugFacts(pe, source) {
   return facts;
 }
 
-/** Protections that only this table tells about. */
+/** Protections that are only listed in the load config table. */
 function configFacts(pe) {
   const { address } = pe.directories[CONFIG] ?? {};
   if (!address) return {};
@@ -332,7 +335,7 @@ export function readPe(source) {
     : "";
   const level = manifest.match(/requestedExecutionLevel[^>]{0,200}level\s?=\s?["'](\w{1,40})/)?.[1];
 
-  const signature = directories[SECURITY]; // the one directory that holds an offset in the file
+  const signature = directories[SECURITY]; // the only directory with a file offset instead of an address
   const signed = signature?.address > 0 && signature.size > 8 && signature.address < source.size;
   const signers = signed
     ? certificatesIn(source.slice(signature.address, Math.min(signature.size, 1 << 20)))

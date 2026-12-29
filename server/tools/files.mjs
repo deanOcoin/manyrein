@@ -1,6 +1,6 @@
-// Looks inside files of any kind: programs, archives, documents, pictures,
-// network captures, databases and logs. They may be made to break a program
-// that reads them, so nothing in them is run, unpacked to disk or believed.
+// Inspects files of any kind: programs, archives, documents, pictures, network captures,
+// databases and logs. A file may be crafted to break its parser, so nothing in it is run,
+// unpacked to disk or trusted.
 import { createHash } from "node:crypto";
 import { No } from "../reach.mjs";
 import { describeBinary, readBinary } from "./files-binary.mjs";
@@ -33,12 +33,12 @@ import { describePicture } from "./files-picture.mjs";
 import { findStrings } from "./files-strings.mjs";
 import { describeArchive, gunzipping, readZip } from "./files-zip.mjs";
 
-const MOST = 2 * 2 ** 30; // bytes that are hashed and searched
+const MOST = 2 * 2 ** 30; // max. bytes that are hashed and searched
 const MOST_HITS = 5000;
 
 // ---------------------------------------------------------- inspect_file
 
-/** Hashes, entropy and files inside of the file, all in one pass. */
+/** Computes hashes and entropy and finds embedded files, all in one pass. */
 async function measure(source, pause) {
   const end = Math.min(source.size, MOST);
   const block = Math.max(1024, 2 ** Math.ceil(Math.log2(Math.max(1, end / 256))));
@@ -59,7 +59,7 @@ async function measure(source, pause) {
       for (; i < stop; i++) own[bytes[i]]++;
       if (filled === block) close();
     }
-    const next = source.slice(at + bytes.length, LONGEST_START); // a signature can lie across two pieces
+    const next = source.slice(at + bytes.length, LONGEST_START); // a signature can span two pieces
     if (hits.length < MOST_HITS)
       findHidden(
         source,
@@ -82,7 +82,7 @@ async function measure(source, pause) {
   };
 }
 
-/** Neighbouring blocks that are alike become one range. */
+/** Merges neighbouring blocks with similar entropy into ranges. */
 function ranges({ blocks, block }) {
   const found = [];
   for (const [i, [bits, size]] of blocks.entries()) {
@@ -132,7 +132,10 @@ const NEXT = [
   [/^SQLite database/, "read_database shows the tables"],
 ];
 
-/** What the container itself tells: { name, facts, leads, end, own }, where `own` are signatures that belong to it. */
+/**
+ * Reads the container format itself: { name, facts, leads, end, own }. `own` tells which
+ * signatures belong to the container and are not embedded files.
+ */
 async function lookInside(source, kind, pause) {
   if (kind.group === "picture" || /^MP3/.test(kind.name)) {
     const { size, facts, leads, end } = await describePicture(source, kind, pause);
@@ -208,7 +211,7 @@ async function inspectFile(source, pause) {
     inside = await lookInside(source, kind, pause);
   } catch (error) {
     if (!(error instanceof No)) throw error;
-    leads.push(`Its inner structure cannot be read: ${error.message.split(/(?<=\.) /)[0]}`); // the rest says what to do instead
+    leads.push(`Its inner structure cannot be read: ${error.message.split(/(?<=\.) /)[0]}`); // the rest of the message says what to do instead
   }
   if (inside.name || inside.extensions)
     kind = { ...kind, name: inside.name ?? kind.name, extensions: inside.extensions ?? kind.extensions };
@@ -285,7 +288,7 @@ function viewBytes(source, args) {
   return `${line(source.name, 120)}, ${hex(from)} to ${hex(end)} of ${hex(source.size)} (${sizeText(source.size)})\n${hexDump(bytes, from)}${end < source.size ? `\nGo on with start ${hex(end)}.` : "\nThis is the end of the file."}`;
 }
 
-/** An app on macOS is a folder; what counts is the list in it. */
+/** An app on macOS is a folder, so this describes its Info.plist. */
 function describeApp(folder, name) {
   const place = [`${name}/Contents/Info.plist`, `${name}/Info.plist`].find(
     (file) => folder.textOr(file, undefined) !== undefined,
@@ -294,7 +297,7 @@ function describeApp(folder, name) {
   return describePlist(folder.read(place).bytes, place);
 }
 
-/** A second file that may or may not be there. */
+/** Opens a companion file, or returns undefined if there is none. */
 function beside(folder, name) {
   try {
     const source = openFile(folder, name);
@@ -306,7 +309,7 @@ function beside(folder, name) {
 }
 
 const FILE = { type: "string", description: "A path in the project" };
-/** Opens the file and hands it to a reader. */
+/** Wraps a reader: opens the file and passes it on. */
 const onFile =
   (read) =>
   (args, { folder, memory, signal }) =>

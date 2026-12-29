@@ -1,5 +1,5 @@
-// Software engineering: reading, searching and editing code precisely, and
-// running tests and checks with only what matters in the answer.
+// Tools for software engineering: reading, searching and editing code, and running tests and
+// checks with short output.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,17 +7,20 @@ import { cleanEnv } from "../engine.mjs";
 import { No, sameName } from "../reach.mjs";
 import { condense, detectChecks, detectTests } from "./work-output.mjs";
 
-const AT_ONCE = 28_000; // characters of files in one answer
-const LINES = 400; // of one file, if no range is given
-const WIDE = 500; // characters of one line
+const AT_ONCE = 28_000; // max. characters of file content in one answer
+const LINES = 400; // max. lines of one file if no range is given
+const WIDE = 500; // max. characters of one line
 const MATCHES = 150;
-const CLOSED = /^\.(?:git|codex|agents)(?:\/|$)/i; // what these say runs later, outside the sandbox
+const CLOSED = /^\.(?:git|codex|agents)(?:\/|$)/i; // what is in these files can run later, outside the sandbox
 
 const quote = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
 const cutLine = (line) => (line.length > WIDE ? `${line.slice(0, WIDE)}… (${line.length} characters)` : line);
 const numbered = (lines, from) => lines.map((line, n) => `${from + n}: ${cutLine(line)}`).join("\n");
 
-/** ripgrep comes with the engine; it is the fastest way through a project. -> { stdout, isCut } */
+/**
+ * Runs ripgrep, which comes with the engine and is the fastest way to search a project.
+ * -> { stdout, isCut }
+ */
 function rg({ app, folder, signal }, args) {
   const own = path.join(
     path.dirname(path.dirname(app.engineBin ?? "")),
@@ -54,7 +57,10 @@ const looksBinary = (bytes) => bytes.subarray(0, 8000).includes(0);
 
 // ------------------------------------------------------------------ edits
 
-/** Where something may be written: a file in the folder that is no link, not locked, and not part of git. */
+/**
+ * Resolves a file name for writing. Throws if it is a link or outside the folder, locked, or
+ * in a protected folder such as .git.
+ */
 export function placeFor({ folder, task }, name) {
   const { file, inside } = folder.place(String(name));
   if (!inside) throw new No("Say which file.");
@@ -67,7 +73,7 @@ export function placeFor({ folder, task }, name) {
 
 const squeeze = (line) => line.replace(/\s+/g, " ").trim();
 
-/** The place that is most like `old`, for a model that remembered it slightly wrong. */
+/** Finds the lines most similar to `old`, for a model that did not remember them exactly. */
 function closest(text, old) {
   const lines = text.split("\n");
   const wanted = old.split("\n").map(squeeze).filter(Boolean);
@@ -87,7 +93,10 @@ function closest(text, old) {
     : undefined;
 }
 
-/** All replacements in memory first: if one does not fit, nothing is changed. -> { text, places } */
+/**
+ * Applies all replacements in memory first, so nothing is changed if one does not match. ->
+ * { text, places }
+ */
 export function applyEdits(name, before, edits) {
   let text = before;
   const places = [];
@@ -97,7 +106,7 @@ export function applyEdits(name, before, edits) {
     if (!old)
       throw new No(`${which}"old" is empty. Copy the lines to replace, or use write_file for a new file.`);
     if (old === fresh) throw new No(`${which}"old" and "new" are the same.`);
-    // Files from Windows end their lines differently; models never write that.
+    // Files from Windows have CRLF line endings, which models never write.
     if (text.includes("\r\n") && !old.includes("\r\n"))
       [old, fresh] = [old, fresh].map((part) => part.replaceAll("\n", "\r\n"));
     const at = text.indexOf(old);
@@ -129,7 +138,7 @@ export function applyEdits(name, before, edits) {
   return { text, places };
 }
 
-/** A small diff with line numbers: what a person or a model has to see, and no more. */
+/** A small diff with line numbers, limited to the changed places. */
 export function shortDiff(before, after, around = 2, most = 120) {
   const [a, b] = [before.split("\n"), after.split("\n")];
   let start = 0;
@@ -141,7 +150,8 @@ export function shortDiff(before, after, around = 2, most = 120) {
   for (let i = Math.max(0, start - around); i < start; i++) out.push(` ${i + 1}: ${cutLine(a[i])}`);
   const [gone, fresh] = [a.slice(start, a.length - end), b.slice(start, b.length - end)];
   if (gone.length * fresh.length <= 400_000) {
-    // The longest lines in common, so that several small edits do not look like one big one.
+    // Longest common subsequence of the lines, so that several small edits do not look like one
+    // big one.
     const table = Array.from({ length: gone.length + 1 }, () => new Uint16Array(fresh.length + 1));
     for (let i = gone.length - 1; i >= 0; i--)
       for (let j = fresh.length - 1; j >= 0; j--)
@@ -261,7 +271,8 @@ export default {
           inside,
         ]);
         const files = new Map();
-        // It searched by name. What is shown is read again the safe way, so that a link swapped in meanwhile shows nothing.
+        // ripgrep opened the files by name. The lines shown are read again through the safe folder
+        // API, so a link swapped in meanwhile shows nothing.
         const texts = new Map();
         const lineOf = (name, { line_number: n, lines }) => {
           if (!texts.has(name)) texts.set(name, context.folder.textOr(name).split("\n"));
@@ -441,7 +452,7 @@ export default {
       reach: "folder",
       async run({ files }, { folder, run }) {
         const names = [files ?? []].flat().map((name) => {
-          folder.read(name, { max: 1 }); // throws if it is not there or outside
+          folder.read(name, { max: 1 }); // throws if it is missing or outside the folder
           return folder.relative(path.resolve(folder.root, name));
         });
         const checks = detectChecks(folder, names);
@@ -521,7 +532,7 @@ export default {
           ...placeFor(context, name),
           text,
           before: context.folder.text(name),
-        })); // all of them may be written, or none is
+        })); // checks all files first, so either all are written or none
         for (const { inside, text } of places) context.folder.write(inside, text);
         return `Renamed ${args.symbol} to ${args.new_name} in ${places.length} ${places.length === 1 ? "file" : "files"}.\n${places.map(({ inside, before, text }) => `${inside}\n${shortDiff(before, text, 0, 30)}`).join("\n")}`;
       },

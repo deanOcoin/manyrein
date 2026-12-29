@@ -1,5 +1,5 @@
-// Known vulnerabilities: what public databases say about a number, a package or
-// a product. Only the name that is asked for leaves this computer, never code.
+// Known vulnerabilities: what public databases say about a CVE number, a package or a
+// product. Only the name that is looked up leaves this computer, never code.
 import { setTimeout as sleep } from "node:timers/promises";
 import { scoreVector, severityOf } from "../cvss.mjs";
 import { readWeakness } from "../cwe.mjs";
@@ -12,8 +12,8 @@ const CVE = /CVE-\d{4}-\d{4,7}/;
 const GHSA = /GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}/i;
 
 /**
- * These services answer in JSON or with "not found" (undefined). An error page
- * must not look as if nothing was known. -> what this pack needs of a context
+ * The parts of the context that this pack needs. Its lookUp() accepts only JSON or "not
+ * found" (undefined), so an error page is not mistaken for "nothing known".
  */
 const careful = ({ app, signal, lookUp }) => ({
   app,
@@ -27,7 +27,7 @@ const careful = ({ app, signal, lookUp }) => ({
   },
 });
 
-/** The part of an answer that has to be there. "Not found" is an answer too; anything else is a failure. */
+/** Returns a required field of an answer. "Not found" stays undefined; a missing field is an error. */
 function partOf(answer, key) {
   if (answer === undefined) return undefined;
   if (answer[key] == null)
@@ -35,10 +35,10 @@ function partOf(answer, key) {
   return answer[key];
 }
 
-/** The entries of a list that are really objects, whatever else a service put there. */
+/** The entries of a list that are objects. Anything else that a service put there is dropped. */
 const objects = (value) => list(value).filter((entry) => entry && typeof entry === "object");
 
-/** Vulnerabilities have several names. The CVE number is the one everybody knows. */
+/** A vulnerability has several ids. The CVE number is the best known. */
 const cveOf = ({ id, aliases }) =>
   [id, ...list(aliases)].map((name) => CVE.exec(String(name))?.[0]).find(Boolean);
 
@@ -47,7 +47,8 @@ const cveOf = ({ id, aliases }) =>
 const EARLY = /^(?:a|alpha|b|beta|c|canary|cr|dev|ea|m|milestone|next|nightly|pre|preview|rc|snapshot)$/;
 
 function partsOf(version) {
-  // What follows a "+" is a note for most packages, but for Debian and Ubuntu it is the number of the repair.
+  // The part after a "+" is build metadata for most packages, but for Debian and Ubuntu it is
+  // the revision of the fix.
   const parts = [
     ...String(version)
       .slice(0, 200)
@@ -62,7 +63,10 @@ function partsOf(version) {
   );
 }
 
-/** Like a - b. "beta" comes before its release, other letters after it: 1.0-rc1 < 1.0 < 1.0a, the way OpenSSL counts. */
+/**
+ * Compares like a - b. "beta" comes before its release and other letters after it, as in
+ * OpenSSL: 1.0-rc1 < 1.0 < 1.0a.
+ */
 export function compareVersions(a, b) {
   const [left, right] = [partsOf(a), partsOf(b)];
   for (let i = 0; i < Math.max(left.length, right.length); i++) {
@@ -74,7 +78,10 @@ export function compareVersions(a, b) {
 }
 const isStable = (version) => !partsOf(version).some(({ weight }) => weight < 0);
 
-/** Where something is broken: { from, after, before, last }. -> true, false, or undefined if that cannot be told */
+/**
+ * Whether a version is in a vulnerable range { from, after, before, last }. -> true, false,
+ * or undefined if that cannot be decided
+ */
 function isIn({ from, after, before, last }, version) {
   const known = [from, after, before, last].filter((edge) => edge !== undefined);
   if (!known.length || known.some((edge) => !/\d/.test(edge) || /\s/.test(edge))) return undefined;
@@ -92,11 +99,11 @@ function sayRange({ from, before, last, only }) {
   return start ? `${start} on, no fix listed` : "all versions, no fix listed";
 }
 
-/** OSV tells in order where a hole appears and where it is closed. */
+/** OSV lists in order where a vulnerability was introduced and where it was fixed. */
 function rangesOf(affected) {
   const out = [];
   for (const { type, events } of objects(affected?.ranges)) {
-    if (type === "GIT") continue; // commits say nothing to people
+    if (type === "GIT") continue; // commit hashes are of no use in an answer
     for (const event of list(events)) {
       if (event?.introduced !== undefined) out.push({ from: String(event.introduced) });
       else if (event?.fixed && out.length) out.at(-1).before = String(event.fixed);
@@ -107,7 +114,7 @@ function rangesOf(affected) {
 }
 
 const NOTHING = /^(?:0|n\/a|unspecified|unknown|all|\*|-|)$/i;
-/** A CVE record writes the same thing in its own way: one start, one end, and changes in between. */
+/** CVE records use a different format for ranges: a start, an end, and status changes in between. */
 function rangesInRecord({ versions }) {
   const broken = objects(versions).filter(
     (entry) => entry.status === "affected" && entry.versionType !== "git",
@@ -136,7 +143,7 @@ function rangesInRecord({ versions }) {
 
 // ------------------------------------------------------------- severity
 
-/** The base score of a CVSS 3 vector, by the formula of its specification. */
+/** The base score of a CVSS 3 vector, calculated as in the specification. */
 export function scoreV3(vector) {
   const m = Object.fromEntries(
     vector
@@ -161,7 +168,7 @@ export function scoreV3(vector) {
     : Math.ceil(Math.round(Math.min((changed ? 1.08 : 1) * (impact + reach), 10) * 100_000) / 10_000) / 10;
 }
 
-/** -> { score, severity, vector }, or nothing if it is not a vector that can be scored */
+/** -> { score, severity, vector }, or undefined if the vector cannot be scored */
 function readVector(vector) {
   try {
     const score = /^CVSS:3\.[01]\//.test(vector)
@@ -176,9 +183,9 @@ function readVector(vector) {
     return undefined;
   }
 }
-const WORDS = { critical: 9.5, high: 8, moderate: 5.5, medium: 5.5, low: 2.5 }; // when a database has only a word
+const WORDS = { critical: 9.5, high: 8, moderate: 5.5, medium: 5.5, low: 2.5 }; // for databases that only give a word
 
-/** The scores in a CVE record or an answer of NVD, newest standard first. */
+/** The scores in a CVE record or an NVD answer, newest CVSS version first. */
 function scoresIn(metrics) {
   const found = list(metrics).flatMap((metric) =>
     Object.entries(metric ?? {})
@@ -202,7 +209,7 @@ function scoresIn(metrics) {
 const KEV = [
   "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
   "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json",
-]; // the second is CISA's own copy
+]; // the second one is CISA's own mirror
 const KEV_FILE = "cache/exploited.json";
 
 const readExploited = (entry) => ({
@@ -217,13 +224,13 @@ const readExploited = (entry) => ({
   ransomware: entry.knownRansomwareCampaignUse === "Known",
 });
 
-/** CISA's list of holes that attackers really use, kept for a day. -> { at, list } */
+/** CISA's list of vulnerabilities that are exploited in the wild, cached for a day. -> { at, list } */
 async function exploited({ app, lookUp, signal }) {
   let kept;
   try {
     kept = app.store.read(KEV_FILE);
   } catch {
-    // Damaged. It can be fetched again.
+    // The cached file is damaged and will be downloaded again.
   }
   const usable = Array.isArray(kept?.list);
   if (usable && Math.abs(Date.now() - kept.at) < DAY) return kept;
@@ -235,11 +242,14 @@ async function exploited({ app, lookUp, signal }) {
     app.store.write(KEV_FILE, fresh);
     return fresh;
   }
-  if (usable) return kept; // an old list is better than none
+  if (usable) return kept; // an outdated list is better than none
   throw new Error("CISA's list of exploited vulnerabilities cannot be reached.");
 }
 
-/** How likely attacks are in the next 30 days, by FIRST's model. -> Map of CVE -> { chance, rank } */
+/**
+ * The probability of attacks in the next 30 days, from the EPSS model of FIRST. -> Map of
+ * CVE -> { chance, rank }
+ */
 async function chances(lookUp, cves) {
   const out = new Map();
   for (let i = 0; i < Math.min(cves.length, 300); i += 100) {
@@ -277,7 +287,7 @@ function readId(given) {
   );
 }
 
-// A kind of link, how databases tag it, and what its address looks like.
+// A kind of link, how databases tag it, and what its URL looks like.
 const LINKS = [
   [
     "advisory",
@@ -288,7 +298,7 @@ const LINKS = [
   ["exploit", /^exploit$|^evidence$/i, /exploit-db\.com|packetstorm/i],
 ];
 
-/** Links of all databases without repeats, the useful kinds first. */
+/** The links of all databases without duplicates, the useful kinds first. */
 function linksOf(references) {
   const kinds = new Map([...LINKS.map(([kind]) => [kind, []]), ["more", []]]);
   const seen = new Set();
@@ -316,14 +326,14 @@ const weaknessOf = (cwe) => {
 };
 
 const isMalware = ({ id, summary }) => /^MAL-/.test(id) || /^Malicious (?:package|code)/i.test(summary ?? "");
-/** The text of an advisory without its Markdown. */
+/** Removes the Markdown from an advisory. */
 const plain = (text) =>
   String(text ?? "")
     .slice(0, 6000)
     .replace(/_-=[^=]{0,80}=-_|^\s{0,3}(?:#{1,6}|-{3,})(?=\s|$)|\*\*|`{1,3}/gm, "")
     .replace(/\]\[\d{1,3}\]|\]\([^)\s]{1,300}\)/g, "]");
 
-/** The packages of an OSV entry with their broken versions, one line each. */
+/** The packages of an OSV entry with their vulnerable versions, one line each. */
 const packagesIn = (entry) =>
   [
     ...Map.groupBy(
@@ -372,7 +382,7 @@ const productsIn = (record) =>
       : [];
   });
 
-/** CISA's own look at a CVE: is it used, can it be automated. */
+/** CISA's own assessment of a CVE (SSVC): whether it is exploited, and whether that can be automated. */
 function ssvcOf(record) {
   const options = list(record?.containers?.adp)
     .flatMap((adp) => list(adp?.metrics))
@@ -471,7 +481,10 @@ const readVersion = (given) => {
   return version || undefined;
 };
 
-/** "nginx 1.18.0", "OpenSSH_8.2p1 Ubuntu-4", "Apache/2.4.49 (Unix)" or "lodash@4.17.15" -> [name, version]. In names of packages, "/v2" is no version. */
+/**
+ * "nginx 1.18.0", "OpenSSH_8.2p1 Ubuntu-4", "Apache/2.4.49 (Unix)" or "lodash@4.17.15" ->
+ * [name, version]. In package names, "/v2" is not a version.
+ */
 export const splitName = (text, isPackage) =>
   (isPackage
     ? /^(\S{1,200}?)[ @]v?(\d\S{0,60})$/
@@ -480,7 +493,11 @@ export const splitName = (text, isPackage) =>
     .exec(text)
     ?.slice(1) ?? [text];
 
-/** Everything OSV knows about a package, one entry per vulnerability. -> { entries: [{ id, cve, title, score, severity, fixed, isMalware }], more: the list was too long } */
+/**
+ * All OSV entries for a package, merged per vulnerability.
+ * -> { entries: [{ id, cve, title, score, severity, fixed, isMalware }], more: the list was
+ * too long }
+ */
 async function inOsv({ lookUp }, { ecosystem, name, version }) {
   const wanted = ecosystem === "PyPI" ? name.toLowerCase().replace(/[-_.]+/g, "-") : name;
   const question = {
@@ -497,7 +514,7 @@ async function inOsv({ lookUp }, { ecosystem, name, version }) {
         ? new No(`OSV does not understand "${tidy(name, 80)}" in ${ecosystem}. Check the spelling.`)
         : error;
     });
-    // An empty object means that nothing is known. Anything else without a list is a failure.
+    // An empty object means that nothing is known. Any other answer without a list is an error.
     if (!answer || (!answer.vulns && Object.keys(answer).length))
       throw new Error(
         "OSV, the database of holes in packages, sent something that cannot be read. Try again later.",
@@ -515,9 +532,9 @@ async function inOsv({ lookUp }, { ecosystem, name, version }) {
   return { entries, more: Boolean(next) };
 }
 
-/** One vulnerability out of the entries that different databases have about it. */
+/** Merges the entries that different databases have for one vulnerability. */
 function describeEntries(key, entries, { ecosystem, wanted, version }) {
-  const best = entries.find(({ id }) => GHSA.test(id)) ?? entries[0]; // it has the clearest title
+  const best = entries.find(({ id }) => GHSA.test(id)) ?? entries[0]; // GitHub has the clearest title
   const [vector] = entries
     .flatMap(({ severity }) => objects(severity))
     .map(({ score }) => readVector(score))
@@ -526,7 +543,7 @@ function describeEntries(key, entries, { ecosystem, wanted, version }) {
   const named = entries
     .flatMap(({ affected }) => list(affected))
     .filter((affected) => String(affected?.package?.name).toLowerCase() === wanted.toLowerCase());
-  const here = named.filter((affected) => affected.package.ecosystem === ecosystem); // Debian 13 may have other fixes than Debian 12
+  const here = named.filter((affected) => affected.package.ecosystem === ecosystem); // Debian 13 may have different fixes than Debian 12
   const ranges = (here.length ? here : named).flatMap(rangesOf);
   const fixes = ranges
     .filter((range) => range.before && (!version || compareVersions(range.before, version) > 0))
@@ -548,7 +565,8 @@ function describeEntries(key, entries, { ecosystem, wanted, version }) {
 
 const NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0?noRejected&";
 const FULL_PAGE = 2000;
-// What servers call themselves: the words to search for, and names in NVD's catalogue (vendor:product). Without words, thousands of entries use that word for something else.
+// Names that servers use for themselves -> the words to search for, and their names in NVD's
+// catalogue (vendor:product). Without search words, too many unrelated entries would match.
 const PRODUCTS = {
   apache: ["apache http server", "apache:http_server"],
   httpd: ["apache http server", "apache:http_server"],
@@ -604,7 +622,7 @@ const simple = (text) =>
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
 
-/** Which products an NVD entry names, and which of their versions. -> [{ product: "f5:nginx", ranges }] */
+/** The products of an NVD entry with their vulnerable versions. -> [{ product: "f5:nginx", ranges }] */
 function productsOf(cve) {
   const catalogue = list(cve.configurations)
     .flatMap((entry) => list(entry?.nodes))
@@ -668,7 +686,7 @@ async function askNvd({ lookUp }, question) {
   try {
     const answer = await lookUp(`${NVD}${question}&resultsPerPage=${FULL_PAGE}`, { timeout: 60_000 });
     partOf(answer, "totalResults");
-    return answer; // nothing at all if it does not understand the question
+    return answer; // undefined if NVD does not accept the query
   } catch (error) {
     if (!/ 403\.| 429\.| 503\.|pause/.test(error.message)) throw error;
     throw new Error(
@@ -678,9 +696,9 @@ async function askNvd({ lookUp }, question) {
 }
 
 /**
- * Everything NVD has about a product. Its catalogue is exact but far behind,
- * its search by words also finds new entries but knows nothing of versions, so
- * those are compared here. -> { hits, others, unclear, notes }
+ * Everything NVD has about a product. Its catalogue is exact but far behind. Its text search
+ * also finds new entries but ignores versions, so those are compared here.
+ * -> { hits, others, unclear, notes }
  */
 async function inNvd(context, { name, version }) {
   const [words, ...names] = PRODUCTS[name.toLowerCase()] ?? [name];
@@ -712,7 +730,7 @@ async function inNvd(context, { name, version }) {
     let answer = await askNvd(context, question);
     if (!answer?.totalResults) {
       await sleep(1500, undefined, { signal: context.signal });
-      answer = await askNvd(context, question); // it often says by mistake that it has nothing
+      answer = await askNvd(context, question); // it sometimes returns no results by mistake
     }
     if (answer?.totalResults > FULL_PAGE)
       notes.push(
@@ -755,7 +773,7 @@ async function inNvd(context, { name, version }) {
   return found;
 }
 
-/** Adds what attackers do, and puts the most urgent first. */
+/** Adds whether each entry is exploited, and sorts by urgency. */
 async function byUrgency(context, entries) {
   const missed = [];
   const cves = entries.toSorted((a, b) => b.weight - a.weight).flatMap(({ cve }) => cve ?? []);
@@ -817,7 +835,7 @@ const listEntries = (entries, showProduct) => [
 // ----------------------------------------------------------- registries
 
 const words = (text) => text.split(/\s+/).filter(Boolean);
-// Names that attackers imitate, by registry.
+// Popular packages whose names attackers imitate, by registry.
 const POPULAR = {
   npm: words(
     `react react-dom lodash express axios chalk commander debug moment request async bluebird underscore uuid webpack typescript eslint prettier jest mocha chai sinon dotenv body-parser cors mongoose mongodb mysql mysql2 redis ioredis sequelize socket.io jsonwebtoken bcrypt bcryptjs passport helmet morgan nodemon yargs minimist inquirer glob rimraf mkdirp fs-extra semver colors cross-env cross-spawn execa node-fetch superagent cheerio puppeteer playwright jquery bootstrap vue-router vuex angular rxjs redux react-redux react-router react-router-dom next nuxt svelte vite rollup parcel esbuild postcss autoprefixer tailwindcss sass styled-components classnames immer zustand formik joi date-fns dayjs luxon ramda handlebars mustache marked highlight.js sharp multer formidable nodemailer winston pino bunyan log4js event-stream through2 readable-stream safe-buffer query-string form-data mime-types nanoid shortid object-assign core-js regenerator-runtime tslib ts-node vitest supertest graphql apollo-server prisma typeorm electron discord.js telegraf aws-sdk firebase stripe openai web3 ethers crypto-js xml2js js-yaml csv-parse xlsx pdfkit cookie-parser express-session compression validator lru-cache coffee-script gulp grunt browserify uglify-js terser node-sass three chart.js leaflet antd`,
@@ -839,7 +857,7 @@ const POPULAR = {
   ),
 };
 
-/** How many typing mistakes lie between two short words: one letter more, less, other, or two swapped. */
+/** The edit distance of two short words, where swapping two letters counts as one edit. */
 export function distance(a, b) {
   if (Math.abs(a.length - b.length) > 2 || a.length > 60 || b.length > 60) return 9;
   let [before, last] = [[], Array.from({ length: b.length + 1 }, (_, j) => j)];
@@ -855,7 +873,7 @@ export function distance(a, b) {
   return last[b.length];
 }
 
-/** The well-known name that this one could be mistaken for. */
+/** The popular name that this one could be mistaken for. */
 export function lookalike(ecosystem, name) {
   const own = name.toLowerCase();
   const known = POPULAR[ecosystem] ?? [];
@@ -871,7 +889,7 @@ const isCode = (url) =>
   /^(?:git\+|git:\/\/|ssh:\/\/git@)?(?:https?:\/\/)?(?:[\w.-]{1,60}@)?(?:www\.)?(?:github|gitlab|bitbucket|codeberg)\./i.test(
     url ?? "",
   );
-/** npm writes some things as text and sometimes as { type, url }. */
+/** npm stores some fields either as a string or as { type, url }. */
 const textIn = (value, key) => [value?.[key], value].find((text) => typeof text === "string");
 const downloads = (value, when) =>
   Number.isFinite(value) ? `${value.toLocaleString("en")} downloads ${when}` : undefined;
@@ -960,7 +978,7 @@ const REGISTRIES = {
   "crates.io": {
     name: /^[a-z][\w-]{0,63}$/i,
     async read({ lookUp }, name, wanted) {
-      const headers = { "user-agent": "manyrein (local desktop tool)" }; // their rules ask for a name
+      const headers = { "user-agent": "manyrein (local desktop tool)" }; // crates.io asks clients to identify themselves
       const [all, owners] = await Promise.all([
         lookUp(`https://crates.io/api/v1/crates/${name}`, { headers }),
         lookUp(`https://crates.io/api/v1/crates/${name}/owners`, { headers }).catch(() => undefined),
@@ -1014,8 +1032,8 @@ const REGISTRIES = {
   Go: {
     name: /^[a-z0-9][a-z0-9.-]{0,100}(?:\/[\w.~-]{1,100}){0,10}$/i,
     async read({ lookUp, readText }, name, wanted) {
-      const at = `https://proxy.golang.org/${name.replace(/[A-Z]/g, (letter) => `!${letter.toLowerCase()}`)}`; // the proxy writes capital letters like this
-      const isGone = (error) => (/ 410\./.test(error.message) ? undefined : Promise.reject(error)); // its other way to say "not found"
+      const at = `https://proxy.golang.org/${name.replace(/[A-Z]/g, (letter) => `!${letter.toLowerCase()}`)}`; // the proxy escapes capital letters this way
+      const isGone = (error) => (/ 410\./.test(error.message) ? undefined : Promise.reject(error)); // also means "not found"
       const maybe = (job) => job.catch(() => undefined);
       const [latest, known] = await Promise.all([
         lookUp(`${at}/@latest`).catch(isGone),
@@ -1050,7 +1068,7 @@ const REGISTRIES = {
       let last = {};
       const versions = objects(partOf(all, "packages")?.[name.toLowerCase()]).map(
         (entry) => (last = { ...last, ...entry }),
-      ); // each entry holds only what changed
+      ); // each entry only contains what changed
       if (!versions.length) return undefined;
       const bare = (text) => String(text).replace(/^v/, "");
       const latest = bare(newestStable(versions.map((entry) => entry.version)));
@@ -1079,7 +1097,8 @@ const REGISTRIES = {
       );
       const pages = objects(partOf(index, "items"));
       if (!pages.length) return undefined;
-      // Long lists come in pages. The first, the last and the one with the version are enough.
+      // Long lists are paged. The first page, the last one and the one with the version are
+      // enough.
       const middle =
         wanted &&
         pages.find(
@@ -1104,7 +1123,7 @@ const REGISTRIES = {
         latest,
         version,
         found: Boolean(entry),
-        published: listed.includes(entry) ? entry.published : undefined, // a hidden one has a made-up date
+        published: listed.includes(entry) ? entry.published : undefined, // unlisted versions have a fake date
         created: oldest(listed.map((one) => one.published)),
         licence: entry?.licenseExpression || entry?.licenseUrl,
         source: entry?.projectUrl,
@@ -1152,7 +1171,7 @@ const ago = (date) => {
 
 // ----------------------------------------------------------- weaknesses
 
-// Number, other words for it (also numbers that were retired), what goes wrong, what fixes it.
+// Number, other names (also retired numbers), what goes wrong, how to fix it.
 const EXPLAINED = [
   [
     79,
@@ -1538,11 +1557,14 @@ const officialName = (number) => {
   try {
     return simple(readWeakness(`${number}`).weakness);
   } catch {
-    return ""; // the list of names may have retired it
+    return ""; // the name list may no longer have it
   }
 };
 
-/** By number or by words. -> { number, entry, others, retired: the number that was asked for } */
+/**
+ * Finds a CWE entry by number or by words.
+ * -> { number, entry, others, retired: the number that was asked for }
+ */
 function findWeakness(given) {
   const text = String(given).trim();
   const number = /^(?:CWE[- ]?)?(\d{1,5})$/i.exec(text)?.[1];
@@ -1602,7 +1624,7 @@ export default {
         const { lookUp, signal } = context;
         const id = readId(given);
         const missed = [];
-        // One service that is down must not hide what the others know.
+        // If one service is down, still show what the others know.
         const quietly = async (job) => {
           try {
             return await job;
@@ -1626,7 +1648,7 @@ export default {
           cve && quietly(exploited(context)),
         ]);
         const cna = record?.containers?.cna;
-        // The GitHub advisory knows the packages best.
+        // The GitHub advisory has the best package data.
         const github = named
           ? undefined
           : [...list(own?.aliases), ...objects(cna?.references).map(({ url }) => url)]
@@ -1652,7 +1674,7 @@ export default {
             .map(({ score }) => readVector(score))
             .filter(Boolean),
         ];
-        const base = ({ vector }) => vector.split("/").slice(0, 9).join(); // without what one database added to it
+        const base = ({ vector }) => vector.split("/").slice(0, 9).join(); // without the metrics that a single database added
         const different = scores.filter(
           (score, n) => scores.findIndex((other) => base(other) === base(score)) === n,
         );

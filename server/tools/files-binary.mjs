@@ -1,5 +1,5 @@
-// Programs and libraries of any system: what they are, what they are able to do
-// and how they are protected. Nothing is run, and what they can do is a lead, not proof.
+// Programs and libraries of any system: what they are, what they are able to do and how they
+// are protected. Nothing is executed. The listed abilities are a lead, not proof.
 import { No } from "../reach.mjs";
 import { count, finder, hex, isDense, line, numbersIn, piecesOf, sizeText, some } from "./files-bytes.mjs";
 import { readElf } from "./files-elf.mjs";
@@ -7,9 +7,10 @@ import { kindOf } from "./files-kinds.mjs";
 import { readMacho } from "./files-macho.mjs";
 import { readPe } from "./files-pe.mjs";
 
-const MOST = 300 << 20; // bytes that are searched for marks of compilers and packers
+const MOST = 300 << 20; // max. bytes searched for signatures of compilers and packers
 
-// What functions are for. The names come without leading underscores and without the A or W of Windows.
+// Groups imported functions by purpose. Names are matched without leading underscores and
+// without the A or W suffix of Windows.
 const ABILITIES = [
   [
     "network",
@@ -66,7 +67,8 @@ const ABILITIES = [
 ];
 const plain = (name) => name.replace(/^_+/, "").replace(/(?<=[a-z2])[AW]$/, "");
 
-// Bytes that give a compiler, a packer or a built-in library away. The second part reads what follows.
+// Byte signatures of compilers, packers and built-in libraries. The second element gets the
+// bytes that follow and returns the description.
 const text = (pattern) => (bytes) =>
   line(bytes.toString("latin1").match(pattern)?.[0] ?? "", 100) || undefined;
 const MARKS = [
@@ -256,7 +258,10 @@ function binaryLines(about, extra = {}) {
   ];
 }
 
-/** C++, Rust and Swift write a whole signature into a name, which nobody can read. */
+/**
+ * C++, Rust and Swift encode the whole signature in the name. These mangled names are only
+ * counted, not listed.
+ */
 function ownFunctions(names) {
   const readable = names.filter((name) => !/^_{0,3}(?:Z[NSTLKGV\d]|R[INMXYC][A-Za-z]|\$[sS]\d)/.test(name));
   if (!names.length) return [];
@@ -284,7 +289,7 @@ function sectionLines(sections) {
     : [];
 }
 
-/** What another processor's part has that the main one has not. */
+/** Lists what the slice for another processor has that the main one does not. */
 function differences(about, main) {
   const bare = (name) => name.replace(/\$(?:INODE64|UNIX2003|NOCANCEL|1050)/g, "").replace(/^_+/, "");
   const known = new Set(main.imports.map(([, name]) => bare(name)));

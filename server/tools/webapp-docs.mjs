@@ -1,13 +1,13 @@
-// Descriptions of an API: OpenAPI and Swagger in JSON or the usual part of YAML,
-// Postman collections, and what a GraphQL server says about itself. They come
-// from a target or a file, so nothing in them is trusted to be well-formed.
+// Reads API descriptions: OpenAPI and Swagger in JSON or common YAML, Postman collections,
+// and GraphQL introspection. They come from a target or a file, so nothing in them is
+// trusted to be well-formed.
 import { No } from "../reach.mjs";
 import { readPage } from "./webapp-page.mjs";
 import { count, isLogin, line, oneLine, readPlace, send } from "./webapp-traffic.mjs";
 
 const LARGEST = 10_000_000;
 const DEEPEST = 60;
-const MOST = 5000; // endpoints that are looked at
+const MOST = 5000; // max. endpoints that are read
 const SHOWN = 100;
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -33,9 +33,9 @@ function unquote(text) {
 const QUOTED = /^(?:"(?:[^"\\]|\\[^]){0,100000}"|'(?:[^']|''){0,100000}')/;
 
 /**
- * The part of YAML that API descriptions use: maps, lists, texts, and [a, b] or
- * {a: b} in a line. Anchors and tags are refused, so a small file cannot unfold
- * into a huge one.
+ * Parses the subset of YAML that API descriptions use: maps, lists, strings, and [a, b] or
+ * {a: b} on one line. Anchors and tags are refused, so a small file cannot expand into a
+ * huge one.
  */
 export function parseYaml(text) {
   const lines = text.replace(/^\ufeff/, "").split(/\r?\n/);
@@ -44,7 +44,7 @@ export function parseYaml(text) {
   const no = (why) => {
     throw new No(`This YAML cannot be read here: ${why} in line ${at + 1}. Convert it to JSON first.`);
   };
-  /** Goes to the next line that says something. -> how far it is indented, -1 at the end */
+  /** Moves to the next line with content. -> its indentation, or -1 at the end */
   const next = () => {
     while (at < lines.length && /^\s*(?:#|$)/.test(lines[at])) at++;
     if (at >= lines.length || /^(?:---|\.\.\.)(?:\s|$)/.test(lines[at])) return -1;
@@ -66,7 +66,7 @@ export function parseYaml(text) {
     if (end < 0 || (!quoted && /\s#/.test(rest.slice(0, end)))) return undefined;
     return [quoted ? unquote(quoted) : rest.slice(0, end).trim(), rest.slice(end + 1).trim()];
   };
-  /** A text in quotes or a bracket, which may go on over many lines. Each letter is looked at once. */
+  /** Reads a quoted string or a bracket, which may span many lines. Each character is only read once. */
   const gather = (start, indent) => {
     let [quote, depth, last] = ["", 0, "["];
     const isOver = (part) => {
@@ -77,7 +77,7 @@ export function parseYaml(text) {
         if (isEscape) i++;
         else if (quote) quote = c === quote ? "" : quote;
         else if ((c === '"' || c === "'") && "[{,:".includes(last))
-          quote = c; // but not in: don't
+          quote = c; // but not the apostrophe in: don't
         else if (c === "[" || c === "{") depth++;
         else if (c === "]" || c === "}") depth--;
         if (!quote && depth <= 0) return true;
@@ -140,7 +140,7 @@ export function parseYaml(text) {
     };
     return item(0, "");
   };
-  /** What stands behind "key:" or "- ". */
+  /** Parses what comes after "key:" or "- ". */
   const value = (rest, indent, depth) => {
     at++;
     if (!rest || rest.startsWith("#")) {
@@ -186,7 +186,7 @@ export function parseYaml(text) {
         const column = lines[at].slice(indent + 1).search(/\S/);
         const rest = column < 0 ? "" : lines[at].slice(indent + 1 + column);
         if (rest && (isItem(rest) || keyIn(rest))) {
-          lines[at] = " ".repeat(indent + 1 + column) + rest; // "- a: 1" starts a map of its own
+          lines[at] = " ".repeat(indent + 1 + column) + rest; // "- a: 1" starts a nested map
           out.push(block(indent + 1 + column, depth + 1));
         } else out.push(value(rest, indent, depth));
       }
@@ -217,7 +217,7 @@ export function parseYaml(text) {
 
 const METHODS = ["get", "post", "put", "patch", "delete", "head", "options", "trace"];
 
-/** What stands at a place such as "#/components/schemas/Note". Other files are not opened. */
+/** Resolves a reference such as "#/components/schemas/Note". References to other files are not followed. */
 function lookIn(doc, ref) {
   if (!/^#\/.{1,500}$/.test(ref)) return undefined;
   const way = ref
@@ -243,13 +243,16 @@ function endpointsOfApi(doc) {
     for (let hops = 0; typeof value?.$ref === "string" && hops < 20; hops++) value = lookIn(doc, value.$ref);
     return value;
   };
-  const seen = new Map(); // an object in the description -> its first names, because many places can point at one
+  const seen = new Map(); // an object in the description -> its first keys, cached because many places can refer to the same object
   const namesIn = (value) => {
     if (!isObject(value)) return [];
     if (!seen.has(value)) seen.set(value, Object.keys(value).slice(0, 40));
     return seen.get(value);
   };
-  /** The names in a schema and in the parts it is made of. A limit, because parts can point at each other. */
+  /**
+   * The names in a schema and in the schemas it is composed of. Limited, because schemas can
+   * refer to each other.
+   */
   const fieldsOf = (schema) => {
     const names = new Set();
     const open = [schema];
@@ -450,7 +453,10 @@ const SAYS_GRAPH =
 const looksLikeGraph = ({ url, text }) =>
   /\/(?:graphi?ql|gql)(?:\/|$)/i.test(new URL(url).pathname) || SAYS_GRAPH.test(text.slice(0, 5000));
 
-/** Asks for the schema. In a look-only engagement the question goes into the address, because nothing may be sent there. */
+/**
+ * Sends the introspection query. In a look-only engagement it uses GET with the query in the
+ * URL, because no body may be sent there.
+ */
 async function askGraph(ctx, url, session) {
   const isPassive = ctx.engagement.passive;
   const where = new URL(url);
@@ -483,7 +489,7 @@ const parseJson = (text) => {
   }
 };
 
-/** -> a description in words, or nothing if it is something else */
+/** -> a readable description, or undefined if the text is something else */
 function describe(text, source) {
   const doc =
     parseJson(text) ??
@@ -520,7 +526,7 @@ function describe(text, source) {
   return undefined;
 }
 
-/** Pages such as Swagger UI name the description that they show. */
+/** Pages such as Swagger UI contain the URL of the description they show. */
 const NAMED = /\b(?:spec-?url|url|configUrl)["']?\s{0,5}[=:]\s{0,5}["']([^"'\s<>]{1,300})["']/gi;
 const namedIn = (text) =>
   [...text.matchAll(NAMED)]

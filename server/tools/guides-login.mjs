@@ -1,4 +1,4 @@
-// Guides about proving who somebody is, and staying signed in.
+// Guides about authentication and sessions.
 export default [
   {
     id: "authentication",

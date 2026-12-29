@@ -77,10 +77,10 @@ const PACKS = [
   report,
 ];
 
-const LONGEST = 30_000; // characters of one answer; more only fills the conversation
+const LONGEST = 30_000; // max. characters in one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;
-const NAMED = 5; // tools of a pack that the model hears of by name
-const NATIVE = "chatgpt/"; // these models' traffic skips the gateway
+const NAMED = 5; // max. tools per pack that are listed by name for the model
+const NATIVE = "chatgpt/"; // requests of these models do not go through the gateway
 
 const words = (text) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 const urlsIn = (text) => String(text).match(/https?:\/\/[^\s<>"'`)\]}]+/g) ?? [];
@@ -90,7 +90,7 @@ const plainUrl = (url) =>
     .replace(/[.,;:!?]+$/, "")
     .replace(/\/$/, "");
 
-/** An answer that is too long loses its middle, and says so. */
+/** Cuts the middle out of an answer that is too long, and says so. */
 export const shorten = (text, limit = LONGEST) =>
   text.length <= limit
     ? text
@@ -100,8 +100,8 @@ export class Tools {
   #app;
   #packs;
   #tools = new Map(); // id -> tool
-  #found = new Map(); // thread id -> tools the model looked up there
-  #known = new Map(); // task id -> addresses that you, a search or a page named
+  #found = new Map(); // thread id -> tools the model looked up in that thread
+  #known = new Map(); // task id -> addresses named by the user, a search or a page
   #memory = new Map(); // task or engagement id -> what its tools remember
   #status;
 
@@ -117,7 +117,7 @@ export class Tools {
     return this.#tools.get(id);
   }
 
-  /** For the browser: everything except the code. */
+  /** The data for the browser: everything except the code. */
   view() {
     const usual = (when) => ({
       ...Object.fromEntries(ACCESS.map((access) => [access, when({ access, mode: "solo" })])),
@@ -128,7 +128,7 @@ export class Tools {
       name,
       icon,
       about,
-      usual: usual(when), // what it is set to in each kind of task, unless you chose
+      usual: usual(when), // the default for each kind of task, unless the user chose something else
       tools: tools.map((tool) => ({
         ...Object.fromEntries(
           [
@@ -154,7 +154,7 @@ export class Tools {
     }));
   }
 
-  /** Whether a tool makes sense only in a security engagement. */
+  /** Whether a tool only makes sense in a security engagement. */
   needsEngagement(id) {
     const { reach, only } = this.#tools.get(id);
     const fits = (engagementId) => {
@@ -181,7 +181,7 @@ export class Tools {
     );
   }
 
-  /** Why a tool cannot be used in this place, however it is set. */
+  /** Returns why a tool cannot be used in this context, regardless of its setting. */
   #blocked(tool, task, lane) {
     const engagement = this.#app.security.engagementOf(task);
     if (tool.reach === "target" && !engagement)
@@ -207,11 +207,11 @@ export class Tools {
     return tool.rare ? "needed" : packs[tool.pack.id];
   }
 
-  /** The tools that go out with the next step of a conversation. */
+  /** The ids of the tools that are sent with the next step of a conversation. */
   visible(task, lane) {
     const packs = this.packsOf(task);
     const found = this.#found.get(lane.threadId);
-    const isFixed = lane.model.startsWith(NATIVE); // its list cannot grow later
+    const isFixed = lane.model.startsWith(NATIVE); // tools cannot be added later
     const having = (mode) =>
       [...this.#tools.values()].filter((tool) => this.modeOf(tool, task, lane, packs) === mode);
     const needed = having("needed").map((tool) => tool.id);
@@ -234,7 +234,7 @@ export class Tools {
     };
   }
 
-  /** What the engine is told about when a conversation starts. */
+  /** The tools the engine is told about when a conversation starts. */
   registry(task, lane) {
     const seen = lane.model.startsWith(NATIVE) && this.visible(task, lane);
     return [...this.#tools.values()]
@@ -242,7 +242,7 @@ export class Tools {
       .map((tool) => this.#spec(tool));
   }
 
-  /** The gateway asks this for every step: the engine's own tools, and ours that are on. */
+  /** Called by the gateway for every step: keeps the engine's own tools and those of ours that are on. */
   pick(task, lane, specs) {
     if (!specs || !task || !lane) return specs;
     const ids = this.visible(task, lane);
@@ -255,7 +255,7 @@ export class Tools {
       );
   }
 
-  /** What can be found, in a line per pack: enough to know when to look. */
+  /** One line per pack with the tools that can be found, so the model knows when to search. */
   #index(task, lane, ids) {
     const packs = this.packsOf(task);
     return this.#packs
@@ -275,7 +275,7 @@ export class Tools {
       .join("\n");
   }
 
-  /** The best matches for a need in plain words, which the model can use from its next step on. */
+  /** Finds the best matches for a need in plain words. The model can use them from its next step on. */
   find(task, lane, need) {
     const packs = this.packsOf(task);
     const wanted = words(need);
@@ -316,7 +316,7 @@ export class Tools {
     return best;
   }
 
-  /** Tools that a request calls by name are in front of the model at once, without looking them up. */
+  /** Tools that a request mentions by name are switched on right away, without a lookup. */
   mentioned(lane, text) {
     const names = new Set(String(text).match(/\b[a-z]+(?:_[a-z0-9]+)+\b/g));
     this.#open(
@@ -325,7 +325,7 @@ export class Tools {
     );
   }
 
-  /** Puts tools in front of the model from its next step on. */
+  /** Switches tools on for a conversation, from the model's next step on. */
   #open(lane, ids) {
     if (ids.length)
       this.#found.set(lane.threadId, new Set([...(this.#found.get(lane.threadId) ?? []), ...ids]));
@@ -333,7 +333,10 @@ export class Tools {
 
   // ------------------------------------------------------------- running
 
-  /** Addresses that a person or a search named. Only those can be read when a task has no internet access. */
+  /**
+   * Remembers addresses named by a person or a search. Without internet access, a task can
+   * only read those.
+   */
   learn(task, text) {
     const known = this.#known.get(task.id) ?? new Set();
     for (const url of urlsIn(text)) known.add(plainUrl(url));
@@ -342,14 +345,14 @@ export class Tools {
 
   #isKnown(task, url) {
     if (!this.#known.get(task.id)?.has(plainUrl(url))) {
-      // After a restart, the task's own log still knows what you wrote.
+      // After a restart, the user's messages are still in the log of the task.
       for (const { method, params } of this.#app.tasks.log(task.id))
         if (["run/started", "user/steered"].includes(method)) this.learn(task, params.text ?? "");
     }
     return this.#known.get(task.id)?.has(plainUrl(url));
   }
 
-  /** What tools of one engagement, or of one task without one, remember together. */
+  /** Shared memory for the tools of one engagement, or of one task if there is no engagement. */
   memory(task) {
     const id = task.engagementId ?? task.id;
     if (!this.#memory.has(id)) this.#memory.set(id, new Map());
@@ -393,13 +396,13 @@ export class Tools {
       },
       close: () => target?.close(),
       charge,
-      /** Money a tool is about to spend has to fit the task's budget. */
+      /** Throws if the task's budget does not cover what a tool is about to spend. */
       affords(cost) {
         if (task.cap != null && task.spent + cost > task.cap)
           throw new No("The budget of this task does not cover that.");
       },
       lookUp: (url, options) => lookUp(tool.asks ?? [], url, { signal, ...options }),
-      /** Any public page, or without internet access only those that somebody named. */
+      /** Opens any public page. Without internet access, only pages that somebody named. */
       openWeb: async (url, options) => {
         const open = by !== "work" || (["internet", "full", "bypass"].includes(task.access) && !engagement);
         if (!open && !this.#isKnown(task, url))
@@ -415,18 +418,27 @@ export class Tools {
       },
       learn: (text) => this.learn(task, text),
       isKnown: (url) => this.#isKnown(task, url),
-      /** Something outside the sandbox that needs your yes; see tasks.leave. What you do by hand does not. */
+      /**
+       * Asks the user before something happens outside the sandbox; see tasks.leave. Not needed
+       * when the user runs the tool by hand.
+       */
       leave: async (question) => by !== "work" || app.tasks.leave(task, lane, question, signal),
-      /** Whether something may be done to a target, written as a command. By hand it is your own decision, inside the scope. */
+      /**
+       * Checks whether an action on a target is allowed; the action is written as a command. When
+       * the user runs the tool by hand it is their own decision, within the scope.
+       */
       mayRun: async (what) =>
         by === "work"
           ? app.tasks.mayRun(task, what, lane.cwd, signal)
           : { decision: "allow", reason: "You used it yourself.", by: "you" },
-      /** One question to a model, outside the conversation, paid from the same budget. */
+      /** Asks a model one question outside the conversation. The cost counts towards the same budget. */
       ask: (question) =>
         app.ask({ threadId: lane.threadId, signal: signal ?? AbortSignal.timeout(180_000), ...question }),
       askYou: (question) => app.tasks.askYou(task, lane, question, signal),
-      /** A command in the sandbox, with what the model itself may do and no more. In an engagement it is checked first. */
+      /**
+       * Runs a command in the sandbox with the same permissions the model has. In an engagement it
+       * is checked first.
+       */
       run: async (command, options) => {
         if (
           task.access === "full" &&
@@ -450,8 +462,8 @@ export class Tools {
   }
 
   /**
-   * One use of a tool. Whatever a model, a flow or you ask for goes through
-   * here, so the same limits hold for everybody. -> { text, images }
+   * Runs a tool once. Every call from a model, a flow or the user goes through here, so the
+   * same limits apply to all of them. -> { text, images }
    */
   async call(task, lane, id, args, { signal = this.#app.tasks.signalOf(task), by = "work" } = {}) {
     const tool = this.#tools.get(id);
@@ -464,7 +476,8 @@ export class Tools {
       throw new No("The user switched this tool off.");
     let ignored;
     ({ args, ignored } = fitArguments(tool, args));
-    // Commands get hidden passwords back. The web does not: a search for the placeholder must not send what it stands for.
+    // Hidden passwords are put back into commands, but not into web requests: a search for the
+    // placeholder must not send the real value.
     if (by === "work" && ["web", "lookup"].includes(tool.reach))
       args = JSON.parse(mapJson(JSON.stringify(args), (text) => this.#app.shield.mask(text)));
 
@@ -490,10 +503,12 @@ export class Tools {
     const said = tool.shown?.(args) ?? JSON.stringify(args).slice(0, 300);
     const log = (output, exitCode) => {
       if (isTarget) security.logTool(task, lane, { command: `${id} ${said}`, exitCode, output, check });
-      // What only works on its arguments leaves no trace on this computer, so it is not worth a line.
+      // Tools that only work on their arguments change nothing on this computer, so they are not
+      // logged.
       if (by === "check" || (tool.reach === "none" && !tool.writes)) return;
       const kind = tool.writes ? "edit" : ["browser", "computer"].includes(tool.reach) ? "outside" : "tool";
-      // A click is worth its name, not the number it had: the tool's own first line says it.
+      // For clicks, log the name of the element and not its number. The first line of the tool's
+      // output has it.
       const did =
         kind === "outside" &&
         !exitCode &&
@@ -534,7 +549,10 @@ export class Tools {
     }
   }
 
-  /** "Everything, ask me": changes, commands and websites wait for your yes. For the browser and your programs, their own tools ask. */
+  /**
+   * Access mode "Everything, ask me": changes, commands and websites need the user's approval.
+   * The browser and computer tools ask by themselves.
+   */
   async #askForAll(tool, args, { leave }) {
     const what = args.file ?? tool.shown?.(args) ?? gist(tool.id, args);
     const host = URL.parse(args.url ?? "")?.host;
@@ -554,11 +572,12 @@ export class Tools {
       throw new No("The user did not allow that.");
   }
 
-  /** What really happened with a tool the last time, whoever used it. */
+  /** Records the result of the last use of a tool, no matter who used it. */
   #saw(id, result) {
     const before = this.#status[id];
     this.#status[id] = { ...result, at: Date.now(), uses: (before?.uses ?? 0) + 1 };
-    // Every use would be a lot of writing; what changes the picture is saved at once.
+    // Saving every use would mean many writes. A changed result is saved immediately, anything
+    // else at most every five seconds.
     if (before?.ok === result.ok && Date.now() - before.at < 5000) return;
     this.#app.store.write("tool-status.json", this.#status);
     this.#app.emit("patch", { patch: { toolStatus: { ...this.#status } } });
@@ -570,7 +589,7 @@ export class Tools {
 
   // ------------------------------------------------------------- by hand
 
-  /** You use a tool yourself: in a folder, or in an engagement for tools that touch a target. */
+  /** Runs a tool for the user: in a folder, or in an engagement for tools that touch a target. */
   async tryOut(id, args, { cwd, engagementId, by = "you", as = "by-hand", signal }) {
     const { talk, reach, writes } = this.#tools.get(id) ?? {};
     if (talk) throw new No("This tool only makes sense inside a conversation.");
@@ -589,7 +608,7 @@ export class Tools {
       title: "By hand",
     };
     const lane = { key: "main", label: "You", model: "you", cwd, threadId: undefined };
-    const minutes = reach === "linux" ? 45 : 2; // the first use of a system downloads and prepares it
+    const minutes = reach === "linux" ? 45 : 2; // the first use of a machine downloads and sets it up
     return this.call(task, lane, id, args, {
       signal: signal ?? AbortSignal.timeout(minutes * 60_000),
       by,
@@ -607,17 +626,17 @@ export class Tools {
   }
 
   /**
-   * Runs a tool on its own sample and looks at the answer. `before` lists calls
-   * that lead up to it. Where one says PRACTICE, it gets the address of the
-   * practice target. -> { ok, why }
+   * Runs a tool with its own sample arguments and checks the answer. `before` lists calls that
+   * have to run first. PRACTICE is replaced by the address of the practice target.
+   * -> { ok, why }
    */
   async check(id, { practice, ...place }) {
     const { sample, expect, before = [], reach } = this.#tools.get(id);
     const machine =
       reach === "linux" && sample.machine
         ? (await this.#app.linux.status()).machines.find(({ ready }) => ready)?.id
-        : undefined; // nothing is downloaded for a check
-    const as = `check-${id}`; // its own browser, because several checks run at once
+        : undefined; // a check never downloads a machine
+    const as = `check-${id}`; // a separate browser, because several checks run at once
     const use = (tool, args) =>
       this.tryOut(tool, JSON.parse(JSON.stringify(args).replaceAll("PRACTICE", practice ?? "")), {
         ...place,
@@ -644,7 +663,7 @@ export class Tools {
     }
   }
 
-  /** Forgets what a conversation that is gone had looked up. */
+  /** Drops the looked-up tools of a conversation that is gone. */
   forgetLane(threadId) {
     this.#found.delete(threadId);
     this.#app.recall.forget(threadId);

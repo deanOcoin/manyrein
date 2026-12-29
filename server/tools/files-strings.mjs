@@ -1,9 +1,9 @@
-// Readable text inside of any file, the telling parts first.
+// Extracts readable text from any file, with the most useful finds first.
 import { many, line, masked, piecesOf, sizeText, count, some } from "./files-bytes.mjs";
 
-const MOST = 500 << 20; // bytes of a file that are searched
-const LONGEST = 4096; // characters of one string
-const KEPT = 400; // strings per kind that are remembered
+const MOST = 500 << 20; // max. bytes of a file that are searched
+const LONGEST = 4096; // max. characters of one string
+const KEPT = 400; // max. strings kept per kind
 
 const SECRETS = [
   [/\b((?:AKIA|ASIA)[0-9A-Z]{16})\b/, "AWS key"],
@@ -21,7 +21,6 @@ const SECRETS = [
 
 const EVERY = SECRETS.map(([pattern]) => new RegExp(pattern, `${pattern.flags}g`));
 
-/** Secrets keep their first letters only. */
 function hideSecrets(text) {
   for (const pattern of EVERY)
     text = text.replace(pattern, (all, secret) => all.replace(secret, () => masked(secret)));
@@ -36,7 +35,7 @@ const isAddress = (text) =>
   !/^(?:0|1\.0|1\.1|2\.0|1\.2)\.|(?:\.0){2}$/.test(text.split(":")[0]);
 const FLAG = /\b[A-Za-z][A-Za-z0-9_]{1,24}\{([\w!@#$%&*+.,?'/=<>|~^ -]{4,150})\}/;
 
-/** What a long base64 text says, if it says something readable. */
+/** Decodes a long base64 text if the result is readable. */
 function decoded(text) {
   const bytes = Buffer.from(text, "base64");
   const wide = bytes.length > 8 && bytes[1] === 0 && bytes[3] === 0;
@@ -46,7 +45,7 @@ function decoded(text) {
     : undefined;
 }
 
-// [title, what to look for, what to show of it]
+// [title, what to search for, what to show of a match]
 const KINDS = [
   [
     "Flags",
@@ -105,7 +104,7 @@ async function scan(source, { min, ascii, wide, end }, found, pause) {
     [wideStart, next, wideText] = [-1, -1, ""];
   };
   for (const [offset, bytes] of piecesOf(source, { end, size: 1 << 17 })) {
-    let from = 0; // where the current run begins in this piece
+    let from = 0; // start of the current run in this piece
     const after = source.slice(offset + bytes.length, 1)[0];
     const close = (i) => {
       const text = carry + bytes.toString("latin1", from, i);
@@ -144,7 +143,7 @@ async function scan(source, { min, ascii, wide, end }, found, pause) {
 
 const at = (offset) => `0x${offset.toString(16)}`;
 
-/** The part of a long string around a match. */
+/** Returns the part of a long string around a match. */
 function around(text, index, size = 300) {
   const start = Math.max(0, Math.min(index - 80, text.length - size));
   return `${start ? "…" : ""}${text.slice(start, start + size)}${start + size < text.length ? "…" : ""}`;

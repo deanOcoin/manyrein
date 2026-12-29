@@ -1,23 +1,23 @@
-// The building blocks of PDF files: values, streams, encryption without a
-// password. Objects are found by looking for them, because the table at the end
-// of a file is often damaged or lies.
+// Low-level PDF parsing: values, streams, and decryption without a password. Objects are
+// found by searching for them, because the cross-reference table at the end of a file is
+// often damaged or wrong.
 import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
 import { No } from "../reach.mjs";
 import { decodeBytes } from "./charset.mjs";
 import { undoDifferences, unpack } from "./files-bytes.mjs";
 
-const MOST = 128 << 20; // bytes of a file that are read
-const STREAM = 32 << 20; // bytes that one stream may unpack to
+const MOST = 128 << 20; // max. bytes of a file
+const STREAM = 32 << 20; // max. bytes of one stream after decompression
 const DEEPEST = 60;
-const LARGEST = 4 << 20; // bytes of one object without its stream
-// Many small objects can point to one that is expensive to read, so all work on
-// a file together has a limit as well.
-const TOGETHER = 2 ** 30; // bytes that go through the filters
-const PARSED = 256 << 20; // bytes of objects that are read, again and again
-const HELD = 4 << 20; // bytes of objects that are remembered as values
-const INSIDE = 192 << 20; // bytes of packed objects
+const LARGEST = 4 << 20; // max. bytes of one object without its stream
+// Many small objects can refer to one that is expensive to read, so there are also limits
+// for all the work on a file.
+const TOGETHER = 2 ** 30; // bytes that pass through the filters
+const PARSED = 256 << 20; // bytes of objects parsed, counting repeats
+const HELD = 4 << 20; // bytes of objects that are cached as values
+const INSIDE = 192 << 20; // bytes of object streams
 const MOST_OBJECTS = 2_000_000;
-const MOST_PACKED = 50_000; // streams with packed objects
+const MOST_PACKED = 50_000; // max. number of object streams
 
 // ---------------------------------------------------------------- values
 
@@ -36,13 +36,14 @@ const hexValue = (byte) =>
         ? byte - 87
         : -1;
 
-/** An operator of a page, or a word that means nothing. */
+/** An operator in a content stream, or an unknown keyword. */
 export class Word {
   constructor(text) {
     this.text = text;
   }
 }
-// Keys come from the file, so a dictionary inherits nothing but an empty text to stand for it.
+// Keys come from the file, so dictionaries must not inherit from Object. They only have a
+// conversion to an empty string.
 const DICTIONARY = { __proto__: null, [Symbol.toPrimitive]: () => "" };
 const newDictionary = () => Object.create(DICTIONARY);
 
@@ -57,7 +58,7 @@ const endsObject = (value) =>
   value === END || (value instanceof Word && (value.text === "endobj" || value.text === "stream"));
 const EMPTY = Buffer.alloc(0);
 
-/** Reads one value after the other. Names are strings with "/" in front, texts are buffers. */
+/** Reads one value after another. Names are strings that start with "/", strings are buffers. */
 export class Reader {
   constructor(bytes, at = 0, most = Infinity) {
     this.bytes = bytes;
@@ -75,7 +76,7 @@ export class Reader {
     }
   }
 
-  /** The next value; undefined at the end; a closing bracket comes back as a Word. */
+  /** Reads the next value. Returns undefined at the end, and a closing bracket as a Word. */
   next(depth = 0) {
     this.skip();
     const { bytes } = this;
@@ -102,7 +103,7 @@ export class Reader {
     return word === "true" ? true : word === "false" ? false : word === "null" ? null : new Word(word);
   }
 
-  /** "12 0 R" is one value. */
+  /** "12 0 R" is a single value. */
   #reference(number) {
     const { bytes } = this;
     if (!Number.isInteger(number) || number < 0) return number;
@@ -207,7 +208,7 @@ export const isDictionary = (value) =>
   !(value instanceof Ref) &&
   !(value instanceof Word);
 
-/** A text of the document, not of a page. `most`: characters that are enough. */
+/** Decodes a text string of the document (not of a page). `most`: max. characters needed. */
 export function plainText(text, most = Infinity) {
   if (!Buffer.isBuffer(text)) return typeof text === "string" ? text.replace(/^\//, "") : "";
   const value = text.subarray(0, most * 4);
@@ -229,7 +230,7 @@ function fromAscii85(bytes) {
   for (const c of bytes) {
     if (c === 126 || size >= STREAM) break; // ~
     if (c === 122 && !digits)
-      size += 4; // z stands for four zeros
+      size += 4; // z stands for four zero bytes
     else if (c >= 33 && c <= 117) {
       value = value * 85 + c - 33;
       if (++digits === 5) flush(0);
@@ -245,7 +246,7 @@ function fromAscii85(bytes) {
 
 function fromLzw(bytes, early = 1) {
   const out = Buffer.alloc(Math.min(STREAM, bytes.length * 60 + 1024));
-  const [starts, sizes] = [new Int32Array(4096), new Int32Array(4096)]; // where in `out` the text of a code stands
+  const [starts, sizes] = [new Int32Array(4096), new Int32Array(4096)]; // start and size of each code's text in `out`
   let [size, next, width, held, bits, lastStart, lastSize] = [0, 258, 9, 0, 0, 0, 0];
   for (const byte of bytes) {
     held = ((held << 8) | byte) & 0xffffff;
@@ -258,7 +259,7 @@ function fromLzw(bytes, early = 1) {
       [next, width, lastSize] = [258, 9, 0];
       continue;
     }
-    // A new code is the last text and the letter behind it, which may only be written now.
+    // A new code is the previous text plus the next character, which is only written now.
     if (lastSize && next < 4096) [starts[next], sizes[next++]] = [lastStart, lastSize + 1];
     const start = size;
     if (code < 256) out[size++] = code;
@@ -284,7 +285,7 @@ function fromRunLength(bytes) {
   return out.subarray(0, size);
 }
 
-/** Tables are often stored as differences to the line above. */
+/** Tables are often stored as differences to the previous row. */
 function undoPredictor(bytes, { Predictor = 1, Columns = 1, Colors = 1, BitsPerComponent = 8 } = {}) {
   const width = Math.ceil((Columns * Colors * BitsPerComponent) / 8);
   if (!(Predictor > 1 && width > 0 && width < 1 << 24)) return bytes;
@@ -315,7 +316,7 @@ const SHORT = {
 
 async function inflate(bytes) {
   const { bytes: out, broken } = await unpack("zlib", bytes, STREAM);
-  return broken && !out.length ? (await unpack("raw", bytes.subarray(2), STREAM)).bytes : out; // a wrong header does not matter
+  return broken && !out.length ? (await unpack("raw", bytes.subarray(2), STREAM)).bytes : out; // ignore a wrong zlib header
 }
 
 // ------------------------------------------------------------ encryption
@@ -348,7 +349,7 @@ function aes(key, bytes) {
   return padding > 0 && padding <= 16 ? out.subarray(0, out.length - padding) : out;
 }
 
-/** The slow hash of newer files, for an empty password. */
+/** The slow password hash of newer files, for an empty password. */
 function slowHash(salt) {
   let key = createHash("sha256").update(salt).digest();
   for (let round = 1; round < 2000; round++) {
@@ -367,8 +368,8 @@ function slowHash(salt) {
 }
 
 /**
- * Many files are encrypted without needing a password to open them. -> a
- * function that decrypts one text or stream; undefined if a password is needed.
+ * Many files are encrypted but open without a password. -> a function that decrypts one
+ * string or stream, or undefined if a password is needed.
  */
 function openLock(encrypt, id) {
   const { V = 0, R = 2, O, U, P = 0, Length = 40, CF, StmF, UE, EncryptMetadata } = encrypt;
@@ -418,13 +419,13 @@ function openLock(encrypt, id) {
 
 export class PdfFile {
   trailer = newDictionary();
-  isLocked = false; // encrypted, and a password is needed
+  isLocked = false; // encrypted with a password
   isCut = false; // a limit was reached, so something is missing
   #bytes;
-  #places = new Map(); // object number -> where it is
+  #places = new Map(); // object number -> its position
   #values = new Map();
-  #work = { filtered: 0, parsed: 0, held: 0, inside: 0 }; // bytes so far
-  #open; // decrypts
+  #work = { filtered: 0, parsed: 0, held: 0, inside: 0 }; // bytes so far, for the limits above
+  #open; // the function that decrypts
 
   static async read(source, pause) {
     if (source.size > MOST) throw new No("This PDF is larger than 128 MB. Split it in the sandbox first.");
@@ -438,7 +439,7 @@ export class PdfFile {
     return [...this.#places.keys()];
   }
 
-  /** The object number in front of "obj". */
+  /** Reads the object number before "obj". */
   #numberBefore(at) {
     const bytes = this.#bytes;
     const back = (from) => {
@@ -463,7 +464,7 @@ export class PdfFile {
     ];
   }
 
-  /** Counts work. -> false when there was too much of it */
+  /** Adds to the work done. -> false once the limit is exceeded */
   #may(kind, bytes, most) {
     if ((this.#work[kind] += bytes) <= most) return true;
     this.isCut = true;
@@ -471,7 +472,7 @@ export class PdfFile {
   }
 
   #learn(value) {
-    for (const key of ["Root", "Info", "Encrypt", "ID"]) if (value[key]) this.trailer[key] = value[key]; // the last one counts
+    for (const key of ["Root", "Info", "Encrypt", "ID"]) if (value[key]) this.trailer[key] = value[key]; // the last one in the file wins
   }
 
   async #find(pause) {
@@ -534,14 +535,14 @@ export class PdfFile {
         await this.#unpackObjects(number, place, pause);
   }
 
-  /** Whether a stream really ends where it says. */
+  /** Returns the end of a stream if its length is correct, otherwise undefined. */
   #ends(start, length) {
     if (!Number.isInteger(length) || length < 0) return undefined;
     const after = this.#bytes.toString("latin1", start + length, start + length + 14).trimStart();
     return after.startsWith("endstream") || after.startsWith("endobj") ? start + length : undefined;
   }
 
-  /** Newer files pack many objects into one stream. */
+  /** Newer files store many objects in one compressed stream. */
   async #unpackObjects(number, place, pause) {
     await pause();
     const { dictionary, bytes } = await this.data(new Ref(number));
@@ -584,7 +585,7 @@ export class PdfFile {
       : value;
   }
 
-  /** What a value stands for: references are followed. */
+  /** Resolves a value: references are followed. */
   get(value) {
     for (let steps = 0; value instanceof Ref && steps < 20; steps++) {
       const { number } = value;
@@ -600,7 +601,7 @@ export class PdfFile {
     return value instanceof Ref || value instanceof Word ? undefined : value;
   }
 
-  /** A dictionary, or an empty one. */
+  /** Resolves a dictionary, or returns an empty one. */
   dictionary(value) {
     const found = this.get(value);
     return isDictionary(found) ? found : newDictionary();
@@ -613,7 +614,7 @@ export class PdfFile {
 
   isStream = (value) => value instanceof Ref && Boolean(this.#places.get(value.number)?.stream);
 
-  /** -> { dictionary, bytes, left }: `left` names a packing that is for pictures only. */
+  /** -> { dictionary, bytes, left }: `left` names a filter that is not decoded, such as those for images. */
   async data(ref) {
     const place = ref instanceof Ref ? this.#places.get(ref.number) : undefined;
     const nothing = { bytes: EMPTY };
@@ -631,7 +632,7 @@ export class PdfFile {
     for (const [i, filter] of filters.slice(0, 8).entries()) {
       const undo = FILTERS[SHORT[filter] ?? filter];
       if (!undo) return { dictionary, bytes, left: String(filter) };
-      if (undo !== FILTERS["/FlateDecode"]) bytes = bytes.subarray(0, STREAM); // the others do not let anything else run meanwhile
+      if (undo !== FILTERS["/FlateDecode"]) bytes = bytes.subarray(0, STREAM); // the other filters are synchronous and would block the event loop
       const plain = Object.fromEntries(
         Object.entries(options[i] ?? {})
           .slice(0, 20)

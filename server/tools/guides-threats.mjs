@@ -1,5 +1,5 @@
-// Questions for a threat model, by the six kinds of threats (STRIDE) and by the
-// kind of system. The model answers them itself; nothing here knows the system.
+// Questions for a threat model, by the six STRIDE categories and by the kind of system. The
+// model answers them itself; nothing here knows the system.
 const STRIDE = [
   [
     "S",
@@ -57,7 +57,7 @@ const STRIDE = [
   ],
 ];
 
-// [name, how to recognize it in a description, questions for each kind of threat]
+// [name, regex that recognizes it in a description, questions for each kind of threat]
 const SYSTEMS = [
   [
     "web application",
@@ -180,7 +180,7 @@ const SYSTEMS = [
   ],
 ];
 
-/** A list of questions for the system that was described, and what to do with the answers. */
+/** Returns a list of questions for the described system, and what to do with the answers. */
 export function threatQuestions(system) {
   const kinds = SYSTEMS.filter(([, pattern]) => pattern.test(system));
   return [

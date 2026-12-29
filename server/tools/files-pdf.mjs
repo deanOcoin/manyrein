@@ -1,17 +1,17 @@
-// The text of PDF files, what they say about themselves and what is risky in
-// them. Pages are not drawn: letters are put in lines by where they stand.
+// Extracts the text of PDF files, their metadata and what is risky in them. Pages are not
+// rendered: characters are grouped into lines by their position.
 import { decodeBytes } from "./charset.mjs";
 import { count, inMemory, line, lines, many, some, trimLines } from "./files-bytes.mjs";
 import { kindOf } from "./files-kinds.mjs";
 import { PdfFile, Reader, Ref, Word, isDictionary, plainText } from "./files-pdf-objects.mjs";
 import { xmpFacts } from "./files-picture.mjs";
 
-const MOST_TEXT = 5_000_000; // characters of one document
-const MOST_STEPS = 40_000_000; // drawing commands of one document, and what its fonts say
-const MOST_VISITS = 200_000; // places in a tree, which may go in circles
-const PAGE = 64 << 20; // bytes of drawing commands of one page
-const FONTS_HELD = 1_000_000; // letters and widths that are remembered
-const LETTER = 100; // characters that one letter may stand for
+const MOST_TEXT = 5_000_000; // max. characters of one document
+const MOST_STEPS = 40_000_000; // max. work per document: drawing operators and font data
+const MOST_VISITS = 200_000; // max. nodes visited in a tree, which may contain loops
+const PAGE = 64 << 20; // max. bytes of drawing operators per page
+const FONTS_HELD = 1_000_000; // max. cached characters and widths
+const LETTER = 100; // max. characters that one code may stand for
 
 // --------------------------------------------------------------- letters
 
@@ -129,7 +129,7 @@ const TABLES = {
   "/StandardEncoding": STANDARD,
 };
 
-/** Which letters the codes of a font stand for, as the file itself says it. */
+/** Reads the ToUnicode map of a font: code -> text. */
 function readCharacterMap(bytes) {
   const reader = new Reader(bytes);
   const [letters, ranges, spaces] = [new Map(), [], []];
@@ -176,11 +176,11 @@ function readCharacterMap(bytes) {
   return { find, spaces, size: letters.size + ranges.length };
 }
 
-/** The letter that stands so many places behind another one. */
+/** The character that comes `places` after another one. */
 const later = (text, places) =>
   text && text.slice(0, -1) + String.fromCharCode((text.charCodeAt(text.length - 1) + places) & 0xffff);
 
-/** An old font keeps its own list of letters in readable text. */
+/** Old Type 1 fonts contain their encoding as plain text. */
 async function builtInLetters(file, descriptor) {
   if (!file.isStream(descriptor.FontFile)) return undefined;
   const { bytes } = await file.data(descriptor.FontFile);
@@ -198,7 +198,10 @@ const PLAIN_WIDTH = (code) =>
         ? 0.68
         : 0.53;
 
-/** -> { split(bytes) -> [code, …], letter(code), width(code), space, held } with widths in parts of the font size */
+/**
+ * -> { split(bytes) -> [code, …], letter(code), width(code), space, held }. Widths are
+ * relative to the font size.
+ */
 async function readFont(file, value, budget) {
   const font = file.dictionary(value);
   const { bytes } = file.isStream(font.ToUnicode) ? await file.data(font.ToUnicode) : {};
@@ -228,7 +231,8 @@ async function readFont(file, value, budget) {
     budget.steps -= (200_000 - left) * 4;
     const encoding = String(file.get(font.Encoding) ?? "");
     const isUnicode = /UCS2|UTF16/.test(encoding);
-    // Fonts for Chinese, Japanese and Korean number their letters in a known order. It begins with ASCII; the rest needs tables that are not here.
+    // Chinese, Japanese and Korean fonts use a fixed character order that starts with ASCII. The
+    // rest would need tables that are not included here.
     const isAsian = /^(?:Japan1|GB1|CNS1|Korea1|KR)$/.test(
       plainText(file.get(file.dictionary(inner.CIDSystemInfo).Ordering)),
     );
@@ -290,7 +294,8 @@ async function readFont(file, value, budget) {
     .map((width) => number(width, 0) * scale);
   const missing = number(descriptor.MissingWidth, 0) * scale;
   const fixed = /Courier|Mono/i.test(String(file.get(font.BaseFont))) ? 0.6 : undefined;
-  // A font that lists its letters and leaves one out does not mean the usual one.
+  // If a font has its own map and a code is missing in it, do not guess the standard
+  // character.
   const letter = (one) => map?.find(one) ?? (map?.size && !named.has(one) ? undefined : letters[one]);
   return {
     split: (bytes) => [...bytes],
@@ -313,10 +318,10 @@ const times = ([a, b, c, d, e, f], [g, h, i, j, k, l]) => [
   e * h + f * j + l,
 ];
 
-/** Collects letters and decides from their places where words and lines end. */
+/** Collects characters and uses their positions to decide where words and lines end. */
 class Pen {
   text = [];
-  lost = 0; // letters whose meaning the file does not tell
+  lost = 0; // characters without a known meaning
   known = 0;
   hidden = [];
   pictures = 0;
@@ -375,7 +380,7 @@ async function runPage(file, fonts, content, resources, pen, state, depth, pause
   const reader = new Reader(content);
   const stack = [];
   const marks = [];
-  let meant; // what a part of the page really says, where its letters alone would not tell
+  let meant; // the /ActualText of the current section, which replaces its characters
   let [text, start] = [ONE, ONE];
   let values = [];
   const number = (i) => (Number.isFinite(values[i]) ? values[i] : 0);
@@ -526,7 +531,7 @@ async function runPage(file, fonts, content, resources, pen, state, depth, pause
         state.white = values.length === 4 && values.every((one) => one === 0);
         break;
       case "BI": {
-        // The bytes of a small picture stand between the commands.
+        // The bytes of an inline image are between the operators.
         while (reader.at < content.length) {
           const next = reader.next();
           if (next === undefined || (next instanceof Word && next.text === "ID")) break;
@@ -576,7 +581,7 @@ async function runPage(file, fonts, content, resources, pen, state, depth, pause
   }
 }
 
-/** All pages in order. A tree that is damaged or goes in circles is no problem. */
+/** Lists all pages in order. Handles trees that are damaged or contain loops. */
 async function findPages(file, pause) {
   const pages = [];
   const seen = new Set();
@@ -643,7 +648,7 @@ const ACTIONS = {
   "/RichMediaExecute": "It plays media with scripts",
 };
 
-/** Everything in the file that can act by itself or leads somewhere else. */
+/** Finds everything in the file that can run by itself or links to somewhere else. */
 async function findRisks(file, pause) {
   const [scripts, links, actions, attachments, kinds] = [[], new Set(), new Map(), new Map(), new Set()];
   const visit = (value, depth = 0) => {
@@ -717,7 +722,6 @@ const pdfDate = (text) =>
     (_, y, m = "01", d = "01", h = "00", min = "00") => `${y}-${m}-${d} ${h}:${min}`,
   );
 
-/** What the file says about itself. */
 async function aboutPdf(file, version) {
   const info = file.dictionary(file.trailer.Info);
   const named = ["Title", "Author", "Subject", "Keywords", "Creator", "Producer"]
@@ -827,7 +831,7 @@ export async function readPdf(source, pause) {
   };
 }
 
-/** What was typed into a form. */
+/** Lists the values of form fields. */
 function formFields(file) {
   const found = [];
   const seen = new Set();

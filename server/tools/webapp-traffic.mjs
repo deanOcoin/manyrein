@@ -1,19 +1,19 @@
-// What was sent to a target and what came back, the logins of test accounts, and
-// the one way this pack sends a request. The log stays on this computer.
+// The log of requests and responses, the logins of test accounts, and the one function in
+// this pack that sends requests. The log stays on this computer.
 import net from "node:net";
 import { No } from "../reach.mjs";
 import { decodeBytes } from "./charset.mjs";
 
-const LONGEST_BODY = 200_000; // characters of an answer that the log keeps
-const LOG_LIMIT = 150_000_000; // characters; from then on answers are kept short, so the log can still be read
-const AT_HAND = 10_000_000; // characters of the newest entries that stay in memory
+const LONGEST_BODY = 200_000; // max. characters of a response body in the log
+const LOG_LIMIT = 150_000_000; // characters; above this, bodies are shortened so that the log stays readable
+const AT_HAND = 10_000_000; // characters of the newest entries kept in memory
 const MOST_COOKIES = 100;
 const MOST_SESSIONS = 50;
 const AT_ONCE = 6;
-export const LONGEST_RUN = 100_000; // ms; whoever waits gets what there is until then
+export const LONGEST_RUN = 100_000; // ms; after that a tool returns what it has so far
 const REDIRECTS = [301, 302, 303, 307, 308];
 const READING = ["GET", "HEAD", "OPTIONS"];
-export const SIGNED_OUT = "none"; // the name for no session at all
+export const SIGNED_OUT = "none"; // stands for "no session"
 
 const LOCAL = /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])$/;
 export const isLocal = (host) => LOCAL.test(host);
@@ -27,7 +27,7 @@ export const traffic = (store, engagementId) => store.lines(fileOf(engagementId)
 
 const weigh = ({ request, response }) => 1000 + (request.body?.length ?? 0) + response.body.length;
 
-/** What is at hand of the log. Numbers go on where an earlier run of the app stopped. */
+/** The part of the log that is in memory. Numbering continues where an earlier run of the app stopped. */
 function logOf({ memory, app, engagement }) {
   if (!memory.has("traffic")) {
     const before = traffic(app.store, engagement.id);
@@ -41,7 +41,7 @@ function logOf({ memory, app, engagement }) {
   return memory.get("traffic");
 }
 
-/** Writes an answer of `send` into the log. -> its number */
+/** Writes a response of `send` to the log. -> its number */
 export function record(
   ctx,
   tool,
@@ -88,7 +88,7 @@ export function entryOf(ctx, n) {
 
 // ------------------------------------------------------------- addresses
 
-/** An address from a model or a page, ready to use. */
+/** Parses and normalizes an address from a model or a page. */
 export function readAddress(text, base) {
   const url = URL.parse(text.trim(), base);
   if (!url || !["http:", "https:"].includes(url.protocol))
@@ -109,10 +109,14 @@ function readMethod(given) {
   return method;
 }
 
-// The length of a request is worked out here. A wrong one would hide a second request in the body of the first.
+// The length of a request is calculated here. A wrong one could hide a second request in the
+// body of the first (request smuggling).
 const FRAMING = ["content-length", "transfer-encoding", "trailer"];
 
-/** Headers from a model, with small names. None can smuggle in a second header or request. */
+/**
+ * Validates headers from a model and converts their names to lower case. None of them can
+ * inject a second header or request.
+ */
 export function readHeaders(given) {
   if (given == null) return {};
   if (typeof given !== "object" || Array.isArray(given))
@@ -133,7 +137,10 @@ export function readHeaders(given) {
   );
 }
 
-/** One server can hold many sites and picks one by this header, so a name in it needs to be in scope like the address itself. */
+/**
+ * One server can host many sites and picks one by the Host header, so this name has to be in
+ * scope as well.
+ */
 export function checkHost(host, target) {
   const [, name = ""] = host.match(/^(\[[\da-f:.]{2,45}\]|[\w.-]{1,253})(?::\d{1,5})?$/i) ?? [];
   if (/(?:^|\.)(?:example|invalid|test)$/i.test(name) || target.includes(name)) return;
@@ -146,19 +153,19 @@ const CHANGES = new RegExp(
   `(?:^|[^a-z])(?:${[
     "(?:log|sign)[-_ +]?(?:out|off)|unsubscribe|deactivate|disable|cancel|revoke|reset",
     "delete|destroy|remove|erase|purge|wipe|uninstall|terminate|shut-?down|reboot|restart",
-    "mutation(?=[\\s+({%])", // GraphQL in an address
-    "abmelden|ausloggen|l(?:oe|ö|%c3%b6)sch|d(?:e|é|%c3%a9)connexion|supprimer|cerrar[-_ +]?sesi|eliminar|borrar", // the same in other languages
+    "mutation(?=[\\s+({%])", // GraphQL in a URL
+    "abmelden|ausloggen|l(?:oe|ö|%c3%b6)sch|d(?:e|é|%c3%a9)connexion|supprimer|cerrar[-_ +]?sesi|eliminar|borrar", // the same words in other languages
   ].join("|")})(?!d\\b|led\\b|lation)`,
   "i",
 );
-/** Words of an address, or on a button, that stand for changing something. */
+/** Whether a URL or button text contains a word that suggests a change. */
 export const saysChange = (text) => CHANGES.test(text.replace(/([a-z])([A-Z])/g, "$1-$2"));
 /** A link that probably changes something when it is opened, such as /logout or ?action=delete. */
 export function looksLikeChange(address) {
   const { pathname, search } = URL.parse(address) ?? { pathname: address, search: "" };
   return saysChange(pathname + search);
 }
-/** An address that a tool opens without asking, because that should change nothing. */
+/** Parses an address that a tool opens without asking, so it must not look like it changes something. */
 export function readPlace(text) {
   const url = readAddress(text);
   if (looksLikeChange(url.href))
@@ -168,20 +175,23 @@ export function readPlace(text) {
   return url;
 }
 
-/** Whether a header asks for another method than the one that is sent. Some servers do as it says. */
+/** Whether a header overrides the method. Some servers follow it. */
 const hidesMethod = (headers) =>
   Object.entries(headers).some(
     ([name, value]) =>
       /^x-(?:http-)?method(?:-override)?$/i.test(name) &&
       !READING.includes(String(value).trim().toUpperCase()),
   );
-/** Whether nobody has to be asked. A GET with a body is odd enough to be looked at: some servers take the body for a request of its own. */
+/**
+ * Whether a request can be sent without asking. A GET with a body needs a question, because
+ * some servers read the body as a separate request.
+ */
 export const onlyReads = ({ method, url, headers = {}, body }) =>
   READING.includes(method) && !body && !looksLikeChange(url) && !hidesMethod(headers);
 
 const ID =
   /^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?=[a-f]*\d)[0-9a-f]{16,}|(?=[a-z]*\d[a-z]*\d)[a-z\d]{20,}|FUZZ)$/i;
-/** /notes/12 and /notes/13 are the same place. */
+/** Replaces ids in a path, so that /notes/12 and /notes/13 are the same. */
 export const foldPath = (path) =>
   path
     .split("/")
@@ -194,7 +204,10 @@ const LOGIN =
   /^(?!(?:www|proxy)-authenticate$)(?:cookie|set-cookie|[\w-]{0,60}(?:auth|token|api-?key|secret|session|jwt|csrf|xsrf|password)[\w-]{0,60})$/i;
 export const isLogin = (header) => LOGIN.test(header);
 
-/** Enough of a secret to tell it from others. One that the app knows also gets the name that stands for it in calls. */
+/**
+ * Shows just enough of a secret to tell it from others. If the app has a placeholder for it,
+ * that is added, so it can be used in calls.
+ */
 function hide(value, shield) {
   if (!value) return "(empty)";
   const name = shield.mask(value);
@@ -221,7 +234,7 @@ function hideHeader(name, line, shield) {
   return scheme + hide(value, shield);
 }
 
-/** One line per header, without the values of logins. */
+/** One line per header, with logins masked. */
 export const headerLines = (headers, shield) =>
   Object.entries(headers).flatMap(([name, value]) =>
     [value].flat().map((line) => `${name}: ${LOGIN.test(name) ? hideHeader(name, line, shield) : line}`),
@@ -229,7 +242,7 @@ export const headerLines = (headers, shield) =>
 
 // -------------------------------------------------------------- sessions
 
-/** A named test account: { headers, cookies }. An unknown name starts empty. */
+/** Returns a named test account: { headers, cookies }. A new name starts empty. */
 export function sessionOf({ memory }, name) {
   const id = (name ?? "").trim().slice(0, 60);
   if (!id || id === SIGNED_OUT) return undefined;
@@ -245,7 +258,10 @@ export function sessionOf({ memory }, name) {
 
 export const isEmpty = (session) => !session?.cookies.length && !Object.keys(session?.headers ?? {}).length;
 
-/** Cookies written as "a=1; b=2". Nobody said for which host, so they go to every host the session is used with. */
+/**
+ * Adds cookies written as "a=1; b=2". Their host is unknown, so they are sent to every host
+ * the session is used with.
+ */
 export function addCookies(session, text) {
   for (const pair of text.replace(/^cookie:/i, "").split(";")) {
     const at = pair.indexOf("=");
@@ -263,7 +279,7 @@ export function addCookies(session, text) {
   }
 }
 
-/** Takes in a Set-Cookie header the way a browser does. */
+/** Processes a Set-Cookie header the way a browser does. */
 export function takeCookie(session, line, url) {
   const [pair, ...rest] = line.slice(0, 8000).split(";");
   const at = pair.indexOf("=");
@@ -275,7 +291,8 @@ export function takeCookie(session, line, url) {
       .map(([key, ...more]) => [key.trim().toLowerCase(), more.join("=").trim()]),
   );
   const wide = has.get("domain")?.replace(/^\./, "").toLowerCase();
-  // A site may set cookies for the domain above it, but not for other sites or for a whole top-level domain.
+  // A site may set cookies for its parent domain, but not for other sites or a whole top-level
+  // domain.
   if (
     wide &&
     wide !== url.hostname &&
@@ -310,7 +327,10 @@ const fits = ({ domain, path, until = Infinity, isWide, isSecure }, { hostname, 
     (pathname.startsWith(path) && (path.endsWith("/") || pathname[path.length] === "/"))) &&
   (!isSecure || protocol === "https:" || isLocal(hostname));
 
-/** What a browser would send along to this address. What a site set itself wins over what was given by hand. */
+/**
+ * The cookies a browser would send to this address. Cookies set by the site take precedence
+ * over those added by hand.
+ */
 function cookieFor({ cookies }, url) {
   const all = cookies.filter((cookie) => fits(cookie, url)).sort((a, b) => b.path.length - a.path.length);
   const set = new Set(all.flatMap(({ name, domain }) => (domain ? [name] : [])));
@@ -320,7 +340,7 @@ function cookieFor({ cookies }, url) {
     .join("; ");
 }
 
-/** What goes out: the account's own headers and cookies, and whatever this one request says instead. */
+/** Merges the headers and cookies of the account with those of the request, which take precedence. */
 export function withLogin(session, url, headers) {
   const cookie = session && cookieFor(session, url);
   return { ...session?.headers, ...(cookie && { cookie }), ...headers };
@@ -328,14 +348,14 @@ export function withLogin(session, url, headers) {
 
 // ----------------------------------------------------- what a call describes
 
-/** The headers of an earlier request, without its login if another account sends it now. */
+/** The headers of an earlier request, without its login if a different account sends it now. */
 function headersAgain(ctx, before, session) {
   const { headers } = before.request;
   const account = before.session && sessionOf(ctx, before.session);
   const isSame = session == null || session === before.session;
-  // After a restart of the app the account is empty, and only the log still knows its login.
+  // After a restart of the app the account is empty, and its login is only in the log.
   if (isSame && isEmpty(account)) return { ...headers };
-  const own = ["cookie", ...Object.keys(account?.headers ?? {})]; // the account brings what it has now
+  const own = ["cookie", ...Object.keys(account?.headers ?? {})]; // replaced by the current login of the account
   return Object.fromEntries(
     Object.entries(headers).filter(([name]) => !own.includes(name) && (isSame || !LOGIN.test(name))),
   );
@@ -350,7 +370,10 @@ const typeOf = (body) =>
         ? "application/xml"
         : "text/plain";
 
-/** The request that a call means: an earlier one (`from`), its own arguments, or the one changed by the other. */
+/**
+ * Builds the request for a call: an earlier one (`from`), one from the arguments, or an
+ * earlier one with changes.
+ */
 export function requestOf(ctx, { from, url, method, headers, body, session }) {
   const before = from == null ? undefined : entryOf(ctx, from);
   if (!before && !url) throw new No('Give a url, or "from" with the number of an earlier request.');
@@ -367,7 +390,7 @@ export function requestOf(ctx, { from, url, method, headers, body, session }) {
     request.body = before.request.body;
   for (const [name, value] of Object.entries(readHeaders(headers))) {
     if (value) request.headers[name] = value;
-    else delete request.headers[name]; // an empty value takes a header out
+    else delete request.headers[name]; // an empty value removes a header
   }
   if (!request.body) delete request.headers["content-type"];
   else request.headers["content-type"] ??= typeOf(request.body);
@@ -390,7 +413,7 @@ const TEXT =
   /^(?:text\/|application\/(?:[\w.+-]{0,80}(?:json|xml|javascript|ecmascript|yaml|graphql|sql)|x-www-form-urlencoded)|image\/svg)/i;
 const BINARY =
   /^(?:image\/(?!svg)|audio\/|video\/|font\/|application\/(?:pdf|zip|gzip|wasm|x-(?:7z|rar|tar|bzip|gzip)|vnd\.(?:openxml|ms-)))/i;
-/** The body as text, or a note about its size if it is not text. */
+/** The body as text, or a note with its size if it is binary. */
 export function textOf(bytes, type) {
   const label = /charset=["']?([\w-]{1,40})/i.exec(type)?.[1] ?? "utf-8";
   const odd = bytes.subarray(0, 1000).filter((byte) => byte < 9 || (byte > 13 && byte < 27)).length;
@@ -399,16 +422,17 @@ export function textOf(bytes, type) {
   try {
     return decodeBytes(bytes, label);
   } catch {
-    return bytes.toString("utf8"); // a charset nobody knows
+    return bytes.toString("utf8"); // unknown charset
   }
 }
 
 /**
- * Sends one request as a test account and writes it into the log. Redirects are
- * followed here and not by Target, because every stop may set cookies and is a
- * request of its own. `keep: false` leaves the log alone, `learn: false` the
- * cookies. `home`: the site that logins given by hand are for.
- * -> { n, status, reason, headers, text, bytes, type, length, ms, wait, cut, tls, hops, stopped, … }
+ * Sends one request as a test account and writes it to the log. Redirects are followed here
+ * and not by Target, because each one may set cookies and is a request of its own. `keep:
+ * false` skips the log, `learn: false` ignores new cookies. `home`: the origin that logins
+ * added by hand belong to.
+ * -> { n, status, reason, headers, text, bytes, type, length, ms, wait, cut, tls, hops,
+ * stopped, … }
  */
 export async function send(
   ctx,
@@ -421,7 +445,8 @@ export async function send(
   const hops = [];
   let method = readMethod(wanted);
   for (let url = start; ;) {
-    // On another site, a login that was given by hand has no business. Cookies that this site set itself do.
+    // Do not send logins added by hand to another site. Cookies that the other site set itself
+    // are fine.
     const isAway = url.origin !== (home ?? start.origin);
     const account =
       isAway && session ? { headers: {}, cookies: session.cookies.filter(({ domain }) => domain) } : session;
@@ -486,7 +511,7 @@ export async function send(
   }
 }
 
-/** For tools that send many: an answer that never came is a result, too. */
+/** For tools that send many requests: a failed request is returned as a result instead of thrown. */
 export const trySend = (ctx, tool, request, options) =>
   send(ctx, tool, request, options).catch((error) => {
     ctx.signal?.throwIfAborted();
@@ -506,13 +531,16 @@ export const trySend = (ctx, tool, request, options) =>
     };
   });
 
-/** Runs many requests a few at a time. It gives up when the target no longer answers, asks for a pause, or the time is over. */
+/**
+ * Runs many requests, a few at a time. Stops when the target no longer responds, asks to
+ * slow down, or the time is over.
+ */
 export function gently(ctx) {
   const until = Date.now() + LONGEST_RUN;
   let inARow = 0;
   return {
     why: undefined,
-    /** `job(item)` gives back an answer of `trySend`, or nothing. */
+    /** `job(item)` returns a response of `trySend`, or undefined. */
     async each(items, job) {
       let next = 0;
       const work = async () => {
@@ -545,14 +573,14 @@ export const oneLine = (text, most = 160) => {
 export const count = (n, one, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 export const line = ({ n, method, url, status, reason, ms, length }) =>
   `#${n} ${method} ${url} -> ${status}${reason ? ` ${oneLine(reason, 60)}` : ""}, ${ms} ms, ${count(length, "byte")}`;
-/** Which numbers in the log belong to one use of a tool. */
+/** The log numbers of one tool call as text. */
 export const numbers = (list) => {
   const all = list.filter(Boolean).sort((a, b) => a - b);
   return all.length > 1 ? `#${all[0]} to #${all.at(-1)}` : all.length ? `#${all[0]}` : "none";
 };
 
 const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
-/** The request as a command, for whoever decides whether it may be sent. */
+/** Formats the request as a curl command, for whoever decides whether it may be sent. */
 export function curl({ method, url, headers = {}, body: text = "", session }, shield) {
   const lines = shield
     ? headerLines(headers, shield)
@@ -570,7 +598,10 @@ export function curl({ method, url, headers = {}, body: text = "", session }, sh
   ].join(" ");
 }
 
-/** With only the number of an earlier request, `risky` cannot know what would be sent, so the question is asked from here. */
+/**
+ * If a call only has the number of an earlier request, `risky` cannot know what will be
+ * sent, so the tool asks from here.
+ */
 export async function askFirst({ mayRun }, command) {
   const { decision, reason } = await mayRun(command);
   if (decision !== "allow")
@@ -599,7 +630,7 @@ const TECH = [
 ];
 const TELLING = ["server", "x-powered-by", "x-generator", "x-aspnet-version", "x-aspnetmvc-version"];
 
-/** What an answer says about the software behind it. */
+/** Recognizes the software behind a response. */
 export function techIn({ headers, body }) {
   const said = TELLING.flatMap((name) => (headers[name] ? [oneLine(headers[name], 80)] : []));
   const generator = /<meta[^>]{1,60}generator[^>]{1,20}content=["']([^"'<>\r\n]{2,80})/i.exec(
@@ -613,7 +644,10 @@ export function techIn({ headers, body }) {
   ];
 }
 
-/** The values of a request as [name, value]: in its address, its form, or the first level of its JSON. */
+/**
+ * Yields the values of a request as [name, value]: from its URL, its form, or the first
+ * level of its JSON.
+ */
 export function* pairsOf(url, body = "") {
   yield* URL.parse(url)?.searchParams ?? [];
   if (/^[^=&\s{[<]{1,100}=/.test(body)) yield* new URLSearchParams(body);
@@ -622,25 +656,25 @@ export function* pairsOf(url, body = "") {
     for (const [name, value] of Object.entries([JSON.parse(body)].flat()[0] ?? {}))
       yield [name, typeof value === "string" ? value : JSON.stringify(value)];
   } catch {
-    // Not JSON after all.
+    // Not valid JSON.
   }
 }
 
 /**
- * What the log shows of each host: paths with their ids folded, methods,
- * parameters, technologies. A path that never answered anything but "not found" is left out.
+ * Summarizes the log per host: paths with folded ids, methods, parameters, technologies.
+ * Paths that only ever returned "not found" are left out.
  */
 export function surface(store, engagementId, entries = traffic(store, engagementId)) {
   const hosts = new Map();
   for (const { url: address, method, status, request, response } of entries) {
     const url = URL.parse(address);
-    if (!url || !status || `${method}${address}`.includes("FUZZ")) continue; // no answer, or the summary of many
+    if (!url || !status || `${method}${address}`.includes("FUZZ")) continue; // no response, or a summary of many requests
     if (!hosts.has(url.host)) hosts.set(url.host, { tech: new Set(), paths: new Map() });
     const host = hosts.get(url.host);
     const path = foldPath(url.pathname);
     if (!host.paths.has(path)) {
       host.paths.set(path, { methods: new Set(), params: new Set(), statuses: new Set(), count: 0 });
-      if (host.tech.size < 30) for (const name of techIn(response)) host.tech.add(name); // once per path is enough, and quick
+      if (host.tech.size < 30) for (const name of techIn(response)) host.tech.add(name); // checking one response per path is enough
     }
     const seen = host.paths.get(path);
     seen.count++;

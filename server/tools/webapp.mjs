@@ -1,6 +1,6 @@
-// Testing web apps and APIs: sending and repeating requests as test accounts,
-// walking through a site, and harmless probes for the usual mistakes. Every
-// request stays in the scope of an engagement and is kept in its traffic log.
+// Tools for testing web apps and APIs: sending and repeating requests as test accounts,
+// crawling a site, and harmless probes for common mistakes. Every request stays in the scope
+// of an engagement and is written to its traffic log.
 import { No, breather } from "../reach.mjs";
 import { readDocs } from "./webapp-docs.mjs";
 import { checkHeaders } from "./webapp-headers.mjs";
@@ -38,7 +38,7 @@ import {
 
 export { surface, traffic };
 
-const FIRST_PART = 6000; // characters of a body that http_request shows at once
+const FIRST_PART = 6000; // max. characters of a body in the first answer of http_request
 const PART = 12_000;
 const LISTED = 40;
 
@@ -51,7 +51,7 @@ const FROM = number("Number of an earlier request to start from. The other argum
 
 // ------------------------------------------------------ what is about to happen
 
-/** The request of a call that names no earlier one, as far as its arguments say. */
+/** The request of a call without `from`, as far as its arguments show. */
 const planned = ({ url = "", method, headers = {}, body, session }) => ({
   method: (method ?? (body ? "POST" : "GET")).toUpperCase(),
   url,
@@ -65,8 +65,8 @@ const place = ({ from, url, method, session }) =>
     .join(" ");
 
 /**
- * For `risky`: the call as a command, unless it only reads. A call with only the
- * number of an earlier request says too little here, so its `run` asks instead.
+ * For `risky`: the call as a curl command, unless it only reads. If the call only has the
+ * number of an earlier request, that is not enough information, so its `run` asks instead.
  */
 const asCommand = (args, words = "", isAlways = false) => {
   const request = planned(args);
@@ -82,7 +82,7 @@ const fuzzWords = (args) => {
     const { values, name } = valuesOf(args);
     return `${count(values.length, "request")} with ${name} in place of FUZZ: `;
   } catch {
-    return "many requests with different values in place of FUZZ: "; // `run` says what is wrong
+    return "many requests with different values in place of FUZZ: "; // `run` reports the error
   }
 };
 const timesOf = ({ count: wanted = 10 }) => Math.min(20, Math.max(2, wanted));
@@ -95,7 +95,7 @@ const requestPart = ({ request }, shield) =>
   [...headerLines(request.headers, shield), "", request.body].join("\n");
 const responsePart = ({ headers, body }, shield) => [...headerLines(headers, shield), "", body].join("\n");
 
-/** One part of a long text, and how to get the next. */
+/** Returns one part of a long text, and how to get the next one. */
 function partOf(whole, start, how) {
   const from = Math.max(0, start);
   if (from && from >= whole.length) throw new No(`It has only ${whole.length} characters.`);
@@ -117,7 +117,10 @@ function showEntry({ app }, entry, { part = "both", start = 0 }) {
   );
 }
 
-/** Entries with all of these words in them, newest first. "4xx" stands for every status that begins with 4. */
+/**
+ * Finds the entries that contain all of these words, newest first. "4xx" matches every
+ * status that starts with 4.
+ */
 async function searchLog(entries, { search = "", start = 0 }) {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10);
   const breathe = breather();
@@ -219,7 +222,7 @@ const wordsIn = (value) => {
   for (const [word] of value.matchAll(/[\p{L}\p{N}_]{1,60}/gu)) counts.set(word, (counts.get(word) ?? 0) + 1);
   return counts;
 };
-/** How much of two texts is the same, from 0 to 1. */
+/** Similarity of two texts, from 0 to 1. */
 function likeness(a, b) {
   if (a === b) return 1;
   const [one, two] = [wordsIn(a), wordsIn(b)];
@@ -228,7 +231,10 @@ function likeness(a, b) {
   return both / Math.max(1, sum(one), sum(two));
 }
 
-/** Words of `a` that `b` does not have, in their order. Tokens, numbers and the names of the accounts differ for everybody. */
+/**
+ * The words of `a` that are not in `b`, in order. Tokens, numbers and account names are left
+ * out, because they differ for every account.
+ */
 function onlyIn(a, b, names) {
   const known = wordsIn(b);
   const isOwn = (word) => names.some((name) => word.toLowerCase().includes(name.toLowerCase()));
@@ -240,7 +246,7 @@ function onlyIn(a, b, names) {
 const quoted = (words) =>
   words.length ? `"${words.slice(0, 12).join(" ")}${words.length > 12 ? " …" : ""}"` : "nothing of its own";
 
-const AS_SENT = "the original login"; // an account without a name, only with a login in its headers
+const AS_SENT = "the original login"; // a request that has a login in its headers but no named account
 const isGood = ({ status }) => status >= 200 && status < 300;
 
 async function compareOne(ctx, { from, url }, names) {
@@ -266,7 +272,8 @@ async function compareOne(ctx, { from, url }, names) {
     answer,
     share: i ? likeness(first.text, answer.text) : 1,
   }));
-  // A menu and a footer are the same for everybody, so what counts is whether the owner's own words are there.
+  // Menus and footers are the same for everybody, so check whether the owner's own words are
+  // there.
   const own = accounts.filter((account) => account !== AS_SENT && account !== SIGNED_OUT);
   const close = isGood(first)
     ? rows
@@ -322,7 +329,7 @@ async function compare({ requests = [], urls = [], sessions }, ctx) {
   if (names.length < 1 || names.length > 6)
     throw new No('Name one to six accounts in sessions, for example ["alice", "bob", "none"].');
   if (items.length > 20) throw new No("At most 20 requests at once.");
-  const owners = items.map(({ from }) => from != null && entryOf(ctx, from).session); // the log knows their login, even after a restart
+  const owners = items.map(({ from }) => from != null && entryOf(ctx, from).session); // their login is in the log, even after a restart
   const empty = names.filter(
     (name) => name !== SIGNED_OUT && !owners.includes(name) && isEmpty(sessionOf(ctx, name)),
   );
@@ -345,7 +352,7 @@ async function compare({ requests = [], urls = [], sessions }, ctx) {
 
 const TRYING = ["fuzz_request", "probe_input", "compare_access", "race_requests"];
 
-/** Which paths and parameters were tried with other values, as far as the log shows it. */
+/** Which paths and parameters were tested with other values, according to the log. */
 function triedIn(entries) {
   const tried = new Map(); // "host /path" -> parameter -> values
   for (const { tool, url: address, request } of entries) {
@@ -652,7 +659,7 @@ export default {
       input: { url: URL_FIELD, file: text("A path in the project, instead of url"), session: SESSION },
       reach: "target",
       after: ["http_request", "crawl_site"],
-      passive: true, // files and GET are; for GraphQL it asks with GET in a look-only engagement
+      passive: true, // reading a file and GET are; for GraphQL it uses GET in a look-only engagement
       sample: { url: "PRACTICE/openapi.json" },
       expect: /GET \/api\/notes\/\{id\}: id \(path\)/,
       shown: ({ file, ...args }) => file ?? place(args),

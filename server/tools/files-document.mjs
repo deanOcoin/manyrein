@@ -1,4 +1,4 @@
-// The text of documents, whatever program wrote them, and what is risky in
+// Extracts the text of office documents, web pages and e-mails, and lists what is risky in
 // them: macros, links that load something, hidden parts.
 import { createHash } from "node:crypto";
 import { No } from "../reach.mjs";
@@ -23,15 +23,15 @@ import { readPdf } from "./files-pdf.mjs";
 import { attribute, textOf, xmlTokens } from "./files-xml.mjs";
 import { readZip, zipBytes } from "./files-zip.mjs";
 
-const MOST = 5_000_000; // characters of text
-const PART = 48 << 20; // bytes of one part of a document
-const LIST = 8 << 20; // bytes of a part that only lists others
-const FACTS = 1 << 20; // bytes of a part that only tells about the document
-const TOGETHER = 200 << 20; // bytes that all parts may unpack to
+const MOST = 5_000_000; // max. characters of text
+const PART = 48 << 20; // max. bytes of one part of a document
+const LIST = 8 << 20; // max. bytes of a part that only lists others
+const FACTS = 1 << 20; // max. bytes of a part that only has metadata
+const TOGETHER = 200 << 20; // max. bytes of all parts together after decompression
 const MOST_LINKS = 5000;
-const PAGE_TEXT = 10_000; // characters that one answer shows
+const PAGE_TEXT = 10_000; // max. characters per answer
 
-/** A set that stops growing: a file can hold a million links. */
+/** A Set with a maximum size, because a file can contain a million links. */
 class Few extends Set {
   constructor(most) {
     super();
@@ -51,7 +51,7 @@ const tidy = (text) =>
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-/** Text is collected in pieces and stops growing at a limit. */
+/** Collects text in pieces, up to a limit. */
 function collector() {
   const parts = [];
   let [size, breaks] = [0, 2];
@@ -62,7 +62,7 @@ function collector() {
       size += text.length;
       breaks = 0;
     },
-    /** Begins a new line, or with 2 a new paragraph, unless one has just begun. */
+    /** Starts a new line, or with 2 a new paragraph, unless one has just started. */
     newLine(wanted = 1) {
       for (; breaks < wanted; breaks++) parts.push("\n");
     },
@@ -78,7 +78,7 @@ function collector() {
 
 // -------------------------------------------------------- new Office files
 
-/** The parts of a packed document by name. */
+/** Opens a zipped document and gives access to its parts by name. */
 async function openPackage(source, pause) {
   const { entries } = await readZip(source, pause);
   const byName = new Map(entries.map((entry) => [entry.name.replace(/^\//, ""), entry]));
@@ -100,7 +100,7 @@ async function openPackage(source, pause) {
   };
 }
 
-/** What a part refers to: id -> { target, type, isOutside } */
+/** Reads the relationships of a part: id -> { target, type, isOutside } */
 function relations(xml) {
   const found = new Map();
   for (const token of xmlTokens(xml)) {
@@ -112,7 +112,7 @@ function relations(xml) {
   return found;
 }
 
-/** The id that leads to a relation has a prefix; a slide also has one of its own without. */
+/** The relationship id has a namespace prefix. A slide also has an id of its own without one. */
 const linkId = (attributes) => Object.entries(attributes).find(([key]) => key.endsWith(":id"))?.[1];
 const relationsOf = async (file, part) =>
   relations(await file.xml(part.replace(/([^/]+)$/, "_rels/$1.rels"), LIST));
@@ -122,7 +122,7 @@ function firstOf(xml, tag) {
   for (const token of xmlTokens(xml)) if (token.tag === tag && !token.close) return token.attributes;
   return undefined;
 }
-/** Names in links are written with %20 and the like. */
+/** Links contain percent-encoded names. */
 const plainPath = (name) => {
   try {
     return decodeURI(name);
@@ -146,7 +146,7 @@ const LOADS = {
   hyperlink: "",
 };
 
-/** Everything risky that all new Office files have in common. */
+/** Risks that all of the newer Office formats have in common. */
 async function officeRisks(file, pause) {
   const [risks, links] = [newRisks(), newLinks()];
   for (const name of file.names.filter((one) => one.endsWith(".rels")).slice(0, 2000)) {
@@ -217,7 +217,7 @@ async function officeFacts(file) {
 
 const DDE = /\bDDE(?:AUTO)?\b\s{0,10}["\\\w]/i;
 
-/** Text of a Word part with tables as rows. `fields` collects commands like HYPERLINK or DDE. */
+/** Text of a Word part, with tables as rows. `fields` collects field codes such as HYPERLINK or DDE. */
 async function wordText(xml, links, fields, pause) {
   const out = collector();
   let [inText, inField, skipping, cells, fieldText, steps, isHidden] = [false, false, 0, 0, "", 0, false];
@@ -256,7 +256,7 @@ async function wordText(xml, links, fields, pause) {
     else if ((tag === "br" || tag === "cr") && !close) out.add("\n");
     else if (tag === "tc" && !empty) {
       cells += close ? -1 : 1;
-      if (close) out.add("| "); // a space stands there already, from the end of its paragraph
+      if (close) out.add("| "); // the end of the paragraph already added a space
     } else if (tag === "tr" && close) out.add("\n");
     else if (tag === "p" && close) out.add(cells > 0 ? " " : "\n");
     else if (tag === "pStyle" && !close) {
@@ -350,7 +350,7 @@ const isDateFormat = (id, code = "") =>
   (id >= 50 && id <= 58) ||
   /[dmyhs]/i.test(code.replace(/"[^"]{0,100}"|\\.|\[(?!h|m|s)[^\]]{0,60}\]|General|Standard/gi, ""));
 
-/** Excel counts days; the day before 1900-03-01 is off by one, as in Excel itself. */
+/** Excel counts days. Dates before 1900-03-01 are off by one, as in Excel itself. */
 function dateOf(value, from1904) {
   const days = value + (from1904 ? 1462 : 0);
   const at = new Date(Math.round((days - 25_569) * 86_400) * 1000);
@@ -396,7 +396,7 @@ async function dateStyles(xml, pause) {
 const RISKY_FORMULA =
   /\b(?:HYPERLINK|WEBSERVICE|FILTERXML|IMPORT(?:XML|DATA|HTML|FEED|RANGE)|CALL|REGISTER(?:\.ID)?|EXEC|RTD|DDE)\s?\(|\bcmd\||\|'|powershell/i;
 
-/** One sheet as rows: "12: a | b | c". -> { total, first, risky } of its formulas */
+/** Converts one sheet to rows such as "12: a | b | c". -> { total, first, risky } for its formulas */
 async function sheetText(xml, shared, isDate, from1904, out, pause) {
   const formulas = { total: 0, first: [], risky: [] };
   let [row, cells, cell, value, formula, inside, steps] = [0, [], undefined, "", "", "", 0];
@@ -786,7 +786,7 @@ const BLOCK = new Set(
   ),
 );
 
-/** The visible text of a page, with what it links to and what it would do. */
+/** The visible text of a page, with its links, forms, scripts and frames. */
 async function readHtml(html, pause) {
   const out = collector();
   let steps = 0;
@@ -963,7 +963,7 @@ async function readRtf(source, pause) {
         try {
           label = new TextDecoder(`windows-${number}`).encoding;
         } catch {
-          // An unknown code page: most letters are the same anyway.
+          // Unknown code page: keep the current one, most letters are the same anyway.
         }
       } else if (word === "fldinst") state.into = "field";
       else if (word === "objdata") state.into = "object";
@@ -978,7 +978,7 @@ async function readRtf(source, pause) {
       else if ("\\{}".includes(sign)) say(sign);
       else if (SIGNS[sign]) say(SIGNS[sign]);
     } else if (plain) {
-      const left = plain.slice(replace); // letters that stand in for the Unicode one before
+      const left = plain.slice(replace); // skip the fallback characters that follow a Unicode escape
       replace = Math.max(0, replace - plain.length);
       say(left);
     }
@@ -1061,7 +1061,7 @@ const parameter = (value, name) =>
       .find((one) => one !== undefined) ?? "",
   ).replace(/^utf-8'[\w-]{0,10}'/i, (all) => (all ? "" : all));
 
-/** The parts of a message, also of messages inside of it. */
+/** Lists the parts of a message, including those of nested messages. */
 function mailParts(text, found = [], depth = 0) {
   const mail = splitMail(text);
   const type = mail.one("content-type") || "text/plain";
@@ -1086,7 +1086,7 @@ function mailParts(text, found = [], depth = 0) {
     try {
       name = decodeURIComponent(name);
     } catch {
-      // It only looked encoded.
+      // Not percent-encoded after all.
     }
   }
   found.push({
@@ -1235,10 +1235,10 @@ async function readMail(text, pause, attached = []) {
   };
 }
 
-/** Outlook keeps each field of a message in a stream with a number. */
+/** Outlook stores each field of a message in a numbered stream. */
 async function readOutlook(entries, pause) {
   const byPath = new Map(entries.map((entry) => [entry.path.toUpperCase(), entry]));
-  let left = 100 << 20; // bytes of all fields, because many of them can share one place in the file
+  let left = 100 << 20; // max. bytes of all fields, because many of them can point to the same place in the file
   const field = (name, most) => {
     const bytes = byPath.get(name.toUpperCase())?.read(Math.min(most, Math.max(0, left))) ?? Buffer.alloc(0);
     left -= bytes.length;
@@ -1278,14 +1278,14 @@ async function readOutlook(entries, pause) {
 
 // ----------------------------------------------------------- plain text
 
-/** Cells that a spreadsheet program would run as a formula. */
+/** Finds cells that a spreadsheet program would run as a formula. */
 function csvFacts(text) {
   const rows = text.split("\n", 20_000);
   const head = rows[0] ?? "";
   let total = 0;
   for (let at = 0; at < text.length; at++) {
     const end = text.indexOf("\n", at);
-    if (end !== at) total++; // empty lines do not count
+    if (end !== at) total++; // empty lines are not counted
     at = end < 0 ? text.length : end;
   }
   const separator = [",", ";", "\t", "|"]
@@ -1364,12 +1364,12 @@ async function readDocument(source, pause) {
   throw new No(`This is not a document that can be read here, but: ${kind}. Use inspect_file.`);
 }
 
-/** One page of the text; the facts and risks come with the first one. */
+/** Returns one page of the text. The facts and risks come with the first page. */
 export async function showDocument(source, start, pause, memory) {
   const key = `${source.name}:${source.size}:${createHash("sha1").update(source.slice(0, source.size)).digest("hex")}`;
   const kept = memory?.get("document");
   const found = kept?.key === key ? kept.found : await readDocument(source, pause);
-  memory?.set("document", { key, found }); // the next page of the same document comes at once
+  memory?.set("document", { key, found }); // so the next page of the same document needs no second parse
   const { kind, about, risks, links, text } = found;
   if (start && start >= text.length) throw new No(`The text ends at ${count(text.length)} characters.`);
   const end = Math.min(text.length, start + PAGE_TEXT);

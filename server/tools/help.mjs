@@ -1,11 +1,11 @@
-// Help from others: you, a stronger model, and what was learned here before.
+// Help from the user, from a stronger model, and from notes of earlier tasks.
 import { createHash } from "node:crypto";
 import { No } from "../reach.mjs";
 
 const LONGEST_NOTE = 4000;
 const NOTES_SHOWN = 60;
 
-/** One notebook per project folder, or per engagement, whoever works on it. */
+/** One notes file per project folder or engagement, shared by everyone who works on it. */
 export const notebook = ({ engagementId, cwd }) =>
   `notes/${engagementId ?? createHash("sha256").update(cwd).digest("hex").slice(0, 16)}.jsonl`;
 
@@ -52,7 +52,8 @@ export default {
       required: ["id"],
       reach: "none",
       talk: true,
-      // The tool list comes first in every request, so adding this one later would cost more than it saves.
+      // The tool list comes first in every request, so adding this tool later would invalidate the
+      // prompt cache and cost more than it saves.
       only: ({ lane, app }) => app.settings.foldResults !== false && !lane?.model?.startsWith("chatgpt/"),
       run({ id }, { app, lane }) {
         const found = app.recall.get(lane.threadId, id.trim());
@@ -180,7 +181,8 @@ export default {
         "Read what earlier tasks in this folder noted. Other models wrote it, so check it before you rely on it.",
       input: { about: { type: "string", description: "Only notes with one of these words" } },
       reach: "none",
-      // Without any there is nothing to read. Those that this conversation writes do not change its tools.
+      // Only offered if there are notes. Notes written during this conversation do not count, so
+      // its tool list stays the same.
       only: ({ task, lane, app }) =>
         !lane?.threadId ||
         app.store
@@ -210,7 +212,6 @@ export default {
   ],
 };
 
-/** You can take a note out again. */
 export function removeNote(store, place, at) {
   const file = notebook(place);
   const left = store.lines(file).filter((entry) => entry.at !== at);
