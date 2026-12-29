@@ -1273,7 +1273,7 @@ describe("intel", { concurrency: true }, () => {
     const numbers = [
       ...fs
         .readFileSync(path.join(import.meta.dirname, "../server/tools/intel.mjs"), "utf8")
-        .matchAll(/^ {2}\[(\d{2,4}), "/gm),
+        .matchAll(/^ {2}\[\s*(\d{2,4}),\s*"/gm),
     ].map(([, number]) => number);
     assert.ok(numbers.length > 55);
     for (const number of numbers)
