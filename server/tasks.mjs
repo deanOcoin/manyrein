@@ -64,9 +64,7 @@ export class Tasks {
 
   constructor(app) {
     this.#app = app;
-    this.#tasks = new Map(
-      app.store.read("tasks.json", []).map((task) => [task.id, task]),
-    );
+    this.#tasks = new Map(app.store.read("tasks.json", []).map((task) => [task.id, task]));
     for (const task of this.#tasks.values()) {
       if (task.exact) {
         this.#cutOff.push(task);
@@ -101,7 +99,8 @@ export class Tasks {
       before,
       after,
       files: after && (await fileStats(this.#app.snapshots, task.cwd, before, after)),
-      firstTurnId: later.find((event) => event.method === "turn/started" && event.lane === "main")?.params.turn.id,
+      firstTurnId: later.find((event) => event.method === "turn/started" && event.lane === "main")?.params
+        .turn.id,
       status: "stopped",
       error: "The app was closed while this was running. Send a message to continue.",
     });
@@ -125,7 +124,12 @@ export class Tasks {
     const live = this.get(id).lanes.flatMap((lane) => {
       const params = this.#contexts.get(lane.threadId);
       const { id: turnId, open = new Map() } = this.#turns.get(lane.threadId) ?? {};
-      const unfinished = [...open.values()].map((item) => ({ at: 0, lane: lane.key, method: "item/started", params: { turnId, item } }));
+      const unfinished = [...open.values()].map((item) => ({
+        at: 0,
+        lane: lane.key,
+        method: "item/started",
+        params: { turnId, item },
+      }));
       return [...(params ? [{ at: 0, lane: lane.key, method: "context", params }] : []), ...unfinished];
     });
     return [...this.#app.store.lines(`tasks/${id}.jsonl`), ...live];
@@ -173,20 +177,50 @@ export class Tasks {
     };
     this.#tasks.set(task.id, task);
     this.save(task);
-    if (["full", "bypass"].includes(task.access)) this.#app.activity.add(task, undefined, { kind: "change", what: `Started with access "${task.access}"`, by: "you" });
+    if (["full", "bypass"].includes(task.access))
+      this.#app.activity.add(task, undefined, {
+        kind: "change",
+        what: `Started with access "${task.access}"`,
+        by: "you",
+      });
     return task;
   }
 
   update(id, patch) {
     const task = this.get(id);
-    if (patch.access && patch.access !== task.access) this.#app.activity.add(task, undefined, { kind: "change", what: `Access changed from "${task.access}" to "${patch.access}"`, by: "you" });
-    const allowed = ["title", "models", "effort", "mode", "access", "cap", "check", "private", "archived", "findingId", "hunt", "firstWins", "packs"];
+    if (patch.access && patch.access !== task.access)
+      this.#app.activity.add(task, undefined, {
+        kind: "change",
+        what: `Access changed from "${task.access}" to "${patch.access}"`,
+        by: "you",
+      });
+    const allowed = [
+      "title",
+      "models",
+      "effort",
+      "mode",
+      "access",
+      "cap",
+      "check",
+      "private",
+      "archived",
+      "findingId",
+      "hunt",
+      "firstWins",
+      "packs",
+    ];
     for (const key of allowed) if (key in patch) task[key] = patch[key];
     this.save(task);
-    if (patch.archived) this.stop(id), this.#app.browsers.close(task), this.#app.linux.forget(task).catch(() => {}); // out of sight must not mean still spending
-    else if ("access" in patch && task.status !== "idle") this.#app.emit("toast", { tone: "warn", text: "This applies from the next step on. What is running now keeps its old access; press Stop to end it." });
+    if (patch.archived)
+      (this.stop(id), this.#app.browsers.close(task), this.#app.linux.forget(task).catch(() => {})); // out of sight must not mean still spending
+    else if ("access" in patch && task.status !== "idle")
+      this.#app.emit("toast", {
+        tone: "warn",
+        text: "This applies from the next step on. What is running now keeps its old access; press Stop to end it.",
+      });
     // Raising the cap answers the question whether to go on.
-    const asked = "cap" in patch && this.pending().find((view) => view.taskId === id && view.method === "app/budget");
+    const asked =
+      "cap" in patch && this.pending().find((view) => view.taskId === id && view.method === "app/budget");
     if (asked) this.answer(asked.key, "accept");
     return task;
   }
@@ -238,7 +272,9 @@ export class Tasks {
       dataDir: this.#app.store.dir,
       trusted: task.trusted,
       engagement: this.#app.security.engagementOf(task),
-      servers: Object.fromEntries(this.#app.settings.servers.map((server) => [server.name, toolServer(server)])),
+      servers: Object.fromEntries(
+        this.#app.settings.servers.map((server) => [server.name, toolServer(server)]),
+      ),
       locked: task.locked,
     });
   }
@@ -325,13 +361,21 @@ export class Tasks {
       }
       const undone = method === "app/undone" ? told.findIndex((entry) => entry.runId === params.runId) : -1;
       if (undone >= 0) told.length = undone;
-      if (method === "run/started" && params.text) told.push({ runId: params.runId, text: `User: ${params.text}` });
+      if (method === "run/started" && params.text)
+        told.push({ runId: params.runId, text: `User: ${params.text}` });
       if (method !== "item/completed") continue;
       if (item.type === "agentMessage") told.push({ text: `Assistant: ${item.text}` });
-      if (item.type === "commandExecution") told.push({ text: `Ran (exit code ${item.exitCode}): ${plainCommand(item.command)}` });
-      if (item.type === "fileChange") told.push({ text: `Changed: ${item.changes.map((change) => change.path).join(", ")}` });
+      if (item.type === "commandExecution")
+        told.push({ text: `Ran (exit code ${item.exitCode}): ${plainCommand(item.command)}` });
+      if (item.type === "fileChange")
+        told.push({ text: `Changed: ${item.changes.map((change) => change.path).join(", ")}` });
     }
-    return told.length ? `Another model worked on this before you. What happened so far:\n${told.map((entry) => entry.text).join("\n").slice(-40_000)}` : undefined;
+    return told.length
+      ? `Another model worked on this before you. What happened so far:\n${told
+          .map((entry) => entry.text)
+          .join("\n")
+          .slice(-40_000)}`
+      : undefined;
   }
 
   async #fork(from, params) {
@@ -359,7 +403,10 @@ export class Tasks {
     } catch (error) {
       if (!NEVER_USED.test(error.message)) throw error;
       // It was closed before its first turn, so there is nothing to go on from.
-      const { thread } = await engine.call("thread/start", { ...params, dynamicTools: tools.registry(task, lane) });
+      const { thread } = await engine.call("thread/start", {
+        ...params,
+        dynamicTools: tools.registry(task, lane),
+      });
       this.#lanes.delete(lane.threadId);
       lane.threadId = thread.id;
       this.#transcripts.set(thread.id, thread.path);
@@ -373,7 +420,9 @@ export class Tasks {
     if (lane.model === model) return lane;
     this.#assertSignedIn(model); // before the conversation is copied for it
     // An open conversation keeps the model list it started with.
-    const moved = lane.model.startsWith(NATIVE) !== model.startsWith(NATIVE) || !(lane.openedAt > this.#app.hosts.listedAt);
+    const moved =
+      lane.model.startsWith(NATIVE) !== model.startsWith(NATIVE) ||
+      !(lane.openedAt > this.#app.hosts.listedAt);
     if (moved) return this.openLane(task, { ...lane, model, from: lane });
     lane.model = model;
     return lane;
@@ -381,7 +430,8 @@ export class Tasks {
 
   /** The engine would retry for a while and then show a raw HTTP error. */
   #assertSignedIn(model) {
-    if (model.startsWith(NATIVE) && !this.#app.signedIn()) throw new Error("Sign in with your ChatGPT plan under Settings, or choose another model.");
+    if (model.startsWith(NATIVE) && !this.#app.signedIn())
+      throw new Error("Sign in with your ChatGPT plan under Settings, or choose another model.");
   }
 
   // --------------------------------------------------------------- turns
@@ -395,11 +445,18 @@ export class Tasks {
     signal?.throwIfAborted();
     this.#app.tools.mentioned(lane, text);
     const finished = new Promise((resolve) => {
-      this.#turns.set(lane.threadId, { resolve, requests: [], items: [], plans: [], open: new Map(), startedAt: Date.now(), from: this.#transcriptSize(lane) });
+      this.#turns.set(lane.threadId, {
+        resolve,
+        requests: [],
+        items: [],
+        plans: [],
+        open: new Map(),
+        startedAt: Date.now(),
+        from: this.#transcriptSize(lane),
+      });
     });
     this.#setStatus(task);
-    const { cwd, model, permissions, approvalPolicy, approvalsReviewer } =
-      this.#threadParams(task, lane);
+    const { cwd, model, permissions, approvalPolicy, approvalsReviewer } = this.#threadParams(task, lane);
     const stop = () => this.#interrupt(lane.threadId);
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted) stop();
@@ -417,7 +474,9 @@ export class Tasks {
         approvalsReviewer,
         effort: this.#app.hosts.effortFor(lane.model, effort),
         ...(news && {
-          additionalContext: { limits: { value: [limits, lane.news].filter(Boolean).join("\n"), kind: "application" } },
+          additionalContext: {
+            limits: { value: [limits, lane.news].filter(Boolean).join("\n"), kind: "application" },
+          },
         }),
       });
       lane.toldLimits = limits;
@@ -435,7 +494,8 @@ export class Tasks {
   }
 
   /** The engine keeps its own record of a conversation, from the first turn on. */
-  #transcriptSize = ({ threadId }) => fs.statSync(this.#transcripts.get(threadId) ?? "", { throwIfNoEntry: false })?.size ?? 0;
+  #transcriptSize = ({ threadId }) =>
+    fs.statSync(this.#transcripts.get(threadId) ?? "", { throwIfNoEntry: false })?.size ?? 0;
 
   /** The tool calls that were added to it since it had `from` bytes. */
   #callsSince(lane, from, items) {
@@ -445,10 +505,20 @@ export class Tasks {
 
   /** One turn in a folder of its own, to see what a model does. No list shows it, and nothing of it stays but its cost. */
   async trial({ model, cwd, text, signal }) {
-    const task = this.create({ cwd, prompt: "Tool check", models: { main: model }, effort: "low", archived: true, exact: true });
+    const task = this.create({
+      cwd,
+      prompt: "Tool check",
+      models: { main: model },
+      effort: "low",
+      archived: true,
+      exact: true,
+    });
     try {
       const lane = await this.openLane(task, { key: "main", label: "Main", model });
-      return { ...(await this.turn(task, lane, { text, signal })), tools: this.#contexts.get(lane.threadId)?.tools };
+      return {
+        ...(await this.turn(task, lane, { text, signal })),
+        tools: this.#contexts.get(lane.threadId)?.tools,
+      };
     } finally {
       await this.#endTrial(task);
     }
@@ -458,12 +528,14 @@ export class Tasks {
     for (const lane of task.lanes) {
       await this.cleanLane(lane);
       await this.#app.engine.call("thread/delete", { threadId: lane.threadId }).catch(() => {});
-      for (const map of [this.#lanes, this.#loaded, this.#contexts, this.#transcripts]) map.delete(lane.threadId);
+      for (const map of [this.#lanes, this.#loaded, this.#contexts, this.#transcripts])
+        map.delete(lane.threadId);
       this.#app.tools.forgetLane(lane.threadId);
     }
     this.#tasks.delete(task.id);
     this.#app.store.remove(`tasks/${task.id}.jsonl`);
-    if (task.cwd.startsWith(PRACTICE) && this.#cutOff.includes(task)) fs.rmSync(task.cwd, { recursive: true, force: true }); // otherwise the check still reads it
+    if (task.cwd.startsWith(PRACTICE) && this.#cutOff.includes(task))
+      fs.rmSync(task.cwd, { recursive: true, force: true }); // otherwise the check still reads it
     this.save(task); // writes the others
   }
 
@@ -471,10 +543,19 @@ export class Tasks {
   async compact(id) {
     const task = this.get(id);
     const main = task.lanes.find((lane) => lane.key === "main");
-    if (!main || task.status !== "idle") throw new Error("Wait until the task has finished its current work.");
+    if (!main || task.status !== "idle")
+      throw new Error("Wait until the task has finished its current work.");
     await this.#load(task, main);
     const finished = new Promise((resolve) => {
-      this.#turns.set(main.threadId, { resolve, requests: [], items: [], plans: [], open: new Map(), startedAt: Date.now(), summary: true });
+      this.#turns.set(main.threadId, {
+        resolve,
+        requests: [],
+        items: [],
+        plans: [],
+        open: new Map(),
+        startedAt: Date.now(),
+        summary: true,
+      });
     });
     this.#setStatus(task);
     try {
@@ -493,7 +574,8 @@ export class Tasks {
     if (!running || running.stopping) return;
     running.stopping = true;
     while (this.#turns.get(threadId) === running) {
-      if (running.id) await this.#app.engine.call("turn/interrupt", { threadId, turnId: running.id }).catch(() => {});
+      if (running.id)
+        await this.#app.engine.call("turn/interrupt", { threadId, turnId: running.id }).catch(() => {});
       await sleep(200);
     }
   }
@@ -523,7 +605,10 @@ export class Tasks {
     }
     if (this.#runs.has(id)) {
       if (mode) throw new Error("This task is still working. Wait for it to finish, or stop it first.");
-      this.#app.emit("toast", { tone: "ok", text: "This step cannot be steered, so your message runs next." });
+      this.#app.emit("toast", {
+        tone: "ok",
+        text: "This step cannot be steered, so your message runs next.",
+      });
       return this.queue(id, { text, images });
     }
     this.#app.modes.assertCanRun(task, mode);
@@ -548,7 +633,11 @@ export class Tasks {
   /** The first of the messages that wait for their turn. */
   sendNext(task) {
     if (!task.queue?.length || task.status !== "idle" || task.yourTurn) return; // your choice comes first
-    this.sendWaiting(task.id, task.queue[0].id).catch((error) => this.note(task, undefined, "run/failed", { message: `Your next message still waits, because it could not be sent. ${error.message}` }));
+    this.sendWaiting(task.id, task.queue[0].id).catch((error) =>
+      this.note(task, undefined, "run/failed", {
+        message: `Your next message still waits, because it could not be sent. ${error.message}`,
+      }),
+    );
   }
 
   /** Sends one of the messages that wait. It leaves the list only for good if it was taken. */
@@ -575,7 +664,12 @@ export class Tasks {
   /** Putting files back would pull them away under a task that works on them. */
   assertFolderFree(task) {
     const other = this.list().find((entry) => entry.cwd === task.cwd && entry.status !== "idle");
-    if (other) throw new Error(other === task ? "Stop the task first." : `"${other.title}" is working in the same folder. Wait for it, or stop it first.`);
+    if (other)
+      throw new Error(
+        other === task
+          ? "Stop the task first."
+          : `"${other.title}" is working in the same folder. Wait for it, or stop it first.`,
+      );
   }
 
   /** Messages that wait until the current work is done. */
@@ -598,7 +692,11 @@ export class Tasks {
   async #findBackground(task) {
     const main = task.lanes.find((lane) => lane.key === "main");
     const known = this.#loaded.has(main?.threadId);
-    const { data } = known ? await this.#app.engine.call("thread/backgroundTerminals/list", { threadId: main.threadId }).catch(() => ({ data: [] })) : { data: [] };
+    const { data } = known
+      ? await this.#app.engine
+          .call("thread/backgroundTerminals/list", { threadId: main.threadId })
+          .catch(() => ({ data: [] }))
+      : { data: [] };
     if (known && !data.length && !this.#turns.has(main.threadId)) this.#cutOffNetwork(main);
     if (!data.length && !task.background?.length) return;
     task.background = data.map(({ processId, command }) => ({ processId, command: plainCommand(command) }));
@@ -608,7 +706,10 @@ export class Tasks {
   async endBackground(id, processId) {
     const task = this.get(id);
     const main = task.lanes.find((lane) => lane.key === "main");
-    await this.#app.engine.call("thread/backgroundTerminals/terminate", { threadId: main.threadId, processId });
+    await this.#app.engine.call("thread/backgroundTerminals/terminate", {
+      threadId: main.threadId,
+      processId,
+    });
     await this.#findBackground(task);
   }
 
@@ -618,14 +719,18 @@ export class Tasks {
    * here. Every turn sets the access again.
    */
   #cutOffNetwork({ threadId }) {
-    this.#app.engine.call("thread/settings/update", { threadId, permissions: `look_${this.taskFor(threadId).suffix}` }).catch(() => {});
+    this.#app.engine
+      .call("thread/settings/update", { threadId, permissions: `look_${this.taskFor(threadId).suffix}` })
+      .catch(() => {});
   }
 
   /** Nothing a step started may outlive it, except in the main conversation. */
   cleanLane(lane) {
     if (!this.#loaded.has(lane.threadId)) return undefined;
     this.#cutOffNetwork(lane);
-    return this.#app.engine.call("thread/backgroundTerminals/clean", { threadId: lane.threadId }).catch(() => {});
+    return this.#app.engine
+      .call("thread/backgroundTerminals/clean", { threadId: lane.threadId })
+      .catch(() => {});
   }
 
   /** The lane follow-up questions go to, created or moved to `model` if needed. */
@@ -649,9 +754,7 @@ export class Tasks {
   }
 
   #setStatus(task) {
-    const busy =
-      this.#runs.has(task.id) ||
-      task.lanes.some((lane) => this.#turns.has(lane.threadId));
+    const busy = this.#runs.has(task.id) || task.lanes.some((lane) => this.#turns.has(lane.threadId));
     const asking = this.pending().some((view) => view.taskId === task.id);
     const status = asking ? "waiting" : busy ? "running" : "idle";
     if (status === task.status) return;
@@ -670,17 +773,20 @@ export class Tasks {
     if (method === "turn/started" && running) running.id = params.turn.id;
     if (method === "item/started") running?.open.set(params.item.id, { ...params.item, since: Date.now() });
     if (method === "turn/plan/updated") running?.plans.push({ type: "plan" });
-    const field = { "item/agentMessage/delta": "text", "item/commandExecution/outputDelta": "aggregatedOutput" }[method];
+    const field = {
+      "item/agentMessage/delta": "text",
+      "item/commandExecution/outputDelta": "aggregatedOutput",
+    }[method];
     const growing = field && running?.open.get(params.itemId);
     if (growing) growing[field] = (growing[field] ?? "") + params.delta; // so a page opened now shows it too
-    if (method === "item/started" && params.item.type === "fileChange") this.#edits.set(params.item.id, params.item.changes);
+    if (method === "item/started" && params.item.type === "fileChange")
+      this.#edits.set(params.item.id, params.item.changes);
     if (method === "item/completed") {
       const { item } = params;
       this.#edits.delete(item.id);
       running?.open.delete(item.id);
       if (item.aggregatedOutput?.length > MAX_OUTPUT_LOGGED) {
-        item.aggregatedOutput =
-          item.aggregatedOutput.slice(0, MAX_OUTPUT_LOGGED) + "\n… (cut here)";
+        item.aggregatedOutput = item.aggregatedOutput.slice(0, MAX_OUTPUT_LOGGED) + "\n… (cut here)";
       }
       running?.items.push(item);
       this.#app.security.onItem(task, lane, item);
@@ -697,12 +803,22 @@ export class Tasks {
   #finishTurn(task, lane, running, turn) {
     this.#turns.delete(lane.threadId);
     // Questions about this turn are pointless now. One about a check that the app runs beside it is not.
-    for (const [key, request] of this.#requests) if (request.view.taskId === task.id && request.view.lane === lane.key && !request.lasting) this.#drop(key);
-    this.#app.security.onTurnEnd(task, lane, [...running.open.values()].filter((item) => item.type === "commandExecution"));
+    for (const [key, request] of this.#requests)
+      if (request.view.taskId === task.id && request.view.lane === lane.key && !request.lasting)
+        this.#drop(key);
+    this.#app.security.onTurnEnd(
+      task,
+      lane,
+      [...running.open.values()].filter((item) => item.type === "commandExecution"),
+    );
     const said = running.items.filter((item) => item.type === "agentMessage" && item.text);
     const text = said.at(-1)?.text ?? "";
     const isPlan = lane.model.startsWith(NATIVE);
-    const calls = running.summary ? [] : isPlan ? readEvents([...running.items, ...running.plans]) : this.#callsSince(lane, running.from, running.items);
+    const calls = running.summary
+      ? []
+      : isPlan
+        ? readEvents([...running.items, ...running.plans])
+        : this.#callsSince(lane, running.from, running.items);
     const tools = tally(calls);
     // Two models in turn, or a spare host, prove nothing about this one.
     if (lane.model !== MIX.slug && !running.rerouted) this.#app.toolbox.used(lane.model, tools);
@@ -737,11 +853,24 @@ export class Tasks {
     const { task, lane } = this.#lanes.get(params.threadId) ?? {};
     if (!task) return engine.refuse(id, "Unknown task.");
     if (method === "item/tool/call") {
-      const say = (success, { text, images = [] }) => engine.reply(id, { success, contentItems: [{ type: "inputText", text }, ...images.map((imageUrl) => ({ type: "inputImage", imageUrl }))] });
+      const say = (success, { text, images = [] }) =>
+        engine.reply(id, {
+          success,
+          contentItems: [
+            { type: "inputText", text },
+            ...images.map((imageUrl) => ({ type: "inputImage", imageUrl })),
+          ],
+        });
       const stop = new AbortController();
       this.#calls.add(stop);
       const signal = AbortSignal.any([stop.signal, this.signalOf(task)].filter(Boolean));
-      return this.#app.tools.call(task, lane, params.tool, params.arguments, { signal }).then((answer) => say(true, answer), (error) => say(false, { text: error.message })).finally(() => this.#calls.delete(stop));
+      return this.#app.tools
+        .call(task, lane, params.tool, params.arguments, { signal })
+        .then(
+          (answer) => say(true, answer),
+          (error) => say(false, { text: error.message }),
+        )
+        .finally(() => this.#calls.delete(stop));
     }
     const isTool = params._meta?.codex_approval_kind === "mcp_tool_call";
     if (!method.endsWith("/requestApproval") && !isTool) {
@@ -749,7 +878,8 @@ export class Tasks {
     }
     let check;
     const isOver = () => !this.#turns.has(lane.threadId) || this.#turns.get(lane.threadId).stopping;
-    if (isOver()) return engine.reply(id, isTool ? { action: "cancel", content: null } : { decision: "cancel" });
+    if (isOver())
+      return engine.reply(id, isTool ? { action: "cancel", content: null } : { decision: "cancel" });
     if (lane.model.startsWith(NATIVE) && !isTool) await this.#lookUpCall(lane, params.itemId);
     if (security.engagementOf(task)) {
       check = await this.#review(task, lane, method, params);
@@ -758,8 +888,13 @@ export class Tasks {
     }
     // A judge or adviser only reads. Asking whether it may write would hold up the run for nothing.
     if (lane.readOnly && !isTool) return engine.reply(id, { decision: "decline" });
-    if (task.archived) return engine.reply(id, isTool ? { action: "decline", content: null } : { decision: "decline" }); // nobody sees it
-    if (params.command && !this.#app.escalated.has(params.itemId) && this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))) {
+    if (task.archived)
+      return engine.reply(id, isTool ? { action: "decline", content: null } : { decision: "decline" }); // nobody sees it
+    if (
+      params.command &&
+      !this.#app.escalated.has(params.itemId) &&
+      this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))
+    ) {
       this.#app.activity.allowed(params.itemId, "you, for this task");
       return engine.reply(id, { decision: "accept" });
     }
@@ -784,8 +919,13 @@ export class Tasks {
   /** A plan model's traffic skips the gateway, so what it asked for is read from the engine's own transcript. */
   async #lookUpCall({ threadId }, itemId) {
     const { thread } = await this.#app.engine.call("thread/read", { threadId });
-    const lines = fs.readFileSync(thread.path, "utf8").split("\n").filter((text) => text.includes(itemId));
-    const call = lines.map((text) => parse(text)?.payload).find((item) => item?.call_id === itemId && /_call$/.test(item.type));
+    const lines = fs
+      .readFileSync(thread.path, "utf8")
+      .split("\n")
+      .filter((text) => text.includes(itemId));
+    const call = lines
+      .map((text) => parse(text)?.payload)
+      .find((item) => item?.call_id === itemId && /_call$/.test(item.type));
     this.#app.sawCall(call ?? { call_id: itemId, arguments: '{"sandbox_permissions": "unknown"}' });
   }
 
@@ -799,15 +939,19 @@ export class Tasks {
     }
     if (method === "item/fileChange/requestApproval") {
       const inside = staysInside(lane.cwd, this.#edits.get(params.itemId) ?? []);
-      return inside && !lane.readOnly ? { decision: "allow", reason: "It only changes files in this folder.", by: "rule" } : no("Only files inside this folder can be changed.");
+      return inside && !lane.readOnly
+        ? { decision: "allow", reason: "It only changes files in this folder.", by: "rule" }
+        : no("Only files inside this folder can be changed.");
     }
     const wider = this.#app.escalated.has(params.itemId);
     if (method !== "item/commandExecution/requestApproval" || !params.command || params.approvalId || wider) {
       return no("Nothing in an engagement may run outside its limits. Leave out sandbox_permissions.");
     }
-    if (lane.readOnly) return { decision: "allow", reason: "This step is offline and cannot change files.", by: "rule" };
+    if (lane.readOnly)
+      return { decision: "allow", reason: "This step is offline and cannot change files.", by: "rule" };
     const command = plainCommand(params.command);
-    if (this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))) return { decision: "allow", reason: "You allowed it for this task.", by: "you" };
+    if (this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params)))
+      return { decision: "allow", reason: "You allowed it for this task.", by: "you" };
     return this.reviewCommand(task, lane, command, params.cwd ?? undefined);
   }
 
@@ -816,27 +960,58 @@ export class Tasks {
   /** Whether a command may run in this task's engagement; see checks.mjs. */
   reviewCommand(task, lane, command, cwd = lane.cwd) {
     const engagement = this.#app.security.engagementOf(task);
-    const model = [engagement.checker, task.models.verifier, lane.model, task.models.main].find((slug) => slug && !slug.startsWith(NATIVE)) ?? lane.model;
-    return reviewCommand({ command, cwd, folder: lane.cwd, engagement, model, ask: (question) => this.#app.ask({ ...question, model, threadId: lane.threadId }) });
+    const model =
+      [engagement.checker, task.models.verifier, lane.model, task.models.main].find(
+        (slug) => slug && !slug.startsWith(NATIVE),
+      ) ?? lane.model;
+    return reviewCommand({
+      command,
+      cwd,
+      folder: lane.cwd,
+      engagement,
+      model,
+      ask: (question) => this.#app.ask({ ...question, model, threadId: lane.threadId }),
+    });
   }
 
   /** Whether the app itself may run a command of this task. You are asked wherever a model's command would ask you. */
   async mayRun(task, command, cwd, signal) {
     // A flow can begin with a check or a tool, before any model has been asked.
-    const lane = task.lanes.find((entry) => entry.key === "main") ?? task.lanes[0] ?? { key: "main", cwd: task.cwd, model: task.models.main ?? "" };
+    const lane = task.lanes.find((entry) => entry.key === "main") ??
+      task.lanes[0] ?? { key: "main", cwd: task.cwd, model: task.models.main ?? "" };
     const params = { command, cwd };
-    if (this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))) return { decision: "allow", reason: "You allowed it for this task.", by: "you" };
+    if (this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params)))
+      return { decision: "allow", reason: "You allowed it for this task.", by: "you" };
     const check = await this.reviewCommand(task, { ...lane, cwd }, command);
     if (check.decision !== "ask") return check;
-    const yes = await this.#askUser(task, lane, { method: "item/commandExecution/requestApproval", params, check }, signal, { lasting: true });
-    return { decision: yes ? "allow" : "deny", reason: yes ? `You allowed it. ${check.reason}` : "You did not allow it.", by: "you" };
+    const yes = await this.#askUser(
+      task,
+      lane,
+      { method: "item/commandExecution/requestApproval", params, check },
+      signal,
+      { lasting: true },
+    );
+    return {
+      decision: yes ? "allow" : "deny",
+      reason: yes ? `You allowed it. ${check.reason}` : "You did not allow it.",
+      by: "you",
+    };
   }
 
   /**
    * A question of the app itself, shown like those of the engine. -> whether you
    * agree, or your own words. `lasting`: it does not end with the model's turn.
    */
-  #askUser(task, lane, question, signal, { lasting, open = { lasting, view: { key: randomUUID(), taskId: task.id, lane: lane.key, ...question } } } = {}) {
+  #askUser(
+    task,
+    lane,
+    question,
+    signal,
+    {
+      lasting,
+      open = { lasting, view: { key: randomUUID(), taskId: task.id, lane: lane.key, ...question } },
+    } = {},
+  ) {
     const { key } = open.view;
     if (!open.answer) {
       open.answer = new Promise((resolve) => (open.decide = resolve));
@@ -879,7 +1054,14 @@ export class Tasks {
   #settle(task, lane, id, params, check) {
     const by = check.by === "rule" ? "a fixed rule" : check.by;
     if (check.decision === "allow") this.#app.activity.allowed(params.itemId, by);
-    else this.#app.activity.add(task, lane, { kind: "decision", what: params.command ? plainCommand(params.command) : "A change of files", ok: false, by, why: check.reason });
+    else
+      this.#app.activity.add(task, lane, {
+        kind: "decision",
+        what: params.command ? plainCommand(params.command) : "A change of files",
+        ok: false,
+        by,
+        why: check.reason,
+      });
     this.#app.security.checked(params.itemId, check);
     this.note(task, lane, "app/checked", { itemId: params.itemId, ...check });
     this.#app.engine.reply(id, { decision: check.decision === "allow" ? "accept" : "decline" });
@@ -889,7 +1071,11 @@ export class Tasks {
       .call("turn/steer", {
         threadId: lane.threadId,
         expectedTurnId: params.turnId,
-        input: [textInput(`The app did not run that: ${check.reason} Do not look for another way to do the same thing.`)],
+        input: [
+          textInput(
+            `The app did not run that: ${check.reason} Do not look for another way to do the same thing.`,
+          ),
+        ],
       })
       .catch(() => {});
   }
@@ -909,14 +1095,23 @@ export class Tasks {
     const lane = task.lanes.find((entry) => entry.key === view.lane);
     // The engine would remember the words of a command. What its scripts say now is part of it, too.
     if (decision === "acceptForSession" && view.params.command) {
-      this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(this.#fingerprint(lane, view.params)));
+      this.#allowed.set(
+        task.id,
+        new Set(this.#allowed.get(task.id)).add(this.#fingerprint(lane, view.params)),
+      );
       decision = "accept";
     }
     if (view.method === "app/leave" && decision === "acceptForSession" && !view.params.once) {
       const { key: what } = view.params;
       this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(what));
       // Steps side by side ask the same thing at the same moment; one answer is enough.
-      for (const [other, waiting] of [...this.#requests]) if (waiting.view.method === "app/leave" && waiting.view.taskId === task.id && waiting.view.params.key === what) this.answer(other, "accept");
+      for (const [other, waiting] of [...this.#requests])
+        if (
+          waiting.view.method === "app/leave" &&
+          waiting.view.taskId === task.id &&
+          waiting.view.params.key === what
+        )
+          this.answer(other, "accept");
     }
     this.#log(task, lane, view, allow);
     if (request.decide) {
@@ -925,7 +1120,11 @@ export class Tasks {
       return this.#setStatus(task);
     }
     if (view.check) {
-      this.#settle(task, lane, request.id, view.params, { decision: allow ? "allow" : "deny", reason: allow ? `You allowed it. ${view.check.reason}` : "The user does not want this.", by: "you" });
+      this.#settle(task, lane, request.id, view.params, {
+        decision: allow ? "allow" : "deny",
+        reason: allow ? `You allowed it. ${view.check.reason}` : "The user does not want this.",
+        by: "you",
+      });
       this.#app.emit("answered", { key });
       return this.#setStatus(task);
     }
@@ -950,7 +1149,14 @@ export class Tasks {
     if (check || ["app/question", "app/budget"].includes(method)) return;
     if (allow && params.itemId) return activity.allowed(params.itemId, "you"); // the thing itself is logged when it is done
     const tool = params._meta?.tool_name;
-    const what = method === "app/leave" ? `${params.title} ${params.detail ?? ""}`.trim() : params.command ? plainCommand(params.command) : tool ? `${params.serverName}: ${tool}` : `Change ${(changes ?? []).map((change) => change.path).join(", ") || "files"}`;
+    const what =
+      method === "app/leave"
+        ? `${params.title} ${params.detail ?? ""}`.trim()
+        : params.command
+          ? plainCommand(params.command)
+          : tool
+            ? `${params.serverName}: ${tool}`
+            : `Change ${(changes ?? []).map((change) => change.path).join(", ") || "files"}`;
     activity.add(task, lane, { kind: "decision", what, ok: allow, by: "you" });
   }
 
@@ -1018,16 +1224,28 @@ export class Tasks {
     const { task, lane } = this.#lanes.get(threadId) ?? {};
     if (!task || signal.aborted) return false;
     // Racers run out of money together; one question is enough.
-    const open = [...this.#requests.values()].find(({ view }) => view.taskId === task.id && view.method === "app/budget");
+    const open = [...this.#requests.values()].find(
+      ({ view }) => view.taskId === task.id && view.method === "app/budget",
+    );
     return this.#askUser(task, lane, { method: "app/budget", params: {} }, signal, open && { open });
   }
 
   /** Those of `files` that this task's patches and commands name, from a request on. The others are yours, or another task's. */
   touched(task, runId, files) {
     const log = this.log(task.id);
-    const items = log.slice(log.findIndex((event) => event.params.runId === runId)).flatMap(({ method, params }) => (method === "item/completed" ? [params.item] : []));
+    const items = log
+      .slice(log.findIndex((event) => event.params.runId === runId))
+      .flatMap(({ method, params }) => (method === "item/completed" ? [params.item] : []));
     // The engine tells reading, listing and searching apart from commands that can do more.
-    const said = items.flatMap((item) => [...(item.changes ?? []).map((change) => change.path), ...(item.type === "dynamicToolCall" && item.arguments?.file ? [item.arguments.file] : []), ...(item.commandActions ?? []).filter((action) => action.type === "unknown").map((action) => action.command)]).join("\n");
+    const said = items
+      .flatMap((item) => [
+        ...(item.changes ?? []).map((change) => change.path),
+        ...(item.type === "dynamicToolCall" && item.arguments?.file ? [item.arguments.file] : []),
+        ...(item.commandActions ?? [])
+          .filter((action) => action.type === "unknown")
+          .map((action) => action.command),
+      ])
+      .join("\n");
     return files.filter((file) => said.includes(path.basename(file)));
   }
 
@@ -1037,26 +1255,55 @@ export class Tasks {
    */
   #yours(task, runId, files) {
     const log = this.log(task.id);
-    const spans = log.slice(log.findIndex((event) => event.params.runId === runId)).flatMap(({ method, at, params }) => (method === "item/completed" && STEPS.has(params.item?.type) ? [[at - (params.item.durationMs ?? 0) - 2000, at + 2000]] : []));
-    const named = new Set(this.touched(task, runId, files.map((file) => file.path)));
-    return files.filter(({ path: name, at }) => at && !named.has(name) && !spans.some(([from, to]) => at >= from && at <= to)).map((file) => file.path);
+    const spans = log
+      .slice(log.findIndex((event) => event.params.runId === runId))
+      .flatMap(({ method, at, params }) =>
+        method === "item/completed" && STEPS.has(params.item?.type)
+          ? [[at - (params.item.durationMs ?? 0) - 2000, at + 2000]]
+          : [],
+      );
+    const named = new Set(
+      this.touched(
+        task,
+        runId,
+        files.map((file) => file.path),
+      ),
+    );
+    return files
+      .filter(
+        ({ path: name, at }) => at && !named.has(name) && !spans.some(([from, to]) => at >= from && at <= to),
+      )
+      .map((file) => file.path);
   }
 
   /** Files and conversation go back to before a request; later ones go with it. */
   async undo(id, runId) {
     const task = this.get(id);
     this.assertFolderFree(task);
-    const finished = new Map(this.log(id).filter((event) => event.method === "run/finished").map(({ params }) => [params.runId, params]));
+    const finished = new Map(
+      this.log(id)
+        .filter((event) => event.method === "run/finished")
+        .map(({ params }) => [params.runId, params]),
+    );
     const run = finished.get(runId);
     if (!run?.before) throw new Error("There is no checkpoint for that request.");
     // Only what this request and later ones of this task changed; your own edits elsewhere stay.
     const undone = [...finished.values()].slice([...finished.keys()].indexOf(runId));
     const since = this.log(id).find((event) => event.params.runId === runId).at;
-    const isShared = [...this.#tasks.values()].some((other) => other !== task && other.cwd === task.cwd && other.updatedAt > since);
-    let only = undone.every((entry) => entry.after) ? undone.map(({ before, after }) => [before, after]) : undefined;
+    const isShared = [...this.#tasks.values()].some(
+      (other) => other !== task && other.cwd === task.cwd && other.updatedAt > since,
+    );
+    let only = undone.every((entry) => entry.after)
+      ? undone.map(({ before, after }) => [before, after])
+      : undefined;
     // Another task's work can be in these checkpoints too.
     const files = undone.every((entry) => entry.files) && undone.flatMap((entry) => entry.files);
-    if (isShared && files) only = this.touched(task, runId, files.map((file) => file.path));
+    if (isShared && files)
+      only = this.touched(
+        task,
+        runId,
+        files.map((file) => file.path),
+      );
     const left = !isShared && files ? this.#yours(task, runId, files) : [];
     if (left.length) only = files.map((file) => file.path).filter((name) => !left.includes(name));
     await this.alone(task, () => this.#rewind(task, run, only, left));
@@ -1089,8 +1336,17 @@ export class Tasks {
     task.yourTurn = false; // a plan that waited for an answer is gone too
     delete task.build;
     this.save(task);
-    this.#app.activity.add(task, undefined, { kind: "change", what: `Undid a request${only ? ` (${only.length} ${only.length === 1 ? "part" : "parts"})` : ""}`, by: "you" });
-    this.note(task, undefined, "app/undone", { runId, saved, only, ...(left.length && { left, before: run.before }) });
+    this.#app.activity.add(task, undefined, {
+      kind: "change",
+      what: `Undid a request${only ? ` (${only.length} ${only.length === 1 ? "part" : "parts"})` : ""}`,
+      by: "you",
+    });
+    this.note(task, undefined, "app/undone", {
+      runId,
+      saved,
+      only,
+      ...(left.length && { left, before: run.before }),
+    });
   }
 
   /** Brings back a state of the folder that was set aside. */
@@ -1100,7 +1356,11 @@ export class Tasks {
     await this.alone(task, async () => {
       const saved = await this.#app.snapshots.take(task.cwd);
       await this.#app.snapshots.restore(task.cwd, checkpoint, only);
-      this.#app.activity.add(task, undefined, { kind: "change", what: "Brought back an earlier state of the files", by: "you" });
+      this.#app.activity.add(task, undefined, {
+        kind: "change",
+        what: "Brought back an earlier state of the files",
+        by: "you",
+      });
       this.note(task, undefined, "app/restored", { saved });
     });
   }
@@ -1121,24 +1381,56 @@ export class Tasks {
     await this.#app.engineUp();
     if (!this.#git) {
       // The real git: Apple's stand-in for it takes seconds to find it from inside walls.
-      const { stdout } = await promisify(execFile)("git", ["--exec-path"], { cwd: store.dir, env: cleanEnv(process.env) }).catch((error) => {
+      const { stdout } = await promisify(execFile)("git", ["--exec-path"], {
+        cwd: store.dir,
+        env: cleanEnv(process.env),
+      }).catch((error) => {
         throw error.code === "ENOENT" ? new Error("git is not installed") : error;
       });
       this.#git = path.resolve(stdout.trim(), "../../bin");
     }
-    const tight = cwd.startsWith(modes.copies) || [...this.#tasks.values()].some((task) => task.engagementId && task.cwd === cwd);
+    const tight =
+      cwd.startsWith(modes.copies) ||
+      [...this.#tasks.values()].some((task) => task.engagementId && task.cwd === cwd);
     const key = JSON.stringify([tight, cwd, read, write]);
     if (!this.#helpers.has(key)) {
       const name = `helper_${newId()}`;
       const node = fs.realpathSync(process.execPath);
-      const programs = [path.dirname(this.#git), node.match(/^.*?\.app(?=\/)/)?.[0] ?? path.resolve(node, "../.."), import.meta.dirname]; // a Mac app needs all of itself to run
+      const programs = [
+        path.dirname(this.#git),
+        node.match(/^.*?\.app(?=\/)/)?.[0] ?? path.resolve(node, "../.."),
+        import.meta.dirname,
+      ]; // a Mac app needs all of itself to run
       // Only this folder's own checkpoints: git runs hooks that lie in a store.
-      const value = helperProfile({ cwd, dataDir: store.dir, tight, read: [...programs, ...read], write: [storeOf(checkpointsOf(store.dir), cwd), ...write] });
-      await engine.call("config/batchWrite", { edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }], reloadUserConfig: true });
+      const value = helperProfile({
+        cwd,
+        dataDir: store.dir,
+        tight,
+        read: [...programs, ...read],
+        write: [storeOf(checkpointsOf(store.dir), cwd), ...write],
+      });
+      await engine.call("config/batchWrite", {
+        edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }],
+        reloadUserConfig: true,
+      });
       this.#helpers.set(key, name);
     }
-    const { exitCode, stdout, stderr } = await engine.call("command/exec", { command, cwd, permissionProfile: this.#helpers.get(key), env: { PATH: `${this.#git}:${process.env.PATH}`, ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }) }, timeoutMs, disableOutputCap: true });
-    if (exitCode) throw Object.assign(new Error(stderr.trim() || (exitCode === 124 ? "it took too long" : `exit code ${exitCode}`)), { stderr });
+    const { exitCode, stdout, stderr } = await engine.call("command/exec", {
+      command,
+      cwd,
+      permissionProfile: this.#helpers.get(key),
+      env: {
+        PATH: `${this.#git}:${process.env.PATH}`,
+        ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }),
+      },
+      timeoutMs,
+      disableOutputCap: true,
+    });
+    if (exitCode)
+      throw Object.assign(
+        new Error(stderr.trim() || (exitCode === 124 ? "it took too long" : `exit code ${exitCode}`)),
+        { stderr },
+      );
     return stdout;
   }
 
@@ -1149,7 +1441,12 @@ export class Tasks {
   async stream(task, command, { cwd = task.cwd, hear }) {
     this.#app.security.assertActive(task);
     await this.#publish(task);
-    const { permissions } = accessSettings({ access: ["look", "edit"].includes(task.access) ? task.access : "edit", readOnly: task.access === "look", engagement: this.#app.security.engagementOf(task), name: this.#policy(task, cwd).name });
+    const { permissions } = accessSettings({
+      access: ["look", "edit"].includes(task.access) ? task.access : "edit",
+      readOnly: task.access === "look",
+      engagement: this.#app.security.engagementOf(task),
+      name: this.#policy(task, cwd).name,
+    });
     const { engine } = this.#app;
     const processId = newId();
     let complaints = "";
@@ -1160,18 +1457,49 @@ export class Tasks {
       else complaints = (complaints + bytes.toString("utf8")).slice(-600);
     };
     engine.on("notification", listen);
-    const done = engine.call("command/exec", { processId, command, cwd, permissionProfile: permissions, streamStdin: true, streamStdoutStderr: true, disableTimeout: true, disableOutputCap: true, env: { XDG_CACHE_HOME: path.join(os.tmpdir(), "manyrein-cache"), GOCACHE: path.join(os.tmpdir(), "manyrein-cache/go") } }, { lasting: true }).finally(() => engine.off("notification", listen));
+    const done = engine
+      .call(
+        "command/exec",
+        {
+          processId,
+          command,
+          cwd,
+          permissionProfile: permissions,
+          streamStdin: true,
+          streamStdoutStderr: true,
+          disableTimeout: true,
+          disableOutputCap: true,
+          env: {
+            XDG_CACHE_HOME: path.join(os.tmpdir(), "manyrein-cache"),
+            GOCACHE: path.join(os.tmpdir(), "manyrein-cache/go"),
+          },
+        },
+        { lasting: true },
+      )
+      .finally(() => engine.off("notification", listen));
     done.catch(() => {});
     return {
       done,
       complaint: () => complaints.trim().split("\n").at(-1),
-      write: (bytes) => engine.call("command/exec/write", { processId, deltaBase64: bytes.toString("base64") }).catch(() => {}),
+      write: (bytes) =>
+        engine
+          .call("command/exec/write", { processId, deltaBase64: bytes.toString("base64") })
+          .catch(() => {}),
       end: () => engine.call("command/exec/terminate", { processId }).catch(() => {}),
     };
   }
 
   /** Runs one command ourselves, inside the same walls the model works in. */
-  async exec(task, command, { cwd = task.cwd, timeoutMs = 60_000, signal, access = task.access === "look" ? "edit" : task.access } = {}) {
+  async exec(
+    task,
+    command,
+    {
+      cwd = task.cwd,
+      timeoutMs = 60_000,
+      signal,
+      access = task.access === "look" ? "edit" : task.access,
+    } = {},
+  ) {
     this.#app.security.assertActive(task);
     await this.#publish(task);
     const { permissions } = accessSettings({

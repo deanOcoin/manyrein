@@ -28,7 +28,8 @@ function withTier(price, above, input, output, cached, factor = 1) {
 
 const perToken = (p) => {
   return (p?.overrides ?? []).reduce(
-    (price, long) => withTier(price, long.min_prompt_tokens, long.prompt, long.completion, long.input_cache_read, 1e6),
+    (price, long) =>
+      withTier(price, long.min_prompt_tokens, long.prompt, long.completion, long.input_cache_read, 1e6),
     priceOf(p?.prompt, p?.completion, p?.input_cache_read, 1e6),
   );
 };
@@ -139,22 +140,165 @@ export const HOSTS = [
     modelsDev: "openai",
     only: /^gpt-\d|^o\d|codex/,
   },
-  { id: "moonshot", name: "Moonshot (Kimi)", base: "https://api.moonshot.ai/v1", env: "MOONSHOT_API_KEY", site: "https://platform.moonshot.ai", modelsDev: "moonshotai", maker: true, session: "prompt_cache_key", balance: ["https://api.moonshot.ai/v1/users/me/balance", (json) => json.data.available_balance] },
-  { id: "deepseek", name: "DeepSeek", base: "https://api.deepseek.com/v1", env: "DEEPSEEK_API_KEY", site: "https://platform.deepseek.com", modelsDev: "deepseek", maker: true, note: "Prices double on weekdays from 01:00 to 04:00 and 06:00 to 10:00 UTC.", balance: ["https://api.deepseek.com/user/balance", (json) => json.balance_infos?.find((entry) => entry.currency === "USD")?.total_balance] },
-  { id: "zai", name: "Z.ai (GLM)", base: "https://api.z.ai/api/paas/v4", env: "ZAI_API_KEY", site: "https://z.ai/manage-apikey", modelsDev: "zai", maker: true, always: { thinking: { type: "enabled", clear_thinking: false }, tool_stream: true } },
-  { id: "minimax", name: "MiniMax", base: "https://api.minimax.io/v1", env: "MINIMAX_API_KEY", site: "https://platform.minimax.io", modelsDev: "minimax", maker: true },
-  { id: "alibaba", name: "Alibaba (Qwen)", base: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", env: "DASHSCOPE_API_KEY", site: "https://modelstudio.console.alibabacloud.com", modelsDev: "alibaba", maker: true, always: { preserve_thinking: true }, maxOutput: 32_000 },
-  { id: "xai", name: "xAI (Grok)", base: "https://api.x.ai/v1", env: "XAI_API_KEY", site: "https://console.x.ai", modelsDev: "xai" },
-  { id: "mistral", name: "Mistral", base: "https://api.mistral.ai/v1", env: "MISTRAL_API_KEY", site: "https://console.mistral.ai", modelsDev: "mistral", maker: true, thinking: null, session: "prompt_cache_key" },
-  { id: "together", name: "Together", base: "https://api.together.ai/v1", env: "TOGETHER_API_KEY", site: "https://api.together.ai", modelsDev: "togetherai" },
-  { id: "fireworks", name: "Fireworks", base: "https://api.fireworks.ai/inference/v1", env: "FIREWORKS_API_KEY", site: "https://fireworks.ai", modelsDev: "fireworks-ai" },
-  { id: "groq", name: "Groq", base: "https://api.groq.com/openai/v1", env: "GROQ_API_KEY", site: "https://console.groq.com", modelsDev: "groq", thinking: null },
-  { id: "cerebras", name: "Cerebras", base: "https://api.cerebras.ai/v1", env: "CEREBRAS_API_KEY", site: "https://cloud.cerebras.ai", modelsDev: "cerebras", thinking: null },
-  { id: "deepinfra", name: "DeepInfra", base: "https://api.deepinfra.com/v1/openai", env: "DEEPINFRA_API_KEY", site: "https://deepinfra.com", public: true, modelsDev: "deepinfra" },
-  { id: "novita", name: "Novita", base: "https://api.novita.ai/openai/v1", env: "NOVITA_API_KEY", site: "https://novita.ai", public: true, modelsDev: "novita-ai", balance: ["https://api.novita.ai/openapi/v1/billing/balance/detail", (json) => json.availableBalance / 10_000] },
-  { id: "venice", name: "Venice", base: "https://api.venice.ai/api/v1", env: "VENICE_API_KEY", site: "https://venice.ai", public: true, modelsDev: "venice", always: { venice_parameters: { include_venice_system_prompt: false } }, balance: ["https://api.venice.ai/api/v1/api_keys/rate_limits", (json) => json.data.balances.USD] },
-  { id: "ollama", name: "Ollama (this computer)", base: "http://127.0.0.1:11434/v1", local: true, site: "https://ollama.com", note: "Free and private: runs on your own hardware. Set its context length to at least 64K.", tools: true },
-  { id: "lmstudio", name: "LM Studio (this computer)", base: "http://127.0.0.1:1234/v1", local: true, site: "https://lmstudio.ai", note: "Free and private: runs on your own hardware.", tools: true },
+  {
+    id: "moonshot",
+    name: "Moonshot (Kimi)",
+    base: "https://api.moonshot.ai/v1",
+    env: "MOONSHOT_API_KEY",
+    site: "https://platform.moonshot.ai",
+    modelsDev: "moonshotai",
+    maker: true,
+    session: "prompt_cache_key",
+    balance: ["https://api.moonshot.ai/v1/users/me/balance", (json) => json.data.available_balance],
+  },
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    base: "https://api.deepseek.com/v1",
+    env: "DEEPSEEK_API_KEY",
+    site: "https://platform.deepseek.com",
+    modelsDev: "deepseek",
+    maker: true,
+    note: "Prices double on weekdays from 01:00 to 04:00 and 06:00 to 10:00 UTC.",
+    balance: [
+      "https://api.deepseek.com/user/balance",
+      (json) => json.balance_infos?.find((entry) => entry.currency === "USD")?.total_balance,
+    ],
+  },
+  {
+    id: "zai",
+    name: "Z.ai (GLM)",
+    base: "https://api.z.ai/api/paas/v4",
+    env: "ZAI_API_KEY",
+    site: "https://z.ai/manage-apikey",
+    modelsDev: "zai",
+    maker: true,
+    always: { thinking: { type: "enabled", clear_thinking: false }, tool_stream: true },
+  },
+  {
+    id: "minimax",
+    name: "MiniMax",
+    base: "https://api.minimax.io/v1",
+    env: "MINIMAX_API_KEY",
+    site: "https://platform.minimax.io",
+    modelsDev: "minimax",
+    maker: true,
+  },
+  {
+    id: "alibaba",
+    name: "Alibaba (Qwen)",
+    base: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    env: "DASHSCOPE_API_KEY",
+    site: "https://modelstudio.console.alibabacloud.com",
+    modelsDev: "alibaba",
+    maker: true,
+    always: { preserve_thinking: true },
+    maxOutput: 32_000,
+  },
+  {
+    id: "xai",
+    name: "xAI (Grok)",
+    base: "https://api.x.ai/v1",
+    env: "XAI_API_KEY",
+    site: "https://console.x.ai",
+    modelsDev: "xai",
+  },
+  {
+    id: "mistral",
+    name: "Mistral",
+    base: "https://api.mistral.ai/v1",
+    env: "MISTRAL_API_KEY",
+    site: "https://console.mistral.ai",
+    modelsDev: "mistral",
+    maker: true,
+    thinking: null,
+    session: "prompt_cache_key",
+  },
+  {
+    id: "together",
+    name: "Together",
+    base: "https://api.together.ai/v1",
+    env: "TOGETHER_API_KEY",
+    site: "https://api.together.ai",
+    modelsDev: "togetherai",
+  },
+  {
+    id: "fireworks",
+    name: "Fireworks",
+    base: "https://api.fireworks.ai/inference/v1",
+    env: "FIREWORKS_API_KEY",
+    site: "https://fireworks.ai",
+    modelsDev: "fireworks-ai",
+  },
+  {
+    id: "groq",
+    name: "Groq",
+    base: "https://api.groq.com/openai/v1",
+    env: "GROQ_API_KEY",
+    site: "https://console.groq.com",
+    modelsDev: "groq",
+    thinking: null,
+  },
+  {
+    id: "cerebras",
+    name: "Cerebras",
+    base: "https://api.cerebras.ai/v1",
+    env: "CEREBRAS_API_KEY",
+    site: "https://cloud.cerebras.ai",
+    modelsDev: "cerebras",
+    thinking: null,
+  },
+  {
+    id: "deepinfra",
+    name: "DeepInfra",
+    base: "https://api.deepinfra.com/v1/openai",
+    env: "DEEPINFRA_API_KEY",
+    site: "https://deepinfra.com",
+    public: true,
+    modelsDev: "deepinfra",
+  },
+  {
+    id: "novita",
+    name: "Novita",
+    base: "https://api.novita.ai/openai/v1",
+    env: "NOVITA_API_KEY",
+    site: "https://novita.ai",
+    public: true,
+    modelsDev: "novita-ai",
+    balance: [
+      "https://api.novita.ai/openapi/v1/billing/balance/detail",
+      (json) => json.availableBalance / 10_000,
+    ],
+  },
+  {
+    id: "venice",
+    name: "Venice",
+    base: "https://api.venice.ai/api/v1",
+    env: "VENICE_API_KEY",
+    site: "https://venice.ai",
+    public: true,
+    modelsDev: "venice",
+    always: { venice_parameters: { include_venice_system_prompt: false } },
+    balance: ["https://api.venice.ai/api/v1/api_keys/rate_limits", (json) => json.data.balances.USD],
+  },
+  {
+    id: "ollama",
+    name: "Ollama (this computer)",
+    base: "http://127.0.0.1:11434/v1",
+    local: true,
+    site: "https://ollama.com",
+    note: "Free and private: runs on your own hardware. Set its context length to at least 64K.",
+    tools: true,
+  },
+  {
+    id: "lmstudio",
+    name: "LM Studio (this computer)",
+    base: "http://127.0.0.1:1234/v1",
+    local: true,
+    site: "https://lmstudio.ai",
+    note: "Free and private: runs on your own hardware.",
+    tools: true,
+  },
 ];
 
 const SECURITY = /cyber|pingu|necromicon|warlock|\bkong\b|\bomen\b|foundation-sec|daybreak|pentest|redteam/i;
@@ -174,13 +318,16 @@ export function readModel(entry, host, dev = {}) {
   const meta = entry.metadata ?? {};
   const abilities = entry.capabilities ?? spec.capabilities ?? {};
   const listed = [
-    ...(Array.isArray(abilities) ? abilities : Object.keys(abilities).filter((key) => abilities[key] === true)),
+    ...(Array.isArray(abilities)
+      ? abilities
+      : Object.keys(abilities).filter((key) => abilities[key] === true)),
     ...(entry.supported_parameters ?? []),
     ...(dev.tool_call ? ["tools"] : []),
   ];
   const can = (...names) => names.some((name) => listed.includes(name));
   const states = listed.length > 0 || dev.id; // some hosts say nothing at all
-  const inputs = entry.architecture?.input_modalities ?? entry.input_modalities ?? dev.modalities?.input ?? [];
+  const inputs =
+    entry.architecture?.input_modalities ?? entry.input_modalities ?? dev.modalities?.input ?? [];
   const steps = dev.reasoning_options?.find((option) => option.type === "effort")?.values;
   const efforts =
     entry.reasoning?.supported_efforts ??
@@ -199,15 +346,36 @@ export function readModel(entry, host, dev = {}) {
     host: host.id,
     id,
     name: name.replace(/^[\w .-]+: /, ""),
-    context: entry.context_length ?? entry.context_window ?? entry.context_size ?? entry.max_context_length ?? spec.availableContextTokens ?? meta.context_length ?? entry.max_model_len ?? limit?.input ?? limit?.context,
-    maxOutput: entry.max_output_tokens ?? entry.top_provider?.max_completion_tokens ?? entry.max_completion_tokens ?? behavior.max_output_tokens ?? spec.maxCompletionTokens ?? meta.max_tokens ?? limit?.output,
+    context:
+      entry.context_length ??
+      entry.context_window ??
+      entry.context_size ??
+      entry.max_context_length ??
+      spec.availableContextTokens ??
+      meta.context_length ??
+      entry.max_model_len ??
+      limit?.input ??
+      limit?.context,
+    maxOutput:
+      entry.max_output_tokens ??
+      entry.top_provider?.max_completion_tokens ??
+      entry.max_completion_tokens ??
+      behavior.max_output_tokens ??
+      spec.maxCompletionTokens ??
+      meta.max_tokens ??
+      limit?.output,
     minOutput: behavior.min_output_tokens,
     price: host.local
       ? { in: 0, out: 0 }
       : (host.price?.(entry) ??
-        tiers.reduce((price, long) => withTier(price, long.tier.size, long.input, long.output, long.cache_read), priceOf(cost?.input, cost?.output, cost?.cache_read))),
+        tiers.reduce(
+          (price, long) => withTier(price, long.tier.size, long.input, long.output, long.cache_read),
+          priceOf(cost?.input, cost?.output, cost?.cache_read),
+        )),
     // undefined means the host does not say; the model can still be tried.
-    tools: host.tools ?? (states ? can("tools", "tool_calling", "function_calling", "supportsFunctionCalling") : undefined),
+    tools:
+      host.tools ??
+      (states ? can("tools", "tool_calling", "function_calling", "supportsFunctionCalling") : undefined),
     params: ["temperature", "top_p", "top_k"].filter((name) => can(name) || host.params?.includes(name)),
     vision: inputs.includes("image") || can("vision", "supportsVision"),
     efforts: [...new Set(efforts)].filter((effort) => effort !== "none"),
@@ -215,9 +383,14 @@ export function readModel(entry, host, dev = {}) {
       ? "on this computer"
       : /(^|\/)tee\/|:tee$|-tee$/i.test(id)
         ? "sealed"
-        : PRIVACY[entry.privacy?.providers?.length === 1 ? entry.privacy.providers[0].classification : spec.privacy],
+        : PRIVACY[
+            entry.privacy?.providers?.length === 1 ? entry.privacy.providers[0].classification : spec.privacy
+          ],
     security: host.security || SECURITY.test(id),
-    scores: scores && { coding: scores.coding_agent_index ?? undefined, cyber: scores.cyber_index ?? undefined },
+    scores: scores && {
+      coding: scores.coding_agent_index ?? undefined,
+      cyber: scores.cyber_index ?? undefined,
+    },
     created: entry.created || undefined,
     retires: entry.expiration_date ?? entry.retirement_date ?? undefined,
     basis: entry.base_model,
@@ -227,18 +400,24 @@ export function readModel(entry, host, dev = {}) {
 /** The same weights under different host names: "vendor/Model-X:fp8" -> "model-x". */
 export const familyName = (id) => id.split("/").at(-1).toLowerCase();
 
-const WRONG_KEY = /(?:incorrect|invalid|wrong|expired|revoked) api.?key|api.?key[^.]{0,30}(?:incorrect|invalid|not valid|wrong|expired|revoked)/i;
+const WRONG_KEY =
+  /(?:incorrect|invalid|wrong|expired|revoked) api.?key|api.?key[^.]{0,30}(?:incorrect|invalid|not valid|wrong|expired|revoked)/i;
 
 async function getJson(url, key, method = "GET", body) {
   const response = await fetch(url, {
     method,
-    headers: { ...(key && { authorization: `Bearer ${key}` }), ...(body && { "content-type": "application/json" }) },
+    headers: {
+      ...(key && { authorization: `Bearer ${key}` }),
+      ...(body && { "content-type": "application/json" }),
+    },
     ...(body && { body: JSON.stringify(body) }),
     signal: AbortSignal.timeout(FETCH_TIMEOUT),
   });
   if (!response.ok) {
     // Nearly everyone answers 401 to a wrong key. The others at least say so; a plain 403 can be a good key with few rights.
-    const refused = response.status === 401 || ([400, 403].includes(response.status) && WRONG_KEY.test(await response.text()));
+    const refused =
+      response.status === 401 ||
+      ([400, 403].includes(response.status) && WRONG_KEY.test(await response.text()));
     throw Object.assign(new Error(`answered ${response.status}`), { refused });
   }
   return response.json();
@@ -248,7 +427,8 @@ async function getJson(url, key, method = "GET", body) {
 export const cleanKey = (text) => text?.replace(/[\s\u200b-\u200d\u2060\ufeff]/g, "");
 
 /** Where a host answers questions to its models. */
-export const answersAt = (host) => host.chat ?? `${host.base}/${host.wire === "responses" ? "responses" : "chat/completions"}`;
+export const answersAt = (host) =>
+  host.chat ?? `${host.base}/${host.wire === "responses" ? "responses" : "chat/completions"}`;
 
 export class Hosts {
   #app;
@@ -282,7 +462,10 @@ export class Hosts {
 
   usable(host) {
     // Local servers and company gateways may need no key, so what counts is an answer.
-    return Boolean(this.key(host) && !host.local) || Boolean((host.local || host.custom) && this.#status.get(host.id)?.count);
+    return (
+      Boolean(this.key(host) && !host.local) ||
+      Boolean((host.local || host.custom) && this.#status.get(host.id)?.count)
+    );
   }
 
   view() {
@@ -320,12 +503,17 @@ export class Hosts {
     const hosts = this.all().filter(
       (host) => (!only || host.id === only) && (host.public || host.local || host.custom || this.key(host)),
     );
-    for (const host of this.all()) if (!host.public && !host.local && !host.custom && !this.key(host)) this.#status.delete(host.id);
+    for (const host of this.all())
+      if (!host.public && !host.local && !host.custom && !this.key(host)) this.#status.delete(host.id);
     const before = new Map([...this.#models].map(([slug, model]) => [slug, model.basis]));
     const facts = hosts.some((host) => host.modelsDev) ? await getJson(MODELS_DEV).catch(() => null) : {};
     await Promise.all(hosts.map((host) => this.#refreshHost(host, facts)));
     // Only OpenRouter publishes scores; the same model elsewhere earns them too.
-    const scores = new Map(this.models().filter((model) => model.scores).map((model) => [familyName(model.id), model.scores]));
+    const scores = new Map(
+      this.models()
+        .filter((model) => model.scores)
+        .map((model) => [familyName(model.id), model.scores]),
+    );
     for (const model of this.#models.values()) model.scores ??= scores.get(familyName(model.id));
     this.#reportSwaps(before);
     for (const [slug, model] of this.#models) if (!this.host(model.host)) this.#models.delete(slug); // removed hosts
@@ -337,11 +525,16 @@ export class Hosts {
     const known = facts?.[host.modelsDev]?.models ?? {};
     const key = this.key(host);
     try {
-      const [body, balance] = await Promise.all([getJson(host.base + (host.catalog ?? "/models"), key), this.#balance(host, key), key && host.public && this.#knock(host, key)]);
+      const [body, balance] = await Promise.all([
+        getJson(host.base + (host.catalog ?? "/models"), key),
+        this.#balance(host, key),
+        key && host.public && this.#knock(host, key),
+      ]);
       if (key !== this.key(host)) return; // it was changed meanwhile, and the new one has its own answer
       // Without the price list, last time's prices beat none: caps depend on them.
       const listed = this.models().filter((model) => model.host === host.id).length;
-      if (host.modelsDev && !facts && listed) return this.#status.set(host.id, { count: listed, at: Date.now(), balance });
+      if (host.modelsDev && !facts && listed)
+        return this.#status.set(host.id, { count: listed, at: Date.now(), balance });
       const models = (body.data ?? body.models ?? body)
         .filter((entry) => entry.id && entry.available !== false && (!host.only || host.only.test(entry.id)))
         .filter((entry) => !entry.type || ["chat", "text", "model", "language", "vlm"].includes(entry.type))
@@ -358,21 +551,33 @@ export class Hosts {
     } catch (error) {
       if (key !== this.key(host)) return;
       // Local servers are usually just not running; that is not a problem.
-      const message = error.refused ? "did not accept the key" : (error.cause?.code ?? error.cause?.message ?? error.message).replaceAll(key || "\0", "…"); // fetch quotes a key it cannot send
-      this.#status.set(host.id, { count: 0, ...((!host.local || host.custom) && { error: `${host.name} ${message}` }) });
+      const message = error.refused
+        ? "did not accept the key"
+        : (error.cause?.code ?? error.cause?.message ?? error.message).replaceAll(key || "\0", "…"); // fetch quotes a key it cannot send
+      this.#status.set(host.id, {
+        count: 0,
+        ...((!host.local || host.custom) && { error: `${host.name} ${message}` }),
+      });
     }
   }
 
   /** Dollars left, where the key may see that; some hosts only show it to an administrator's key. */
   async #balance(host, key) {
     const [url, read, method] = host.balance ?? [];
-    return url && key ? getJson(url, key, method).then((json) => number(read(json))).catch(() => undefined) : undefined;
+    return url && key
+      ? getJson(url, key, method)
+          .then((json) => number(read(json)))
+          .catch(() => undefined)
+      : undefined;
   }
 
   /** Asked for when somebody looks: it falls with every request. */
   async readBalances() {
-    const read = await Promise.all(this.all().map(async (host) => [host.id, await this.#balance(host, this.key(host))]));
-    for (const [id, balance] of read) if (balance !== undefined) this.#status.set(id, { ...this.#status.get(id), balance });
+    const read = await Promise.all(
+      this.all().map(async (host) => [host.id, await this.#balance(host, this.key(host))]),
+    );
+    for (const [id, balance] of read)
+      if (balance !== undefined) this.#status.set(id, { ...this.#status.get(id), balance });
     this.#app.emit("patch", { patch: { hosts: this.view() } });
   }
 
@@ -381,18 +586,29 @@ export class Hosts {
    * nothing about it, so this asks where the models answer, with a request
    * that is too empty to run one.
    */
-  #knock = (host, key) => getJson(answersAt(host), key, "POST", {}).catch((error) => error.refused && Promise.reject(error));
+  #knock = (host, key) =>
+    getJson(answersAt(host), key, "POST", {}).catch((error) => error.refused && Promise.reject(error));
 
   /** Throws if the host refuses this key. One that cannot be reached says nothing about it. */
   async tryKey(id, key) {
     const host = this.host(id);
-    const answers = await Promise.allSettled([getJson(host.base + (host.catalog ?? "/models"), key), this.#knock(host, key)]);
-    if (answers.some(({ reason }) => reason?.refused)) throw new Error(`${host.name} did not accept this key, so it was not saved.${this.key(host) ? " The one from before is still in use." : ""}`);
+    const answers = await Promise.allSettled([
+      getJson(host.base + (host.catalog ?? "/models"), key),
+      this.#knock(host, key),
+    ]);
+    if (answers.some(({ reason }) => reason?.refused))
+      throw new Error(
+        `${host.name} did not accept this key, so it was not saved.${this.key(host) ? " The one from before is still in use." : ""}`,
+      );
   }
 
   /** Local servers come and go, so look for them at every start. */
   async probeLocal() {
-    await Promise.all(this.all().filter((host) => host.local || (host.custom && !this.key(host))).map((host) => this.#refreshHost(host)));
+    await Promise.all(
+      this.all()
+        .filter((host) => host.local || (host.custom && !this.key(host)))
+        .map((host) => this.#refreshHost(host)),
+    );
     this.#app.emit("patch", { patch: { models: this.#app.allModels(), hosts: this.view() } });
   }
 
@@ -410,7 +626,10 @@ export class Hosts {
     const answer = security.value && parseJson(security.value.text);
     const tools = proofs.value.exec_command.ok; // the one an agent cannot do without
     // Some hosts refuse the harmless question itself; then there is nothing to say about the model.
-    const asked = security.value && { json: Boolean(answer), security: /inject/i.test(answer?.weakness) && Boolean(answer?.test) };
+    const asked = security.value && {
+      json: Boolean(answer),
+      security: /inject/i.test(answer?.weakness) && Boolean(answer?.test),
+    };
     const tested = { at: Date.now(), ms: Date.now() - started, tools, ...asked, basis: model.basis };
     Object.assign(this.#models.get(slug) ?? model, { tools, tested }); // the list can have been read again meanwhile
     this.#app.store.write("models.json", this.models());
@@ -444,12 +663,18 @@ export class Hosts {
       return host && { host, model: candidate, key: this.key(host) };
     };
     const first = route(model);
-    const ready = (entry) => entry && (entry.host.local || entry.host.custom || entry.key) && (!task.private || entry.host.private || entry.host.local || entry.model.privacy === "sealed");
+    const ready = (entry) =>
+      entry &&
+      (entry.host.local || entry.host.custom || entry.key) &&
+      (!task.private || entry.host.private || entry.host.local || entry.model.privacy === "sealed");
     const routes = ready(first) ? [first] : [];
     if (!this.#app.settings.failover || task.exact || !routes.length) return routes;
     const limit = (model.price?.in + model.price?.out) * 1.5;
     const spares = this.models()
-      .filter((other) => other.slug !== slug && other.tools !== false && familyName(other.id) === familyName(model.id))
+      .filter(
+        (other) =>
+          other.slug !== slug && other.tools !== false && familyName(other.id) === familyName(model.id),
+      )
       .filter((other) => other.price && other.price.in + other.price.out <= limit)
       .sort((a, b) => a.price.in + a.price.out - (b.price.in + b.price.out))
       .map(route)
@@ -459,8 +684,17 @@ export class Hosts {
 
   /** The best model you can use now that sees pictures and costs next to nothing. */
   eyes() {
-    const cheap = this.models().filter((model) => model.vision && model.price && model.price.in <= 0.5 && model.price.out <= 2.5 && this.usable(this.host(model.host)));
-    return cheap.sort((a, b) => (b.scores?.coding ?? 0) - (a.scores?.coding ?? 0) || a.price.in - b.price.in)[0]?.slug;
+    const cheap = this.models().filter(
+      (model) =>
+        model.vision &&
+        model.price &&
+        model.price.in <= 0.5 &&
+        model.price.out <= 2.5 &&
+        this.usable(this.host(model.host)),
+    );
+    return cheap.sort(
+      (a, b) => (b.scores?.coding ?? 0) - (a.scores?.coding ?? 0) || a.price.in - b.price.in,
+    )[0]?.slug;
   }
 
   effortFor(slug, wanted) {

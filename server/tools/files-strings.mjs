@@ -13,18 +13,27 @@ const SECRETS = [
   [/\b(sk[-_](?:live_|test_|ant-|proj-)?[\w-]{20,200})/, "API key"],
   [/\b(eyJ[\w-]{10,300}\.eyJ[\w-]{10,2000}\.[\w-]{0,1000})/, "JSON Web Token"],
   [/\b[a-z][a-z\d+.-]{1,20}:\/\/[^\s:@/"']{0,100}:([^\s@/"']{3,200})@/i, "password in an address"],
-  [/\b(?:pass(?:w(?:or)?d|phrase)?|pwd|secret|api[_-]?key|access[_-]?key|token)["']?\s{0,3}[:=]\s{0,3}["']?([^\s"'<>&,;%{}()[\]$]{4,200})/i, "password or key"],
+  [
+    /\b(?:pass(?:w(?:or)?d|phrase)?|pwd|secret|api[_-]?key|access[_-]?key|token)["']?\s{0,3}[:=]\s{0,3}["']?([^\s"'<>&,;%{}()[\]$]{4,200})/i,
+    "password or key",
+  ],
 ];
 
 const EVERY = SECRETS.map(([pattern]) => new RegExp(pattern, `${pattern.flags}g`));
 
 /** Secrets keep their first letters only. */
 function hideSecrets(text) {
-  for (const pattern of EVERY) text = text.replace(pattern, (all, secret) => all.replace(secret, () => masked(secret)));
+  for (const pattern of EVERY)
+    text = text.replace(pattern, (all, secret) => all.replace(secret, () => masked(secret)));
   return text;
 }
 
-const isAddress = (text) => text.split(/[.:]/).slice(0, 4).every((part) => +part < 256 && !/^0\d/.test(part)) && !/^(?:0|1\.0|1\.1|2\.0|1\.2)\.|(?:\.0){2}$/.test(text.split(":")[0]);
+const isAddress = (text) =>
+  text
+    .split(/[.:]/)
+    .slice(0, 4)
+    .every((part) => +part < 256 && !/^0\d/.test(part)) &&
+  !/^(?:0|1\.0|1\.1|2\.0|1\.2)\.|(?:\.0){2}$/.test(text.split(":")[0]);
 const FLAG = /\b[A-Za-z][A-Za-z0-9_]{1,24}\{([\w!@#$%&*+.,?'/=<>|~^ -]{4,150})\}/;
 
 /** What a long base64 text says, if it says something readable. */
@@ -32,21 +41,59 @@ function decoded(text) {
   const bytes = Buffer.from(text, "base64");
   const wide = bytes.length > 8 && bytes[1] === 0 && bytes[3] === 0;
   const out = bytes.toString(wide ? "utf16le" : "latin1");
-  return /^[\x09\x0a\x0d\x20-\x7e]{12,}$/.test(out) ? `${text.slice(0, 24)}… is base64 for: ${line(hideSecrets(out), 160)}` : undefined;
+  return /^[\x09\x0a\x0d\x20-\x7e]{12,}$/.test(out)
+    ? `${text.slice(0, 24)}… is base64 for: ${line(hideSecrets(out), 160)}`
+    : undefined;
 }
 
 // [title, what to look for, what to show of it]
 const KINDS = [
-  ["Flags", FLAG, ([text, inside]) => (/flag|ctf|htb|thm|key/i.test(text) || (/[_\d]/.test(inside) && !/[;=<>]|^\W|function|return/.test(inside)) ? text : undefined)],
+  [
+    "Flags",
+    FLAG,
+    ([text, inside]) =>
+      /flag|ctf|htb|thm|key/i.test(text) ||
+      (/[_\d]/.test(inside) && !/[;=<>]|^\W|function|return/.test(inside))
+        ? text
+        : undefined,
+  ],
   ["Private keys", /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/, ([text]) => text],
-  ["Keys and passwords (first letters only)", new RegExp(SECRETS.map(([pattern]) => pattern.source.replace(/\((?!\?)/g, "(?:")).join("|"), "i"), ([text]) => (hideSecrets(text) === text ? undefined : hideSecrets(text))],
-  ["Web and network addresses", /\b(?:https?|ftps?|wss?|sftp|ssh|ldaps?|smb|tcp|udp|mongodb(?:\+srv)?|redis|amqps?|mysql|postgres(?:ql)?|jdbc:\w{2,20}|magnet|tor):\/\/[^\s"'<>\\^`{|}]{4,300}|\b[a-z2-7]{16}(?:[a-z2-7]{40})?\.onion\b/i, ([text]) => hideSecrets(text)],
-  ["Commands", /\b(?:cmd(?:\.exe)? ?\/[ck]|powershell|pwsh|\/bin\/(?:ba|z|da|k)?sh\b|wget |curl |nc -|ncat |chmod \+?[0-7x]|certutil|bitsadmin|schtasks|reg(?:\.exe)? (?:add|delete|query)|rundll32|mshta|wscript|cscript|regsvr32|vssadmin|bcdedit|wevtutil|wmic|net (?:user|localgroup|stop|share)|netsh |taskkill|crontab|systemctl|LD_PRELOAD|osascript|launchctl|iptables|Invoke-|IEX\b|FromBase64String|WScript\.Shell|\/dev\/tcp\/)/i, (match) => match.input.slice(Math.max(0, match.index - 60), match.index + 200)],
-  ["IP addresses", /(?<![\w.-])\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d{2,5})?(?![\w-]|\.\d)/, ([text]) => (isAddress(text) ? text : undefined)],
-  ["Registry keys", /\b(?:HKLM|HKCU|HKCR|HKU|HKEY_[A-Z_]{4,20})\\[^\0"<>|]{3,200}|\b(?:SOFTWARE|SYSTEM)\\(?:Microsoft|CurrentControlSet|Classes|Policies|Wow6432Node)\\?[^\0"<>|]{0,200}/i, ([text]) => text],
-  ["Paths", /\b[A-Za-z]:\\[^\0-\x1f"<>|*?]{3,250}|\\\\[\w.-]{2,60}\\[\w$.\\-]{2,200}|%(?:APPDATA|TEMP|TMP|USERPROFILE|PROGRAMDATA|SYSTEMROOT|WINDIR|LOCALAPPDATA)%[^\0"<>|]{0,200}|(?<![\w.:/])\/(?:etc|home|Users|root|tmp|var|opt|dev|proc|srv|mnt|media|data|private|usr\/local|Library|System)\/[^\s"'<>|:;,()]{2,200}/, ([text]) => text],
+  [
+    "Keys and passwords (first letters only)",
+    new RegExp(SECRETS.map(([pattern]) => pattern.source.replace(/\((?!\?)/g, "(?:")).join("|"), "i"),
+    ([text]) => (hideSecrets(text) === text ? undefined : hideSecrets(text)),
+  ],
+  [
+    "Web and network addresses",
+    /\b(?:https?|ftps?|wss?|sftp|ssh|ldaps?|smb|tcp|udp|mongodb(?:\+srv)?|redis|amqps?|mysql|postgres(?:ql)?|jdbc:\w{2,20}|magnet|tor):\/\/[^\s"'<>\\^`{|}]{4,300}|\b[a-z2-7]{16}(?:[a-z2-7]{40})?\.onion\b/i,
+    ([text]) => hideSecrets(text),
+  ],
+  [
+    "Commands",
+    /\b(?:cmd(?:\.exe)? ?\/[ck]|powershell|pwsh|\/bin\/(?:ba|z|da|k)?sh\b|wget |curl |nc -|ncat |chmod \+?[0-7x]|certutil|bitsadmin|schtasks|reg(?:\.exe)? (?:add|delete|query)|rundll32|mshta|wscript|cscript|regsvr32|vssadmin|bcdedit|wevtutil|wmic|net (?:user|localgroup|stop|share)|netsh |taskkill|crontab|systemctl|LD_PRELOAD|osascript|launchctl|iptables|Invoke-|IEX\b|FromBase64String|WScript\.Shell|\/dev\/tcp\/)/i,
+    (match) => match.input.slice(Math.max(0, match.index - 60), match.index + 200),
+  ],
+  [
+    "IP addresses",
+    /(?<![\w.-])\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d{2,5})?(?![\w-]|\.\d)/,
+    ([text]) => (isAddress(text) ? text : undefined),
+  ],
+  [
+    "Registry keys",
+    /\b(?:HKLM|HKCU|HKCR|HKU|HKEY_[A-Z_]{4,20})\\[^\0"<>|]{3,200}|\b(?:SOFTWARE|SYSTEM)\\(?:Microsoft|CurrentControlSet|Classes|Policies|Wow6432Node)\\?[^\0"<>|]{0,200}/i,
+    ([text]) => text,
+  ],
+  [
+    "Paths",
+    /\b[A-Za-z]:\\[^\0-\x1f"<>|*?]{3,250}|\\\\[\w.-]{2,60}\\[\w$.\\-]{2,200}|%(?:APPDATA|TEMP|TMP|USERPROFILE|PROGRAMDATA|SYSTEMROOT|WINDIR|LOCALAPPDATA)%[^\0"<>|]{0,200}|(?<![\w.:/])\/(?:etc|home|Users|root|tmp|var|opt|dev|proc|srv|mnt|media|data|private|usr\/local|Library|System)\/[^\s"'<>|:;,()]{2,200}/,
+    ([text]) => text,
+  ],
   ["E-mail addresses", /\b[\w.+-]{2,64}@[a-z0-9-]{2,63}(?:\.[a-z0-9-]{2,63}){1,4}\b/i, ([text]) => text],
-  ["Hidden in base64", /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{24,4000}={0,2}(?![A-Za-z0-9+/=])/, ([text]) => decoded(text)],
+  [
+    "Hidden in base64",
+    /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{24,4000}={0,2}(?![A-Za-z0-9+/=])/,
+    ([text]) => decoded(text),
+  ],
 ];
 
 /** Calls `found(text, offset, isWide)` for every run of readable characters. */
@@ -105,7 +152,13 @@ function around(text, index, size = 300) {
 
 export async function findStrings(source, { min = 4, search, encoding = "both" }, pause) {
   const end = Math.min(source.size, MOST);
-  const wanted = search ? search.toLowerCase().split("|").map((word) => word.trim()).filter(Boolean) : [];
+  const wanted = search
+    ? search
+        .toLowerCase()
+        .split("|")
+        .map((word) => word.trim())
+        .filter(Boolean)
+    : [];
   const groups = KINDS.map(([title]) => ({ title, seen: new Map(), more: 0 }));
   const first = [];
   const hits = [];
@@ -124,7 +177,8 @@ export async function findStrings(source, { min = 4, search, encoding = "both" }
       }
       return;
     }
-    if (first.length < 60) first.push(`${at(offset)}${isWide ? " (UTF-16)" : ""} ${line(hideSecrets(text), 200)}`);
+    if (first.length < 60)
+      first.push(`${at(offset)}${isWide ? " (UTF-16)" : ""} ${line(hideSecrets(text), 200)}`);
     for (const [n, [, pattern, show]] of KINDS.entries()) {
       const match = text.match(pattern);
       const shown = match && show(match);
@@ -138,13 +192,23 @@ export async function findStrings(source, { min = 4, search, encoding = "both" }
   };
   await scan(source, { min, ascii: encoding !== "utf16", wide: encoding !== "ascii", end }, add, pause);
   const total = ascii + wide;
-  const cut = end < source.size ? ` Only the first ${sizeText(end)} of ${sizeText(source.size)} were searched.` : "";
-  if (wanted.length) return `${many(matching, "string")} with "${line(search, 80)}" among ${count(total)}.${cut}\n${hits.join("\n")}${matching > hits.length ? `\n… ${count(matching - hits.length)} more. Search for something more exact.` : ""}`.trim();
+  const cut =
+    end < source.size ? ` Only the first ${sizeText(end)} of ${sizeText(source.size)} were searched.` : "";
+  if (wanted.length)
+    return `${many(matching, "string")} with "${line(search, 80)}" among ${count(total)}.${cut}\n${hits.join("\n")}${matching > hits.length ? `\n… ${count(matching - hits.length)} more. Search for something more exact.` : ""}`.trim();
   const head = `${many(total, "string")} of ${min} or more characters (${count(ascii)} ASCII, ${count(wide)} UTF-16).${cut}`;
   if (total <= first.length) return [head, ...first].join("\n");
-  const parts = groups.filter(({ seen }) => seen.size).map(({ title, seen, more }) => {
-    const list = [...seen].map(([text, { offset, times }]) => `${at(offset)} ${text}${times > 1 ? ` (${count(times)} times)` : ""}`);
-    return `${title} (${count(seen.size)}${more ? " or more" : ""}):\n${some(list, 15, "; use search to see them").join("\n")}`;
-  });
-  return [head, ...parts, `${parts.length ? "Everything else looks ordinary. The first strings" : "Nothing in them stands out. The first ones"}:\n${first.slice(0, 20).join("\n")}\nUse search to look through all of them.`].join("\n\n");
+  const parts = groups
+    .filter(({ seen }) => seen.size)
+    .map(({ title, seen, more }) => {
+      const list = [...seen].map(
+        ([text, { offset, times }]) => `${at(offset)} ${text}${times > 1 ? ` (${count(times)} times)` : ""}`,
+      );
+      return `${title} (${count(seen.size)}${more ? " or more" : ""}):\n${some(list, 15, "; use search to see them").join("\n")}`;
+    });
+  return [
+    head,
+    ...parts,
+    `${parts.length ? "Everything else looks ordinary. The first strings" : "Nothing in them stands out. The first ones"}:\n${first.slice(0, 20).join("\n")}\nUse search to look through all of them.`,
+  ].join("\n\n");
 }

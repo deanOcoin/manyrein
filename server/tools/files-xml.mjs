@@ -4,15 +4,100 @@ const LONGEST_TAG = 200_000;
 
 const ENTITIES = {
   __proto__: null, // names come from the file, so nothing may be inherited
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", copy: "©", reg: "®", trade: "™", hellip: "…", mdash: "—", ndash: "–", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", bdquo: "„", sbquo: "‚",
-  laquo: "«", raquo: "»", bull: "•", middot: "·", euro: "€", pound: "£", yen: "¥", cent: "¢", sect: "§", para: "¶", deg: "°", plusmn: "±", times: "×", divide: "÷", frac12: "½", frac14: "¼", larr: "←", rarr: "→",
-  auml: "ä", ouml: "ö", uuml: "ü", Auml: "Ä", Ouml: "Ö", Uuml: "Ü", szlig: "ß", eacute: "é", egrave: "è", ecirc: "ê", agrave: "à", aacute: "á", acirc: "â", atilde: "ã", aring: "å", aelig: "æ", ccedil: "ç", iacute: "í",
-  icirc: "î", ntilde: "ñ", oacute: "ó", ocirc: "ô", otilde: "õ", oslash: "ø", oelig: "œ", uacute: "ú", ucirc: "û", ugrave: "ù", Eacute: "É", Agrave: "À", Ccedil: "Ç", Ntilde: "Ñ", Oslash: "Ø", Aring: "Å", zwnj: "", zwj: "", shy: "", ensp: " ", emsp: " ", thinsp: " ", sol: "/", colon: ":", lpar: "(", rpar: ")", Tab: "\t", NewLine: "\n",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  copy: "©",
+  reg: "®",
+  trade: "™",
+  hellip: "…",
+  mdash: "—",
+  ndash: "–",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+  bdquo: "„",
+  sbquo: "‚",
+  laquo: "«",
+  raquo: "»",
+  bull: "•",
+  middot: "·",
+  euro: "€",
+  pound: "£",
+  yen: "¥",
+  cent: "¢",
+  sect: "§",
+  para: "¶",
+  deg: "°",
+  plusmn: "±",
+  times: "×",
+  divide: "÷",
+  frac12: "½",
+  frac14: "¼",
+  larr: "←",
+  rarr: "→",
+  auml: "ä",
+  ouml: "ö",
+  uuml: "ü",
+  Auml: "Ä",
+  Ouml: "Ö",
+  Uuml: "Ü",
+  szlig: "ß",
+  eacute: "é",
+  egrave: "è",
+  ecirc: "ê",
+  agrave: "à",
+  aacute: "á",
+  acirc: "â",
+  atilde: "ã",
+  aring: "å",
+  aelig: "æ",
+  ccedil: "ç",
+  iacute: "í",
+  icirc: "î",
+  ntilde: "ñ",
+  oacute: "ó",
+  ocirc: "ô",
+  otilde: "õ",
+  oslash: "ø",
+  oelig: "œ",
+  uacute: "ú",
+  ucirc: "û",
+  ugrave: "ù",
+  Eacute: "É",
+  Agrave: "À",
+  Ccedil: "Ç",
+  Ntilde: "Ñ",
+  Oslash: "Ø",
+  Aring: "Å",
+  zwnj: "",
+  zwj: "",
+  shy: "",
+  ensp: " ",
+  emsp: " ",
+  thinsp: " ",
+  sol: "/",
+  colon: ":",
+  lpar: "(",
+  rpar: ")",
+  Tab: "\t",
+  NewLine: "\n",
 };
-const letter = (code) => (code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code < 0xe000) ? String.fromCodePoint(code) : "\ufffd");
+const letter = (code) =>
+  code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code < 0xe000) ? String.fromCodePoint(code) : "\ufffd";
 
 export const decodeEntities = (text) =>
-  text.includes("&") ? text.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z][a-z0-9]{1,30}));/gi, (all, code, number, name) => (name ? (ENTITIES[name] ?? ENTITIES[name.toLowerCase()] ?? all) : letter(code ? parseInt(code, 16) : +number))) : text;
+  text.includes("&")
+    ? text.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z][a-z0-9]{1,30}));/gi, (all, code, number, name) =>
+        name
+          ? (ENTITIES[name] ?? ENTITIES[name.toLowerCase()] ?? all)
+          : letter(code ? parseInt(code, 16) : +number),
+      )
+    : text;
 
 /** Where a tag ends: a ">" inside of a quoted value does not count, and a "<" outside of one means that it never does. */
 function tagEnd(text, from) {
@@ -30,11 +115,13 @@ function tagEnd(text, from) {
   return -1;
 }
 
-const ATTRIBUTE = /(?<=[\s"'/]|^)([^\s=/"'<>]{1,200})\s{0,10}=\s{0,10}(?:"([^"]*)"|'([^']*)'|([^\s"'>]{1,2000}))/g;
+const ATTRIBUTE =
+  /(?<=[\s"'/]|^)([^\s=/"'<>]{1,200})\s{0,10}=\s{0,10}(?:"([^"]*)"|'([^']*)'|([^\s"'>]{1,2000}))/g;
 
 function attributesOf(tag) {
   const out = { __proto__: null };
-  for (const [, name, double, single, bare] of tag.matchAll(ATTRIBUTE)) out[name] ??= decodeEntities(double ?? single ?? bare);
+  for (const [, name, double, single, bare] of tag.matchAll(ATTRIBUTE))
+    out[name] ??= decodeEntities(double ?? single ?? bare);
   return out;
 }
 
@@ -50,7 +137,11 @@ export function* xmlTokens(text) {
     if (open < 0) return;
     const next = text[open + 1];
     if (next === "!" || next === "?") {
-      const [start, stop] = text.startsWith("<!--", open) ? [open + 4, "-->"] : text.startsWith("<![CDATA[", open) ? [open + 9, "]]>"] : [open + 2, ">"];
+      const [start, stop] = text.startsWith("<!--", open)
+        ? [open + 4, "-->"]
+        : text.startsWith("<![CDATA[", open)
+          ? [open + 9, "]]>"]
+          : [open + 2, ">"];
       let end = text.indexOf(stop, start);
       if (stop === ">") {
         const inner = text.slice(start, Math.min(end, start + 2000)).indexOf("["); // a document type can hold its own list of entities, which is skipped
@@ -85,7 +176,8 @@ export function* xmlTokens(text) {
 }
 
 /** The value of an attribute whatever its namespace prefix is. */
-export const attribute = (attributes, name) => attributes[name] ?? Object.entries(attributes).find(([key]) => key.endsWith(`:${name}`))?.[1];
+export const attribute = (attributes, name) =>
+  attributes[name] ?? Object.entries(attributes).find(([key]) => key.endsWith(`:${name}`))?.[1];
 
 /** The text inside of the first element with this name. */
 export function textOf(xml, tag) {

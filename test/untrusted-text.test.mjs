@@ -9,7 +9,10 @@ globalThis.localStorage ??= { getItem() {}, setItem() {} };
 const { markdown } = await import("../web/markdown.mjs");
 
 test("hostile nesting in a message cannot take the page down", () => {
-  for (const text of [">".repeat(20_000), Array.from({ length: 300 }, (_, i) => `${" ".repeat(i * 2)}- a`).join("\n")]) {
+  for (const text of [
+    ">".repeat(20_000),
+    Array.from({ length: 300 }, (_, i) => `${" ".repeat(i * 2)}- a`).join("\n"),
+  ]) {
     assert.ok(markdown(text).length);
   }
 });
@@ -24,6 +27,10 @@ test("the engine's shell quoting is undone exactly", () => {
   for (const [reported, written] of [
     ["/bin/zsh -c ls", "ls"],
     [String.raw`/bin/zsh -c "echo it's"`, "echo it's"],
-    [String.raw`/bin/zsh -c "echo \"it's\" '"'$HOME'"' "'` + "`id` '\"\\\\x\"", "echo \"it's\" '$HOME' `id` \\x"],
-  ]) assert.equal(plainCommand(reported), written);
+    [
+      String.raw`/bin/zsh -c "echo \"it's\" '"'$HOME'"' "'` + '`id` \'"\\\\x"',
+      "echo \"it's\" '$HOME' `id` \\x",
+    ],
+  ])
+    assert.equal(plainCommand(reported), written);
 });

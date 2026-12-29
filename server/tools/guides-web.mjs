@@ -248,7 +248,11 @@ How to fix: Compare the Origin with a fixed list at the first request. Use a sho
     about: "One address with many doors, each of which needs a check.",
     also: "graph ql, introspection, graphql batching, graphql aliases",
     cwe: [862, 639, 770],
-    refs: ["API1:2023 Broken Object Level Authorization", "API3:2023 Broken Object Property Level Authorization", "API4:2023 Unrestricted Resource Consumption"],
+    refs: [
+      "API1:2023 Broken Object Level Authorization",
+      "API3:2023 Broken Object Property Level Authorization",
+      "API4:2023 Unrestricted Resource Consumption",
+    ],
     tools: ["http_request", "compare_access", "read_api_docs"],
     text: `What it is: Clients ask one address for exactly the fields they want. Every field and every change is a door of its own, and one forgotten check is enough.
 
@@ -360,7 +364,10 @@ How to fix: Calculate prices, totals and states on the server from its own data.
     about: "Without limits, codes can be guessed and bills run up.",
     also: "rate limit, rate limiting, brute force protection, throttling, resource consumption, unbounded, denial of wallet",
     cwe: [307, 770, 799],
-    refs: ["API4:2023 Unrestricted Resource Consumption", "API6:2023 Unrestricted Access to Sensitive Business Flows"],
+    refs: [
+      "API4:2023 Unrestricted Resource Consumption",
+      "API6:2023 Unrestricted Access to Sensitive Business Flows",
+    ],
     tools: ["http_request", "fuzz_request"],
     text: `What it is: Nothing slows down somebody who repeats a request. That allows guessing, copying whole data sets, and running up costs.
 

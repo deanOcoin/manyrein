@@ -5,21 +5,59 @@ import { customTip, html, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 /** Names and addresses were looked up in the public registries on 2026-12-29. */
 const KNOWN = [
-  ["context7", "Library documentation", "https://mcp.context7.com/mcp", "Current documentation of thousands of libraries. No key, nothing to install."],
-  ["deepwiki", "Ask about GitHub projects", "https://mcp.deepwiki.com/mcp", "Answers questions about public repositories. No key, nothing to install."],
-  ["playwright", "Browser tests", "npx -y @playwright/mcp@latest", "Steers a browser of its own, made by Microsoft for testing. This app's own browser covers most of it."],
-  ["devtools", "Chrome DevTools", "npx -y chrome-devtools-mcp@latest", "Performance traces, network and console of a running Chrome."],
-  ["database", "Databases", "npx -y @bytebase/dbhub --dsn sqlite:///path/to/your.db", "Reads PostgreSQL, MySQL, SQLite and SQL Server. Put your own address in place of the example."],
+  [
+    "context7",
+    "Library documentation",
+    "https://mcp.context7.com/mcp",
+    "Current documentation of thousands of libraries. No key, nothing to install.",
+  ],
+  [
+    "deepwiki",
+    "Ask about GitHub projects",
+    "https://mcp.deepwiki.com/mcp",
+    "Answers questions about public repositories. No key, nothing to install.",
+  ],
+  [
+    "playwright",
+    "Browser tests",
+    "npx -y @playwright/mcp@latest",
+    "Steers a browser of its own, made by Microsoft for testing. This app's own browser covers most of it.",
+  ],
+  [
+    "devtools",
+    "Chrome DevTools",
+    "npx -y chrome-devtools-mcp@latest",
+    "Performance traces, network and console of a running Chrome.",
+  ],
+  [
+    "database",
+    "Databases",
+    "npx -y @bytebase/dbhub --dsn sqlite:///path/to/your.db",
+    "Reads PostgreSQL, MySQL, SQLite and SQL Server. Put your own address in place of the example.",
+  ],
   ["xcode", "Xcode", "npx -y xcodebuildmcp@latest", "Builds, runs and tests iPhone and Mac apps."],
-  ["phone", "Phones", "npx -y @mobilenext/mobile-mcp@latest", "Uses apps on iPhone and Android simulators and devices."],
-  ["semgrep", "Semgrep", "uvx semgrep-mcp", "The full Semgrep as tools. The app's own scanners need no setup."],
+  [
+    "phone",
+    "Phones",
+    "npx -y @mobilenext/mobile-mcp@latest",
+    "Uses apps on iPhone and Android simulators and devices.",
+  ],
+  [
+    "semgrep",
+    "Semgrep",
+    "uvx semgrep-mcp",
+    "The full Semgrep as tools. The app's own scanners need no setup.",
+  ],
 ];
 
 export function ExtraTools({ servers }) {
   const [form, setForm] = useState({ name: "", target: "" });
   const name = useRef();
   useEffect(() => void lookAtServers(), [servers]);
-  const field = (key) => ({ value: form[key], onInput: (event) => setForm({ ...form, [key]: event.target.value }) });
+  const field = (key) => ({
+    value: form[key],
+    onInput: (event) => setForm({ ...form, [key]: event.target.value }),
+  });
   const add = async (event) => {
     event.preventDefault();
     if (await attempt("saveServer", form)) setForm({ name: "", target: "" });

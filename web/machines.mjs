@@ -7,9 +7,15 @@ const megabytes = (bytes) => `${Math.round(bytes / 1e6)} MB`;
 export function LinuxMachines() {
   const { linux } = state;
   const [all, setAll] = useState(false);
-  if (!linux) return html`<section class="card"><h2>Linux machines</h2><p class="muted">Looking…</p></section>`;
+  if (!linux)
+    return html`<section class="card"><h2>Linux machines</h2><p class="muted">Looking…</p></section>`;
   const { engine, builtIn, docker, machines, work } = linux;
-  const shown = all ? machines : machines.filter((machine) => machine.ready || ["kali", "ubuntu", "alpine"].includes(machine.id) || machine.id === work?.id);
+  const shown = all
+    ? machines
+    : machines.filter(
+        (machine) =>
+          machine.ready || ["kali", "ubuntu", "alpine"].includes(machine.id) || machine.id === work?.id,
+      );
   return html`
     <section class="card" id="linux">
       <div class="row"><h2 ...${tip("linux")}>Linux machines</h2>
@@ -27,9 +33,16 @@ export function LinuxMachines() {
 }
 
 function Machine({ machine, busy }) {
-  const [sets, setSets] = useState(() => new Set(machine.sets.filter((entry) => entry.start).map((entry) => entry.id)));
+  const [sets, setSets] = useState(
+    () => new Set(machine.sets.filter((entry) => entry.start).map((entry) => entry.id)),
+  );
   const [open, setOpen] = useState(false);
-  const flip = (id) => setSets((before) => { const next = new Set(before); next.has(id) ? next.delete(id) : next.add(id); return next; });
+  const flip = (id) =>
+    setSets((before) => {
+      const next = new Set(before);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
   const prepare = async () => {
     const result = await attempt("prepareLinux", { id: machine.id, sets: [...sets] });
     if (result) toast(`${machine.name} is ready.`);
@@ -40,7 +53,13 @@ function Machine({ machine, busy }) {
     await navigator.clipboard.writeText(result.command);
     toast("The command is on your clipboard. Paste it into a terminal to look around in the machine.");
   };
-  const remove = () => confirm(`Remove ${machine.name}? Its programs are deleted, and you can set it up again at any time. Your project files are not touched.`) && attempt("removeLinux", { id: machine.id }).then(() => attempt("linux")).then((linux) => linux && set({ linux }));
+  const remove = () =>
+    confirm(
+      `Remove ${machine.name}? Its programs are deleted, and you can set it up again at any time. Your project files are not touched.`,
+    ) &&
+    attempt("removeLinux", { id: machine.id })
+      .then(() => attempt("linux"))
+      .then((linux) => linux && set({ linux }));
   return html`
     <article class="machine">
       <div class="row"><span class="ficon"><${Icon} name="linux" /></span><div style=${{ flex: 1, minWidth: 0 }}><b>${machine.name}</b><p class="muted small">${machine.about}</p></div>${machine.ready && html`<span class="chip ok">Ready</span>`}</div>

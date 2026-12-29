@@ -6,7 +6,20 @@ import { ACCESS, EFFORTS } from "./levels.mjs";
 import { api, attempt, openTask, set, state, toast, useDraft } from "./store.mjs";
 import { ToolsMenu } from "./tools.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
-import { Icon, Menu, TextField, count, customTip, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
+import {
+  Icon,
+  Menu,
+  TextField,
+  count,
+  customTip,
+  html,
+  money,
+  quietTip,
+  tip,
+  useEffect,
+  useRef,
+  useState,
+} from "./ui.mjs";
 
 const CAPS = [null, 0.25, 1, 5, 20];
 const NONE = [];
@@ -16,15 +29,40 @@ const LAST = "last-choices";
 export function defaultOptions() {
   const last = JSON.parse(localStorage.getItem(LAST) ?? "{}");
   const ready = readyModels();
-  const models = Object.fromEntries(Object.entries(last.models ?? {}).filter(([, slug]) => ready.some((model) => model.slug === slug)));
+  const models = Object.fromEntries(
+    Object.entries(last.models ?? {}).filter(([, slug]) => ready.some((model) => model.slug === slug)),
+  );
   models.main ??= suggestModel()?.slug;
   const mode = modesFor().some((entry) => entry.id === last.mode) ? last.mode : "solo"; // security modes need an engagement
-  return { effort: "high", access: "edit", cap: null, private: false, trusted: false, check: "", cwd: state.suggestedFolder, ...last, mode, models, engagementId: undefined };
+  return {
+    effort: "high",
+    access: "edit",
+    cap: null,
+    private: false,
+    trusted: false,
+    check: "",
+    cwd: state.suggestedFolder,
+    ...last,
+    mode,
+    models,
+    engagementId: undefined,
+  };
 }
 
 /** Work without the sandbox is a decision for one task, so it is never remembered. */
 export const remember = ({ mode, effort, access, cap, private: isPrivate, models, cwd }) =>
-  localStorage.setItem(LAST, JSON.stringify({ mode, effort, access: ["full", "bypass"].includes(access) ? "edit" : access, cap, private: isPrivate, models, cwd }));
+  localStorage.setItem(
+    LAST,
+    JSON.stringify({
+      mode,
+      effort,
+      access: ["full", "bypass"].includes(access) ? "edit" : access,
+      cap,
+      private: isPrivate,
+      models,
+      cwd,
+    }),
+  );
 
 /** `task` is undefined on the start screen. */
 export function Composer({ task, options, change, text, setText }) {
@@ -35,7 +73,15 @@ export function Composer({ task, options, change, text, setText }) {
   const running = task && task.status !== "idle";
   const fits = (role) => role.optional || options.models[role.id];
   const missing = mode?.roles.find((role) => !fits(role) && role.id !== "stronger");
-  const blocked = !options.models.main ? "Choose a model first." : missing ? `Choose a model for "${missing.name}".` : mode?.needsCheck && !options.check ? "Add a check command first." : !task && !options.cwd ? "Choose a folder first." : undefined;
+  const blocked = !options.models.main
+    ? "Choose a model first."
+    : missing
+      ? `Choose a model for "${missing.name}".`
+      : mode?.needsCheck && !options.check
+        ? "Add a check command first."
+        : !task && !options.cwd
+          ? "Choose a folder first."
+          : undefined;
 
   useEffect(() => input.current.focus(), [task?.id]);
   useEffect(() => {
@@ -88,16 +134,26 @@ export function Composer({ task, options, change, text, setText }) {
   };
 
   return html`
-    ${task?.background?.length > 0 &&
-    html`<div class="background" ...${tip("background")}>${task.background.map(({ processId, command }) => html`<div key=${processId} class="row"><span class="dot running"></span><span class="muted small">Still running</span><code class="clip">${visible(command)}</code><button type="button" class="quiet" data-always-works onClick=${() => attempt("endBackground", { taskId: task.id, processId })} ...${tip("background")}>End it</button></div>`)}</div>`}
+    ${
+      task?.background?.length > 0 &&
+      html`<div class="background" ...${tip("background")}>${task.background.map(({ processId, command }) => html`<div key=${processId} class="row"><span class="dot running"></span><span class="muted small">Still running</span><code class="clip">${visible(command)}</code><button type="button" class="quiet" data-always-works onClick=${() => attempt("endBackground", { taskId: task.id, processId })} ...${tip("background")}>End it</button></div>`)}</div>`
+    }
     ${options.access === "bypass" && !options.engagementId && html`<p class="bypass" ...${tip("bypass")}><${Icon} name="bolt" size=${14} />Bypass is on: this model can change anything on this computer without asking.</p>`}
     <div class="composer" onDragOver=${(event) => event.preventDefault()} onDrop=${(event) => (event.preventDefault(), addImages(event.dataTransfer.files))}>
-      ${task?.queue?.length > 0 &&
-      html`<ol class="queue" ...${tip("queued")}>${task.queue.map((message) => html`<li key=${message.id} class="row"><${Icon} name="steps" size=${13} /><span class="clip">${message.text || "Picture"}</span>
+      ${
+        task?.queue?.length > 0 &&
+        html`<ol class="queue" ...${tip("queued")}>${task.queue.map(
+          (
+            message,
+          ) => html`<li key=${message.id} class="row"><${Icon} name="steps" size=${13} /><span class="clip">${message.text || "Picture"}</span>
         ${!running && html`<button type="button" class="quiet" onClick=${() => attempt("sendWaiting", { taskId: task.id, id: message.id })} ...${tip("queued")}>Send now</button>`}
-        <button type="button" class="quiet" onClick=${() => attempt("unqueue", { taskId: task.id, id: message.id })} ...${tip("unqueue")}>Remove</button></li>`)}</ol>`}
-      ${images.length > 0 &&
-      html`<div class="attachments">${images.map((url, n) => html`<button type="button" key=${n} aria-label="Remove picture" onClick=${() => setImages(images.filter((_, i) => i !== n))} ...${tip("removePicture")}><img src=${url} alt="" /></button>`)}</div>`}
+        <button type="button" class="quiet" onClick=${() => attempt("unqueue", { taskId: task.id, id: message.id })} ...${tip("unqueue")}>Remove</button></li>`,
+        )}</ol>`
+      }
+      ${
+        images.length > 0 &&
+        html`<div class="attachments">${images.map((url, n) => html`<button type="button" key=${n} aria-label="Remove picture" onClick=${() => setImages(images.filter((_, i) => i !== n))} ...${tip("removePicture")}><img src=${url} alt="" /></button>`)}</div>`
+      }
       <textarea
         ref=${input}
         rows="1"
@@ -109,11 +165,13 @@ export function Composer({ task, options, change, text, setText }) {
         onKeyDown=${onKey}
         onPaste=${(event) => event.clipboardData.files.length && (event.preventDefault(), addImages(event.clipboardData.files))}
       ></textarea>
-      ${(mode?.needsCheck || mode?.takesCheck) &&
-      html`<label class="row" style=${{ padding: "0 14px 4px" }} ...${tip("check")}>
+      ${
+        (mode?.needsCheck || mode?.takesCheck) &&
+        html`<label class="row" style=${{ padding: "0 14px 4px" }} ...${tip("check")}>
         <span class="small muted" style=${{ whiteSpace: "nowrap" }}>Done when this passes</span>
         <${TextField} class="mono" placeholder=${mode.needsCheck ? "npm test" : "npm test (optional)"} value=${options.check} onSave=${(check) => change({ check })} />
-      </label>`}
+      </label>`
+      }
       ${mode?.id === "race" && options.check && html`<label class="check" style=${{ padding: "0 14px 6px" }} ...${tip("firstWins")}><input type="checkbox" checked=${options.firstWins} onChange=${(event) => change({ firstWins: event.target.checked })} /><span class="small muted">Stop the others as soon as one passes</span></label>`}
       <div class="composer-tools">
         <${ModeMenu} task=${task} options=${options} change=${change} />
@@ -139,8 +197,13 @@ export function Composer({ task, options, change, text, setText }) {
 
 /** The middle half of what requests like this one have cost before. */
 function usualCost({ mode, models }) {
-  const costs = state.runs.filter((run) => run.mode === mode && run.main === models.main && run.cost > 0).map((run) => run.cost).sort((a, b) => a - b);
-  return costs.length >= 5 ? [costs[Math.floor(costs.length / 4)], costs[Math.floor((costs.length * 3) / 4)]] : undefined;
+  const costs = state.runs
+    .filter((run) => run.mode === mode && run.main === models.main && run.cost > 0)
+    .map((run) => run.cost)
+    .sort((a, b) => a - b);
+  return costs.length >= 5
+    ? [costs[Math.floor(costs.length / 4)], costs[Math.floor((costs.length * 3) / 4)]]
+    : undefined;
 }
 
 function Hint({ task, options, blocked }) {
@@ -154,11 +217,18 @@ function Hint({ task, options, blocked }) {
   const step = price && (tokens * (isNew ? price.in : (price.cached ?? price.in)) + 800 * price.out) / 1e6;
   const usual = !task && usualCost(options);
   const roles = state.modes.find((mode) => mode.id === options.mode)?.roles ?? [];
-  const unpriced = options.cap != null && roles.map((role) => modelOf(options.models[role.id])).find((entry) => entry && !entry.price && !entry.plan);
+  const unpriced =
+    options.cap != null &&
+    roles
+      .map((role) => modelOf(options.models[role.id]))
+      .find((entry) => entry && !entry.price && !entry.plan);
   const estimate = () => {
-    if (price.in === 0 && price.out === 0) return html`<span ...${tip("nextStep")}>This model is free to use</span>`;
-    if (usual) return html`<span ...${tip("usualCost")}>Usually ${money(usual[0])} to ${money(usual[1])}</span>`;
-    if (context && isNew) return html`<span ...${tip("switchCost")}>Switching sends all ${count(tokens)} tokens again, about ${money(step)}</span>`;
+    if (price.in === 0 && price.out === 0)
+      return html`<span ...${tip("nextStep")}>This model is free to use</span>`;
+    if (usual)
+      return html`<span ...${tip("usualCost")}>Usually ${money(usual[0])} to ${money(usual[1])}</span>`;
+    if (context && isNew)
+      return html`<span ...${tip("switchCost")}>Switching sends all ${count(tokens)} tokens again, about ${money(step)}</span>`;
     return html`<span ...${tip("nextStep")}>About ${money(step)} for the next step</span>`;
   };
   return html`
@@ -181,7 +251,8 @@ const Option = ({ on, icon, name, text, note, onClick, disabled, words }) => htm
 `;
 
 /** Security modes only appear once an engagement sets the scope. */
-export const modesFor = (engagementId) => state.modes.filter((mode) => !mode.hidden && (!mode.security || engagementId));
+export const modesFor = (engagementId) =>
+  state.modes.filter((mode) => !mode.hidden && (!mode.security || engagementId));
 
 /** The ways of working, by what matters to you: [["Spend less", [mode, …]], …] */
 export const groupsFor = (engagementId) => [...Map.groupBy(modesFor(engagementId), (mode) => mode.group)];
@@ -192,27 +263,42 @@ function ModeMenu({ task, options, change }) {
   return html`
     <${Menu} width=${420} label=${html`<${Icon} name="steps" />${mode?.name}`} ...${tip("mode")}>
       ${(close) =>
-        html`${groupsFor(options.engagementId).map(([group, modes]) => html`
+        html`${groupsFor(options.engagementId).map(
+          ([group, modes]) => html`
           <div key=${group} role="group" aria-label=${group}>
             <div class="nav-heading">${group}</div>
             ${modes.map((entry) => {
               const tooLate = entry.id === "lead" && main && !main.hasHelper; // tools are fixed once a conversation starts
               return html`<${Option} key=${entry.id} on=${entry.id === options.mode} disabled=${tooLate} name=${entry.name} text=${entry.tagline} words=${customTip(entry.name, entry.tip)} note=${tooLate ? "new tasks only" : entry.flow ? `${entry.flow.nodes.length - 1} steps` : entry.cost} onClick=${() => (change({ mode: entry.id, models: fillRoles(entry.id, options.models) }), close())} />`;
             })}
-          </div>`)}
+          </div>`,
+        )}
           <button type="button" class="option" onClick=${() => (close(), openFlow(flowIdOf(options.mode)))} ...${tip("openAsFlow")}><${Icon} name="graph" /><b>Open as a graph</b><span></span><small>See every step, change it, and keep it as your own.</small></button>`}
     <//>
   `;
 }
 
 /** The flow that shows how a way of working is built. */
-const flowIdOf = (mode) => (mode.startsWith("flow:") ? mode.slice(5) : state.flows.some((flow) => flow.id === mode) ? mode : { sweep: "webtest", verify: "webtest", fix: "hardening" }[mode]);
+const flowIdOf = (mode) =>
+  mode.startsWith("flow:")
+    ? mode.slice(5)
+    : state.flows.some((flow) => flow.id === mode)
+      ? mode
+      : { sweep: "webtest", verify: "webtest", fix: "hardening" }[mode];
 
 function ModelsMenu({ mode, options, change }) {
   const roles = mode?.roles ?? [];
   const chosen = roles.filter((role) => options.models[role.id]).length;
   const needed = roles.filter((role) => !role.optional && role.id !== "stronger").length;
-  const pick = (role) => set({ picking: { title: `${role.name}: choose a model`, current: options.models[role.id], optional: role.optional || role.id === "stronger", onPick: (slug) => change({ models: { ...options.models, [role.id]: slug } }) } });
+  const pick = (role) =>
+    set({
+      picking: {
+        title: `${role.name}: choose a model`,
+        current: options.models[role.id],
+        optional: role.optional || role.id === "stronger",
+        onPick: (slug) => change({ models: { ...options.models, [role.id]: slug } }),
+      },
+    });
   if (roles.length === 1) {
     return html`<button type="button" class="menu-button" onClick=${() => pick(roles[0])} ...${tip("models")}><${Icon} name="layers" /><span class="clip">${options.models.main ? modelName(options.models.main) : "Choose a model"}</span><${Icon} name="down" size=${13} /></button>`;
   }
@@ -238,13 +324,15 @@ const EffortMenu = ({ options, change }) => {
     <${Menu} width=${300} label=${EFFORTS[options.effort] ?? "Thinking"} ...${tip("effort", `This model offers: ${efforts.join(", ")}.`)}>
       ${(close) =>
         Object.entries(EFFORTS).map(
-          ([id, name]) => html`<${Option} key=${id} on=${id === options.effort} name=${name} text=${{ low: "Fast and cheap. Good for small, clear jobs.", medium: "A bit of thinking before acting.", high: "Thinks problems through. A good default for real work.", max: "As long as it needs. Slow and dear; for the hardest problems." }[id]} onClick=${() => (change({ effort: id }), close())} />`,
+          ([id, name]) =>
+            html`<${Option} key=${id} on=${id === options.effort} name=${name} text=${{ low: "Fast and cheap. Good for small, clear jobs.", medium: "A bit of thinking before acting.", high: "Thinks problems through. A good default for real work.", max: "As long as it needs. Slow and dear; for the hardest problems." }[id]} onClick=${() => (change({ effort: id }), close())} />`,
         )}
     <//>
   `;
 };
 
-const BYPASS = "Turn on Bypass for this task?\n\nThe model can then run any command, change any of your files and use your programs without asking. A mistake, or a page that tricks it, can do real damage. Passwords and keys in protected folders are no longer walled off either.\n\nStop ends it at any time, and the Activity page lists everything it did.";
+const BYPASS =
+  "Turn on Bypass for this task?\n\nThe model can then run any command, change any of your files and use your programs without asking. A mistake, or a page that tricks it, can do real damage. Passwords and keys in protected folders are no longer walled off either.\n\nStop ends it at any time, and the Activity page lists everything it did.";
 
 function AccessMenu({ options, change }) {
   if (options.engagementId) {

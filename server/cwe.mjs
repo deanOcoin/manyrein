@@ -4,7 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { No } from "./reach.mjs";
 
-const { names, owasp2025 } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "vendor/cwe/cwe-owasp.json"), "utf8"));
+const { names, owasp2025 } = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, "vendor/cwe/cwe-owasp.json"), "utf8"),
+);
 const OWASP = {
   A01: "Broken Access Control",
   A02: "Security Misconfiguration",
@@ -27,8 +29,16 @@ export function readWeakness(text) {
   if (!number) return { cwe: "" };
   if (!names[number]) {
     const next = SUCCESSORS[number];
-    throw new No(next ? `CWE-${number} is retired. MITRE now points to ${next.map((other) => `CWE-${other} (${names[other]})`).join(" or ")}.` : `CWE-${number} does not exist or is retired. Use a current number, or leave it out.`);
+    throw new No(
+      next
+        ? `CWE-${number} is retired. MITRE now points to ${next.map((other) => `CWE-${other} (${names[other]})`).join(" or ")}.`
+        : `CWE-${number} does not exist or is retired. Use a current number, or leave it out.`,
+    );
   }
   const [category] = owasp2025[number] ?? [];
-  return { cwe: `CWE-${number}`, weakness: names[number], ...(category && { owasp: `${category}:2025 ${OWASP[category]}` }) };
+  return {
+    cwe: `CWE-${number}`,
+    weakness: names[number],
+    ...(category && { owasp: `${category}:2025 ${OWASP[category]}` }),
+  };
 }

@@ -1,6 +1,16 @@
 // Runs a flow, the graph that you draw in the editor. Each step is made of the
 // same blocks as the built-in ways of working in modes.mjs.
-import { PLACE, VARIABLES, after, answersOf, filesOf, from, mentions, nodeOf, talkOf } from "../web/flow-rules.mjs";
+import {
+  PLACE,
+  VARIABLES,
+  after,
+  answersOf,
+  filesOf,
+  from,
+  mentions,
+  nodeOf,
+  talkOf,
+} from "../web/flow-rules.mjs";
 import { MIX } from "./engine-home.mjs";
 import { VERIFY_AT_ONCE } from "./security.mjs";
 import { parseJson } from "./tuning.mjs";
@@ -11,12 +21,18 @@ const PASSED_ON_BY_ALL = 60_000; // of a "For each", for all its items together
 const MOST_ITEMS = 24;
 const PICKS_THE_WAY = ["decide", "ask"];
 
-const short = (text, limit) => (text.length <= limit ? text : `${text.slice(0, limit / 2)}\n… (${text.length - limit} characters left out) …\n${text.slice(-limit / 2)}`);
+const short = (text, limit) =>
+  text.length <= limit
+    ? text
+    : `${text.slice(0, limit / 2)}\n… (${text.length - limit} characters left out) …\n${text.slice(-limit / 2)}`;
 const tagged = (tag, text, more = "") => `<${tag}${more}>\n${text}\n</${tag}>`;
 
 /** The part of a sentence before its first pause, for a list of steps. */
 function titleOf(text) {
-  const [line] = text.replace(/[*_`#]+/g, "").trim().split("\n");
+  const [line] = text
+    .replace(/[*_`#]+/g, "")
+    .trim()
+    .split("\n");
   const pause = line.slice(12).search(/ [–—-] |[.;:,] |\(/);
   return (pause < 0 ? line : line.slice(0, 12 + pause)).trim().slice(0, 60);
 }
@@ -24,8 +40,19 @@ function titleOf(text) {
 /** One entry of a list, as text for a model and as a short title for you. */
 function readItem(item) {
   if (typeof item !== "object" || !item) return { text: String(item), title: titleOf(String(item)) };
-  const title = item.name ?? item.title ?? item.path ?? item.id ?? Object.values(item).find((value) => typeof value === "string") ?? "Item";
-  return { text: Object.entries(item).map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`).join("\n"), title: String(title).slice(0, 60) };
+  const title =
+    item.name ??
+    item.title ??
+    item.path ??
+    item.id ??
+    Object.values(item).find((value) => typeof value === "string") ??
+    "Item";
+  return {
+    text: Object.entries(item)
+      .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`)
+      .join("\n"),
+    title: String(title).slice(0, 60),
+  };
 }
 
 /**
@@ -37,7 +64,9 @@ export function listIn(text) {
   const found = parseJson(text);
   if (Array.isArray(found)) return found;
   if (Array.isArray(found?.items)) return found.items;
-  const [best] = Object.values(found ?? {}).filter(Array.isArray).sort((a, b) => b.length - a.length);
+  const [best] = Object.values(found ?? {})
+    .filter(Array.isArray)
+    .sort((a, b) => b.length - a.length);
   if (best) return best;
   const points = [...text.matchAll(/^\s{0,3}(?:[-*]|\d{1,3}[.)])\s+(.+)$/gm)].map((match) => match[1]);
   return points.length ? points : undefined;
@@ -77,13 +106,19 @@ export class Flow {
       const sources = [...this.#waiting.get(id)];
       this.#waiting.delete(id);
       this.#sources.set(id, sources);
-      if (++count > MOST_STEPS) failure ??= new Error(`Stopped after ${MOST_STEPS} steps. The flow seems to go in circles.`);
+      if (++count > MOST_STEPS)
+        failure ??= new Error(`Stopped after ${MOST_STEPS} steps. The flow seems to go in circles.`);
       const work = failure ? Promise.resolve() : this.#perform(node, sources);
-      const job = work.then((out) => out && this.#goOn(node, out)).catch((error) => {
-        failure ??= error;
-        halt.abort();
-      });
-      this.#running.set(id, job.finally(() => (this.#running.delete(id), this.#share(id, 0))));
+      const job = work
+        .then((out) => out && this.#goOn(node, out))
+        .catch((error) => {
+          failure ??= error;
+          halt.abort();
+        });
+      this.#running.set(
+        id,
+        job.finally(() => (this.#running.delete(id), this.#share(id, 0))),
+      );
     };
     const start = this.#flow.nodes.find((node) => node.kind === "start");
     this.#goOn(start, "done");
@@ -91,7 +126,10 @@ export class Flow {
       while (this.#running.size || (this.#waiting.size && !failure)) {
         const ready = failure ? [] : [...this.#waiting.keys()].filter((id) => !this.#isExpected(id));
         // Two that wait for each other would wait forever, so then the first one goes.
-        for (const id of ready.length || this.#running.size || failure ? ready : [...this.#waiting.keys()].slice(0, 1)) begin(id);
+        for (const id of ready.length || this.#running.size || failure
+          ? ready
+          : [...this.#waiting.keys()].slice(0, 1))
+          begin(id);
         await Promise.race(this.#running.values());
       }
     } finally {
@@ -114,11 +152,16 @@ export class Flow {
   #goOn(node, out) {
     let ways = from(this.#flow, node.id, out);
     // "Go on if it fails" without a line for that means the same way as otherwise. What came out says that it failed.
-    if (!ways.length && out === "failed" && ["model", "tool"].includes(node.kind)) ways = from(this.#flow, node.id, "done");
+    if (!ways.length && out === "failed" && ["model", "tool"].includes(node.kind))
+      ways = from(this.#flow, node.id, "done");
     const limited = ways.filter((edge) => edge.max);
     const back = limited.filter(this.#isOpen);
     const taken = back.length ? back : ways.filter((edge) => !edge.max);
-    if (!taken.length && limited.length) this.#run.note(`"${node.name}" still says "${out}" after ${limited[0].max} ${limited[0].max === 1 ? "round" : "rounds"}, so the flow stopped trying.`, "warn");
+    if (!taken.length && limited.length)
+      this.#run.note(
+        `"${node.name}" still says "${out}" after ${limited[0].max} ${limited[0].max === 1 ? "round" : "rounds"}, so the flow stopped trying.`,
+        "warn",
+      );
     for (const edge of taken) {
       this.#rounds.set(edge, (this.#rounds.get(edge) ?? 0) + 1);
       this.#waiting.set(edge.to, (this.#waiting.get(edge.to) ?? new Set()).add(node.id));
@@ -136,17 +179,23 @@ export class Flow {
   #behind(sources, seen = new Set()) {
     for (const id of sources) {
       if (seen.has(id)) continue;
-      if (PICKS_THE_WAY.includes(nodeOf(this.#flow, id).kind)) this.#behind(this.#sources.get(id) ?? [], seen);
+      if (PICKS_THE_WAY.includes(nodeOf(this.#flow, id).kind))
+        this.#behind(this.#sources.get(id) ?? [], seen);
       seen.add(id);
     }
     return [...seen];
   }
 
-  #said = (sources) => this.#behind(sources).map((id) => this.#results.get(id)).filter(Boolean).join("\n\n");
+  #said = (sources) =>
+    this.#behind(sources)
+      .map((id) => this.#results.get(id))
+      .filter(Boolean)
+      .join("\n\n");
 
   /** {{check}} is what the last check printed, and {{Check}} the step with exactly that name. */
   async #valueOf(given, sources, item) {
-    const named = !Object.hasOwn(VARIABLES, given) && this.#flow.nodes.find((node) => node.name.trim() === given);
+    const named =
+      !Object.hasOwn(VARIABLES, given) && this.#flow.nodes.find((node) => node.name.trim() === given);
     if (named) return this.#results.get(named.id) ?? "(this step has not run)";
     const name = given.toLowerCase();
     if (name === "request") return this.#run.text;
@@ -161,7 +210,8 @@ export class Flow {
 
   async #fill(text, sources, item) {
     const values = new Map();
-    for (const [, name] of text.matchAll(PLACE)) if (!values.has(name)) values.set(name, await this.#valueOf(name, sources, item));
+    for (const [, name] of text.matchAll(PLACE))
+      if (!values.has(name)) values.set(name, await this.#valueOf(name, sources, item));
     return text.replace(PLACE, (all, name) => values.get(name) ?? all);
   }
 
@@ -174,10 +224,27 @@ export class Flow {
     const said = mentions(prompt);
     const isMain = talkOf(node) === "main";
     const isListed = node.kind === "each" && (node.over ?? "list") === "list"; // each item was taken out of what they said
-    const passed = (isListed ? [] : this.#behind(sources)).map((id) => nodeOf(this.#flow, id)).filter((source) => this.#results.get(source.id) && !said.has("last") && !said.has(source.name.trim().toLowerCase()) && !(isMain && talkOf(source) === "main"));
+    const passed = (isListed ? [] : this.#behind(sources))
+      .map((id) => nodeOf(this.#flow, id))
+      .filter(
+        (source) =>
+          this.#results.get(source.id) &&
+          !said.has("last") &&
+          !said.has(source.name.trim().toLowerCase()) &&
+          !(isMain && talkOf(source) === "main"),
+      );
     const parts = [
-      !knows && !said.has("request") && this.#run.text && (prompt || passed.length ? tagged("request", this.#run.text) : this.#run.text),
-      ...passed.map((source) => tagged("from", short(this.#results.get(source.id), source.kind === "each" ? PASSED_ON_BY_ALL : PASSED_ON), ` step="${source.name.replaceAll('"', "'")}"`)),
+      !knows &&
+        !said.has("request") &&
+        this.#run.text &&
+        (prompt || passed.length ? tagged("request", this.#run.text) : this.#run.text),
+      ...passed.map((source) =>
+        tagged(
+          "from",
+          short(this.#results.get(source.id), source.kind === "each" ? PASSED_ON_BY_ALL : PASSED_ON),
+          ` step="${source.name.replaceAll('"', "'")}"`,
+        ),
+      ),
       item && !said.has("item") && tagged("item", item.text),
       await this.#fill(prompt, sources, item),
     ];
@@ -203,9 +270,20 @@ export class Flow {
     const talk = talkOf(node);
     const files = filesOf(node);
     const model = node.partner ? MIX.slug : (node.model ?? task.models.main);
-    const common = { model, node: node.id, effort: node.effort, readOnly: files === "read", helper: node.helper, mix: node.partner && [node.model ?? task.models.main, node.partner] };
+    const common = {
+      model,
+      node: node.id,
+      effort: node.effort,
+      readOnly: files === "read",
+      helper: node.helper,
+      mix: node.partner && [node.model ?? task.models.main, node.partner],
+    };
     // Earlier attempts can also have been a race, or steps with a conversation of their own.
-    if (node.clean && talk === "main" && (run.firstTurnId || (run.before && (await run.changedFiles("")).length))) {
+    if (
+      node.clean &&
+      talk === "main" &&
+      (run.firstTurnId || (run.before && (await run.changedFiles("")).length))
+    ) {
       await run.startOver(model, node.id);
       this.#asked = false;
     }
@@ -213,8 +291,11 @@ export class Flow {
     const before = node.lock && (await this.#moment());
     const text = [
       await this.#compose(node, sources, { knows: talk === "main" && this.#asked }),
-      this.#feedsList(node.id) && `End with JSON: {"items": ["…", "…"]}. One entry per item, each complete enough to be worked on alone, at most ${MOST_ITEMS}.`,
-    ].filter(Boolean).join("\n\n");
+      this.#feedsList(node.id) &&
+        `End with JSON: {"items": ["…", "…"]}. One entry per item, each complete enough to be worked on alone, at most ${MOST_ITEMS}.`,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     let result;
     if (talk === "main") {
       const images = this.#asked ? [] : run.images;
@@ -222,7 +303,13 @@ export class Flow {
       result = await run.main(text, { name: node.name, images, ...common });
     } else {
       const cwd = files === "copy" ? await this.#copy() : undefined;
-      result = await run.step(node.name, undefined, { text, images: run.images, from: talk === "copy" ? this.#mainNow() : undefined, cwd, ...common });
+      result = await run.step(node.name, undefined, {
+        text,
+        images: run.images,
+        from: talk === "copy" ? this.#mainNow() : undefined,
+        cwd,
+        ...common,
+      });
     }
     this.#results.set(node.id, result.text);
     if (node.lock) await this.#lock(node.id, before);
@@ -255,7 +342,14 @@ export class Flow {
     const all = (await this.#itemsOf(node, sources)).map(readItem);
     const items = all.slice(0, MOST_ITEMS);
     const left = all.slice(MOST_ITEMS);
-    if (left.length) run.note(`"${node.name}" did the first ${MOST_ITEMS} of ${all.length} items. Not done: ${left.map(({ title }) => title).join(", ").slice(0, 600)}`, "warn");
+    if (left.length)
+      run.note(
+        `"${node.name}" did the first ${MOST_ITEMS} of ${all.length} items. Not done: ${left
+          .map(({ title }) => title)
+          .join(", ")
+          .slice(0, 600)}`,
+        "warn",
+      );
     if (!items.length) {
       this.#results.set(node.id, "There was nothing to do.");
       return "done";
@@ -264,7 +358,9 @@ export class Flow {
     this.#share(node.id, together);
     const reports = [];
     const room = Math.min(PASSED_ON / 4, PASSED_ON_BY_ALL / items.length - 100); // every item gets its part, instead of the middle ones none
-    const looked = items.map(({ title, text }) => ({ area: { name: title, where: text === title ? "" : text.slice(0, 300) } }));
+    const looked = items.map(({ title, text }) => ({
+      area: { name: title, where: text === title ? "" : text.slice(0, 300) },
+    }));
     let next = 0;
     const work = async () => {
       while (next < items.length) {
@@ -272,7 +368,17 @@ export class Flow {
         const item = items[n];
         const cwd = files === "copy" ? await this.#copy() : undefined;
         const text = await this.#compose(node, sources, { item });
-        const said = await run.step(`${node.name}: ${item.title}`, undefined, { text, cwd, model: node.model, node: node.id, effort: node.effort, readOnly: files === "read", optional: true }).catch((error) => (run.signal.throwIfAborted(), { text: `Failed: ${error.message}` }));
+        const said = await run
+          .step(`${node.name}: ${item.title}`, undefined, {
+            text,
+            cwd,
+            model: node.model,
+            node: node.id,
+            effort: node.effort,
+            readOnly: files === "read",
+            optional: true,
+          })
+          .catch((error) => (run.signal.throwIfAborted(), { text: `Failed: ${error.message}` }));
         Object.assign(looked[n], said);
         reports[n] = `## ${item.title}\n${short(said.text || "It did not finish.", room)}`;
       }
@@ -281,22 +387,61 @@ export class Flow {
       await Promise.all(Array.from({ length: together }, work));
     } finally {
       // In an engagement, each item is a part of the target. Coverage shows what became of it, also after a stop.
-      if (run.task.engagementId && !["open", "confirmed"].includes(node.over)) this.#app.security.addCoverage(run.task, looked);
+      if (run.task.engagementId && !["open", "confirmed"].includes(node.over))
+        this.#app.security.addCoverage(run.task, looked);
     }
-    this.#results.set(node.id, [...reports, ...(left.length ? [`## Not done\n${left.length} more items: ${left.map(({ title }) => title).join(", ").slice(0, 2000)}`] : [])].join("\n\n"));
+    this.#results.set(
+      node.id,
+      [
+        ...reports,
+        ...(left.length
+          ? [
+              `## Not done\n${left.length} more items: ${left
+                .map(({ title }) => title)
+                .join(", ")
+                .slice(0, 2000)}`,
+            ]
+          : []),
+      ].join("\n\n"),
+    );
     return "done";
   }
 
   async #itemsOf({ over = "list", lines = "" }, sources) {
     const { task } = this.#run;
-    const findings = (status) => this.#app.security.findings().filter((finding) => finding.engagementId === task.engagementId && finding.status === status).map(({ id, title, target, severity, description, steps, remediation }) => ({ title, id, target, severity, description, steps, remediation }));
-    if (over === "lines") return lines.split("\n").map((line) => line.trim()).filter(Boolean);
+    const findings = (status) =>
+      this.#app.security
+        .findings()
+        .filter((finding) => finding.engagementId === task.engagementId && finding.status === status)
+        .map(({ id, title, target, severity, description, steps, remediation }) => ({
+          title,
+          id,
+          target,
+          severity,
+          description,
+          steps,
+          remediation,
+        }));
+    if (over === "lines")
+      return lines
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
     if (over === "files") return this.#run.changedFiles();
     if (over === "open") return findings("unverified");
     if (over === "confirmed") return findings("confirmed");
-    const before = this.#behind(sources).map((id) => nodeOf(this.#flow, id)).filter(({ kind }) => !PICKS_THE_WAY.includes(kind));
-    const lists = before.map(({ id, kind }) => listIn(kind === "start" ? this.#run.text : (this.#results.get(id) ?? ""))).filter(Boolean);
-    if (!lists.length) throw new Error(before.some(({ kind }) => kind === "start") ? "Your request has no list to work on. Write one item per line, each with a dash in front." : "The step before did not give a list to work on.");
+    const before = this.#behind(sources)
+      .map((id) => nodeOf(this.#flow, id))
+      .filter(({ kind }) => !PICKS_THE_WAY.includes(kind));
+    const lists = before
+      .map(({ id, kind }) => listIn(kind === "start" ? this.#run.text : (this.#results.get(id) ?? "")))
+      .filter(Boolean);
+    if (!lists.length)
+      throw new Error(
+        before.some(({ kind }) => kind === "start")
+          ? "Your request has no list to work on. Write one item per line, each with a dash in front."
+          : "The step before did not give a list to work on.",
+      );
     return lists.flat();
   }
 
@@ -305,15 +450,32 @@ export class Flow {
     const models = node.models.filter(Boolean);
     this.#share(node.id, models.length);
     const text = await this.#compose(node, sources);
-    const { finished, advice } = await this.#app.modes.race(run, { models, text, judge: node.judge ?? run.task.models.main, node: node.id, firstWins: node.pick === "first" });
+    const { finished, advice } = await this.#app.modes.race(run, {
+      models,
+      text,
+      judge: node.judge ?? run.task.models.main,
+      node: node.id,
+      firstWins: node.pick === "first",
+    });
     const passed = finished.filter((result) => result.check !== false);
     let pick = finished.find((result) => result.letter === advice?.best) ?? passed[0];
     if (node.pick === "me") {
-      const about = finished.map(({ letter, model, check, stats }) => `${letter}: ${model}, ${stats.length} ${stats.length === 1 ? "file" : "files"}${check === undefined ? "" : check ? ", passes your check" : ", fails your check"}${advice?.notes?.[letter] ? `. ${advice.notes[letter]}` : ""}`).join("\n");
-      const answer = await this.#question(node, "Which result should be used?", finished.map((result) => `Use ${result.letter}`), `${about}${advice?.why ? `\n\n${advice.why}` : ""}`);
+      const about = finished
+        .map(
+          ({ letter, model, check, stats }) =>
+            `${letter}: ${model}, ${stats.length} ${stats.length === 1 ? "file" : "files"}${check === undefined ? "" : check ? ", passes your check" : ", fails your check"}${advice?.notes?.[letter] ? `. ${advice.notes[letter]}` : ""}`,
+        )
+        .join("\n");
+      const answer = await this.#question(
+        node,
+        "Which result should be used?",
+        finished.map((result) => `Use ${result.letter}`),
+        `${about}${advice?.why ? `\n\n${advice.why}` : ""}`,
+      );
       pick = finished.find((result) => answer.startsWith(`Use ${result.letter}`));
     }
-    if (!pick) throw new Error(`"${node.name}" has no result to keep: ${advice?.why ?? "nobody passed the check."}`);
+    if (!pick)
+      throw new Error(`"${node.name}" has no result to keep: ${advice?.why ?? "nobody passed the check."}`);
     await this.#app.modes.adopt(run.task, pick);
     run.firstTurnId = pick.turnId; // so that Undo and a fresh start take the winner's work back as well
     this.#asked = true; // the winner's conversation is the main one now
@@ -323,8 +485,15 @@ export class Flow {
 
   async _check(node) {
     const command = node.command?.trim() || this.#run.task.check;
-    if (!command) throw new Error(`"${node.name}" has no command. Write one in the flow, or set "Done when this passes".`);
-    const { passed, output } = await this.#run.check({ command, node: node.id, shouldFail: Boolean(node.expectFail) });
+    if (!command)
+      throw new Error(
+        `"${node.name}" has no command. Write one in the flow, or set "Done when this passes".`,
+      );
+    const { passed, output } = await this.#run.check({
+      command,
+      node: node.id,
+      shouldFail: Boolean(node.expectFail),
+    });
     this.#check = short(output, 8000);
     this.#results.set(node.id, `${passed ? "Passed" : "Failed"}: ${command}\n\n${this.#check}`);
     return passed ? "passed" : "failed";
@@ -333,7 +502,10 @@ export class Flow {
   async _decide(node, sources) {
     const answers = answersOf(node);
     const question = `${await this.#compose(node, sources)}\n\nLook for yourself where you can. End with JSON: {"answer": ${answers.map((answer) => JSON.stringify(answer)).join(" or ")}, "why": "one or two sentences"}`;
-    const { answer, why } = await this.#run.judge(node.name, undefined, question, { model: node.model, node: node.id });
+    const { answer, why } = await this.#run.judge(node.name, undefined, question, {
+      model: node.model,
+      node: node.id,
+    });
     const out = answers.find((other) => other.toLowerCase() === String(answer).trim().toLowerCase());
     if (!out) throw new Error(`"${node.name}" gave no clear answer.`);
     this.#results.set(node.id, `${out}. ${why ?? ""}`.trim());
@@ -343,8 +515,18 @@ export class Flow {
   async #question(node, question, options, about) {
     const main = this.#run.task.lanes.find((lane) => lane.key === "main") ?? { key: "main" };
     const step = this.#run.begin(node.name, undefined, node.id);
-    const answer = await this.#app.tasks.askYou(this.#run.task, main, { question, options, about: about?.slice(0, 20_000), choose: true }, this.#run.signal, { lasting: true });
-    this.#run.show(step, { status: answer ? "done" : "failed", ms: Date.now() - step.at, note: answer ? answer.split("\n")[0] : "No answer" });
+    const answer = await this.#app.tasks.askYou(
+      this.#run.task,
+      main,
+      { question, options, about: about?.slice(0, 20_000), choose: true },
+      this.#run.signal,
+      { lasting: true },
+    );
+    this.#run.show(step, {
+      status: answer ? "done" : "failed",
+      ms: Date.now() - step.at,
+      note: answer ? answer.split("\n")[0] : "No answer",
+    });
     this.#run.signal.throwIfAborted();
     if (!answer) throw new Error("You did not want to go on here.");
     return answer;
@@ -352,7 +534,12 @@ export class Flow {
 
   async _ask(node, sources) {
     const answers = answersOf(node);
-    const answer = await this.#question(node, (await this.#fill(node.prompt ?? "", sources)) || "Go on?", answers, this.#said(sources));
+    const answer = await this.#question(
+      node,
+      (await this.#fill(node.prompt ?? "", sources)) || "Go on?",
+      answers,
+      this.#said(sources),
+    );
     const [choice, ...words] = answer.split("\n");
     this.#comment = words.join("\n").trim();
     this.#results.set(node.id, this.#comment && `The user adds: ${this.#comment}`);
@@ -363,11 +550,18 @@ export class Flow {
     const run = this.#run;
     const { task } = run;
     const args = {};
-    for (const [name, value] of Object.entries(node.args ?? {})) args[name] = typeof value === "string" ? await this.#fill(value, sources) : value;
+    for (const [name, value] of Object.entries(node.args ?? {}))
+      args[name] = typeof value === "string" ? await this.#fill(value, sources) : value;
     const step = run.begin(node.name, undefined, node.id);
-    const lane = task.lanes.find((entry) => entry.key === "main") ?? { key: "main", model: "the app", cwd: task.cwd };
+    const lane = task.lanes.find((entry) => entry.key === "main") ?? {
+      key: "main",
+      model: "the app",
+      cwd: task.cwd,
+    };
     try {
-      const { text } = await this.#app.tools.call(task, { ...lane, model: "the app" }, node.tool, args, { signal: run.signal });
+      const { text } = await this.#app.tools.call(task, { ...lane, model: "the app" }, node.tool, args, {
+        signal: run.signal,
+      });
       run.show(step, { status: "done", ms: Date.now() - step.at, output: text.slice(0, 4000) });
       this.#results.set(node.id, text);
       return "done";
@@ -384,15 +578,36 @@ export class Flow {
     const { modes, security } = this.#app;
     const { task, signal } = this.#run;
     const wanted = node.retest ? "confirmed" : "unverified";
-    const open = security.findings().filter((finding) => finding.engagementId === task.engagementId && finding.status === wanted);
+    const open = security
+      .findings()
+      .filter((finding) => finding.engagementId === task.engagementId && finding.status === wanted);
     const check = ({ id }) =>
-      modes.verify(this.#run, security.finding(id), { retest: Boolean(node.retest), model: node.model ?? task.models.main, node: node.id }).catch((error) => {
-        signal.throwIfAborted();
-        security.setFinding(id, { status: wanted, by: "the app", note: `Could not be checked: ${error.message}` });
-      });
+      modes
+        .verify(this.#run, security.finding(id), {
+          retest: Boolean(node.retest),
+          model: node.model ?? task.models.main,
+          node: node.id,
+        })
+        .catch((error) => {
+          signal.throwIfAborted();
+          security.setFinding(id, {
+            status: wanted,
+            by: "the app",
+            note: `Could not be checked: ${error.message}`,
+          });
+        });
     await this.#run.together(open, check, VERIFY_AT_ONCE);
     signal.throwIfAborted();
-    this.#results.set(node.id, open.map(({ id }) => security.finding(id)).map((finding) => `- [${finding.status}] ${finding.severity}: ${finding.title} (${finding.target}). ${finding.history.at(-1).note}`).join("\n") || "There were no findings to check.");
+    this.#results.set(
+      node.id,
+      open
+        .map(({ id }) => security.finding(id))
+        .map(
+          (finding) =>
+            `- [${finding.status}] ${finding.severity}: ${finding.title} (${finding.target}). ${finding.history.at(-1).note}`,
+        )
+        .join("\n") || "There were no findings to check.",
+    );
     return "done";
   }
 
@@ -405,8 +620,10 @@ export class Flow {
 
   async #moment() {
     const { task } = this.#run;
-    if (["full", "bypass"].includes(task.access)) throw new Error("Files can only be locked inside the sandbox. Choose another access level.");
-    if (!this.#run.before) throw new Error(`Locking files needs a checkpoint of the folder, and that failed: ${this.#run.noUndo}`);
+    if (["full", "bypass"].includes(task.access))
+      throw new Error("Files can only be locked inside the sandbox. Choose another access level.");
+    if (!this.#run.before)
+      throw new Error(`Locking files needs a checkpoint of the folder, and that failed: ${this.#run.noUndo}`);
     return this.#app.snapshots.take(task.cwd, this.#run.before);
   }
 
@@ -415,16 +632,26 @@ export class Flow {
     const { snapshots, tasks } = this.#app;
     const { task } = this.#run;
     const now = await snapshots.take(task.cwd, before);
-    const files = (await snapshots.diff(task.cwd, before, now, "--name-only", "--no-renames", "--diff-filter=d", "-z")).split("\0").filter(Boolean);
+    const files = (
+      await snapshots.diff(task.cwd, before, now, "--name-only", "--no-renames", "--diff-filter=d", "-z")
+    )
+      .split("\0")
+      .filter(Boolean);
     if (!files.length) return;
     this.#locked.push({ id, files, at: now });
-    await tasks.lock(task, this.#locked.flatMap((entry) => entry.files));
+    await tasks.lock(
+      task,
+      this.#locked.flatMap((entry) => entry.files),
+    );
   }
 
   async #release(id) {
     if (!this.#locked.some((entry) => entry.id === id)) return;
     this.#locked = this.#locked.filter((entry) => entry.id !== id);
-    await this.#app.tasks.lock(this.#run.task, this.#locked.flatMap((entry) => entry.files));
+    await this.#app.tasks.lock(
+      this.#run.task,
+      this.#locked.flatMap((entry) => entry.files),
+    );
   }
 
   async #unlock(failure) {
@@ -434,8 +661,16 @@ export class Flow {
     try {
       if (failure) return;
       for (const { files, at } of this.#locked) {
-        const touched = await snapshots.diff(task.cwd, at, await snapshots.take(task.cwd, at), "--name-only", "--", ...files);
-        if (touched.trim()) throw new Error(`Locked files changed anyway, so this result proves nothing: ${touched.trim()}`);
+        const touched = await snapshots.diff(
+          task.cwd,
+          at,
+          await snapshots.take(task.cwd, at),
+          "--name-only",
+          "--",
+          ...files,
+        );
+        if (touched.trim())
+          throw new Error(`Locked files changed anyway, so this result proves nothing: ${touched.trim()}`);
       }
     } finally {
       await tasks.lock(task, []);

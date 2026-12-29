@@ -18,12 +18,82 @@ const SETTLED = 400; // a page without a request for so long is done
 const PATIENCE = 8000;
 const LOAD_LIMIT = 30_000;
 const OUTLINE = 12_000; // characters
-const USABLE = new Set(["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "slider", "spinbutton", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "treeitem", "listbox", "DisclosureTriangle", "PopUpButton", "ColorWell", "Date", "DateTime", "InputTime"]);
-const QUIET = new Set(["none", "generic", "InlineTextBox", "LineBreak", "ListMarker", "RootWebArea", "Section", "LayoutTable", "LayoutTableRow", "LayoutTableCell", "group", "paragraph", "strong", "emphasis", "code", "mark", "superscript", "subscript", "time", "FigureCaption", "LabelText", "Legend", "Pre", "list", "definition", "term", "DescriptionList", "blockquote", "Abbr", "rowgroup", "tablist", "menubar", "toolbar", "Iframe", "IframePresentational", "StaticText"]);
+const USABLE = new Set([
+  "button",
+  "link",
+  "textbox",
+  "searchbox",
+  "combobox",
+  "checkbox",
+  "radio",
+  "switch",
+  "slider",
+  "spinbutton",
+  "tab",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "option",
+  "treeitem",
+  "listbox",
+  "DisclosureTriangle",
+  "PopUpButton",
+  "ColorWell",
+  "Date",
+  "DateTime",
+  "InputTime",
+]);
+const QUIET = new Set([
+  "none",
+  "generic",
+  "InlineTextBox",
+  "LineBreak",
+  "ListMarker",
+  "RootWebArea",
+  "Section",
+  "LayoutTable",
+  "LayoutTableRow",
+  "LayoutTableCell",
+  "group",
+  "paragraph",
+  "strong",
+  "emphasis",
+  "code",
+  "mark",
+  "superscript",
+  "subscript",
+  "time",
+  "FigureCaption",
+  "LabelText",
+  "Legend",
+  "Pre",
+  "list",
+  "definition",
+  "term",
+  "DescriptionList",
+  "blockquote",
+  "Abbr",
+  "rowgroup",
+  "tablist",
+  "menubar",
+  "toolbar",
+  "Iframe",
+  "IframePresentational",
+  "StaticText",
+]);
 
 const CHROMES = {
-  darwin: ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"],
-  win32: ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"],
+  darwin: [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+  ],
+  win32: [
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  ],
   linux: ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"],
 };
 
@@ -36,10 +106,15 @@ async function endLeftover(profile) {
     return; // nobody holds it
   }
   // By now, the number can belong to another program.
-  const isIt = () => promisify(execFile)("ps", ["-ww", "-o", "command=", "-p", holder]).then(({ stdout }) => stdout.includes(`--user-data-dir=${profile} `), () => false);
+  const isIt = () =>
+    promisify(execFile)("ps", ["-ww", "-o", "command=", "-p", holder]).then(
+      ({ stdout }) => stdout.includes(`--user-data-dir=${profile} `),
+      () => false,
+    );
   if (await isIt()) process.kill(Number(holder), "SIGKILL");
   for (let i = 0; i < 50 && (await isIt()); i++) await sleep(100);
-  for (const name of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) fs.rmSync(path.join(profile, name), { force: true });
+  for (const name of ["SingletonLock", "SingletonCookie", "SingletonSocket"])
+    fs.rmSync(path.join(profile, name), { force: true });
 }
 
 /** Chrome in the background, for the app without its desktop shell. */
@@ -60,9 +135,27 @@ class Chrome {
 
   async #start(profile) {
     const program = Chrome.find();
-    if (!program) throw new No("There is no browser here. Install Google Chrome, or use the desktop app, which brings its own.");
+    if (!program)
+      throw new No(
+        "There is no browser here. Install Google Chrome, or use the desktop app, which brings its own.",
+      );
     await endLeftover(profile);
-    const child = (this.#child = spawn(program, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-features=PreconnectToSearch", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--window-size=1280,860"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: cleanEnv(process.env) }));
+    const child = (this.#child = spawn(
+      program,
+      [
+        "--headless=new",
+        "--remote-debugging-pipe",
+        `--user-data-dir=${profile}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--disable-background-networking",
+        "--disable-features=PreconnectToSearch",
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--window-size=1280,860",
+      ],
+      { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: cleanEnv(process.env) },
+    ));
     let rest = "";
     child.stdio[4].setEncoding("utf8").on("data", (chunk) => {
       const parts = (rest + chunk).split("\0");
@@ -100,12 +193,23 @@ class Chrome {
 
   /** -> { send, close } for one page of its own */
   async open(profile, gate, hear) {
-    if (!this.#child) await (this.#starting ??= this.#start(profile).finally(() => (this.#starting = undefined)));
-    const { browserContextId } = await this.send("Target.createBrowserContext", { disposeOnDetach: true, proxyServer: `http://127.0.0.1:${gate.port}`, proxyBypassList: "<-loopback>" });
+    if (!this.#child)
+      await (this.#starting ??= this.#start(profile).finally(() => (this.#starting = undefined)));
+    const { browserContextId } = await this.send("Target.createBrowserContext", {
+      disposeOnDetach: true,
+      proxyServer: `http://127.0.0.1:${gate.port}`,
+      proxyBypassList: "<-loopback>",
+    });
     const { targetId } = await this.send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await this.send("Target.attachToTarget", { targetId, flatten: true });
     this.#sessions.set(sessionId, hear);
-    return { send: (method, params) => this.send(method, params, sessionId), close: () => (this.#sessions.delete(sessionId), this.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {})) };
+    return {
+      send: (method, params) => this.send(method, params, sessionId),
+      close: () => (
+        this.#sessions.delete(sessionId),
+        this.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {})
+      ),
+    };
   }
 
   stop() {
@@ -114,7 +218,10 @@ class Chrome {
 }
 
 const short = (text, limit = 120) => (text.length > limit ? `${text.slice(0, limit)}…` : text);
-const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+const oneLine = (text) =>
+  String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
 
 export class Browsers {
   #app;
@@ -128,7 +235,9 @@ export class Browsers {
 
   constructor(app) {
     this.#app = app;
-    app.shell?.events.on("browser", ({ id, method, params }) => (method === "gone" ? this.#drop(id) : this.#pages.get(id)?.hear(method, params)));
+    app.shell?.events.on("browser", ({ id, method, params }) =>
+      method === "gone" ? this.#drop(id) : this.#pages.get(id)?.hear(method, params),
+    );
   }
 
   /** Steps that work side by side have a page each, or one would click on what another one opened. */
@@ -146,7 +255,11 @@ export class Browsers {
     const id = this.#idOf(task, lane);
     const known = this.#pages.get(id);
     if (!known) {
-      if (!this.#opening.has(id)) this.#opening.set(id, this.#open(id, task).finally(() => this.#opening.delete(id)));
+      if (!this.#opening.has(id))
+        this.#opening.set(
+          id,
+          this.#open(id, task).finally(() => this.#opening.delete(id)),
+        );
       return this.#opening.get(id);
     }
     known.usedAt = Date.now();
@@ -158,7 +271,9 @@ export class Browsers {
   /** What an engagement allows right now. It can change while a page is open. */
   #scopeOf(task) {
     const engagement = this.#app.security.engagementOf(task);
-    return engagement ? { domains: parseScope(engagement.scope, engagement.exclude), passive: Boolean(engagement.passive) } : {};
+    return engagement
+      ? { domains: parseScope(engagement.scope, engagement.exclude), passive: Boolean(engagement.passive) }
+      : {};
   }
 
   /** One way out for each set of sign-ins. It asks for the scope anew every time, so a change counts at once. */
@@ -171,13 +286,18 @@ export class Browsers {
         if (engagement) return new Target(engagement, { ownPort }).addresses(host, port);
         if (!local.has(`${host}:${port}`)) return publicAddresses(host);
         const list = await dns.lookup(host, { all: true });
-        if (port === ownPort && list.some(({ address }) => isHere(address))) throw new No("That is this app itself.");
+        if (port === ownPort && list.some(({ address }) => isHere(address)))
+          throw new No("That is this app itself.");
         return list;
       };
       const refused = (host, port, why) => {
-        for (const page of this.#pages.values()) if (page.profile === profile) page.hear("unreached", { host, port, why });
+        for (const page of this.#pages.values())
+          if (page.profile === profile) page.hear("unreached", { host, port, why });
       };
-      this.#gates.set(profile, openGate({ addressesOf, refused }).then((gate) => ({ ...gate, local })));
+      this.#gates.set(
+        profile,
+        openGate({ addressesOf, refused }).then((gate) => ({ ...gate, local })),
+      );
     }
     return this.#gates.get(profile);
   }
@@ -195,9 +315,15 @@ export class Browsers {
     try {
       if (shell) {
         await shell.call("browserOpen", id, rules);
-        await page.start({ send: (method, params) => shell.call("browserCdp", id, method, params), close: () => shell.call("browserClose", id), rules: (changed) => shell.call("browserRules", id, changed) });
+        await page.start({
+          send: (method, params) => shell.call("browserCdp", id, method, params),
+          close: () => shell.call("browserClose", id),
+          rules: (changed) => shell.call("browserRules", id, changed),
+        });
       } else {
-        const driver = await this.#chrome.open(path.join(store.dir, "browser"), gate, (method, params) => page.hear(method, params));
+        const driver = await this.#chrome.open(path.join(store.dir, "browser"), gate, (method, params) =>
+          page.hear(method, params),
+        );
         await page.start({ ...driver, isGuarded: true });
       }
     } catch (error) {
@@ -212,7 +338,12 @@ export class Browsers {
     const { local } = await this.#gates.get(page.profile);
     local.add(place);
     page.local.add(place);
-    for (const other of this.#pages.values()) if (other.profile === page.profile) await other.follow({ local: [...other.local], closed: [...local].filter((entry) => !other.local.has(entry)) });
+    for (const other of this.#pages.values())
+      if (other.profile === page.profile)
+        await other.follow({
+          local: [...other.local],
+          closed: [...local].filter((entry) => !other.local.has(entry)),
+        });
   }
 
   /** The work is done, so its pages need not go on drawing. */
@@ -223,7 +354,9 @@ export class Browsers {
   /** What the panel shows: which tasks have a page open, and where it is. */
   view() {
     const pages = [...this.#pages].sort(([, a], [, b]) => a.usedAt - b.usedAt); // the latest one of a task wins
-    return Object.fromEntries(pages.map(([id, page]) => [page.task.id, { id, url: page.url, title: page.title }]));
+    return Object.fromEntries(
+      pages.map(([id, page]) => [page.task.id, { id, url: page.url, title: page.title }]),
+    );
   }
   #tell = () => this.#app.emit("patch", { patch: { browsing: this.view() } });
 
@@ -242,7 +375,11 @@ export class Browsers {
 
   stop() {
     this.#chrome.stop();
-    for (const gate of this.#gates.values()) gate.then(({ close }) => close(), () => {});
+    for (const gate of this.#gates.values())
+      gate.then(
+        ({ close }) => close(),
+        () => {},
+      );
   }
 }
 
@@ -282,8 +419,13 @@ class Page {
 
   async start(driver) {
     this.#driver = driver;
-    await Promise.all(["Page.enable", "Runtime.enable", "Network.enable", "DOM.enable", "Accessibility.enable"].map((method) => this.send(method)));
-    if (driver.isGuarded) await this.send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
+    await Promise.all(
+      ["Page.enable", "Runtime.enable", "Network.enable", "DOM.enable", "Accessibility.enable"].map(
+        (method) => this.send(method),
+      ),
+    );
+    if (driver.isGuarded)
+      await this.send("Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
     await this.wake();
   }
 
@@ -305,7 +447,12 @@ class Page {
     if (method === "Network.requestWillBeSent") {
       this.#lastRequest = Date.now();
       if (params.type !== "WebSocket") this.#pending.add(params.requestId);
-      this.requests.push({ id: params.requestId, method: params.request.method, url: params.request.url, type: params.type });
+      this.requests.push({
+        id: params.requestId,
+        method: params.request.method,
+        url: params.request.url,
+        type: params.type,
+      });
       if (this.requests.length > 400) this.requests.splice(0, 100);
     } else if (method === "Network.responseReceived") {
       const known = this.requests.findLast((request) => request.id === params.requestId);
@@ -327,25 +474,39 @@ class Page {
       this.url = params.url;
       this.#changed();
     } else if (method === "Runtime.consoleAPICalled" || method === "Runtime.exceptionThrown") {
-      const text = params.exceptionDetails ? (params.exceptionDetails.exception?.description ?? params.exceptionDetails.text) : params.args.map((arg) => arg.value ?? arg.description ?? "").join(" ");
+      const text = params.exceptionDetails
+        ? (params.exceptionDetails.exception?.description ?? params.exceptionDetails.text)
+        : params.args.map((arg) => arg.value ?? arg.description ?? "").join(" ");
       this.console.push(`${params.type ?? "error"}: ${short(String(text), 400)}`);
       if (this.console.length > 200) this.console.splice(0, 50);
     } else if (method === "Page.javascriptDialogOpening") {
       const accept = params.type === "alert" || this.#acceptNext;
       this.#acceptNext = false;
-      this.notes.push(`The page asked (${params.type}): "${short(oneLine(params.message), 300)}". It was ${accept ? "accepted" : "dismissed. To accept such a question, repeat the action with accept: true"}.`);
+      this.notes.push(
+        `The page asked (${params.type}): "${short(oneLine(params.message), 300)}". It was ${accept ? "accepted" : "dismissed. To accept such a question, repeat the action with accept: true"}.`,
+      );
       this.send("Page.handleJavaScriptDialog", { accept }).catch(() => {});
     } else if (method === "refused") this.notes.push(`Blocked: ${params.host}. ${params.why}`);
     else if (method === "unreached") {
       // Pages with the same sign-ins share a gate, and a browser asks for things of its own as well.
-      const isMine = this.requests.slice(-100).some(({ url }) => URL.parse(url)?.hostname.replace(/^\[|\]$/g, "") === params.host);
+      const isMine = this.requests
+        .slice(-100)
+        .some(({ url }) => URL.parse(url)?.hostname.replace(/^\[|\]$/g, "") === params.host);
       if (isMine) this.notes.push(`Not reached: ${params.host}:${params.port}. ${params.why}`);
-    }
-    else if (method === "download") this.notes.push(`The page offered a download that was not saved: ${params.name} (${params.size} bytes) from ${short(params.url, 200)}`);
+    } else if (method === "download")
+      this.notes.push(
+        `The page offered a download that was not saved: ${params.name} (${params.size} bytes) from ${short(params.url, 200)}`,
+      );
     else if (method === "Fetch.requestPaused") this.#judge(params);
     else if (method === "Fetch.authRequired") {
       const { name: username, password } = this.#rules.gate;
-      this.send("Fetch.continueWithAuth", { requestId: params.requestId, authChallengeResponse: params.authChallenge.source === "Proxy" ? { response: "ProvideCredentials", username, password } : { response: "CancelAuth" } }).catch(() => {});
+      this.send("Fetch.continueWithAuth", {
+        requestId: params.requestId,
+        authChallengeResponse:
+          params.authChallenge.source === "Proxy"
+            ? { response: "ProvideCredentials", username, password }
+            : { response: "CancelAuth" },
+      }).catch(() => {});
     }
   }
 
@@ -353,25 +514,37 @@ class Page {
   #judge({ requestId, request }) {
     const why = refusal(request, this.#rules);
     if (why) this.notes.push(`Blocked: ${short(URL.parse(request.url)?.host || request.url, 100)}. ${why}`);
-    this.send(why ? "Fetch.failRequest" : "Fetch.continueRequest", { requestId, ...(why && { errorReason: "BlockedByClient" }) }).catch(() => {});
+    this.send(why ? "Fetch.failRequest" : "Fetch.continueRequest", {
+      requestId,
+      ...(why && { errorReason: "BlockedByClient" }),
+    }).catch(() => {});
   }
 
   /** Waits until nothing loads any more, but not forever: some pages never stop. */
   async settle(signal) {
     const until = Date.now() + PATIENCE;
     await sleep(120, undefined, { signal });
-    while (Date.now() < until && (!this.#isParsed || this.#pending.size || Date.now() - this.#lastRequest < SETTLED)) await sleep(80, undefined, { signal });
+    while (
+      Date.now() < until &&
+      (!this.#isParsed || this.#pending.size || Date.now() - this.#lastRequest < SETTLED)
+    )
+      await sleep(80, undefined, { signal });
   }
 
   async goto(url, signal) {
-    const { errorText } = await Promise.race([this.send("Page.navigate", { url }), sleep(LOAD_LIMIT, { errorText: "it took longer than 30 seconds" }, { signal })]);
-    if (errorText && errorText !== "net::ERR_ABORTED") throw new No(`The page did not open: ${this.notes.splice(0).join(" ") || errorText}`);
+    const { errorText } = await Promise.race([
+      this.send("Page.navigate", { url }),
+      sleep(LOAD_LIMIT, { errorText: "it took longer than 30 seconds" }, { signal }),
+    ]);
+    if (errorText && errorText !== "net::ERR_ABORTED")
+      throw new No(`The page did not open: ${this.notes.splice(0).join(" ") || errorText}`);
     await this.settle(signal);
   }
 
   async back(signal) {
     const { currentIndex, entries } = await this.send("Page.getNavigationHistory");
-    if (currentIndex < 1 || entries[currentIndex - 1].url === "about:blank") throw new No("There is no page before this one.");
+    if (currentIndex < 1 || entries[currentIndex - 1].url === "about:blank")
+      throw new No("There is no page before this one.");
     await this.send("Page.navigateToHistoryEntry", { entryId: entries[currentIndex - 1].id });
     await this.settle(signal);
   }
@@ -389,7 +562,17 @@ class Page {
   async #lines() {
     const { nodes } = await this.send("Accessibility.getFullAXTree");
     const byId = new Map(nodes.map((node) => [node.nodeId, node]));
-    const nameless = await this.#hintsFor(nodes.filter((node) => !node.ignored && USABLE.has(node.role?.value) && !oneLine(node.name?.value) && node.backendDOMNodeId).slice(0, 40));
+    const nameless = await this.#hintsFor(
+      nodes
+        .filter(
+          (node) =>
+            !node.ignored &&
+            USABLE.has(node.role?.value) &&
+            !oneLine(node.name?.value) &&
+            node.backendDOMNodeId,
+        )
+        .slice(0, 40),
+    );
     const lines = [];
     let text = "";
     const flush = () => (oneLine(text) && lines.push(oneLine(text)), (text = ""));
@@ -401,7 +584,14 @@ class Page {
       const children = () => node.childIds?.forEach((id) => visit(byId.get(id), depth + 1, inside));
       if (node.ignored) return children();
       if (role === "StaticText") return void (text += inside ? "" : `${node.name?.value ?? ""} `);
-      if (role === "heading") return flush(), void (name && lines.push(`${"#".repeat(Math.min(6, prop(node, "level") ?? 2))} ${name}`), node.childIds?.forEach((id) => visit(byId.get(id), depth + 1, true)));
+      if (role === "heading")
+        return (
+          flush(),
+          void (
+            name && lines.push(`${"#".repeat(Math.min(6, prop(node, "level") ?? 2))} ${name}`),
+            node.childIds?.forEach((id) => visit(byId.get(id), depth + 1, true))
+          )
+        );
       if (USABLE.has(role) && node.backendDOMNodeId) {
         flush();
         const value = oneLine(node.value?.value);
@@ -419,10 +609,15 @@ class Page {
         ].filter(Boolean);
         const url = role === "link" && prop(node, "url");
         const own = !name && nameless.get(node.backendDOMNodeId);
-        lines.push(`[${this.#numberOf(node.backendDOMNodeId, role, name || own || "")}] ${role} ${JSON.stringify(short(name, 160))}${own ? ` {${own}}` : ""}${value && value !== name ? ` = ${isSecret ? "(hidden)" : JSON.stringify(short(value, 160))}` : ""}${states.length ? ` (${states.join(", ")})` : ""}${url ? ` -> ${this.#near(url)}` : ""}`);
-        return ["combobox", "listbox", "link", "treeitem", "tab"].includes(role) ? node.childIds?.forEach((id) => visit(byId.get(id), depth + 1, true)) : undefined;
+        lines.push(
+          `[${this.#numberOf(node.backendDOMNodeId, role, name || own || "")}] ${role} ${JSON.stringify(short(name, 160))}${own ? ` {${own}}` : ""}${value && value !== name ? ` = ${isSecret ? "(hidden)" : JSON.stringify(short(value, 160))}` : ""}${states.length ? ` (${states.join(", ")})` : ""}${url ? ` -> ${this.#near(url)}` : ""}`,
+        );
+        return ["combobox", "listbox", "link", "treeitem", "tab"].includes(role)
+          ? node.childIds?.forEach((id) => visit(byId.get(id), depth + 1, true))
+          : undefined;
       }
-      if (role === "image" || role === "img") return void (name && !inside && (text += `(picture: ${short(name)}) `));
+      if (role === "image" || role === "img")
+        return void (name && !inside && (text += `(picture: ${short(name)}) `));
       if (role === "row") {
         flush();
         const from = lines.length;
@@ -434,11 +629,32 @@ class Page {
         });
         return void lines.splice(from, 0, `| ${cells.join(" | ")} |`);
       }
-      if (["dialog", "alertdialog", "alert", "status", "form", "navigation", "main", "complementary", "banner", "contentinfo", "table", "region", "search"].includes(role) && !inside) {
+      if (
+        [
+          "dialog",
+          "alertdialog",
+          "alert",
+          "status",
+          "form",
+          "navigation",
+          "main",
+          "complementary",
+          "banner",
+          "contentinfo",
+          "table",
+          "region",
+          "search",
+        ].includes(role) &&
+        !inside
+      ) {
         flush();
-        if (name || ["dialog", "alertdialog", "alert"].includes(role)) lines.push(`(${role}${name ? `: ${name}` : ""})`);
+        if (name || ["dialog", "alertdialog", "alert"].includes(role))
+          lines.push(`(${role}${name ? `: ${name}` : ""})`);
       }
-      const isBlock = !QUIET.has(role) || ["paragraph", "Section", "Pre", "blockquote", "term", "definition", "listitem"].includes(role) || role === "listitem";
+      const isBlock =
+        !QUIET.has(role) ||
+        ["paragraph", "Section", "Pre", "blockquote", "term", "definition", "listitem"].includes(role) ||
+        role === "listitem";
       if (isBlock) flush();
       if (role === "listitem" && !inside) text += "- ";
       children();
@@ -447,30 +663,51 @@ class Page {
     visit(nodes[0], 0, false);
     flush();
     // Separators say nothing, and a label right after its field says it twice.
-    return lines.filter((line, n) => /[\p{L}\p{N}]/u.test(line) && !lines[n - 1]?.includes(`${JSON.stringify(line)}`));
+    return lines.filter(
+      (line, n) => /[\p{L}\p{N}]/u.test(line) && !lines[n - 1]?.includes(`${JSON.stringify(line)}`),
+    );
   }
 
   /** What the page's code calls things that have no name for people: { node: "type=password name=pw" } */
   async #hintsFor(nodes) {
-    const described = await Promise.all(nodes.map(({ backendDOMNodeId }) => this.send("DOM.describeNode", { backendNodeId: backendDOMNodeId }).catch(() => undefined)));
-    return new Map(nodes.map(({ backendDOMNodeId }, n) => {
-      const list = described[n]?.node.attributes ?? [];
-      const having = (name) => list.indexOf(name) % 2 === 0 && list[list.indexOf(name) + 1];
-      return [backendDOMNodeId, ["type", "name", "id", "placeholder", "title", "class"].filter(having).slice(0, 2).map((name) => `${name}=${short(having(name), 40)}`).join(" ")];
-    }));
+    const described = await Promise.all(
+      nodes.map(({ backendDOMNodeId }) =>
+        this.send("DOM.describeNode", { backendNodeId: backendDOMNodeId }).catch(() => undefined),
+      ),
+    );
+    return new Map(
+      nodes.map(({ backendDOMNodeId }, n) => {
+        const list = described[n]?.node.attributes ?? [];
+        const having = (name) => list.indexOf(name) % 2 === 0 && list[list.indexOf(name) + 1];
+        return [
+          backendDOMNodeId,
+          ["type", "name", "id", "placeholder", "title", "class"]
+            .filter(having)
+            .slice(0, 2)
+            .map((name) => `${name}=${short(having(name), 40)}`)
+            .join(" "),
+        ];
+      }),
+    );
   }
 
   /** Addresses on the same site are shown without the site. */
   #near(url) {
     const here = URL.parse(this.url);
     const there = URL.parse(url);
-    return short(here && there && here.origin === there.origin ? there.pathname + there.search + there.hash : url, 160);
+    return short(
+      here && there && here.origin === there.origin ? there.pathname + there.search + there.hash : url,
+      160,
+    );
   }
 
   async #describe() {
-    const { result } = await this.send("Runtime.evaluate", { expression: "[document.title, Math.round(scrollY), document.documentElement.scrollHeight, innerHeight]", returnByValue: true });
+    const { result } = await this.send("Runtime.evaluate", {
+      expression: "[document.title, Math.round(scrollY), document.documentElement.scrollHeight, innerHeight]",
+      returnByValue: true,
+    });
     const [title = "", top = 0, height = 0, view = 0] = result.value ?? [];
-    if (title !== this.title) (this.title = title), this.#changed();
+    if (title !== this.title) ((this.title = title), this.#changed());
     return `${this.title || "(no title)"}\n${this.url}${height > view * 1.5 ? `\n(scrolled to ${top} of ${height - view})` : ""}`;
   }
 
@@ -479,8 +716,13 @@ class Page {
   async outline({ find, start = 0 } = {}) {
     const lines = await this.#lines();
     this.#shown = lines;
-    const wanted = String(find ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-    const chosen = wanted.length ? lines.filter((line) => wanted.some((word) => line.toLowerCase().includes(word))) : lines.slice(start);
+    const wanted = String(find ?? "")
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+    const chosen = wanted.length
+      ? lines.filter((line) => wanted.some((word) => line.toLowerCase().includes(word)))
+      : lines.slice(start);
     let size = 0;
     const fits = chosen.findIndex((line) => (size += line.length + 1) > OUTLINE);
     const shown = fits < 0 ? chosen : chosen.slice(0, fits);
@@ -507,15 +749,21 @@ class Page {
 
   element(number) {
     const found = this.#elements.get(Number(number));
-    if (!found) throw new No(`There is nothing with the number ${number} on this page now. Look again with browser_read: numbers change when a page does.`);
+    if (!found)
+      throw new No(
+        `There is nothing with the number ${number} on this page now. Look again with browser_read: numbers change when a page does.`,
+      );
     return found;
   }
 
   /** The middle of an element, once it is in view and nothing lies on top of it. */
   async #pointOf({ node, name }) {
     await this.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: node }).catch(() => {});
-    const { quads } = await this.send("DOM.getContentQuads", { backendNodeId: node }).catch(() => ({ quads: [] }));
-    const quad = quads.find(([x1, y1, x2, , , y3]) => Math.abs(x2 - x1) > 1 && Math.abs(y3 - y1) > 1) ?? quads[0];
+    const { quads } = await this.send("DOM.getContentQuads", { backendNodeId: node }).catch(() => ({
+      quads: [],
+    }));
+    const quad =
+      quads.find(([x1, y1, x2, , , y3]) => Math.abs(x2 - x1) > 1 && Math.abs(y3 - y1) > 1) ?? quads[0];
     if (!quad) throw new No(`"${name}" is not visible right now.`);
     return { x: (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y: (quad[1] + quad[3] + quad[5] + quad[7]) / 4 };
   }
@@ -526,7 +774,9 @@ class Page {
     const at = await this.#pointOf(element);
     const button = right ? "right" : "left";
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
-    for (const clickCount of twice ? [1, 2] : [1]) for (const type of ["mousePressed", "mouseReleased"]) await this.send("Input.dispatchMouseEvent", { type, ...at, button, clickCount });
+    for (const clickCount of twice ? [1, 2] : [1])
+      for (const type of ["mousePressed", "mouseReleased"])
+        await this.send("Input.dispatchMouseEvent", { type, ...at, button, clickCount });
     return element;
   }
 
@@ -537,19 +787,34 @@ class Page {
 
   async #on(number, functionDeclaration, ...args) {
     const { object } = await this.send("DOM.resolveNode", { backendNodeId: this.element(number).node });
-    const { result, exceptionDetails } = await this.send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration, arguments: args.map((value) => ({ value })), returnByValue: true });
-    if (exceptionDetails) throw new No(exceptionDetails.exception?.description?.split("\n")[0] ?? "That did not work on this element.");
+    const { result, exceptionDetails } = await this.send("Runtime.callFunctionOn", {
+      objectId: object.objectId,
+      functionDeclaration,
+      arguments: args.map((value) => ({ value })),
+      returnByValue: true,
+    });
+    if (exceptionDetails)
+      throw new No(
+        exceptionDetails.exception?.description?.split("\n")[0] ?? "That did not work on this element.",
+      );
     return result.value;
   }
 
   async type(number, text, { keep, submit, accept } = {}) {
     const element = this.element(number);
-    const takesText = await this.#on(number, "function () { return this.isContentEditable || this.tagName === 'TEXTAREA' || (this.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/.test(this.type)) }");
+    const takesText = await this.#on(
+      number,
+      "function () { return this.isContentEditable || this.tagName === 'TEXTAREA' || (this.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/.test(this.type)) }",
+    );
     if (!takesText) throw new No(`${element.role} "${element.name}" takes no text.`);
     this.#acceptNext = Boolean(accept);
     await this.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: element.node }).catch(() => {});
     await this.send("DOM.focus", { backendNodeId: element.node }).catch(() => this.click(number));
-    if (!keep) await this.#on(number, "function () { if (this.select) this.select(); else if (this.isContentEditable) document.getSelection().selectAllChildren(this); }");
+    if (!keep)
+      await this.#on(
+        number,
+        "function () { if (this.select) this.select(); else if (this.isContentEditable) document.getSelection().selectAllChildren(this); }",
+      );
     if (!keep && !text) await this.key("Backspace");
     else await this.send("Input.insertText", { text });
     if (submit) await this.key("Enter");
@@ -558,25 +823,65 @@ class Page {
 
   /** An option of a list, by its text or value. */
   async choose(number, option) {
-    const found = await this.#on(number, "function (wanted) { if (this.tagName !== 'SELECT') throw new Error('This is not a simple list. Click it, then click the option.'); const all = [...this.options]; const hit = all.find((o) => o.text.trim() === wanted || o.value === wanted) ?? all.find((o) => o.text.toLowerCase().includes(wanted.toLowerCase())); if (!hit) throw new Error('There is no such option. There are: ' + all.map((o) => o.text.trim()).slice(0, 40).join(', ')); this.value = hit.value; this.dispatchEvent(new Event('input', { bubbles: true })); this.dispatchEvent(new Event('change', { bubbles: true })); return hit.text.trim(); }", String(option));
+    const found = await this.#on(
+      number,
+      "function (wanted) { if (this.tagName !== 'SELECT') throw new Error('This is not a simple list. Click it, then click the option.'); const all = [...this.options]; const hit = all.find((o) => o.text.trim() === wanted || o.value === wanted) ?? all.find((o) => o.text.toLowerCase().includes(wanted.toLowerCase())); if (!hit) throw new Error('There is no such option. There are: ' + all.map((o) => o.text.trim()).slice(0, 40).join(', ')); this.value = hit.value; this.dispatchEvent(new Event('input', { bubbles: true })); this.dispatchEvent(new Event('change', { bubbles: true })); return hit.text.trim(); }",
+      String(option),
+    );
     return found;
   }
 
   async key(name) {
     const [key, ...held] = String(name).split("+").reverse();
-    const codes = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, Space: 32, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
+    const codes = {
+      Enter: 13,
+      Tab: 9,
+      Escape: 27,
+      Backspace: 8,
+      Delete: 46,
+      Space: 32,
+      ArrowUp: 38,
+      ArrowDown: 40,
+      ArrowLeft: 37,
+      ArrowRight: 39,
+      Home: 36,
+      End: 35,
+      PageUp: 33,
+      PageDown: 34,
+    };
     const known = Object.keys(codes).find((code) => code.toLowerCase() === key.toLowerCase());
-    if (!known && key.length !== 1) throw new No(`"${name}" is not a key. Use one of ${Object.keys(codes).join(", ")}, a letter, or a combination such as Control+a.`);
-    const modifiers = held.reduce((sum, word) => sum | ({ alt: 1, control: 2, ctrl: 2, meta: 4, cmd: 4, shift: 8 }[word.toLowerCase()] ?? 0), 0);
-    const text = known === "Enter" ? "\r" : known === "Space" ? " " : !known && !(modifiers & 7) ? key : undefined;
-    const event = { key: known === "Space" ? " " : (known ?? key), code: known ?? `Key${key.toUpperCase()}`, windowsVirtualKeyCode: known ? codes[known] : key.toUpperCase().charCodeAt(0), modifiers };
+    if (!known && key.length !== 1)
+      throw new No(
+        `"${name}" is not a key. Use one of ${Object.keys(codes).join(", ")}, a letter, or a combination such as Control+a.`,
+      );
+    const modifiers = held.reduce(
+      (sum, word) =>
+        sum | ({ alt: 1, control: 2, ctrl: 2, meta: 4, cmd: 4, shift: 8 }[word.toLowerCase()] ?? 0),
+      0,
+    );
+    const text =
+      known === "Enter" ? "\r" : known === "Space" ? " " : !known && !(modifiers & 7) ? key : undefined;
+    const event = {
+      key: known === "Space" ? " " : (known ?? key),
+      code: known ?? `Key${key.toUpperCase()}`,
+      windowsVirtualKeyCode: known ? codes[known] : key.toUpperCase().charCodeAt(0),
+      modifiers,
+    };
     await this.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...event, text });
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
   }
 
   async scroll(direction, number) {
-    if (number != null) return void (await this.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: this.element(number).node }));
-    const by = { up: "0, -innerHeight * 0.85", down: "0, innerHeight * 0.85", top: "0, -1e9", bottom: "0, 1e9" }[direction];
+    if (number != null)
+      return void (await this.send("DOM.scrollIntoViewIfNeeded", {
+        backendNodeId: this.element(number).node,
+      }));
+    const by = {
+      up: "0, -innerHeight * 0.85",
+      down: "0, innerHeight * 0.85",
+      top: "0, -1e9",
+      bottom: "0, 1e9",
+    }[direction];
     if (!by) throw new No("Scroll up, down, to the top or to the bottom.");
     await this.send("Runtime.evaluate", { expression: `scrollBy(${by})` });
   }
@@ -589,18 +894,42 @@ class Page {
       await this.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: element.node }).catch(() => {});
       const { model } = await this.send("DOM.getBoxModel", { backendNodeId: element.node });
       const { cssVisualViewport: view } = await this.send("Page.getLayoutMetrics");
-      clip = { x: model.border[0] + view.pageX, y: model.border[1] + view.pageY, width: Math.max(1, model.width), height: Math.max(1, model.height), scale: 1 };
+      clip = {
+        x: model.border[0] + view.pageX,
+        y: model.border[1] + view.pageY,
+        width: Math.max(1, model.width),
+        height: Math.max(1, model.height),
+        scale: 1,
+      };
     } else if (whole) {
       const { cssContentSize: size } = await this.send("Page.getLayoutMetrics");
       clip = { x: 0, y: 0, width: size.width, height: Math.min(size.height, 6000), scale: 1 };
     }
-    const { data } = await this.send("Page.captureScreenshot", { format: "jpeg", quality: 72, ...(clip && { clip, captureBeyondViewport: true }) });
+    const { data } = await this.send("Page.captureScreenshot", {
+      format: "jpeg",
+      quality: 72,
+      ...(clip && { clip, captureBeyondViewport: true }),
+    });
     return `data:image/jpeg;base64,${data}`;
   }
 
   async run(code) {
-    const { result, exceptionDetails } = await this.send("Runtime.evaluate", { expression: code, awaitPromise: true, replMode: true, returnByValue: true, userGesture: true, timeout: 15_000 });
-    if (exceptionDetails) throw new No(`The page's JavaScript failed: ${exceptionDetails.exception?.description?.split("\n").slice(0, 3).join("\n") ?? exceptionDetails.text}`);
-    return result.type === "undefined" ? "(no value)" : typeof result.value === "string" ? result.value : JSON.stringify(result.value ?? result.description, null, 1);
+    const { result, exceptionDetails } = await this.send("Runtime.evaluate", {
+      expression: code,
+      awaitPromise: true,
+      replMode: true,
+      returnByValue: true,
+      userGesture: true,
+      timeout: 15_000,
+    });
+    if (exceptionDetails)
+      throw new No(
+        `The page's JavaScript failed: ${exceptionDetails.exception?.description?.split("\n").slice(0, 3).join("\n") ?? exceptionDetails.text}`,
+      );
+    return result.type === "undefined"
+      ? "(no value)"
+      : typeof result.value === "string"
+        ? result.value
+        : JSON.stringify(result.value ?? result.description, null, 1);
   }
 }

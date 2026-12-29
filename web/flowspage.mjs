@@ -8,15 +8,19 @@ import { Icon, IconButton, html, tip } from "./ui.mjs";
 const steps = (flow) => flow.nodes.filter((node) => !["start", "note"].includes(node.kind)).length;
 
 export function FlowsPage() {
-  if (state.flowId) return html`<${FlowEditor} key=${state.flowKey ?? state.flowId} saved=${state.flows.find((flow) => flow.id === state.flowId)} />`;
+  if (state.flowId)
+    return html`<${FlowEditor} key=${state.flowKey ?? state.flowId} saved=${state.flows.find((flow) => flow.id === state.flowId)} />`;
   const groups = [...Map.groupBy(state.flows, (flow) => flow.group)];
   const use = (flow) => {
     // The basics are there as ways of working already, which do a little more than their graph can say.
     const mode = state.modes.some((entry) => entry.id === flow.id) ? flow.id : `flow:${flow.id}`;
     set({ page: "task", taskId: null, draft: { mode } });
-    if (state.modes.find((entry) => entry.id === mode)?.security && !state.engagements.length) toast("This flow needs a security engagement. Create one under Security work.", "warn");
+    if (state.modes.find((entry) => entry.id === mode)?.security && !state.engagements.length)
+      toast("This flow needs a security engagement. Create one under Security work.", "warn");
   };
-  const remove = (flow) => confirm(`Delete the flow "${flow.name}"? Tasks that used it keep their results.`) && attempt("removeFlow", { id: flow.id });
+  const remove = (flow) =>
+    confirm(`Delete the flow "${flow.name}"? Tasks that used it keep their results.`) &&
+    attempt("removeFlow", { id: flow.id });
   return html`
     <div class="page"><div class="page-body">
       <header><h1>Flows</h1><p>A flow says who does what, in which order, and what happens when something fails. Start with one that is there, change it, or draw your own. While it runs, you see every step light up.</p></header>
@@ -24,9 +28,11 @@ export function FlowsPage() {
         <button type="button" class="button primary" onClick=${() => openFlow()} ...${tip("newFlow")}><${Icon} name="plus" />New flow</button>
         <button type="button" class="button" onClick=${() => importSetup()} ...${tip("importSetup")}><${Icon} name="import" size=${15} />Import</button>
       </div>
-      ${groups.map(([group, flows]) => html`
+      ${groups.map(
+        ([group, flows]) => html`
         <section key=${group} class="stack"><h2>${group}</h2>
-          <div class="flow-cards">${flows.map((flow) => html`
+          <div class="flow-cards">${flows.map(
+            (flow) => html`
             <article key=${flow.id} class="card flow-card">
               <button type="button" class="flow-open" onClick=${() => openFlow(flow.id)} ...${tip("openFlow")}><${Miniature} flow=${flow} /><b>${flow.name}</b><span class="muted small">${flow.about || "Your own flow."}</span></button>
               <div class="row"><span class="muted small">${steps(flow)} ${steps(flow) === 1 ? "step" : "steps"}</span>
@@ -36,8 +42,10 @@ export function FlowsPage() {
                   <button type="button" class="button" onClick=${() => use(flow)} ...${tip("useFlow")}>Use it</button>
                 </span>
               </div>
-            </article>`)}</div>
-        </section>`)}
+            </article>`,
+          )}</div>
+        </section>`,
+      )}
     </div></div>
   `;
 }

@@ -18,7 +18,16 @@ import {
 import { answersAt } from "./hosts.mjs";
 import { foldOld } from "./recall.mjs";
 import { ChatStream, SILENCE_MS, readEvents, toChat, toUsage, toolNames } from "./translate.mjs";
-import { askForSummary, compactionSink, isCompaction, pickEffort, shortenResults, spellOutCompaction, tune, withoutPictures } from "./tuning.mjs";
+import {
+  askForSummary,
+  compactionSink,
+  isCompaction,
+  pickEffort,
+  shortenResults,
+  spellOutCompaction,
+  tune,
+  withoutPictures,
+} from "./tuning.mjs";
 
 const KEEP_ALIVE_MS = 15_000;
 const USAGE_WAIT_MS = 3000;
@@ -90,14 +99,14 @@ export function explainFailure(status, text, host, retryAfter) {
   });
   if (
     [400, 413, 422].includes(status) &&
-    /context.{0,20}(length|window|limit|size)|(prompt|input).{0,40}(too long|exceed|length should)|maximum prompt length|`inputs` tokens|model token limit/i.test(text)
+    /context.{0,20}(length|window|limit|size)|(prompt|input).{0,40}(too long|exceed|length should)|maximum prompt length|`inputs` tokens|model token limit/i.test(
+      text,
+    )
   ) {
     return { code: "context_length_exceeded", message: detail, retry: false };
   }
   if (status === 401) {
-    return stop(
-      `${host.name} did not accept your API key. Change it under Models and keys. (${detail})`,
-    );
+    return stop(`${host.name} did not accept your API key. Change it under Models and keys. (${detail})`);
   }
   if (status === 402 && !(retryAfter > 0)) {
     return stop(
@@ -135,14 +144,23 @@ function buildRequest(route, body, maxOutput, { isPrivate, economy }) {
   const { host, model } = route;
   // A spare host, or the other model of a pair, may offer different steps.
   const effort = body.reasoning?.effort && pickEffort(body.reasoning.effort, model.efforts);
-  const extra = { ...host.always, ...(isPrivate ? host.private : economy && !dear.has(model.slug) && host.economy) };
+  const extra = {
+    ...host.always,
+    ...(isPrivate ? host.private : economy && !dear.has(model.slug) && host.economy),
+  };
   if (host.wire === "responses") {
     // Codex adds install, session and turn ids; third parties don't need them.
     const { client_metadata, ...rest } = body;
     rest.input = rest.input.filter((item) => !item.encrypted_content?.startsWith("gw1:")); // OpenAI refuses thinking it did not write
     return {
       url: answersAt(host),
-      payload: { ...rest, ...extra, ...(effort && { reasoning: { ...rest.reasoning, effort } }), model: model.id, max_output_tokens: maxOutput },
+      payload: {
+        ...rest,
+        ...extra,
+        ...(effort && { reasoning: { ...rest.reasoning, effort } }),
+        model: model.id,
+        max_output_tokens: maxOutput,
+      },
     };
   }
   const { request, tools } = toChat(body);
@@ -173,13 +191,9 @@ export function createGateway(ctx) {
     const abort = new AbortController();
     res.on("close", () => abort.abort());
     res.writeHead(200, { "content-type": "text/event-stream" });
-    const send = (event) =>
-      res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+    const send = (event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
     // Slow models can think for minutes; the engine hangs up on silence.
-    const keepAlive = setInterval(
-      () => send({ type: "response.in_progress" }),
-      KEEP_ALIVE_MS,
-    );
+    const keepAlive = setInterval(() => send({ type: "response.in_progress" }), KEEP_ALIVE_MS);
     try {
       await answer(ctx, { body, threadId, send, signal: abort.signal });
     } catch (error) {
@@ -197,21 +211,32 @@ export function createGateway(ctx) {
  * One short question outside any conversation, with the same keys, limits and
  * metering. -> { text, call }. `exact` keeps it on the chosen host.
  */
-export async function askOnce(ctx, { model, effort, threadId, instructions, text, images = [], tools = [], signal, exact }) {
-  const message = (role, content) => ({ type: "message", role, content: [{ type: "input_text", text: content }] });
+export async function askOnce(
+  ctx,
+  { model, effort, threadId, instructions, text, images = [], tools = [], signal, exact },
+) {
+  const message = (role, content) => ({
+    type: "message",
+    role,
+    content: [{ type: "input_text", text: content }],
+  });
   const input = [...(instructions ? [message("developer", instructions)] : []), message("user", text)];
   input.at(-1).content.push(...images.map((image_url) => ({ type: "input_image", image_url })));
   const body = { model, tools, input, stream: true, store: false, ...(effort && { reasoning: { effort } }) };
   const result = { text: "" };
   const send = (event) => {
     if (event.type === "response.output_text.delta") result.text += event.delta;
-    if (event.type === "response.output_item.done" && event.item.type === "function_call") result.call = event.item;
+    if (event.type === "response.output_item.done" && event.item.type === "function_call")
+      result.call = event.item;
   };
   const routes = (...args) => ctx.routes(...args).slice(0, exact ? 1 : undefined);
   // The engine repeats its own requests; nobody else repeats these.
   for (let left = 3; ; left--) {
     try {
-      await answer({ ...ctx, routes, emit() {}, folded() {}, answered() {} }, { body, threadId, send, signal });
+      await answer(
+        { ...ctx, routes, emit() {}, folded() {}, answered() {} },
+        { body, threadId, send, signal },
+      );
       break;
     } catch (error) {
       if (!left || error.code === "inference_hook_denied") throw error;
@@ -240,15 +265,16 @@ async function answer(ctx, { body, threadId, send, signal }) {
 
   const visible = (model, request) => (model.vision ? request : withoutPictures(request));
   body = visible(routes[0].model, { ...body, tools: ctx.pickTools(threadId, body.tools) });
-  let input = ctx.settings.maskSecrets
-    ? ctx.shield.maskInput(body.input)
-    : body.input;
+  let input = ctx.settings.maskSecrets ? ctx.shield.maskInput(body.input) : body.input;
   const compacting = isCompaction(input);
   input = spellOutCompaction(input);
   const checked = flagInjections(input);
   input = checked.input;
   const repeats = repeatCount(input);
-  const fold = threadId && ctx.settings.foldResults !== false ? foldOld(input, { window: routes[0].model.context }) : { input, saved: 0 };
+  const fold =
+    threadId && ctx.settings.foldResults !== false
+      ? foldOld(input, { window: routes[0].model.context })
+      : { input, saved: 0 };
   input = fold.input;
   if (fold.folded) ctx.folded(threadId, fold.folded);
   const size = xray({ ...body, input });
@@ -274,31 +300,40 @@ async function answer(ctx, { body, threadId, send, signal }) {
 
   const inputTokens = Object.values(size.parts).reduce((a, b) => a + b, 0);
   // Audn raises a smaller limit to its own minimum, and bills for it.
-  const pays = (left, { price, minOutput }) => affordableOutput({ left, price, inputTokens, limit: Infinity }) >= Math.max(MIN_USEFUL_OUTPUT, minOutput ?? 0);
+  const pays = (left, { price, minOutput }) =>
+    affordableOutput({ left, price, inputTokens, limit: Infinity }) >=
+    Math.max(MIN_USEFUL_OUTPUT, minOutput ?? 0);
   while (!pays(task.rest, routes[0].model)) {
     const freed = await ctx.moneyBack(task.id, signal);
-    if (!freed && task.kept) throw new Stop("This step has used up its share of the budget. The rest is kept for checking the findings.");
+    if (!freed && task.kept)
+      throw new Stop(
+        "This step has used up its share of the budget. The rest is kept for checking the findings.",
+      );
     const more = freed || (await ctx.askForBudget(threadId, signal));
     if (signal.aborted) return;
     if (!more) break;
     task = ctx.taskFor(threadId);
   }
   // A spare must be able to take over this conversation as it is.
-  const fits = ({ context, vision }) => inputTokens * 1.2 < (context || 128_000) && (vision || !size.parts.images);
+  const fits = ({ context, vision }) =>
+    inputTokens * 1.2 < (context || 128_000) && (vision || !size.parts.images);
   let most = Infinity; // how long an answer may get, once a host has complained
   let longest = 40_000; // and how long one result may be; the engine cuts them here already
   let tools = body.tools;
   let failure;
   // The engine asks again only if that can help, so a passing trouble beats a lasting one.
   const remember = (refused) => {
-    if (!failure || (failure.code === "inference_hook_denied" && refused.code !== "inference_hook_denied")) failure = refused;
+    if (!failure || (failure.code === "inference_hook_denied" && refused.code !== "inference_hook_denied"))
+      failure = refused;
   };
   for (let i = 0; i < routes.length; i++) {
     const route = routes[i];
     const { host, model, key } = route;
     if (i && !fits(model)) continue;
     if (task.cap != null && !model.price) {
-      failure ??= new Stop(`${host.name} lists no price for ${model.name}, so the budget cap cannot be kept. Remove the cap or choose another model.`);
+      failure ??= new Stop(
+        `${host.name} lists no price for ${model.name}, so the budget cap cannot be kept. Remove the cap or choose another model.`,
+      );
       continue;
     }
     const maxOutput = affordableOutput({
@@ -314,8 +349,16 @@ async function answer(ctx, { body, threadId, send, signal }) {
       continue;
     }
     const cut = longest < 40_000;
-    const request = buildRequest(route, visible(model, { ...body, tools, input: cut ? shortenResults(input, longest) : input }), maxOutput, { isPrivate: task.private, economy: ctx.settings.economy });
-    const letGo = ctx.hold(task.id, costOf(model.price, { input: inputTokens, cached: 0, output: maxOutput }) ?? 0);
+    const request = buildRequest(
+      route,
+      visible(model, { ...body, tools, input: cut ? shortenResults(input, longest) : input }),
+      maxOutput,
+      { isPrivate: task.private, economy: ctx.settings.economy },
+    );
+    const letGo = ctx.hold(
+      task.id,
+      costOf(model.price, { input: inputTokens, cached: 0, output: maxOutput }) ?? 0,
+    );
     let release = () => {};
     try {
       release = await ctx.slot(host, signal);
@@ -331,7 +374,19 @@ async function answer(ctx, { body, threadId, send, signal }) {
       } catch (error) {
         if (signal.aborted) {
           // The host was already reading, and bills for it.
-          return ctx.record({ at: started, taskId: task.id, threadId, host: host.id, model: model.slug, input: inputTokens, cached: 0, output: 0, cost: costOf(model.price, { input: inputTokens, cached: 0, output: 0 }), ms: Date.now() - started, estimated: true });
+          return ctx.record({
+            at: started,
+            taskId: task.id,
+            threadId,
+            host: host.id,
+            model: model.slug,
+            input: inputTokens,
+            cached: 0,
+            output: 0,
+            cost: costOf(model.price, { input: inputTokens, cached: 0, output: 0 }),
+            ms: Date.now() - started,
+            estimated: true,
+          });
         }
         remember({
           code: "server_error",
@@ -347,21 +402,40 @@ async function answer(ctx, { body, threadId, send, signal }) {
           i--;
           continue;
         }
-        if (upstream.statusCode === 400 && ctx.settings.economy && host.economy && !task.private && !dear.has(model.slug)) {
+        if (
+          upstream.statusCode === 400 &&
+          ctx.settings.economy &&
+          host.economy &&
+          !task.private &&
+          !dear.has(model.slug)
+        ) {
           dear.add(model.slug); // no provider of this model has a cheaper route
           i--;
           continue;
         }
-        if (host.wire === "responses" && /\b(?:custom|namespace)\b/.test(said) && tools?.some((tool) => tool.type !== "function")) {
+        if (
+          host.wire === "responses" &&
+          /\b(?:custom|namespace)\b/.test(said) &&
+          tools?.some((tool) => tool.type !== "function")
+        ) {
           // Some hosts take function tools only. Edits then go through exec_command.
           tools = tools.filter((tool) => tool.type === "function");
           tellContext(tools);
           i--;
           continue;
         }
-        const refused = explainFailure(upstream.statusCode, said, host, Number(upstream.headers["retry-after"]));
+        const refused = explainFailure(
+          upstream.statusCode,
+          said,
+          host,
+          Number(upstream.headers["retry-after"]),
+        );
         // Many hosts count max_tokens against the window, or have a limit they do not list.
-        if ([400, 413, 422].includes(upstream.statusCode) && (refused.code === "context_length_exceeded" || /max_\w*tokens/.test(said)) && maxOutput > 2000) {
+        if (
+          [400, 413, 422].includes(upstream.statusCode) &&
+          (refused.code === "context_length_exceeded" || /max_\w*tokens/.test(said)) &&
+          maxOutput > 2000
+        ) {
           most = Math.floor(maxOutput / 2);
           i--;
           continue;
@@ -408,7 +482,18 @@ async function answer(ctx, { body, threadId, send, signal }) {
 }
 
 async function relay(ctx, options) {
-  const { route, request, model: slug, upstream, started, inputTokens, threadId, task, send, items } = options;
+  const {
+    route,
+    request,
+    model: slug,
+    upstream,
+    started,
+    inputTokens,
+    threadId,
+    task,
+    send,
+    items,
+  } = options;
   const { host, model } = route;
   let firstToken;
   let written = 0; // rough tokens, for hosts that do not count
@@ -455,7 +540,11 @@ async function relay(ctx, options) {
       for await (const chunk of chunks) {
         // Z.ai reports failures with status 200 and `success: false`.
         if (chunk.error || chunk.success === false) {
-          const refused = explainFailure(Number(chunk.error?.code ?? chunk.error?.status) || 500, JSON.stringify(chunk), host);
+          const refused = explainFailure(
+            Number(chunk.error?.code ?? chunk.error?.status) || 500,
+            JSON.stringify(chunk),
+            host,
+          );
           if (firstToken) throw Object.assign(new Error(refused.message), refused);
           free = true;
           return refused;
@@ -492,20 +581,24 @@ async function relay(ctx, options) {
     const estimated = !usage;
     const { input_tokens, input_tokens_details, output_tokens } = usage ?? estimate();
     const cached = input_tokens_details?.cached_tokens ?? 0;
-    if (!free) ctx.record({
-      at: started,
-      taskId: task.id,
-      threadId,
-      host: host.id,
-      model: model.slug,
-      input: input_tokens,
-      cached,
-      output: output_tokens,
-      // A negative cost would lift the cap for every other host.
-      cost: reportedCost >= 0 ? reportedCost : costOf(model.price, { input: input_tokens, cached, output: output_tokens }),
-      ms: Date.now() - started,
-      firstToken,
-      ...(estimated && { estimated }),
-    });
+    if (!free)
+      ctx.record({
+        at: started,
+        taskId: task.id,
+        threadId,
+        host: host.id,
+        model: model.slug,
+        input: input_tokens,
+        cached,
+        output: output_tokens,
+        // A negative cost would lift the cap for every other host.
+        cost:
+          reportedCost >= 0
+            ? reportedCost
+            : costOf(model.price, { input: input_tokens, cached, output: output_tokens }),
+        ms: Date.now() - started,
+        firstToken,
+        ...(estimated && { estimated }),
+      });
   }
 }

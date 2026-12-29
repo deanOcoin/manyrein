@@ -32,7 +32,9 @@ async function download(folder, tell) {
   const megabytes = Math.round(release.size / 1e6);
   tell(`First start: getting the Codex engine ${version} (${megabytes} MB) from\n  ${release.url}`, 0);
   const response = await fetch(release.url).catch((error) => {
-    throw new Error(`The engine could not be downloaded: ${error.cause?.message ?? error.message}. Check the internet connection and start again.`);
+    throw new Error(
+      `The engine could not be downloaded: ${error.cause?.message ?? error.message}. Check the internet connection and start again.`,
+    );
   });
   if (!response.ok) throw new Error(`The download failed: ${response.status}`);
   const chunks = [];

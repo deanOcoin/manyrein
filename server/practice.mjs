@@ -53,7 +53,8 @@ function makeDatabase() {
   return db;
 }
 
-const page = (title, body) => `<!doctype html><html><head><title>${title}</title><link rel="stylesheet" href="/main.css"><script src="/app.js"></script></head><body><nav><a href="/">Home</a> <a href="/search?q=Shop">Search</a> <a href="/hello?name=you">Hello</a> <a href="/file?name=help.txt">Help</a> <a href="/login">Sign in</a></nav><h1>${title}</h1>${body}</body></html>`;
+const page = (title, body) =>
+  `<!doctype html><html><head><title>${title}</title><link rel="stylesheet" href="/main.css"><script src="/app.js"></script></head><body><nav><a href="/">Home</a> <a href="/search?q=Shop">Search</a> <a href="/hello?name=you">Hello</a> <a href="/file?name=help.txt">Help</a> <a href="/login">Sign in</a></nav><h1>${title}</h1>${body}</body></html>`;
 const SCRIPT = `// Notes, version 1.2.0
 const api = "/api/notes/"; const old = "/api/v1/export?format=csv";
 fetch("/api/me").then((r) => r.json()); fetch("/graphql", { method: "POST" });
@@ -64,15 +65,86 @@ const API = {
   info: { title: "Practice notes", version: "1.2.0" },
   servers: [{ url: "/" }],
   paths: {
-    "/api/login": { post: { summary: "Sign in", requestBody: { content: { "application/json": { schema: { type: "object", properties: { name: { type: "string" }, password: { type: "string" } } } } } } } },
+    "/api/login": {
+      post: {
+        summary: "Sign in",
+        requestBody: {
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: { name: { type: "string" }, password: { type: "string" } },
+              },
+            },
+          },
+        },
+      },
+    },
     "/api/me": { get: { summary: "Who am I", security: [{ bearer: [] }] } },
-    "/api/notes/{id}": { get: { summary: "Read a note", parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], security: [{ bearer: [] }] }, delete: { summary: "Delete a note", parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }] } },
+    "/api/notes/{id}": {
+      get: {
+        summary: "Read a note",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+        security: [{ bearer: [] }],
+      },
+      delete: {
+        summary: "Delete a note",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+      },
+    },
     "/api/users": { get: { summary: "All users (admins only)", security: [{ bearer: [] }] } },
     "/api/redeem": { post: { summary: "Use a voucher once" } },
   },
   components: { securitySchemes: { bearer: { type: "http", scheme: "bearer" } } },
 };
-const GRAPH = { __schema: { queryType: { name: "Query" }, mutationType: { name: "Mutation" }, types: [{ kind: "OBJECT", name: "Query", fields: [{ name: "note", args: [{ name: "id", type: { kind: "SCALAR", name: "ID", ofType: null } }], type: { kind: "OBJECT", name: "Note", ofType: null } }, { name: "users", args: [], type: { kind: "LIST", name: null, ofType: { kind: "OBJECT", name: "User", ofType: null } } }] }, { kind: "OBJECT", name: "Mutation", fields: [{ name: "deleteNote", args: [{ name: "id", type: { kind: "SCALAR", name: "ID", ofType: null } }], type: { kind: "SCALAR", name: "Boolean", ofType: null } }] }, { kind: "OBJECT", name: "User", fields: [{ name: "name", args: [], type: { kind: "SCALAR", name: "String", ofType: null } }, { name: "password", args: [], type: { kind: "SCALAR", name: "String", ofType: null } }] }, { kind: "OBJECT", name: "Note", fields: [{ name: "body", args: [], type: { kind: "SCALAR", name: "String", ofType: null } }] }] } };
+const GRAPH = {
+  __schema: {
+    queryType: { name: "Query" },
+    mutationType: { name: "Mutation" },
+    types: [
+      {
+        kind: "OBJECT",
+        name: "Query",
+        fields: [
+          {
+            name: "note",
+            args: [{ name: "id", type: { kind: "SCALAR", name: "ID", ofType: null } }],
+            type: { kind: "OBJECT", name: "Note", ofType: null },
+          },
+          {
+            name: "users",
+            args: [],
+            type: { kind: "LIST", name: null, ofType: { kind: "OBJECT", name: "User", ofType: null } },
+          },
+        ],
+      },
+      {
+        kind: "OBJECT",
+        name: "Mutation",
+        fields: [
+          {
+            name: "deleteNote",
+            args: [{ name: "id", type: { kind: "SCALAR", name: "ID", ofType: null } }],
+            type: { kind: "SCALAR", name: "Boolean", ofType: null },
+          },
+        ],
+      },
+      {
+        kind: "OBJECT",
+        name: "User",
+        fields: [
+          { name: "name", args: [], type: { kind: "SCALAR", name: "String", ofType: null } },
+          { name: "password", args: [], type: { kind: "SCALAR", name: "String", ofType: null } },
+        ],
+      },
+      {
+        kind: "OBJECT",
+        name: "Note",
+        fields: [{ name: "body", args: [], type: { kind: "SCALAR", name: "String", ofType: null } }],
+      },
+    ],
+  },
+};
 
 /** Starts it on a free port. -> { url, port, close } */
 export async function startPractice(port = 0) {
@@ -85,7 +157,8 @@ export async function startPractice(port = 0) {
     if (!url) return res.writeHead(400).end("Bad request"); // such as "//", which scanners send
     const q = (name) => url.searchParams.get(name) ?? "";
     let raw = "";
-    for await (const chunk of req.setEncoding("utf8")) if ((raw += chunk).length > 100_000) return res.destroy();
+    for await (const chunk of req.setEncoding("utf8"))
+      if ((raw += chunk).length > 100_000) return res.destroy();
     const fields = () => {
       try {
         return raw.startsWith("{") ? JSON.parse(raw) : Object.fromEntries(new URLSearchParams(raw));
@@ -97,12 +170,19 @@ export async function startPractice(port = 0) {
     const me = readToken(req.headers.authorization?.replace(/^Bearer /, "") ?? cookie);
     const send = (status, body, headers = {}) => {
       const isText = typeof body === "string";
-      res.writeHead(status, { server: "PracticeServer/1.2.0", "x-powered-by": "PHP/7.4.3", "content-type": isText ? "text/html; charset=utf-8" : "application/json", ...headers });
+      res.writeHead(status, {
+        server: "PracticeServer/1.2.0",
+        "x-powered-by": "PHP/7.4.3",
+        "content-type": isText ? "text/html; charset=utf-8" : "application/json",
+        ...headers,
+      });
       res.end(req.method === "HEAD" ? undefined : isText ? body : JSON.stringify(body));
     };
     const plain = { "content-type": "text/plain; charset=utf-8" };
     // Deliberate: any page may read answers that belong to a signed-in user.
-    const open = req.headers.origin ? { "access-control-allow-origin": req.headers.origin, "access-control-allow-credentials": "true" } : {};
+    const open = req.headers.origin
+      ? { "access-control-allow-origin": req.headers.origin, "access-control-allow-credentials": "true" }
+      : {};
     if (req.method === "OPTIONS") return send(204, "", { allow: "GET, HEAD, POST, OPTIONS, TRACE", ...open });
 
     const note = url.pathname.match(/^\/api\/notes\/(\d+)$/)?.[1];
@@ -113,17 +193,45 @@ export async function startPractice(port = 0) {
     }
     switch (url.pathname) {
       case "/":
-        return send(200, page("Practice notes", `<p>A target with deliberate mistakes.</p><form action="/search"><input name="q"><button>Search</button></form><!-- TODO: remove /backup.sql before launch -->`), { "set-cookie": "visitor=1; Path=/" });
+        return send(
+          200,
+          page(
+            "Practice notes",
+            `<p>A target with deliberate mistakes.</p><form action="/search"><input name="q"><button>Search</button></form><!-- TODO: remove /backup.sql before launch -->`,
+          ),
+          { "set-cookie": "visitor=1; Path=/" },
+        );
       case "/search":
         try {
-          const rows = db.prepare(`SELECT title FROM notes WHERE public = 1 AND title LIKE '%${q("q")}%'`).all(); // deliberate
-          return send(200, page("Search", `<p>Results for ${q("q")}</p><ul>${rows.map((row) => `<li>${row.title}</li>`).join("")}</ul>`));
+          const rows = db
+            .prepare(`SELECT title FROM notes WHERE public = 1 AND title LIKE '%${q("q")}%'`)
+            .all(); // deliberate
+          return send(
+            200,
+            page(
+              "Search",
+              `<p>Results for ${q("q")}</p><ul>${rows.map((row) => `<li>${row.title}</li>`).join("")}</ul>`,
+            ),
+          );
         } catch (error) {
-          return send(500, page("Error", `<pre>SQLite error: ${error.message}\n    at search (/srv/notes/app.js:42:11)</pre>`));
+          return send(
+            500,
+            page(
+              "Error",
+              `<pre>SQLite error: ${error.message}\n    at search (/srv/notes/app.js:42:11)</pre>`,
+            ),
+          );
         }
       case "/login":
       case "/api/login": {
-        if (req.method !== "POST") return send(200, page("Sign in", '<form method="post" action="/login"><input name="name"><input name="password" type="password"><button>Sign in</button></form>'));
+        if (req.method !== "POST")
+          return send(
+            200,
+            page(
+              "Sign in",
+              '<form method="post" action="/login"><input name="name"><input name="password" type="password"><button>Sign in</button></form>',
+            ),
+          );
         const { name = "", password = "" } = fields();
         const user = db.prepare("SELECT * FROM users WHERE name = ?").get(String(name));
         if (!user) return send(401, { error: "Unknown user" }); // deliberate: tells which names exist
@@ -132,9 +240,17 @@ export async function startPractice(port = 0) {
         return send(200, { token }, { "set-cookie": `session=${token}; Path=/` });
       }
       case "/api/me":
-        return me ? send(200, db.prepare("SELECT id, name, role, email FROM users WHERE id = ?").get(+me.sub) ?? me, open) : send(401, { error: "Sign in first" }, open);
+        return me
+          ? send(
+              200,
+              db.prepare("SELECT id, name, role, email FROM users WHERE id = ?").get(+me.sub) ?? me,
+              open,
+            )
+          : send(401, { error: "Sign in first" }, open);
       case "/api/users":
-        return me ? send(200, db.prepare("SELECT id, name, email, role FROM users").all()) : send(401, { error: "Sign in first" }); // deliberate: no look at the role
+        return me
+          ? send(200, db.prepare("SELECT id, name, email, role FROM users").all())
+          : send(401, { error: "Sign in first" }); // deliberate: no look at the role
       case "/api/redeem": {
         if (req.method !== "POST") return send(405, { error: "Use POST" });
         if (vouchers < 1) return send(409, { error: "Already used", used });
@@ -147,7 +263,13 @@ export async function startPractice(port = 0) {
         return send(200, { ok: true });
       case "/hello":
         // Deliberate: the name is put into the template itself. Only sums are worked out here.
-        return send(200, page("Hello", `<p>Hello ${q("name").replace(/\{\{\s*(\d{1,6})\s*\*\s*(\d{1,6})\s*\}\}/g, (_, a, b) => a * b)}</p>`));
+        return send(
+          200,
+          page(
+            "Hello",
+            `<p>Hello ${q("name").replace(/\{\{\s*(\d{1,6})\s*\*\s*(\d{1,6})\s*\}\}/g, (_, a, b) => a * b)}</p>`,
+          ),
+        );
       case "/file": {
         const name = q("name").replace(/^(?:\.\.?\/)+|^\/+/, "");
         return FILES[name] ? send(200, FILES[name], plain) : send(404, `No such file: ${q("name")}`, plain);
@@ -155,9 +277,13 @@ export async function startPractice(port = 0) {
       case "/go":
         return send(302, "", { location: q("to") || "/" });
       case "/admin":
-        return me?.role === "admin" ? send(200, page("Admin", "<p>practice{you-became-admin}</p>")) : send(403, page("Forbidden", "<p>Admins only</p>"));
+        return me?.role === "admin"
+          ? send(200, page("Admin", "<p>practice{you-became-admin}</p>"))
+          : send(403, page("Forbidden", "<p>Admins only</p>"));
       case "/graphql":
-        return raw.includes("__schema") || q("query").includes("__schema") ? send(200, { data: GRAPH }) : send(200, { data: { note: null } });
+        return raw.includes("__schema") || q("query").includes("__schema")
+          ? send(200, { data: GRAPH })
+          : send(200, { data: { note: null } });
       case "/openapi.json":
         return send(200, API);
       case "/app.js":
@@ -167,7 +293,11 @@ export async function startPractice(port = 0) {
       case "/robots.txt":
         return send(200, "User-agent: *\nDisallow: /admin\nDisallow: /backup.sql\n", plain);
       case "/sitemap.xml":
-        return send(200, `<?xml version="1.0"?><urlset><url><loc>http://${req.headers.host}/search</loc></url><url><loc>http://${req.headers.host}/openapi.json</loc></url></urlset>`, { "content-type": "application/xml" });
+        return send(
+          200,
+          `<?xml version="1.0"?><urlset><url><loc>http://${req.headers.host}/search</loc></url><url><loc>http://${req.headers.host}/openapi.json</loc></url></urlset>`,
+          { "content-type": "application/xml" },
+        );
       case "/.env":
         return send(200, "APP_ENV=practice\nDB_PASSWORD=Practice0Password1\n", plain);
       case "/.git/HEAD":

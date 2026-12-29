@@ -104,7 +104,10 @@ export function startTips() {
     if (target && tabbed) show(target);
   });
   document.addEventListener("focusout", hide);
-  new MutationObserver(() => owner?.isConnected === false && hide()).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(() => owner?.isConnected === false && hide()).observe(document.body, {
+    childList: true,
+    subtree: true,
+  });
   // Only when the explained control itself moves, not while output streams in.
   document.addEventListener("scroll", (event) => owner && event.target.contains(owner) && hide(), true);
 

@@ -15,22 +15,42 @@ export function toolOf(id) {
 }
 
 const partsOf = (item) => item.contentItems ?? [];
-const textOf = (item) => partsOf(item).map((part) => part.text ?? "").filter(Boolean).join("\n");
-const picturesOf = (item) => partsOf(item).map((part) => part.imageUrl).filter((url) => /^data:image\/(?:png|jpeg|webp|gif);base64,/.test(url ?? ""));
+const textOf = (item) =>
+  partsOf(item)
+    .map((part) => part.text ?? "")
+    .filter(Boolean)
+    .join("\n");
+const picturesOf = (item) =>
+  partsOf(item)
+    .map((part) => part.imageUrl)
+    .filter((url) => /^data:image\/(?:png|jpeg|webp|gif);base64,/.test(url ?? ""));
 
-const lines = (text, mark) => String(text ?? "").replace(/\n$/, "").split("\n").map((line) => mark + line);
+const lines = (text, mark) =>
+  String(text ?? "")
+    .replace(/\n$/, "")
+    .split("\n")
+    .map((line) => mark + line);
 /** The change an editing tool was asked for, as a diff. */
 function changeOf({ tool, arguments: args = {} }) {
   if (tool === "write_file") return lines(args.content, "+");
   if (tool !== "edit_file" || !Array.isArray(args.edits)) return undefined;
-  return args.edits.flatMap(({ old, new: next }, n) => [...(n ? ["@@"] : []), ...lines(old, "-"), ...(next ? lines(next, "+") : [])]);
+  return args.edits.flatMap(({ old, new: next }, n) => [
+    ...(n ? ["@@"] : []),
+    ...lines(old, "-"),
+    ...(next ? lines(next, "+") : []),
+  ]);
 }
 
 /** Tools that only look: several in a row are folded into one line. */
 export const isLooking = (item) => {
   if (item.type !== "dynamicToolCall" || item.success !== true) return false;
   const tool = toolOf(item.tool);
-  return Boolean(tool) && !tool.writes && tool.reach === "folder" && !["run_tests", "check_code"].includes(item.tool);
+  return (
+    Boolean(tool) &&
+    !tool.writes &&
+    tool.reach === "folder" &&
+    !["run_tests", "check_code"].includes(item.tool)
+  );
 };
 
 export function ToolCall({ item }) {

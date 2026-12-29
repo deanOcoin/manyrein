@@ -59,7 +59,11 @@ export const inMemory = (bytes, name = "") => ({
 export function part(source, start, length = Infinity) {
   const from = Math.max(0, Math.min(source.size, Math.trunc(start) || 0));
   const size = Math.max(0, Math.min(length, source.size - from));
-  return { name: source.name, size, slice: (at, want) => (at >= 0 && at < size ? source.slice(from + at, Math.min(want, size - at)) : EMPTY) };
+  return {
+    name: source.name,
+    size,
+    slice: (at, want) => (at >= 0 && at < size ? source.slice(from + at, Math.min(want, size - at)) : EMPTY),
+  };
 }
 
 /** The whole file or a part of it in pieces: [offset, bytes] */
@@ -93,7 +97,8 @@ export function textAt(bytes, at, most = 512, encoding = "utf8") {
 export function wideTextAt(bytes, at, most = 512, little = true) {
   let text = "";
   const { u16 } = numbersIn(bytes, little);
-  for (let i = at; text.length < most && i + 2 <= bytes.length && u16(i); i += 2) text += String.fromCharCode(u16(i));
+  for (let i = at; text.length < most && i + 2 <= bytes.length && u16(i); i += 2)
+    text += String.fromCharCode(u16(i));
   return text;
 }
 
@@ -185,7 +190,11 @@ export function sizeText(size) {
 
 /** Text out of a file, for one line: nothing in it can hide, reorder or break the line. */
 export function line(text, most = 200) {
-  const flat = visible(String(text).slice(0, most * 4).replace(/\s+/g, " ")).trim();
+  const flat = visible(
+    String(text)
+      .slice(0, most * 4)
+      .replace(/\s+/g, " "),
+  ).trim();
   return flat.length > most ? `${flat.slice(0, most)}…` : flat;
 }
 
@@ -203,15 +212,26 @@ export function untilZeros(text) {
 }
 
 /** Every line without the blanks at its end. */
-export const trimLines = (text) => text.split("\n").map((row) => row.trimEnd()).join("\n");
+export const trimLines = (text) =>
+  text
+    .split("\n")
+    .map((row) => row.trimEnd())
+    .join("\n");
 
 /** The first entries of a list, and how many more there are. */
-export const some = (list, most, more = "") => [...list.slice(0, most), ...(list.length > most ? [`… ${count(list.length - most)} more${more}`] : [])];
+export const some = (list, most, more = "") => [
+  ...list.slice(0, most),
+  ...(list.length > most ? [`… ${count(list.length - most)} more${more}`] : []),
+];
 
-export const time = (ms) => (Number.isFinite(ms) && Math.abs(ms) < 8.64e15 ? new Date(ms).toISOString().replace(/\.000Z$/, "Z") : "an impossible date");
+export const time = (ms) =>
+  Number.isFinite(ms) && Math.abs(ms) < 8.64e15
+    ? new Date(ms).toISOString().replace(/\.000Z$/, "Z")
+    : "an impossible date";
 
 /** Never the secret itself: how it begins, and how long it is. */
-export const masked = (secret, shown = 4) => `${line(secret.slice(0, secret.length > shown * 2 ? shown : 1), 20)}… (${secret.length} characters)`;
+export const masked = (secret, shown = 4) =>
+  `${line(secret.slice(0, secret.length > shown * 2 ? shown : 1), 20)}… (${secret.length} characters)`;
 
 const ascii = (bytes) => bytes.toString("latin1").replace(/[^ -~]/g, ".");
 
@@ -229,22 +249,33 @@ export function hexDump(bytes, start = 0) {
       continue;
     }
     const pairs = [...row].map((byte) => byte.toString(16).padStart(2, "0"));
-    out.push(`${(start + i).toString(16).padStart(width, "0")}  ${pairs.slice(0, 8).join(" ").padEnd(23)}  ${pairs.slice(8).join(" ").padEnd(23)}  |${ascii(row)}|`);
+    out.push(
+      `${(start + i).toString(16).padStart(width, "0")}  ${pairs.slice(0, 8).join(" ").padEnd(23)}  ${pairs.slice(8).join(" ").padEnd(23)}  |${ascii(row)}|`,
+    );
   }
   return out.join("\n");
 }
 
 /** Bytes for one line: "50 4b 03 04 (PK..)" */
-export const glimpse = (bytes, most = 16) => `${bytes.subarray(0, most).toString("hex").replace(/..(?=.)/g, "$& ")} (${ascii(bytes.subarray(0, most))})`;
+export const glimpse = (bytes, most = 16) =>
+  `${bytes
+    .subarray(0, most)
+    .toString("hex")
+    .replace(/..(?=.)/g, "$& ")} (${ascii(bytes.subarray(0, most))})`;
 
 /** Text if it is text, in the encoding it seems to be in. */
 export function decodeText(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
-  const wide = bytes.length >= 8 && bytes.subarray(0, 512).every((byte, i) => (i % 2 ? byte === 0 : byte !== 0));
+  const wide =
+    bytes.length >= 8 && bytes.subarray(0, 512).every((byte, i) => (i % 2 ? byte === 0 : byte !== 0));
   if (wide) return bytes.toString("utf16le");
   const text = new TextDecoder("utf-8").decode(bytes);
-  const broken = text.slice(0, 4000).replace(/\ufffd$/, "").split("\ufffd").length - 1; // the last one may only be a letter that was cut in two
+  const broken =
+    text
+      .slice(0, 4000)
+      .replace(/\ufffd$/, "")
+      .split("\ufffd").length - 1; // the last one may only be a letter that was cut in two
   return broken > Math.min(4000, text.length) / 200 ? decodeBytes(bytes, "windows-1252") : text;
 }
 
@@ -272,7 +303,12 @@ export function finder(patterns) {
     for (let i = 0; i < end; i++) {
       const key = (bytes[i] << 8) | bytes[i + 1];
       if (!isStart[key]) continue;
-      for (const [n, pattern] of byStart.get(key)) if (i + pattern.length <= bytes.length && !bytes.compare(pattern, 0, pattern.length, i, i + pattern.length)) found(n, i);
+      for (const [n, pattern] of byStart.get(key))
+        if (
+          i + pattern.length <= bytes.length &&
+          !bytes.compare(pattern, 0, pattern.length, i, i + pattern.length)
+        )
+          found(n, i);
     }
   };
 }
@@ -296,17 +332,23 @@ export function entropy(bytes) {
 export const isDense = (bits, size, from = 7.2) => size >= 1024 && bits > from;
 
 /** Measures parts of a file until `left` bytes are used up, because a thousand sections can all claim the same place. */
-export const measurer = (left = 256 << 20) => (source, start, size) => {
-  const bytes = source.slice(start, Math.min(size, 8 << 20, Math.max(0, left)));
-  left -= bytes.length;
-  return { entropy: entropy(bytes), stored: bytes.length };
-};
+export const measurer =
+  (left = 256 << 20) =>
+  (source, start, size) => {
+    const bytes = source.slice(start, Math.min(size, 8 << 20, Math.max(0, left)));
+    left -= bytes.length;
+    return { entropy: entropy(bytes), stored: bytes.length };
+  };
 
 /** X.509 certificates anywhere in a signature, without taking its outer layers apart. */
 export function certificatesIn(bytes, most = 12) {
   const found = [];
   let tries = 0;
-  for (let at = bytes.indexOf("3082", 0, "hex"); at >= 0 && found.length < most && tries < 400; at = bytes.indexOf("3082", at + 1, "hex")) {
+  for (
+    let at = bytes.indexOf("3082", 0, "hex");
+    at >= 0 && found.length < most && tries < 400;
+    at = bytes.indexOf("3082", at + 1, "hex")
+  ) {
     const size = numbersIn(bytes, false).u16(at + 2) + 4;
     if (bytes[at + 4] !== 0x30 || at + size > bytes.length) continue;
     tries++;
@@ -323,5 +365,8 @@ export function certificatesIn(bytes, most = 12) {
 /** The person or company that a certificate names. */
 export const nameOf = (certificate) => {
   const subject = certificate.subject ?? "";
-  return line(subject.match(/^CN=(.{1,200})$/m)?.[1] ?? subject.match(/^O=(.{1,200})$/m)?.[1] ?? subject, 120);
+  return line(
+    subject.match(/^CN=(.{1,200})$/m)?.[1] ?? subject.match(/^O=(.{1,200})$/m)?.[1] ?? subject,
+    120,
+  );
 };

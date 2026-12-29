@@ -17,7 +17,17 @@ const still = async () => {};
 /** Code of another language, written as it is; only \` and \$ need the backslash. */
 const text = (strings) => strings.raw[0].replace(/\\([`$])/g, "$1");
 /** What an example says about itself: "12 js-exec" for a line 12 with "BAD js-exec". `extra` is for files that cannot hold a comment. */
-const marked = (code, extra = {}) => new Set([...code.split("\n").flatMap((line, i) => (line.match(/BAD ([\w, -]+)/)?.[1].split(",") ?? []).map((id) => `${i + 1} ${id.trim().split(" ")[0]}`)), ...Object.entries(extra).flatMap(([line, ids]) => ids.map((id) => `${line} ${id}`))]);
+const marked = (code, extra = {}) =>
+  new Set([
+    ...code
+      .split("\n")
+      .flatMap((line, i) =>
+        (line.match(/BAD ([\w, -]+)/)?.[1].split(",") ?? []).map(
+          (id) => `${i + 1} ${id.trim().split(" ")[0]}`,
+        ),
+      ),
+    ...Object.entries(extra).flatMap(([line, ids]) => ids.map((id) => `${line} ${id}`)),
+  ]);
 
 // --------------------------------------------------------- code rules
 
@@ -738,8 +748,25 @@ window.addEventListener("message", (event) => { if (event.origin !== ORIGIN) ret
 `,
 };
 // JSON and the like have no comments, so their marks stand here: line -> rules
-const WEAK_MARKS = {"AndroidManifest.xml": {"2": ["android-debuggable", "android-backup"], "3": ["android-cleartext"], "4": ["android-exported"], "9": ["android-user-certificates"]}, "Info.plist": {"2": ["ios-transport"]}, "a.ejs": {"1": ["ejs-unescaped"]}, "a.erb": {"1": ["erb-raw"], "2": ["erb-raw"]}, "a.hbs": {"1": ["template-unescaped"]}, "a.jsp": {"1": ["jsp-parameter"]}, "manifest.json": {"3": ["extension-all-sites"], "4": ["extension-external", "extension-all-sites"], "5": ["extension-csp"]}, "user-mapper.xml": {"1": ["mybatis-dollar"]}};
-
+const WEAK_MARKS = {
+  "AndroidManifest.xml": {
+    2: ["android-debuggable", "android-backup"],
+    3: ["android-cleartext"],
+    4: ["android-exported"],
+    9: ["android-user-certificates"],
+  },
+  "Info.plist": { 2: ["ios-transport"] },
+  "a.ejs": { 1: ["ejs-unescaped"] },
+  "a.erb": { 1: ["erb-raw"], 2: ["erb-raw"] },
+  "a.hbs": { 1: ["template-unescaped"] },
+  "a.jsp": { 1: ["jsp-parameter"] },
+  "manifest.json": {
+    3: ["extension-all-sites"],
+    4: ["extension-external", "extension-all-sites"],
+    5: ["extension-csp"],
+  },
+  "user-mapper.xml": { 1: ["mybatis-dollar"] },
+};
 
 // ------------------------------------------------------ settings rules
 
@@ -809,7 +836,7 @@ registry=http://npm.example.com/ # BAD npm-plain-registry
 //registry.npmjs.org/:_authToken=abcdef1234567890 # BAD npm-token
 //registry.npmjs.org/:_authToken=\${NPM_TOKEN}
 `,
-  "Caddyfile": text`{
+  Caddyfile: text`{
   admin :2019 # BAD caddy-admin
   auto_https off # BAD caddy-no-https
 }
@@ -818,7 +845,7 @@ a.example {
   reverse_proxy b { transport http { tls_insecure_skip_verify } } # BAD caddy-tls-off
 }
 `,
-  "Dockerfile": text`FROM node:22 AS build
+  Dockerfile: text`FROM node:22 AS build
 ENV API_KEY=abcdef123456 # BAD docker-secret
 ENV API_KEY_FILE=/run/secrets/key
 ARG NPM_TOKEN
@@ -1129,11 +1156,11 @@ server.error.include-stacktrace=always
 spring.datasource.password=abcdef123456
 spring.datasource.password=\${DB_PASSWORD}
 `,
-  "sshd_config": text`PermitRootLogin yes # BAD ssh-root
+  sshd_config: text`PermitRootLogin yes # BAD ssh-root
 PermitEmptyPasswords yes # BAD ssh-empty-password
 PasswordAuthentication yes # BAD ssh-password
 `,
-  "sudoers": text`app ALL=(ALL) NOPASSWD: ALL # BAD sudo-without-password
+  sudoers: text`app ALL=(ALL) NOPASSWD: ALL # BAD sudo-without-password
 `,
   "supabase/config.toml": text`[functions.a]
 verify_jwt = false # BAD function-without-login
@@ -1195,31 +1222,66 @@ securityContext:
 `,
 };
 // JSON and the like have no comments, so their marks stand here: line -> rules
-const SETTINGS_MARKS = {"daemon.json": {"1": ["docker-daemon-open"], "2": ["docker-plain-registry"]}, "database.rules.json": {"2": ["firebase-json-open"], "3": ["firebase-json-any-user"]}, "mac.entitlements": {"2": ["mac-entitlements"]}, "package.json": {"10": ["builder-plain-updates"], "11": ["builder-unsigned"], "2": ["install-script-download"], "4": ["git-dependency"], "8": ["builder-no-asar"], "9": ["builder-update-unchecked"]}, "src/main/resources/application.properties": {"1": ["spring-actuator"], "2": ["spring-h2-console"], "3": ["spring-no-security"], "4": ["spring-stack-trace"], "5": ["written-setting-secret"]}};
+const SETTINGS_MARKS = {
+  "daemon.json": { 1: ["docker-daemon-open"], 2: ["docker-plain-registry"] },
+  "database.rules.json": { 2: ["firebase-json-open"], 3: ["firebase-json-any-user"] },
+  "mac.entitlements": { 2: ["mac-entitlements"] },
+  "package.json": {
+    10: ["builder-plain-updates"],
+    11: ["builder-unsigned"],
+    2: ["install-script-download"],
+    4: ["git-dependency"],
+    8: ["builder-no-asar"],
+    9: ["builder-update-unchecked"],
+  },
+  "src/main/resources/application.properties": {
+    1: ["spring-actuator"],
+    2: ["spring-h2-console"],
+    3: ["spring-no-security"],
+    4: ["spring-stack-trace"],
+    5: ["written-setting-secret"],
+  },
+};
 
 test("every rule is well-formed and explains itself", () => {
   const ids = new Set();
-  for (const [id, group, languages, severity, cwe, shape, why, fix, more = {}] of [...RULES, ...CONFIG_RULES]) {
+  for (const [id, group, languages, severity, cwe, shape, why, fix, more = {}] of [
+    ...RULES,
+    ...CONFIG_RULES,
+  ]) {
     assert.ok(!ids.has(id), `${id} is there twice`);
     ids.add(id);
     assert.match(id, /^[a-z][a-z0-9-]{2,40}$/);
     assert.ok(group && languages && ["low", "medium", "high", "critical"].includes(severity), id);
     assert.ok(shape.global && readWeakness(`CWE-${cwe}`).weakness, id);
     assert.ok(why.length > 15 && fix.length > 5 && !/[.!—]$|—/.test(why + fix), id);
-    assert.ok(Object.values(more).every((value) => value !== undefined), id);
+    assert.ok(
+      Object.values(more).every((value) => value !== undefined),
+      id,
+    );
   }
-  assert.ok(RULES.length >= 170 && CONFIG_RULES.length >= 80 && new Set(SECRETS.map(([kind]) => kind)).size >= 90);
+  assert.ok(
+    RULES.length >= 170 && CONFIG_RULES.length >= 80 && new Set(SECRETS.map(([kind]) => kind)).size >= 90,
+  );
 });
 
 test("each rule finds the weak line and leaves the safe one alone, in every language", async () => {
   const covered = new Set();
   for (const [name, code] of Object.entries(WEAK)) {
     const source = new Source(name, code);
-    const found = new Set((await lookInto(source, rulesOf(source.language), still)).filter((hit) => !hit.silenced).map((hit) => `${hit.line} ${hit.rule[0]}`));
+    const found = new Set(
+      (await lookInto(source, rulesOf(source.language), still))
+        .filter((hit) => !hit.silenced)
+        .map((hit) => `${hit.line} ${hit.rule[0]}`),
+    );
     assert.deepEqual([...found].sort(), [...marked(code, WEAK_MARKS[name])].sort(), name);
     for (const one of found) covered.add(one.split(" ")[1]);
   }
-  assert.deepEqual(RULES.map(([id]) => id).filter((id) => !covered.has(id)), [], "rules without an example");
+  assert.deepEqual(
+    RULES.map(([id]) => id).filter((id) => !covered.has(id)),
+    [],
+    "rules without an example",
+  );
 });
 
 test("each rule for settings finds the weak line and leaves the safe one alone", async () => {
@@ -1229,20 +1291,41 @@ test("each rule for settings finds the weak line and leaves the safe one alone",
     const found = new Set();
     for (const rule of CONFIG_RULES) {
       const kind = own.find(([one]) => rule[2].split(" ").includes(one));
-      if (kind) for (const hit of await lookIntoSettings(new Source(name, code, kind[1]), rule, still)) found.add(`${hit.line} ${rule[0]}`);
+      if (kind)
+        for (const hit of await lookIntoSettings(new Source(name, code, kind[1]), rule, still))
+          found.add(`${hit.line} ${rule[0]}`);
     }
     assert.deepEqual([...found].sort(), [...marked(code, SETTINGS_MARKS[name])].sort(), name);
     for (const one of found) covered.add(one.split(" ")[1]);
   }
-  assert.deepEqual(CONFIG_RULES.map(([id]) => id).filter((id) => !covered.has(id)), [], "rules without an example");
+  assert.deepEqual(
+    CONFIG_RULES.map(([id]) => id).filter((id) => !covered.has(id)),
+    [],
+    "rules without an example",
+  );
 });
 
 test("no text made for it can slow a pattern down", () => {
-  const shapes = [...[...RULES, ...CONFIG_RULES].flatMap(([id, , , , , shape, , , more = {}]) => [[id, shape], ...Object.values(more).filter((value) => value instanceof RegExp).map((value) => [id, value])]), ...SECRETS.map(([kind, , , shape]) => [kind, shape])];
+  const shapes = [
+    ...[...RULES, ...CONFIG_RULES].flatMap(([id, , , , , shape, , , more = {}]) => [
+      [id, shape],
+      ...Object.values(more)
+        .filter((value) => value instanceof RegExp)
+        .map((value) => [id, value]),
+    ]),
+    ...SECRETS.map(([kind, , , shape]) => [kind, shape]),
+  ];
   const slow = [];
   for (const [id, shape] of shapes) {
     const words = [...new Set(shape.source.match(/[A-Za-z_]{3,}/g))].slice(0, 6);
-    for (const unit of [" ", "\n", "a", "(", '"', ...words.flatMap((word) => [word, `${word} `, `${word}(`, `${word}="`, `${word}(${"a".repeat(90)}`])]) {
+    for (const unit of [
+      " ",
+      "\n",
+      "a",
+      "(",
+      '"',
+      ...words.flatMap((word) => [word, `${word} `, `${word}(`, `${word}="`, `${word}(${"a".repeat(90)}`]),
+    ]) {
       const made = unit.repeat(Math.ceil(20_000 / unit.length));
       let best = Infinity; // of several tries, in time of the processor, because other programs run as well
       for (let i = 0; i < 5 && best > 25; i++) {
@@ -1260,13 +1343,20 @@ test("no text made for it can slow a pattern down", () => {
 
 test("a scan puts what visitors can reach first, and says that these are leads", async (t) => {
   const { use } = await bench(t, {
-    "src/app.js": 'import { exec } from "node:child_process";\nimport pg from "pg";\napp.get("/", (req, res) => {\n  const { dir } = req.query;\n  exec("ls " + dir);\n  exec("ls " + folder);\n  exec("rm " + dir); // nosec, checked by hand\n});\nconst h = createHash("md5");\n',
+    "src/app.js":
+      'import { exec } from "node:child_process";\nimport pg from "pg";\napp.get("/", (req, res) => {\n  const { dir } = req.query;\n  exec("ls " + dir);\n  exec("ls " + folder);\n  exec("rm " + dir); // nosec, checked by hand\n});\nconst h = createHash("md5");\n',
     "test/app.test.js": 'import { exec } from "node:child_process";\nexec("ls " + dir);\n',
     "dist/app.min.js": `var a=1;${"eval(x);".repeat(2000)}`,
   });
   const answer = await use("scan_code");
-  assert.match(answer, /^Looked at 2 files \(JavaScript 2\) with \d+ rules: 4 places fit\. These are leads, not findings/);
-  assert.match(answer, /\[high\] js-exec \(CWE-78\): .*\n {2}src\/app\.js:5 {2}exec\("ls " \+ dir\); {2}<- user input in dir from line 4\n {2}\(medium\) src\/app\.js:6 .*\n {2}\(info\) test\/app\.test\.js:2 .*\[test\]/);
+  assert.match(
+    answer,
+    /^Looked at 2 files \(JavaScript 2\) with \d+ rules: 4 places fit\. These are leads, not findings/,
+  );
+  assert.match(
+    answer,
+    /\[high\] js-exec \(CWE-78\): .*\n {2}src\/app\.js:5 {2}exec\("ls " \+ dir\); {2}<- user input in dir from line 4\n {2}\(medium\) src\/app\.js:6 .*\n {2}\(info\) test\/app\.test\.js:2 .*\[test\]/,
+  );
   assert.match(answer, /1 place marked as reviewed/);
   assert.match(answer, /1 minified file skipped/);
   assert.match(await use("scan_code", { severity: "high" }), /1 place fits/);
@@ -1278,7 +1368,15 @@ test("a scan puts what visitors can reach first, and says that these are leads",
 });
 
 test("a long list is cut, with the rest as numbers", async (t) => {
-  const { use } = await bench(t, Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`src/f${i}.py`, "import hashlib, pickle\nhashlib.md5(x)\npickle.loads(x)\neval(x)\nos.system(x)\nrequests.get(u, verify=False)\n"])));
+  const { use } = await bench(
+    t,
+    Object.fromEntries(
+      Array.from({ length: 60 }, (_, i) => [
+        `src/f${i}.py`,
+        "import hashlib, pickle\nhashlib.md5(x)\npickle.loads(x)\neval(x)\nos.system(x)\nrequests.get(u, verify=False)\n",
+      ]),
+    ),
+  );
   const answer = await use("scan_code");
   assert.ok(answer.length < 9000, `${answer.length} characters`);
   assert.match(answer, /300 places fit/);
@@ -1287,7 +1385,10 @@ test("a long list is cut, with the rest as numbers", async (t) => {
 });
 
 test("a key in the code is shown by its beginning only", async (t) => {
-  const { use } = await bench(t, { "a.js": 'jwt.sign({ id }, "correct-horse-battery");\n', ".npmrc": "//r.example.net/:_authToken=abcdef0123456789abcd # mine\n" });
+  const { use } = await bench(t, {
+    "a.js": 'jwt.sign({ id }, "correct-horse-battery");\n',
+    ".npmrc": "//r.example.net/:_authToken=abcdef0123456789abcd # mine\n",
+  });
   assert.match(await use("scan_code"), /a\.js:1 {2}jwt\.sign\(\{ id \}, "corr… \(21 characters\)"\)/);
   assert.match(await use("check_config"), /_authToken=abcd… \(20 characters\)/);
 });
@@ -1627,11 +1728,25 @@ end
 test("user input is followed through the usual code of each language, until it is a number", async () => {
   for (const [name, code] of Object.entries(FLOWS)) {
     const source = new Source(name, code);
-    const hits = (await lookInto(source, rulesOf(source.language), still)).filter(({ rule }) => rule[0] !== "sql-dynamic");
+    const hits = (await lookInto(source, rulesOf(source.language), still)).filter(
+      ({ rule }) => rule[0] !== "sql-dynamic",
+    );
     const rows = code.split("\n");
-    const expected = rows.flatMap((row, i) => (/FROM \d/.test(row) ? [`${i + 1} from ${row.match(/FROM (\d+)$/)[1]}`] : []));
-    assert.deepEqual([...new Set(hits.filter(({ input }) => input).map(({ line, input }) => `${line} from ${input.line}`))].sort(), expected.sort(), name);
-    assert.deepEqual(hits.filter(({ line }) => /NUMBER/.test(rows[line - 1])).map(({ line, rule }) => `${line} ${rule[0]}`), [], name);
+    const expected = rows.flatMap((row, i) =>
+      /FROM \d/.test(row) ? [`${i + 1} from ${row.match(/FROM (\d+)$/)[1]}`] : [],
+    );
+    assert.deepEqual(
+      [
+        ...new Set(hits.filter(({ input }) => input).map(({ line, input }) => `${line} from ${input.line}`)),
+      ].sort(),
+      expected.sort(),
+      name,
+    );
+    assert.deepEqual(
+      hits.filter(({ line }) => /NUMBER/.test(rows[line - 1])).map(({ line, rule }) => `${line} ${rule[0]}`),
+      [],
+      name,
+    );
   }
 });
 
@@ -1674,9 +1789,15 @@ app.get("/b", (req, res) => {
   });
   const answer = await use("find_risky_flows");
   assert.match(answer, /^3 paths from user input to a dangerous call in 3 files/);
-  assert.match(answer, /\[critical\] sql-built \(CWE-89\) app\.py:8\n +5 {2}name = request\.args\.get\("name"\) {2}<- input\n +7 {2}query = .*\n +8 {2}cursor\.execute\(query\) {2}<- danger/);
+  assert.match(
+    answer,
+    /\[critical\] sql-built \(CWE-89\) app\.py:8\n +5 {2}name = request\.args\.get\("name"\) {2}<- input\n +7 {2}query = .*\n +8 {2}cursor\.execute\(query\) {2}<- danger/,
+  );
   assert.match(answer, /Main\.java:3\n +1 .*<- input\n +2 .*\n +3 .*<- danger/);
-  assert.match(answer, /js-path-input \(CWE-22\) read\.js:6\n +3 .*<- input\n +5 .*\n +6 .*<- danger\n {3}Line 4 looks at the value first/);
+  assert.match(
+    answer,
+    /js-path-input \(CWE-22\) read\.js:6\n +3 .*<- input\n +5 .*\n +6 .*<- danger\n {3}Line 4 looks at the value first/,
+  );
   assert.match(answer, /1 more path starts at the command line/);
   assert.match(answer, /Only names inside one file are followed/);
   assert.match(await use("find_risky_flows", { path: "cli.js" }), /^No path from user input/);
@@ -1757,14 +1878,17 @@ const FAKES = {
   "Flutterwave key": "FLWSECK-{h32}-X",
   "Mercado Pago token": "APP_USR-{d16}-{d6}-{h32}-{d9}",
   "GoCardless token": 'gocardless_token = "live_{w40}"',
-  "Coinbase key": `"organizations/{h8}-{h4}-{h4}-{h4}-{h12}/apiKeys/{h8}-{h4}-{h4}-{h4}-{h12}", "-----BEGIN EC` + ' PRIVATE KEY-----\\n{w60}"',
+  "Coinbase key":
+    `"organizations/{h8}-{h4}-{h4}-{h4}-{h12}/apiKeys/{h8}-{h4}-{h4}-{h4}-{h12}", "-----BEGIN EC` +
+    ' PRIVATE KEY-----\\n{w60}"',
   "Shipping service key": "EZAK{w54}",
   "Slack token": "xoxb-{d12}-{d12}-{w24}",
   "Slack app token": "xapp-1-{L11}-{d13}-{h64}",
   "Slack webhook": "https://hooks.slack.com/services/T{L8}/B{L10}/{w24}",
   "Discord bot token": "MT{w24}.{w6}.{w38}",
   "Discord webhook": "https://discord.com/api/webhooks/{d18}/{w68}",
-  "Teams webhook": "https://a.webhook.office.com/webhookb2/{h8}-{h4}-{h4}-{h4}-{h12}@{h8}/IncomingWebhook/{h32}/x",
+  "Teams webhook":
+    "https://a.webhook.office.com/webhookb2/{h8}-{h4}-{h4}-{h4}-{h12}@{h8}/IncomingWebhook/{h32}/x",
   "Google Chat webhook": "https://chat.googleapis.com/v1/spaces/{w11}/messages?threadKey=a&token={w43}",
   "Telegram bot token": "{d10}:AA{w33}",
   "Twilio token": 'TWILIO_AUTH_TOKEN="{h32}"',
@@ -1823,7 +1947,10 @@ const FAKES = {
   "Private key": "-----BEGIN RSA" + " PRIVATE KEY-----\n{w64}\n{w64}\n",
   "Private key, protected with a password": "-----BEGIN ENCRYPTED" + " PRIVATE KEY-----\n{w64}\n",
   "Login in an address": "postgres://shop:{w16}@db.shop.io:5432/shop",
-  "Password of a database connection": ["Server=db;Database=shop;User=a;Password={w16};", "jdbc:mysql://db/shop?user=a&password={w16}"],
+  "Password of a database connection": [
+    "Server=db;Database=shop;User=a;Password={w16};",
+    "jdbc:mysql://db/shop?user=a&password={w16}",
+  ],
   "JSON Web Token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiJ9.{w43}",
   "Login in a header": 'Authorization: "Basic {w40}"',
   "Token in a header": 'Authorization: "Bearer {w40}"',
@@ -1839,31 +1966,91 @@ function next(n) {
   t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
   return ((t ^ (t >>> 14)) >>> 0) % n;
 }
-const LETTERS = { w: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", h: "0123456789abcdef", d: "0123456789", l: "abcdefghijklmnopqrstuvwxyz0123456789", L: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", U: "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" };
-const invent = (shape) => shape.replace(/\{([whdlLU])(\d+)\}/g, (_, set, length) => Array.from({ length: +length }, () => LETTERS[set][next(LETTERS[set].length)]).join(""));
+const LETTERS = {
+  w: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+  h: "0123456789abcdef",
+  d: "0123456789",
+  l: "abcdefghijklmnopqrstuvwxyz0123456789",
+  L: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+  U: "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+};
+const invent = (shape) =>
+  shape.replace(/\{([whdlLU])(\d+)\}/g, (_, set, length) =>
+    Array.from({ length: +length }, () => LETTERS[set][next(LETTERS[set].length)]).join(""),
+  );
 
 test("a secret of every kind is recognized", () => {
   for (const [kind, shapes] of Object.entries(FAKES)) {
     for (const shape of [shapes].flat()) {
       const line = invent(shape);
       const { found } = secretsIn(`a = 1\n${line}\n`, { language: "ini", name: "a.env" });
-      assert.ok(found.some((secret) => secret.kind === kind), `${kind}: ${line}`);
+      assert.ok(
+        found.some((secret) => secret.kind === kind),
+        `${kind}: ${line}`,
+      );
     }
   }
-  assert.deepEqual([...new Set(SECRETS.map(([kind]) => kind))].filter((kind) => !FAKES[kind]), [], "kinds without an example");
+  assert.deepEqual(
+    [...new Set(SECRETS.map(([kind]) => kind))].filter((kind) => !FAKES[kind]),
+    [],
+    "kinds without an example",
+  );
 });
 
 test("placeholders, words and other people's names are no secrets", () => {
-  const lines = ['const token = "your-token-here";', 'password: "changeme123"', "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE", 'apiKey: process.env.API_KEY', 'const token = getToken("session-refresh");', `key = "ghp_${"x".repeat(36)}"`, "postgres://user:password@localhost/db", 'const secretName = "billing-service-token";', "max_tokens: 128000000000", 'tokenizer = "cl100k_base_v2_2024"', 'password_field = "#login-password-2"', '<input type="password" name="new-password-1">', "integrity sha512-aI60ScUkZgVEX5GHZfpiAAfTb9e7L6NUxfSU7Ucn", 'token: "${{ secrets.GITHUB_TOKEN }}"', "https://user:${PASSWORD}@host.example.net/x"];
-  for (const line of lines) assert.deepEqual(secretsIn(line, { language: "yaml", name: "a.yml" }).found.map(({ kind }) => kind), [], line);
+  const lines = [
+    'const token = "your-token-here";',
+    'password: "changeme123"',
+    "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE",
+    "apiKey: process.env.API_KEY",
+    'const token = getToken("session-refresh");',
+    `key = "ghp_${"x".repeat(36)}"`,
+    "postgres://user:password@localhost/db",
+    'const secretName = "billing-service-token";',
+    "max_tokens: 128000000000",
+    'tokenizer = "cl100k_base_v2_2024"',
+    'password_field = "#login-password-2"',
+    '<input type="password" name="new-password-1">',
+    "integrity sha512-aI60ScUkZgVEX5GHZfpiAAfTb9e7L6NUxfSU7Ucn",
+    'token: "${{ secrets.GITHUB_TOKEN }}"',
+    "https://user:${PASSWORD}@host.example.net/x",
+  ];
+  for (const line of lines)
+    assert.deepEqual(
+      secretsIn(line, { language: "yaml", name: "a.yml" }).found.map(({ kind }) => kind),
+      [],
+      line,
+    );
   const real = `db_password = "${invent("{w10}")}7!x"`;
-  assert.deepEqual(secretsIn(real, { language: "py", name: "a.py" }).found.map(({ kind }) => kind), ["Value of db_password"]);
+  assert.deepEqual(
+    secretsIn(real, { language: "py", name: "a.py" }).found.map(({ kind }) => kind),
+    ["Value of db_password"],
+  );
 });
 
 test("secrets are reported without their value, with what git does to the file, and from the history", async (t) => {
   const [live, old, local] = [invent("ghp_{w36}"), invent("sk_live_{w40}"), invent("npm_{w36}")];
-  const { use, cwd } = await bench(t, { "src/a.js": `const key = "${live}";\n`, "src/old.js": `pay("${old}");\n`, ".gitignore": ".env\n" });
-  const git = (...args) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@localhost", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", ...args], { cwd, stdio: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+  const { use, cwd } = await bench(t, {
+    "src/a.js": `const key = "${live}";\n`,
+    "src/old.js": `pay("${old}");\n`,
+    ".gitignore": ".env\n",
+  });
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=a",
+        "-c",
+        "user.email=a@localhost",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "init.defaultBranch=main",
+        ...args,
+      ],
+      { cwd, stdio: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } },
+    );
   git("init", "-q");
   git("add", ".");
   git("commit", "-qm", "one");
@@ -1876,46 +2063,232 @@ test("secrets are reported without their value, with what git does to the file, 
   assert.match(now, /\.env:1 {2}npm token, npm_… \(40 characters\), ignored by git/);
   const before = await use("scan_secrets", { history: true });
   assert.match(before, /1 more secret only in the git history/);
-  assert.match(before, /src\/old\.js {2}Stripe or Paystack live key, sk_l… \(48 characters\), commit [0-9a-f]{7,} \d{4}-\d\d-\d\d/);
+  assert.match(
+    before,
+    /src\/old\.js {2}Stripe or Paystack live key, sk_l… \(48 characters\), commit [0-9a-f]{7,} \d{4}-\d\d-\d\d/,
+  );
   for (const secret of [live, old, local]) assert.ok(!before.includes(secret.slice(0, 12)));
 });
 
 test("odd file names never reach the shell", async (t) => {
   const secret = invent("ghp_{w36}");
-  const { use, cwd } = await bench(t, { "a'; touch pwned; '.js": `x = "${secret}"\n`, "$(touch pwned2).js": `x = "${secret}"\n`, "-x.js": `x = "${secret}"\n` });
+  const { use, cwd } = await bench(t, {
+    "a'; touch pwned; '.js": `x = "${secret}"\n`,
+    "$(touch pwned2).js": `x = "${secret}"\n`,
+    "-x.js": `x = "${secret}"\n`,
+  });
   assert.match(await use("scan_secrets"), /1 possible secret/);
-  assert.deepEqual(fs.readdirSync(cwd).filter((name) => /^pwned/.test(name)), []);
+  assert.deepEqual(
+    fs.readdirSync(cwd).filter((name) => /^pwned/.test(name)),
+    [],
+  );
 });
 
 // ----------------------------------------------------------- packages
 
 /** Lockfile -> its files, and every package: "name version", then direct or through what, and whether only development needs it. */
 const LOCKS = {
-  "npm 3": [{ "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": { dependencies: { a: "^1" }, devDependencies: { "@t/d": "^1" } }, "node_modules/a": { version: "1.0.0", dependencies: { b: "^2" } }, "node_modules/a/node_modules/b": { version: "2.0.0" }, "node_modules/b": { version: "3.0.0", dev: true }, "node_modules/@t/d": { version: "1.1.0", dev: true, dependencies: { b: "^3" } }, "node_modules/w": { link: true, resolved: "packages/w" } } }) }, "a 1.0.0 direct|b 2.0.0 a|b 3.0.0 @t/d dev|@t/d 1.1.0 direct dev"],
-  "npm 1": [{ "package-lock.json": JSON.stringify({ lockfileVersion: 1, dependencies: { a: { version: "1.0.0", requires: { b: "^2" }, dependencies: { b: { version: "2.0.0" } } }, d: { version: "4.0.0", dev: true } } }), "package.json": '{"dependencies":{"a":"^1"},"devDependencies":{"d":"^4"}}' }, "a 1.0.0 direct|b 2.0.0 a|d 4.0.0 direct dev"],
-  "yarn 1": [{ "yarn.lock": '# yarn lockfile v1\n\n"@s/a@^1.0.0", "@s/a@^1.1.0":\n  version "1.2.0"\n  resolved "https://x"\n  dependencies:\n    b "^2.0.0"\n\nb@^2.0.0:\n  version "2.1.0"\n\n"c@npm:real@^3.0.0":\n  version "3.0.0"\n', "package.json": '{"dependencies":{"@s/a":"^1.0.0"},"devDependencies":{"c":"npm:real@^3.0.0"}}' }, "@s/a 1.2.0 direct|b 2.1.0 @s/a|real 3.0.0 direct dev"],
-  "yarn berry": [{ "yarn.lock": '__metadata:\n  version: 6\n\n"a@npm:^1.0.0":\n  version: 1.0.1\n  resolution: "a@npm:1.0.1"\n  dependencies:\n    b: ^2.0.0\n  languageName: node\n\n"b@npm:^2.0.0":\n  version: 2.0.0\n  resolution: "b@npm:2.0.0"\n\n"root@workspace:.":\n  version: 0.0.0-use.local\n  resolution: "root@workspace:."\n  dependencies:\n    a: ^1.0.0\n' }, "a 1.0.1 direct|b 2.0.0 a"],
-  "pnpm 9": [{ "pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      a:\n        specifier: ^1\n        version: 1.0.0(p@5.0.0)\n    devDependencies:\n      '@t/d':\n        specifier: ^1\n        version: 1.1.0\npackages:\n  a@1.0.0:\n    resolution: {integrity: sha512-x}\n  '@t/d@1.1.0':\n    resolution: {integrity: sha512-y}\n  p@5.0.0:\n    resolution: {integrity: sha512-z}\nsnapshots:\n  a@1.0.0(p@5.0.0):\n    dependencies:\n      p: 5.0.0\n  '@t/d@1.1.0': {}\n  p@5.0.0: {}\n" }, "a 1.0.0 direct|@t/d 1.1.0 direct dev|p 5.0.0 a"],
-  "pnpm 6": [{ "pnpm-lock.yaml": "lockfileVersion: '6.0'\ndependencies:\n  a:\n    specifier: ^1\n    version: 1.0.0\npackages:\n  /a@1.0.0:\n    resolution: {integrity: x}\n    dependencies:\n      '@s/b': 2.0.0\n    dev: false\n  /@s/b@2.0.0:\n    resolution: {integrity: y}\n    dev: false\n" }, "a 1.0.0 direct|@s/b 2.0.0 a"],
-  "pnpm 5": [{ "pnpm-lock.yaml": "lockfileVersion: 5.4\nspecifiers:\n  a: ^1\ndependencies:\n  a: 1.0.0\npackages:\n  /a/1.0.0:\n    resolution: {integrity: x}\n    dependencies:\n      '@s/b': 2.0.0_a@1.0.0\n    dev: false\n  /@s/b/2.0.0_a@1.0.0:\n    resolution: {integrity: y}\n    dev: false\n" }, "a 1.0.0 direct|@s/b 2.0.0 a"],
-  bun: [{ "bun.lock": '{\n  "lockfileVersion": 1,\n  "workspaces": { "": { "name": "x", "dependencies": { "a": "^1", }, "devDependencies": { "d": "^4" }, }, },\n  "packages": {\n    "a": ["a@1.0.0", "", { "dependencies": { "b": "^2" } }, "sha512-x"], // note\n    "a/b": ["b@2.0.0", "", {}, "sha512-y"],\n    "d": ["d@4.0.0", "", {}, "sha512-z"],\n  }\n}\n' }, "a 1.0.0 direct|b 2.0.0 a|d 4.0.0 direct dev"],
-  pip: [{ "requirements.txt": 'flask==2.0.1 \\\n    --hash=sha256:abc\nWerkzeug==2.0.0\n    # via flask\nrequests>=2.0\n-r other.txt\nDjango[argon2]==3.2 ; python_version > "3"\n' }, "flask 2.0.1 direct|werkzeug 2.0.0 flask|django 3.2 direct"],
-  Pipenv: [{ "Pipfile.lock": '{"default":{"flask":{"version":"==2.0.1"},"click":{"version":"==8.0.0"}},"develop":{"pytest":{"version":"==7.0.0"}}}', Pipfile: '[packages]\nflask = "*"\n[dev-packages]\npytest = "*"\n' }, "flask 2.0.1 direct|click 8.0.0 -|pytest 7.0.0 direct dev"],
-  Poetry: [{ "poetry.lock": '[[package]]\nname = "flask"\nversion = "2.0.1"\ngroups = ["main"]\n\n[package.dependencies]\nWerkzeug = ">=2.0"\n\n[[package]]\nname = "Werkzeug"\nversion = "2.0.0"\ngroups = ["main"]\n\n[[package]]\nname = "pytest"\nversion = "7.0.0"\ngroups = ["dev"]\n', "pyproject.toml": '[tool.poetry.dependencies]\npython = "^3.10"\nflask = "^2.0"\n[tool.poetry.group.dev.dependencies]\npytest = "^7"\n' }, "flask 2.0.1 direct|werkzeug 2.0.0 flask|pytest 7.0.0 direct dev"],
-  uv: [{ "uv.lock": 'version = 1\n[[package]]\nname = "app"\nversion = "0.1.0"\nsource = { virtual = "." }\ndependencies = [\n    { name = "flask" },\n]\n[package.dev-dependencies]\ndev = [{ name = "pytest" }]\n\n[[package]]\nname = "flask"\nversion = "2.0.1"\nsource = { registry = "https://pypi.org/simple" }\ndependencies = [{ name = "click", marker = "x" }]\n[[package]]\nname = "click"\nversion = "8.0.0"\nsource = { registry = "https://pypi.org/simple" }\n[[package]]\nname = "pytest"\nversion = "7.0.0"\nsource = { registry = "https://pypi.org/simple" }\n' }, "flask 2.0.1 direct|click 8.0.0 flask|pytest 7.0.0 direct dev"],
-  PDM: [{ "pdm.lock": '[[package]]\nname = "flask"\nversion = "2.0.1"\ngroups = ["default"]\ndependencies = ["click>=8.0"]\n[[package]]\nname = "click"\nversion = "8.0.0"\ngroups = ["default"]\n', "pyproject.toml": '[project]\ndependencies = ["flask>=2"]\n' }, "flask 2.0.1 direct|click 8.0.0 flask"],
-  Cargo: [{ "Cargo.lock": 'version = 4\n[[package]]\nname = "app"\nversion = "0.1.0"\ndependencies = [\n "serde",\n "insta",\n]\n[[package]]\nname = "serde"\nversion = "1.0.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\ndependencies = ["rand 0.8.0"]\n[[package]]\nname = "rand"\nversion = "0.8.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n[[package]]\nname = "rand"\nversion = "0.9.0"\nsource = "git+https://github.com/x/rand"\n[[package]]\nname = "insta"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n', "Cargo.toml": '[dependencies]\nserde = "1"\n[dev-dependencies]\ninsta = "1"\n' }, "serde 1.0.1 direct|rand 0.8.0 serde|rand 0.9.0 - foreign|insta 1.0.0 direct dev"],
-  Go: [{ "go.mod": "module a\n\ngo 1.21.3\n\nrequire (\n\tgolang.org/x/crypto v0.1.0\n\tgolang.org/x/sys v0.2.0 // indirect\n)\nrequire github.com/x/y v2.0.0+incompatible\nreplace github.com/x/y => github.com/z/y v2.1.0\n" }, "stdlib 1.21.3 -|golang.org/x/crypto 0.1.0 direct|golang.org/x/sys 0.2.0 -|github.com/z/y 2.1.0 direct"],
-  Bundler: [{ "Gemfile.lock": "GEM\n  remote: https://rubygems.org/\n  specs:\n    rails (7.0.4)\n      rack (>= 2.2)\n    rack (2.2.3)\n    rspec (3.0.0)\n    nokogiri (1.13.9-x86_64-linux)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  rails (~> 7.0)\n  rspec\n", Gemfile: 'gem "rails"\ngroup :test do\n  gem "rspec"\nend\n' }, "rails 7.0.4 direct|rack 2.2.3 rails|rspec 3.0.0 direct dev|nokogiri 1.13.9 -"],
-  Composer: [{ "composer.lock": '{"packages":[{"name":"symfony/http-kernel","version":"v4.4.0","require":{"php":">=7","psr/log":"~1.0"}},{"name":"psr/log","version":"1.1.0"}],"packages-dev":[{"name":"phpunit/phpunit","version":"9.0.0"}]}', "composer.json": '{"require":{"symfony/http-kernel":"^4"},"require-dev":{"phpunit/phpunit":"^9"}}' }, "symfony/http-kernel 4.4.0 direct|psr/log 1.1.0 symfony/http-kernel|phpunit/phpunit 9.0.0 direct dev"],
-  Maven: [{ "pom.xml": "<project><properties><log.version>2.14.1</log.version></properties><!-- <dependency><groupId>no</groupId></dependency> --><dependencies><dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>${log.version}</version></dependency><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.12</version><scope>test</scope></dependency><dependency><groupId>a</groupId><artifactId>unknown</artifactId></dependency></dependencies></project>" }, "org.apache.logging.log4j:log4j-core 2.14.1 direct|junit:junit 4.12 direct dev"],
-  Gradle: [{ "gradle.lockfile": "# comment\ncom.google.guava:guava:30.0-jre=compileClasspath,runtimeClasspath\njunit:junit:4.12=testCompileClasspath,testRuntimeClasspath\nempty=\n" }, "com.google.guava:guava 30.0-jre -|junit:junit 4.12 - dev"],
-  "Gradle build file": [{ "build.gradle.kts": 'dependencies {\n  implementation("com.squareup.okhttp3:okhttp:4.9.0")\n  testImplementation("junit:junit:4.12")\n}\n', "gradle/libs.versions.toml": '[versions]\nktor = "2.0.0"\n[libraries]\nktor-core = { module = "io.ktor:ktor-core", version.ref = "ktor" }\n' }, "com.squareup.okhttp3:okhttp 4.9.0 direct|junit:junit 4.12 direct dev|io.ktor:ktor-core 2.0.0 direct"],
-  NuGet: [{ "packages.lock.json": '{"version":1,"dependencies":{"net8.0":{"Newtonsoft.Json":{"type":"Direct","resolved":"12.0.1","dependencies":{"B":"1.0"}},"B":{"type":"Transitive","resolved":"1.0.0"}}}}' }, "Newtonsoft.Json 12.0.1 direct|B 1.0.0 Newtonsoft.Json"],
-  "NuGet project": [{ "app.csproj": '<Project><PropertyGroup><V>12.0.1</V></PropertyGroup><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="$(V)" /><PackageReference Include="C"><Version>2.0.0</Version></PackageReference><PackageReference Include="D" Version="1.*" /></ItemGroup></Project>' }, "Newtonsoft.Json 12.0.1 direct|C 2.0.0 direct"],
-  Mix: [{ "mix.lock": '%{\n  "phoenix": {:hex, :phoenix, "1.6.13", "abc", [:mix], [{:plug, "~> 1.10", [hex: :plug]}], "hexpm", "def"},\n  "plug": {:hex, :plug, "1.13.0", "abc", [:mix], [], "hexpm", "def"},\n}\n', "mix.exs": 'defp deps do\n [{:phoenix, "~> 1.6"}]\nend\n' }, "phoenix 1.6.13 direct|plug 1.13.0 phoenix"],
-  Pub: [{ "pubspec.lock": 'packages:\n  http:\n    dependency: "direct main"\n    description:\n      name: http\n      url: "https://pub.dev"\n    source: hosted\n    version: "0.13.0"\n  lints:\n    dependency: "direct dev"\n    source: hosted\n    version: "2.0.0"\n' }, "http 0.13.0 direct|lints 2.0.0 direct dev"],
-  SwiftPM: [{ "Package.resolved": '{"pins":[{"identity":"vapor","location":"https://github.com/vapor/vapor.git","state":{"version":"4.40.0"}},{"identity":"x","location":"git@github.com:x/y.git","state":{"branch":"main"}}],"version":2}' }, "github.com/vapor/vapor 4.40.0 -"],
+  "npm 3": [
+    {
+      "package-lock.json": JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          "": { dependencies: { a: "^1" }, devDependencies: { "@t/d": "^1" } },
+          "node_modules/a": { version: "1.0.0", dependencies: { b: "^2" } },
+          "node_modules/a/node_modules/b": { version: "2.0.0" },
+          "node_modules/b": { version: "3.0.0", dev: true },
+          "node_modules/@t/d": { version: "1.1.0", dev: true, dependencies: { b: "^3" } },
+          "node_modules/w": { link: true, resolved: "packages/w" },
+        },
+      }),
+    },
+    "a 1.0.0 direct|b 2.0.0 a|b 3.0.0 @t/d dev|@t/d 1.1.0 direct dev",
+  ],
+  "npm 1": [
+    {
+      "package-lock.json": JSON.stringify({
+        lockfileVersion: 1,
+        dependencies: {
+          a: { version: "1.0.0", requires: { b: "^2" }, dependencies: { b: { version: "2.0.0" } } },
+          d: { version: "4.0.0", dev: true },
+        },
+      }),
+      "package.json": '{"dependencies":{"a":"^1"},"devDependencies":{"d":"^4"}}',
+    },
+    "a 1.0.0 direct|b 2.0.0 a|d 4.0.0 direct dev",
+  ],
+  "yarn 1": [
+    {
+      "yarn.lock":
+        '# yarn lockfile v1\n\n"@s/a@^1.0.0", "@s/a@^1.1.0":\n  version "1.2.0"\n  resolved "https://x"\n  dependencies:\n    b "^2.0.0"\n\nb@^2.0.0:\n  version "2.1.0"\n\n"c@npm:real@^3.0.0":\n  version "3.0.0"\n',
+      "package.json": '{"dependencies":{"@s/a":"^1.0.0"},"devDependencies":{"c":"npm:real@^3.0.0"}}',
+    },
+    "@s/a 1.2.0 direct|b 2.1.0 @s/a|real 3.0.0 direct dev",
+  ],
+  "yarn berry": [
+    {
+      "yarn.lock":
+        '__metadata:\n  version: 6\n\n"a@npm:^1.0.0":\n  version: 1.0.1\n  resolution: "a@npm:1.0.1"\n  dependencies:\n    b: ^2.0.0\n  languageName: node\n\n"b@npm:^2.0.0":\n  version: 2.0.0\n  resolution: "b@npm:2.0.0"\n\n"root@workspace:.":\n  version: 0.0.0-use.local\n  resolution: "root@workspace:."\n  dependencies:\n    a: ^1.0.0\n',
+    },
+    "a 1.0.1 direct|b 2.0.0 a",
+  ],
+  "pnpm 9": [
+    {
+      "pnpm-lock.yaml":
+        "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      a:\n        specifier: ^1\n        version: 1.0.0(p@5.0.0)\n    devDependencies:\n      '@t/d':\n        specifier: ^1\n        version: 1.1.0\npackages:\n  a@1.0.0:\n    resolution: {integrity: sha512-x}\n  '@t/d@1.1.0':\n    resolution: {integrity: sha512-y}\n  p@5.0.0:\n    resolution: {integrity: sha512-z}\nsnapshots:\n  a@1.0.0(p@5.0.0):\n    dependencies:\n      p: 5.0.0\n  '@t/d@1.1.0': {}\n  p@5.0.0: {}\n",
+    },
+    "a 1.0.0 direct|@t/d 1.1.0 direct dev|p 5.0.0 a",
+  ],
+  "pnpm 6": [
+    {
+      "pnpm-lock.yaml":
+        "lockfileVersion: '6.0'\ndependencies:\n  a:\n    specifier: ^1\n    version: 1.0.0\npackages:\n  /a@1.0.0:\n    resolution: {integrity: x}\n    dependencies:\n      '@s/b': 2.0.0\n    dev: false\n  /@s/b@2.0.0:\n    resolution: {integrity: y}\n    dev: false\n",
+    },
+    "a 1.0.0 direct|@s/b 2.0.0 a",
+  ],
+  "pnpm 5": [
+    {
+      "pnpm-lock.yaml":
+        "lockfileVersion: 5.4\nspecifiers:\n  a: ^1\ndependencies:\n  a: 1.0.0\npackages:\n  /a/1.0.0:\n    resolution: {integrity: x}\n    dependencies:\n      '@s/b': 2.0.0_a@1.0.0\n    dev: false\n  /@s/b/2.0.0_a@1.0.0:\n    resolution: {integrity: y}\n    dev: false\n",
+    },
+    "a 1.0.0 direct|@s/b 2.0.0 a",
+  ],
+  bun: [
+    {
+      "bun.lock":
+        '{\n  "lockfileVersion": 1,\n  "workspaces": { "": { "name": "x", "dependencies": { "a": "^1", }, "devDependencies": { "d": "^4" }, }, },\n  "packages": {\n    "a": ["a@1.0.0", "", { "dependencies": { "b": "^2" } }, "sha512-x"], // note\n    "a/b": ["b@2.0.0", "", {}, "sha512-y"],\n    "d": ["d@4.0.0", "", {}, "sha512-z"],\n  }\n}\n',
+    },
+    "a 1.0.0 direct|b 2.0.0 a|d 4.0.0 direct dev",
+  ],
+  pip: [
+    {
+      "requirements.txt":
+        'flask==2.0.1 \\\n    --hash=sha256:abc\nWerkzeug==2.0.0\n    # via flask\nrequests>=2.0\n-r other.txt\nDjango[argon2]==3.2 ; python_version > "3"\n',
+    },
+    "flask 2.0.1 direct|werkzeug 2.0.0 flask|django 3.2 direct",
+  ],
+  Pipenv: [
+    {
+      "Pipfile.lock":
+        '{"default":{"flask":{"version":"==2.0.1"},"click":{"version":"==8.0.0"}},"develop":{"pytest":{"version":"==7.0.0"}}}',
+      Pipfile: '[packages]\nflask = "*"\n[dev-packages]\npytest = "*"\n',
+    },
+    "flask 2.0.1 direct|click 8.0.0 -|pytest 7.0.0 direct dev",
+  ],
+  Poetry: [
+    {
+      "poetry.lock":
+        '[[package]]\nname = "flask"\nversion = "2.0.1"\ngroups = ["main"]\n\n[package.dependencies]\nWerkzeug = ">=2.0"\n\n[[package]]\nname = "Werkzeug"\nversion = "2.0.0"\ngroups = ["main"]\n\n[[package]]\nname = "pytest"\nversion = "7.0.0"\ngroups = ["dev"]\n',
+      "pyproject.toml":
+        '[tool.poetry.dependencies]\npython = "^3.10"\nflask = "^2.0"\n[tool.poetry.group.dev.dependencies]\npytest = "^7"\n',
+    },
+    "flask 2.0.1 direct|werkzeug 2.0.0 flask|pytest 7.0.0 direct dev",
+  ],
+  uv: [
+    {
+      "uv.lock":
+        'version = 1\n[[package]]\nname = "app"\nversion = "0.1.0"\nsource = { virtual = "." }\ndependencies = [\n    { name = "flask" },\n]\n[package.dev-dependencies]\ndev = [{ name = "pytest" }]\n\n[[package]]\nname = "flask"\nversion = "2.0.1"\nsource = { registry = "https://pypi.org/simple" }\ndependencies = [{ name = "click", marker = "x" }]\n[[package]]\nname = "click"\nversion = "8.0.0"\nsource = { registry = "https://pypi.org/simple" }\n[[package]]\nname = "pytest"\nversion = "7.0.0"\nsource = { registry = "https://pypi.org/simple" }\n',
+    },
+    "flask 2.0.1 direct|click 8.0.0 flask|pytest 7.0.0 direct dev",
+  ],
+  PDM: [
+    {
+      "pdm.lock":
+        '[[package]]\nname = "flask"\nversion = "2.0.1"\ngroups = ["default"]\ndependencies = ["click>=8.0"]\n[[package]]\nname = "click"\nversion = "8.0.0"\ngroups = ["default"]\n',
+      "pyproject.toml": '[project]\ndependencies = ["flask>=2"]\n',
+    },
+    "flask 2.0.1 direct|click 8.0.0 flask",
+  ],
+  Cargo: [
+    {
+      "Cargo.lock":
+        'version = 4\n[[package]]\nname = "app"\nversion = "0.1.0"\ndependencies = [\n "serde",\n "insta",\n]\n[[package]]\nname = "serde"\nversion = "1.0.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\ndependencies = ["rand 0.8.0"]\n[[package]]\nname = "rand"\nversion = "0.8.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n[[package]]\nname = "rand"\nversion = "0.9.0"\nsource = "git+https://github.com/x/rand"\n[[package]]\nname = "insta"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n',
+      "Cargo.toml": '[dependencies]\nserde = "1"\n[dev-dependencies]\ninsta = "1"\n',
+    },
+    "serde 1.0.1 direct|rand 0.8.0 serde|rand 0.9.0 - foreign|insta 1.0.0 direct dev",
+  ],
+  Go: [
+    {
+      "go.mod":
+        "module a\n\ngo 1.21.3\n\nrequire (\n\tgolang.org/x/crypto v0.1.0\n\tgolang.org/x/sys v0.2.0 // indirect\n)\nrequire github.com/x/y v2.0.0+incompatible\nreplace github.com/x/y => github.com/z/y v2.1.0\n",
+    },
+    "stdlib 1.21.3 -|golang.org/x/crypto 0.1.0 direct|golang.org/x/sys 0.2.0 -|github.com/z/y 2.1.0 direct",
+  ],
+  Bundler: [
+    {
+      "Gemfile.lock":
+        "GEM\n  remote: https://rubygems.org/\n  specs:\n    rails (7.0.4)\n      rack (>= 2.2)\n    rack (2.2.3)\n    rspec (3.0.0)\n    nokogiri (1.13.9-x86_64-linux)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  rails (~> 7.0)\n  rspec\n",
+      Gemfile: 'gem "rails"\ngroup :test do\n  gem "rspec"\nend\n',
+    },
+    "rails 7.0.4 direct|rack 2.2.3 rails|rspec 3.0.0 direct dev|nokogiri 1.13.9 -",
+  ],
+  Composer: [
+    {
+      "composer.lock":
+        '{"packages":[{"name":"symfony/http-kernel","version":"v4.4.0","require":{"php":">=7","psr/log":"~1.0"}},{"name":"psr/log","version":"1.1.0"}],"packages-dev":[{"name":"phpunit/phpunit","version":"9.0.0"}]}',
+      "composer.json": '{"require":{"symfony/http-kernel":"^4"},"require-dev":{"phpunit/phpunit":"^9"}}',
+    },
+    "symfony/http-kernel 4.4.0 direct|psr/log 1.1.0 symfony/http-kernel|phpunit/phpunit 9.0.0 direct dev",
+  ],
+  Maven: [
+    {
+      "pom.xml":
+        "<project><properties><log.version>2.14.1</log.version></properties><!-- <dependency><groupId>no</groupId></dependency> --><dependencies><dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>${log.version}</version></dependency><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.12</version><scope>test</scope></dependency><dependency><groupId>a</groupId><artifactId>unknown</artifactId></dependency></dependencies></project>",
+    },
+    "org.apache.logging.log4j:log4j-core 2.14.1 direct|junit:junit 4.12 direct dev",
+  ],
+  Gradle: [
+    {
+      "gradle.lockfile":
+        "# comment\ncom.google.guava:guava:30.0-jre=compileClasspath,runtimeClasspath\njunit:junit:4.12=testCompileClasspath,testRuntimeClasspath\nempty=\n",
+    },
+    "com.google.guava:guava 30.0-jre -|junit:junit 4.12 - dev",
+  ],
+  "Gradle build file": [
+    {
+      "build.gradle.kts":
+        'dependencies {\n  implementation("com.squareup.okhttp3:okhttp:4.9.0")\n  testImplementation("junit:junit:4.12")\n}\n',
+      "gradle/libs.versions.toml":
+        '[versions]\nktor = "2.0.0"\n[libraries]\nktor-core = { module = "io.ktor:ktor-core", version.ref = "ktor" }\n',
+    },
+    "com.squareup.okhttp3:okhttp 4.9.0 direct|junit:junit 4.12 direct dev|io.ktor:ktor-core 2.0.0 direct",
+  ],
+  NuGet: [
+    {
+      "packages.lock.json":
+        '{"version":1,"dependencies":{"net8.0":{"Newtonsoft.Json":{"type":"Direct","resolved":"12.0.1","dependencies":{"B":"1.0"}},"B":{"type":"Transitive","resolved":"1.0.0"}}}}',
+    },
+    "Newtonsoft.Json 12.0.1 direct|B 1.0.0 Newtonsoft.Json",
+  ],
+  "NuGet project": [
+    {
+      "app.csproj":
+        '<Project><PropertyGroup><V>12.0.1</V></PropertyGroup><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="$(V)" /><PackageReference Include="C"><Version>2.0.0</Version></PackageReference><PackageReference Include="D" Version="1.*" /></ItemGroup></Project>',
+    },
+    "Newtonsoft.Json 12.0.1 direct|C 2.0.0 direct",
+  ],
+  Mix: [
+    {
+      "mix.lock":
+        '%{\n  "phoenix": {:hex, :phoenix, "1.6.13", "abc", [:mix], [{:plug, "~> 1.10", [hex: :plug]}], "hexpm", "def"},\n  "plug": {:hex, :plug, "1.13.0", "abc", [:mix], [], "hexpm", "def"},\n}\n',
+      "mix.exs": 'defp deps do\n [{:phoenix, "~> 1.6"}]\nend\n',
+    },
+    "phoenix 1.6.13 direct|plug 1.13.0 phoenix",
+  ],
+  Pub: [
+    {
+      "pubspec.lock":
+        'packages:\n  http:\n    dependency: "direct main"\n    description:\n      name: http\n      url: "https://pub.dev"\n    source: hosted\n    version: "0.13.0"\n  lints:\n    dependency: "direct dev"\n    source: hosted\n    version: "2.0.0"\n',
+    },
+    "http 0.13.0 direct|lints 2.0.0 direct dev",
+  ],
+  SwiftPM: [
+    {
+      "Package.resolved":
+        '{"pins":[{"identity":"vapor","location":"https://github.com/vapor/vapor.git","state":{"version":"4.40.0"}},{"identity":"x","location":"git@github.com:x/y.git","state":{"branch":"main"}}],"version":2}',
+    },
+    "github.com/vapor/vapor 4.40.0 -",
+  ],
 };
 
 test("the packages of every lockfile are read, with who brought them in", async (t) => {
@@ -1923,61 +2296,198 @@ test("the packages of every lockfile are read, with who brought them in", async 
     const { cwd } = await bench(t, files);
     const { packages, failed } = await readPackages(new Folder(cwd));
     assert.deepEqual(failed, [], name);
-    const rows = packages.map(({ name: own, version, direct, via, dev, foreign }) => `${own} ${version} ${direct ? "direct" : via.join(">") || "-"}${dev ? " dev" : ""}${foreign ? " foreign" : ""}`);
+    const rows = packages.map(
+      ({ name: own, version, direct, via, dev, foreign }) =>
+        `${own} ${version} ${direct ? "direct" : via.join(">") || "-"}${dev ? " dev" : ""}${foreign ? " foreign" : ""}`,
+    );
     assert.deepEqual(rows.sort(), expected.split("|").sort(), name);
   }
 });
 
 test("what cannot be read is said, and a workspace is not mistaken for a missing lockfile", async (t) => {
-  const { use, cwd } = await bench(t, { "package-lock.json": '{"packages": {"node_', "b/package.json": '{"dependencies":{"a":"1"}}', "c/yarn.lock": "", "c/part/package.json": "{}", "requirements.txt": "flask>=2\n" });
+  const { use, cwd } = await bench(t, {
+    "package-lock.json": '{"packages": {"node_',
+    "b/package.json": '{"dependencies":{"a":"1"}}',
+    "c/yarn.lock": "",
+    "c/part/package.json": "{}",
+    "requirements.txt": "flask>=2\n",
+  });
   const read = await readPackages(new Folder(cwd));
   assert.match(read.failed[0], /^package-lock\.json: /);
   assert.deepEqual([read.without, read.loose], [[], ["flask>=2 (requirements.txt)"]]);
-  assert.match(await use("make_sbom"), /no lockfiles or package lists here.*Could not read: package-lock\.json.*flask>=2/s);
+  assert.match(
+    await use("make_sbom"),
+    /no lockfiles or package lists here.*Could not read: package-lock\.json.*flask>=2/s,
+  );
 });
 
 test("the small readers understand their formats and survive nonsense", async () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(await readToml('a.b = "x\\ty" # c\n[t."q.r"]\nn = 1_000\nl = [ 1,\n  "two", # c\n  { k = true } ]\n[[z]]\nm = \'\'\'\nraw\\n\'\'\'\n[[z]]\nd = 2020-01-01T00:00:00Z\n'))), { a: { b: "x\ty" }, t: { "q.r": { n: 1000, l: [1, "two", { k: true }] } }, z: [{ m: "\nraw\\n" }, { d: "2020-01-01T00:00:00Z" }] });
-  assert.deepEqual(JSON.parse(JSON.stringify(await readYaml("a: 1.0 # c\n'b c':\n- x: y\n  z: [1, 'two, three', {k: v}]\n- plain\nt: |\n  line one\n  line two\nn: null\nu: http://x:1/#y\n"))), { a: "1.0", "b c": [{ x: "y", z: ["1", "two, three", { k: "v" }] }, "plain"], t: "line one\nline two", n: null, u: "http://x:1/#y" });
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        await readToml(
+          "a.b = \"x\\ty\" # c\n[t.\"q.r\"]\nn = 1_000\nl = [ 1,\n  \"two\", # c\n  { k = true } ]\n[[z]]\nm = '''\nraw\\n'''\n[[z]]\nd = 2020-01-01T00:00:00Z\n",
+        ),
+      ),
+    ),
+    {
+      a: { b: "x\ty" },
+      t: { "q.r": { n: 1000, l: [1, "two", { k: true }] } },
+      z: [{ m: "\nraw\\n" }, { d: "2020-01-01T00:00:00Z" }],
+    },
+  );
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        await readYaml(
+          "a: 1.0 # c\n'b c':\n- x: y\n  z: [1, 'two, three', {k: v}]\n- plain\nt: |\n  line one\n  line two\nn: null\nu: http://x:1/#y\n",
+        ),
+      ),
+    ),
+    {
+      a: "1.0",
+      "b c": [{ x: "y", z: ["1", "two, three", { k: "v" }] }, "plain"],
+      t: "line one\nline two",
+      n: null,
+      u: "http://x:1/#y",
+    },
+  );
   assert.deepEqual(readJsonc('{ "a": "// no", /* c */ "b": [1, 2, ], // end\n}'), { a: "// no", b: [1, 2] });
-  for (const nonsense of ["[".repeat(50_000), "a = [".repeat(9000), "- ".repeat(20_000), '"""', "a:\n".repeat(9000), "{".repeat(9000), "__proto__:\n  polluted: 1\n", '[__proto__]\npolluted = "1"\n']) {
+  for (const nonsense of [
+    "[".repeat(50_000),
+    "a = [".repeat(9000),
+    "- ".repeat(20_000),
+    '"""',
+    "a:\n".repeat(9000),
+    "{".repeat(9000),
+    "__proto__:\n  polluted: 1\n",
+    '[__proto__]\npolluted = "1"\n',
+  ]) {
     await readToml(nonsense);
     await readYaml(nonsense);
   }
   assert.equal({}.polluted, undefined);
-  assert.deepEqual(["1.10.0", "1.9.0", "1.10.0-beta.2", "v1.2", "1.10.0-beta.10", "2.0.0+x"].sort(compareVersions), ["v1.2", "1.9.0", "1.10.0-beta.2", "1.10.0-beta.10", "1.10.0", "2.0.0+x"]);
+  assert.deepEqual(
+    ["1.10.0", "1.9.0", "1.10.0-beta.2", "v1.2", "1.10.0-beta.10", "2.0.0+x"].sort(compareVersions),
+    ["v1.2", "1.9.0", "1.10.0-beta.2", "1.10.0-beta.10", "1.10.0", "2.0.0+x"],
+  );
 });
 
 /** The service with fixed answers, so that the test needs no internet. */
-const osv = (vulns) => async (url, { json } = {}) => {
-  const modified = "2024-01-02T03:04:05Z";
-  if (json) return { results: json.queries.map(({ package: own, version }) => ({ vulns: vulns.filter((entry) => entry.on === `${own.name}@${version}`).map(({ id }) => ({ id, modified })) })) };
-  return { ...vulns.find(({ id }) => url.endsWith(`/${id}`)), modified };
-};
+const osv =
+  (vulns) =>
+  async (url, { json } = {}) => {
+    const modified = "2024-01-02T03:04:05Z";
+    if (json)
+      return {
+        results: json.queries.map(({ package: own, version }) => ({
+          vulns: vulns
+            .filter((entry) => entry.on === `${own.name}@${version}`)
+            .map(({ id }) => ({ id, modified })),
+        })),
+      };
+    return { ...vulns.find(({ id }) => url.endsWith(`/${id}`)), modified };
+  };
 
 test("known weaknesses are grouped by package, with severity and repaired version", async (t) => {
-  const range = (name, fixed) => [{ package: { name, ecosystem: "npm" }, ranges: [{ type: "SEMVER", events: [{ introduced: "0" }, ...(fixed ? [{ fixed }] : [])] }] }];
+  const range = (name, fixed) => [
+    {
+      package: { name, ecosystem: "npm" },
+      ranges: [{ type: "SEMVER", events: [{ introduced: "0" }, ...(fixed ? [{ fixed }] : [])] }],
+    },
+  ];
   const { app, cwd } = await bench(t, { "package-lock.json": LOCKS["npm 3"][0]["package-lock.json"] });
-  const ctx = { app, folder: new Folder(cwd), lookUp: osv([
-    { id: "GHSA-1", on: "b@2.0.0", aliases: ["CVE-2020-1"], summary: "Bad thing", database_specific: { severity: "HIGH" }, affected: range("b", "2.0.5") },
-    { id: "PYSEC-1", on: "b@2.0.0", aliases: ["CVE-2020-1"], details: "The same bad thing", affected: range("b", "2.0.5") },
-    { id: "GHSA-2", on: "b@2.0.0", summary: "Another", severity: [{ type: "CVSS_V3", score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" }], affected: range("b", "2.1.0") },
-    { id: "GHSA-3", on: "a@1.0.0", summary: "Withdrawn", withdrawn: "2021", affected: range("a", "2") },
-    { id: "GHSA-4", on: "@t/d@1.1.0", summary: "Only for development", database_specific: { severity: "LOW" }, affected: range("@t/d") },
-  ]) };
+  const ctx = {
+    app,
+    folder: new Folder(cwd),
+    lookUp: osv([
+      {
+        id: "GHSA-1",
+        on: "b@2.0.0",
+        aliases: ["CVE-2020-1"],
+        summary: "Bad thing",
+        database_specific: { severity: "HIGH" },
+        affected: range("b", "2.0.5"),
+      },
+      {
+        id: "PYSEC-1",
+        on: "b@2.0.0",
+        aliases: ["CVE-2020-1"],
+        details: "The same bad thing",
+        affected: range("b", "2.0.5"),
+      },
+      {
+        id: "GHSA-2",
+        on: "b@2.0.0",
+        summary: "Another",
+        severity: [{ type: "CVSS_V3", score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" }],
+        affected: range("b", "2.1.0"),
+      },
+      { id: "GHSA-3", on: "a@1.0.0", summary: "Withdrawn", withdrawn: "2021", affected: range("a", "2") },
+      {
+        id: "GHSA-4",
+        on: "@t/d@1.1.0",
+        summary: "Only for development",
+        database_specific: { severity: "LOW" },
+        affected: range("@t/d"),
+      },
+    ]),
+  };
   const tool = codesec.tools.find(({ id }) => id === "check_dependencies");
   const answer = await tool.run({}, ctx);
-  assert.match(answer, /^Checked 2 packages from 1 file \(package-lock\.json\) with OSV\. 1 package has known weaknesses \(worst of each: 1 critical\)/);
-  assert.match(answer, /\[critical\] b 2\.0\.0 \(npm, through a\): 2\.1\.0 repairs all\. package-lock\.json\n {2}critical GHSA-2: Another \(repaired in 2\.1\.0\)\n {2}high CVE-2020-1: Bad thing \(repaired in 2\.0\.5\)/);
+  assert.match(
+    answer,
+    /^Checked 2 packages from 1 file \(package-lock\.json\) with OSV\. 1 package has known weaknesses \(worst of each: 1 critical\)/,
+  );
+  assert.match(
+    answer,
+    /\[critical\] b 2\.0\.0 \(npm, through a\): 2\.1\.0 repairs all\. package-lock\.json\n {2}critical GHSA-2: Another \(repaired in 2\.1\.0\)\n {2}high CVE-2020-1: Bad thing \(repaired in 2\.0\.5\)/,
+  );
   assert.match(answer, /2 packages that only development needs were left out/);
   assert.ok(!answer.includes("Withdrawn"));
-  assert.match(await tool.run({ include_dev: true }, { ...ctx, lookUp: async (url, options) => (assert.ok(options?.json || url.endsWith("GHSA-4"), "the others are remembered"), ctx.lookUp(url, options)) }), /\[low\] @t\/d 1\.1\.0 \(npm, direct, only for development\): no repaired version yet/);
+  assert.match(
+    await tool.run(
+      { include_dev: true },
+      {
+        ...ctx,
+        lookUp: async (url, options) => (
+          assert.ok(options?.json || url.endsWith("GHSA-4"), "the others are remembered"),
+          ctx.lookUp(url, options)
+        ),
+      },
+    ),
+    /\[low\] @t\/d 1\.1\.0 \(npm, direct, only for development\): no repaired version yet/,
+  );
 });
 
 test("OSV knows old packages of every ecosystem", { skip: !process.env.ONLINE }, async (t) => {
-  const { use } = await bench(t, { "requirements.txt": "django==3.2.0\n", "sub/package-lock.json": '{"lockfileVersion":3,"packages":{"":{"dependencies":{"lodash":"4"}},"node_modules/lodash":{"version":"4.17.15"}}}', "go.mod": "module a\n\ngo 1.20\n\nrequire golang.org/x/crypto v0.1.0\n", "Package.resolved": LOCKS.SwiftPM[0]["Package.resolved"], "mix.lock": LOCKS.Mix[0]["mix.lock"], "pubspec.lock": LOCKS.Pub[0]["pubspec.lock"], "composer.lock": LOCKS.Composer[0]["composer.lock"], "pom.xml": LOCKS.Maven[0]["pom.xml"], "packages.lock.json": LOCKS.NuGet[0]["packages.lock.json"], "Gemfile.lock": LOCKS.Bundler[0]["Gemfile.lock"] });
+  const { use } = await bench(t, {
+    "requirements.txt": "django==3.2.0\n",
+    "sub/package-lock.json":
+      '{"lockfileVersion":3,"packages":{"":{"dependencies":{"lodash":"4"}},"node_modules/lodash":{"version":"4.17.15"}}}',
+    "go.mod": "module a\n\ngo 1.20\n\nrequire golang.org/x/crypto v0.1.0\n",
+    "Package.resolved": LOCKS.SwiftPM[0]["Package.resolved"],
+    "mix.lock": LOCKS.Mix[0]["mix.lock"],
+    "pubspec.lock": LOCKS.Pub[0]["pubspec.lock"],
+    "composer.lock": LOCKS.Composer[0]["composer.lock"],
+    "pom.xml": LOCKS.Maven[0]["pom.xml"],
+    "packages.lock.json": LOCKS.NuGet[0]["packages.lock.json"],
+    "Gemfile.lock": LOCKS.Bundler[0]["Gemfile.lock"],
+  });
   const answer = await use("check_dependencies");
-  for (const name of ["lodash 4.17.15", "django 3.2.0", "golang.org/x/crypto 0.1.0", "org.apache.logging.log4j:log4j-core 2.14.1", "rack 2.2.3", "phoenix 1.6.13", "github.com/vapor/vapor 4.40.0", "symfony/http-kernel 4.4.0", "Newtonsoft.Json 12.0.1", "http 0.13.0"]) assert.ok(answer.includes(name), `${name} is missing in\n${answer}`);
+  for (const name of [
+    "lodash 4.17.15",
+    "django 3.2.0",
+    "golang.org/x/crypto 0.1.0",
+    "org.apache.logging.log4j:log4j-core 2.14.1",
+    "rack 2.2.3",
+    "phoenix 1.6.13",
+    "github.com/vapor/vapor 4.40.0",
+    "symfony/http-kernel 4.4.0",
+    "Newtonsoft.Json 12.0.1",
+    "http 0.13.0",
+  ])
+    assert.ok(answer.includes(name), `${name} is missing in\n${answer}`);
   assert.match(answer, /CVE-20\d\d-\d+/);
 });
 
@@ -1986,11 +2496,28 @@ test("a bill of materials is valid CycloneDX, and a large one says how to get it
   const bom = JSON.parse(await use("make_sbom"));
   assert.deepEqual([bom.bomFormat, bom.specVersion, bom.components.length], ["CycloneDX", "1.6", 4]);
   assert.match(bom.serialNumber, /^urn:uuid:[0-9a-f-]{36}$/);
-  assert.deepEqual(bom.components[0], { type: "library", "bom-ref": "pkg:npm/%40t/d@1.1.0", name: "@t/d", version: "1.1.0", purl: "pkg:npm/%40t/d@1.1.0", scope: "excluded" });
-  assert.deepEqual(bom.dependencies.find(({ ref }) => ref === "pkg:npm/a@1.0.0").dependsOn, ["pkg:npm/b@2.0.0"]);
-  assert.match(await use("make_sbom", { format: "list" }), /^4 packages \(npm 4\).*\nnpm @t\/d 1\.1\.0 direct dev\n/);
-  const many = await bench(t, { "requirements.txt": Array.from({ length: 900 }, (_, i) => `package-${i}==1.0.${i}`).join("\n") });
-  assert.match(await many.use("make_sbom"), /^900 packages \(PyPI 900\)\. As CycloneDX that is \d+ kB, too much/);
+  assert.deepEqual(bom.components[0], {
+    type: "library",
+    "bom-ref": "pkg:npm/%40t/d@1.1.0",
+    name: "@t/d",
+    version: "1.1.0",
+    purl: "pkg:npm/%40t/d@1.1.0",
+    scope: "excluded",
+  });
+  assert.deepEqual(bom.dependencies.find(({ ref }) => ref === "pkg:npm/a@1.0.0").dependsOn, [
+    "pkg:npm/b@2.0.0",
+  ]);
+  assert.match(
+    await use("make_sbom", { format: "list" }),
+    /^4 packages \(npm 4\).*\nnpm @t\/d 1\.1\.0 direct dev\n/,
+  );
+  const many = await bench(t, {
+    "requirements.txt": Array.from({ length: 900 }, (_, i) => `package-${i}==1.0.${i}`).join("\n"),
+  });
+  assert.match(
+    await many.use("make_sbom"),
+    /^900 packages \(PyPI 900\)\. As CycloneDX that is \d+ kB, too much/,
+  );
 });
 
 // ------------------------------------------------------------- limits
@@ -2007,7 +2534,7 @@ test("files made to be slow, broken or endless do no harm", async (t) => {
     "h.html": "<script".repeat(30_000),
     "i.c": "free(a);".repeat(20_000),
     "j.sol": ".call{value:".repeat(20_000),
-    "Dockerfile": "FROM ".repeat(30_000),
+    Dockerfile: "FROM ".repeat(30_000),
     "nginx.conf": "location /a{".repeat(20_000),
     "k.yaml": `apiVersion: a\nkind: b\n${Array.from({ length: 3000 }, (_, i) => `${" ".repeat(i % 900)}containers:`).join("\n")}`,
     "l.env": `${"TOKEN=".repeat(30_000)}\n${"eyJ".repeat(60_000)}\n${"a:b@".repeat(30_000)}`,
@@ -2020,18 +2547,22 @@ test("files made to be slow, broken or endless do no harm", async (t) => {
     "pom.xml": "<dependency>".repeat(20_000),
   });
   const before = process.cpuUsage(); // not the clock, because other programs run as well
-  for (const id of ["scan_code", "find_risky_flows", "check_config", "scan_secrets", "make_sbom"]) assert.ok((await use(id)).length > 20, id);
+  for (const id of ["scan_code", "find_risky_flows", "check_config", "scan_secrets", "make_sbom"])
+    assert.ok((await use(id)).length > 20, id);
   const seconds = process.cpuUsage(before).user / 1e6;
   assert.ok(seconds < 12, `it took ${seconds} seconds of work`);
 });
 
 test("every tool finds in the practice project what it is there for", async (t) => {
   const { app, cwd } = await bench(t);
-  for (const { id, sample, reach } of codesec.tools) if (reach === "lookup") assert.match((await app.tools.tryOut(id, sample, { cwd })).text, /no lockfiles or package lists here/);
+  for (const { id, sample, reach } of codesec.tools)
+    if (reach === "lookup")
+      assert.match((await app.tools.tryOut(id, sample, { cwd })).text, /no lockfiles or package lists here/);
   fs.cpSync(new URL("../server/samples", import.meta.url), cwd, { recursive: true });
   for (const { id, expect, sample, reach } of codesec.tools) {
     assert.ok(sample, id);
-    if (expect && reach !== "lookup") assert.deepEqual(await app.tools.check(id, { cwd }), { ok: true, why: undefined }, id);
+    if (expect && reach !== "lookup")
+      assert.deepEqual(await app.tools.check(id, { cwd }), { ok: true, why: undefined }, id);
   }
 });
 
@@ -2060,7 +2591,8 @@ def three(request):
         raise ValueError
     return open(target).read()
 `,
-    "safe.rb": "class A < ApplicationController\n  def b\n    redirect_to order_path(params[:id])\n  end\nend\n",
+    "safe.rb":
+      "class A < ApplicationController\n  def b\n    redirect_to order_path(params[:id])\n  end\nend\n",
     "bad.js": `const { Pool } = require("pg"); const db = new Pool();
 app.get("/a", (req, res) => {
   const order = req.query.dir ? req.query.dir : "ASC";
@@ -2076,14 +2608,24 @@ app.get("/a", (req, res) => {
 });
 
 test("bad passwords are real ones, and what was left out is named", async (t) => {
-  const { use } = await bench(t, { "app.yml": 'db: postgres://tracker:Vj8!kPq2zR@db.internal/app\npassword: MyPassword2024!\nadmin_password: "changeme"\nhook: https://api.telegram.org/bot583920174:' + 'AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawX/sendMessage\n' });
+  const { use } = await bench(t, {
+    "app.yml":
+      'db: postgres://tracker:Vj8!kPq2zR@db.internal/app\npassword: MyPassword2024!\nadmin_password: "changeme"\nhook: https://api.telegram.org/bot583920174:' +
+      "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawX/sendMessage\n",
+  });
   const text = await use("scan_secrets");
   for (const line of [1, 2, 4]) assert.match(text, new RegExp(`app\\.yml:${line} `));
   assert.match(text, /1 value left out that looks like a placeholder or test value: app\.yml:3/);
 });
 
 test("Python lists in a folder of their own count, also through -r", async (t) => {
-  const { use } = await bench(t, { "requirements.txt": "-r requirements/base.txt\n-r extra/more.txt\n", "requirements/base.txt": "Django==3.2.0\n", "extra/more.txt": "requests==2.19.0\n", "requirements-latest.txt": "flask==1.0\n" });
+  const { use } = await bench(t, {
+    "requirements.txt": "-r requirements/base.txt\n-r extra/more.txt\n",
+    "requirements/base.txt": "Django==3.2.0\n",
+    "extra/more.txt": "requests==2.19.0\n",
+    "requirements-latest.txt": "flask==1.0\n",
+  });
   const text = await use("make_sbom", { format: "list" });
-  for (const name of ["django 3.2.0", "requests 2.19.0", "flask 1.0"]) assert.match(text, new RegExp(`PyPI ${name} direct`));
+  for (const name of ["django 3.2.0", "requests 2.19.0", "flask 1.0"])
+    assert.match(text, new RegExp(`PyPI ${name} direct`));
 });

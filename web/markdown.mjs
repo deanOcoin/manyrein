@@ -34,11 +34,22 @@ const FENCE = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 /** The line below the head of a table: |---|:-:| . Cell by cell, because one pattern for it is slow on a line full of blanks. */
-const isRule = (line = "") => /^[|:\s-]+$/.test(line) && line.includes("-") && line.trim().replace(/^\||\|$/g, "").split("|").every((cell) => /^:?-+:?$/.test(cell.trim()));
+const isRule = (line = "") =>
+  /^[|:\s-]+$/.test(line) &&
+  line.includes("-") &&
+  line
+    .trim()
+    .replace(/^\||\|$/g, "")
+    .split("|")
+    .every((cell) => /^:?-+:?$/.test(cell.trim()));
 const starts = (line) =>
   FENCE.test(line) || ITEM.test(line) || RULE.test(line) || /^\s*(>|#{1,6}\s)/.test(line);
 const cells = (row) =>
-  row.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll("\\|", "|"));
+  row
+    .trim()
+    .replace(/^\||\|$/g, "")
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replaceAll("\\|", "|"));
 
 export function markdown(text, depth = 0) {
   if (depth > 30) return [text]; // hostile nesting would overflow the stack and take the page down
@@ -78,7 +89,9 @@ export function markdown(text, depth = 0) {
     }
     if (/^\s*>/.test(line)) {
       const quoted = take((next) => /^\s*>/.test(next));
-      out.push(html`<blockquote>${markdown(quoted.map((l) => l.replace(/^\s*> ?/, "")).join("\n"), depth + 1)}</blockquote>`);
+      out.push(
+        html`<blockquote>${markdown(quoted.map((l) => l.replace(/^\s*> ?/, "")).join("\n"), depth + 1)}</blockquote>`,
+      );
       continue;
     }
     if (line.includes("|") && isRule(lines[i + 1])) {
@@ -97,7 +110,13 @@ export function markdown(text, depth = 0) {
     }
     const item = line.match(ITEM);
     if (item) {
-      out.push(list(take((next, n) => n === 0 || !next.trim() || /^\s/.test(next) || ITEM.test(next)), item, depth));
+      out.push(
+        list(
+          take((next, n) => n === 0 || !next.trim() || /^\s/.test(next) || ITEM.test(next)),
+          item,
+          depth,
+        ),
+      );
       continue;
     }
     const paragraph = take((next, n) => n === 0 || (next.trim() && !starts(next)));
@@ -133,7 +152,10 @@ export function cut(text) {
   return parts;
 }
 
-const Block = memo(({ text }) => markdown(text), (a, b) => a.text === b.text);
+const Block = memo(
+  ({ text }) => markdown(text),
+  (a, b) => a.text === b.text,
+);
 
 /** A text of a model. While it is `live`, it appears evenly instead of in bursts. */
 export function Prose({ text, live, class: extra = "" }) {

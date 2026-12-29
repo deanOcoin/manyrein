@@ -25,7 +25,8 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function place(t) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "gui-walls-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const name of ["project/sub", "project/tests", "outside"]) fs.mkdirSync(path.join(root, name), { recursive: true });
+  for (const name of ["project/sub", "project/tests", "outside"])
+    fs.mkdirSync(path.join(root, name), { recursive: true });
   return { root, cwd: path.join(root, "project"), outside: path.join(root, "outside") };
 }
 const serve = async (t, answer) => {
@@ -42,7 +43,8 @@ test("a file is never written or found through a link", async (t) => {
   fs.writeFileSync(path.join(outside, "key"), "private");
   fs.symlinkSync(outside, path.join(cwd, "link"));
   const folder = new Folder(cwd);
-  for (const name of ["link/new.txt", "link/key", "../outside/key", "/etc/hosts"]) assert.throws(() => folder.write(name, "x"), No, name);
+  for (const name of ["link/new.txt", "link/key", "../outside/key", "/etc/hosts"])
+    assert.throws(() => folder.write(name, "x"), No, name);
   assert.equal(fs.readFileSync(path.join(outside, "key"), "utf8"), "private");
   assert.equal(folder.isFolder("link"), false);
   await assert.rejects(Array.fromAsync(folder.files({ from: "link" })), No);
@@ -55,21 +57,37 @@ test("a file is never written or found through a link", async (t) => {
   fs.chmodSync(path.join(cwd, "sub/a.txt"), 0o755);
   folder.write("sub/a.txt", "a longer text");
   folder.write("sub/a.txt", "two");
-  assert.deepEqual([fs.readFileSync(path.join(cwd, "sub/a.txt"), "utf8"), fs.statSync(path.join(cwd, "sub/a.txt")).mode & 0o777], ["two", 0o755]);
+  assert.deepEqual(
+    [
+      fs.readFileSync(path.join(cwd, "sub/a.txt"), "utf8"),
+      fs.statSync(path.join(cwd, "sub/a.txt")).mode & 0o777,
+    ],
+    ["two", 0o755],
+  );
   assert.throws(() => folder.write("sub/a.txt", "x", { isNew: true }), /exists already/);
 });
 
 test("searching does not follow a link, and locked files are known by their real name", async (t) => {
-  const { app, cwd, root } = await toolBench(t, { "tests/login.test.js": "assert(login())\n", "a.txt": "needle\n" });
+  const { app, cwd, root } = await toolBench(t, {
+    "tests/login.test.js": "assert(login())\n",
+    "a.txt": "needle\n",
+  });
   fs.mkdirSync(path.join(root, "elsewhere"));
   fs.writeFileSync(path.join(root, "elsewhere/key"), "needle");
   fs.symlinkSync(path.join(root, "elsewhere"), path.join(cwd, "docs"));
   const task = { id: "t", cwd, access: "edit", lanes: [], locked: ["tests/login.test.js"] };
-  const use = (id, args) => app.tools.call(task, { key: "main", cwd, model: "m" }, id, args, { signal: AbortSignal.timeout(20_000) }).then(({ text }) => text);
-  assert.match(await use("search_files", { pattern: "needle" }), /1 match in 1 file\n\na\.txt\n {2}1: needle/);
+  const use = (id, args) =>
+    app.tools
+      .call(task, { key: "main", cwd, model: "m" }, id, args, { signal: AbortSignal.timeout(20_000) })
+      .then(({ text }) => text);
+  assert.match(
+    await use("search_files", { pattern: "needle" }),
+    /1 match in 1 file\n\na\.txt\n {2}1: needle/,
+  );
   await assert.rejects(use("search_files", { pattern: "needle", path: "docs" }), /through a link/);
   await assert.rejects(use("find_files", { path: "docs" }), /through a link/);
-  for (const file of ["tests/login.test.js", ...(isMac ? ["TESTS/Login.test.js"] : [])]) await assert.rejects(use("write_file", { file, content: "x", replace: true }), /locked/, file);
+  for (const file of ["tests/login.test.js", ...(isMac ? ["TESTS/Login.test.js"] : [])])
+    await assert.rejects(use("write_file", { file, content: "x", replace: true }), /locked/, file);
   await assert.rejects(use("write_file", { file: ".GIT/config", content: "x" }), /protected/);
 });
 
@@ -80,7 +98,8 @@ test("a test never reaches this app itself, and never-touch hosts are not even r
   const engagement = { id: "e", scope: ["127.0.0.1", "localhost"], exclude: [], rate: 500 };
   assert.equal((await new Target(engagement).request(`http://127.0.0.1:${port}/`)).status, 200);
   const target = new Target(engagement, { ownPort: port });
-  for (const host of ["127.0.0.1", "localhost"]) await assert.rejects(target.request(`http://${host}:${port}/`), /this app itself/);
+  for (const host of ["127.0.0.1", "localhost"])
+    await assert.rejects(target.request(`http://${host}:${port}/`), /this app itself/);
   await assert.rejects(target.connect("127.0.0.1", port), /this app itself/);
   target.close();
   server.close();
@@ -93,22 +112,33 @@ test("a test never reaches this app itself, and never-touch hosts are not even r
 });
 
 test("addresses of your own network are private, also with IPv6", () => {
-  for (const { address, internal, cidr, family } of Object.values(os.networkInterfaces()).flat()) if (!internal && Number(cidr?.split("/")[1]) >= (family === "IPv6" ? 32 : 16)) assert.ok(isPrivate(address.split("%")[0]), address);
+  for (const { address, internal, cidr, family } of Object.values(os.networkInterfaces()).flat())
+    if (!internal && Number(cidr?.split("/")[1]) >= (family === "IPv6" ? 32 : 16))
+      assert.ok(isPrivate(address.split("%")[0]), address);
   assert.ok(!isPrivate("93.184.215.14") && !isPrivate("2606:2800:21f:cb07:6820:80da:af6b:8b2c"));
 });
 
 test("an answer that switches to another protocol ends the request", async (t) => {
   const { port, server } = await serve(t, () => {});
-  server.on("upgrade", (_request, socket) => socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: websocket\r\n\r\n"));
+  server.on("upgrade", (_request, socket) =>
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: websocket\r\n\r\n"),
+  );
   const target = new Target({ id: "up", scope: ["127.0.0.1"], exclude: [], rate: 500 });
-  const answer = await target.request(`http://127.0.0.1:${port}/`, { headers: { connection: "upgrade", upgrade: "websocket" }, timeout: 3000 });
+  const answer = await target.request(`http://127.0.0.1:${port}/`, {
+    headers: { connection: "upgrade", upgrade: "websocket" },
+    timeout: 3000,
+  });
   assert.deepEqual([answer.status, answer.body.length], [101, 0]);
   await assert.rejects(openWeb(`http://127.0.0.1:${port}/`), /private network/);
   target.close();
 });
 
 test("the browser's gate wants its password, and connects only where it may", async (t) => {
-  const { port } = await serve(t, (request, response) => response.end(`${request.method} ${request.url} ${request.headers["proxy-authorization"] ?? "no password"}`));
+  const { port } = await serve(t, (request, response) =>
+    response.end(
+      `${request.method} ${request.url} ${request.headers["proxy-authorization"] ?? "no password"}`,
+    ),
+  );
   const refused = [];
   const gate = await openGate({
     addressesOf: async (host) => {
@@ -118,20 +148,44 @@ test("the browser's gate wants its password, and connects only where it may", as
     refused: (host, _port, why) => refused.push(`${host}: ${why}`),
   });
   t.after(() => gate.close());
-  const curl = async (...args) => (await promisify(execFile)("curl", ["-s", "-m", "5", "-w", " %{http_code}", ...args]).catch((error) => error)).stdout;
+  const curl = async (...args) =>
+    (
+      await promisify(execFile)("curl", ["-s", "-m", "5", "-w", " %{http_code}", ...args]).catch(
+        (error) => error,
+      )
+    ).stdout;
   const through = ["-x", `http://${gate.name}:${gate.password}@127.0.0.1:${gate.port}`];
   assert.equal(await curl("-x", `http://127.0.0.1:${gate.port}`, `http://good.test:${port}/`), " 407");
   assert.equal(await curl(...through, `http://good.test:${port}/a?b`), "GET /a?b no password 200");
-  assert.equal(await curl(...through, "--proxytunnel", `http://good.test:${port}/tunnel`), "GET /tunnel no password 200");
+  assert.equal(
+    await curl(...through, "--proxytunnel", `http://good.test:${port}/tunnel`),
+    "GET /tunnel no password 200",
+  );
   assert.match(await curl(...through, `http://bad.test:${port}/`), / 403$/);
   assert.match(await curl(...through, "--proxytunnel", `http://bad.test:${port}/`), / 000$/);
   assert.deepEqual(refused, ["bad.test: not allowed", "bad.test: not allowed"]);
 
   const open = { local: ["localhost:3000"], closed: ["dev.lan:80"] };
-  for (const url of ["https://example.com/", "http://localhost:3000/x", "data:text/plain,x"]) assert.equal(refusal({ url }, open), undefined, url);
-  for (const url of ["http://localhost:3001/", "http://127.0.0.1/", "http://[::1]/", "http://dev.lan/", "file:///etc/hosts", "http://xn--a.example/%"]) assert.ok(refusal({ url }, open) || url.includes("xn--"), url);
+  for (const url of ["https://example.com/", "http://localhost:3000/x", "data:text/plain,x"])
+    assert.equal(refusal({ url }, open), undefined, url);
+  for (const url of [
+    "http://localhost:3001/",
+    "http://127.0.0.1/",
+    "http://[::1]/",
+    "http://dev.lan/",
+    "file:///etc/hosts",
+    "http://xn--a.example/%",
+  ])
+    assert.ok(refusal({ url }, open) || url.includes("xn--"), url);
   const scoped = { domains: { "app.test": "allow" }, passive: true };
-  assert.deepEqual([refusal({ url: "http://app.test/" }, scoped), Boolean(refusal({ url: "http://app.test/", method: "POST" }, scoped)), Boolean(refusal({ url: "http://other.test/" }, scoped))], [undefined, true, true]);
+  assert.deepEqual(
+    [
+      refusal({ url: "http://app.test/" }, scoped),
+      Boolean(refusal({ url: "http://app.test/", method: "POST" }, scoped)),
+      Boolean(refusal({ url: "http://other.test/" }, scoped)),
+    ],
+    [undefined, true, true],
+  );
 });
 
 // ------------------------------------------------------- Linux machines
@@ -143,7 +197,9 @@ function standIn(t, { engagement } = {}) {
   const boxes = path.join(root, "boxes");
   fs.mkdirSync(boxes);
   fs.mkdirSync(path.join(root, "bin"));
-  fs.writeFileSync(path.join(root, "bin/docker"), `#!${process.execPath}
+  fs.writeFileSync(
+    path.join(root, "bin/docker"),
+    `#!${process.execPath}
 const fs = require("fs"), args = process.argv.slice(2), boxes = ${JSON.stringify(boxes)};
 const all = () => fs.readdirSync(boxes).join("\\n");
 if (args[0] !== "version" && args[0] !== "ps" && args[1] !== "ls") fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
@@ -154,15 +210,39 @@ if (args[0] === "run") { const name = args[args.indexOf("--name") + 1]; if (all(
 if (args[0] === "rm") for (const name of args.slice(2)) fs.rmSync(boxes + "/" + name, { force: true });
 if (args[0] === "exec" && !all().includes(args.find((arg) => arg.startsWith("manyrein-")))) { console.error("No such container"); process.exit(1); }
 if (args[0] === "exec" && /SLOW/.test(args.at(-1))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
-`, { mode: 0o755 });
+`,
+    { mode: 0o755 },
+  );
   const before = process.env.PATH;
   process.env.PATH = `${path.join(root, "bin")}:${before}`;
   t.after(() => (process.env.PATH = before));
-  const app = { settings: { linuxEngine: "docker" }, emit() {}, store: new Store(path.join(root, "data")), security: { engagementOf: () => engagement } };
-  const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
-  return { linux: new Linux(app), app, cwd, boxes, calls, task: { id: "t", cwd, access: "edit", lanes: [] }, lane: { key: "main", cwd } };
+  const app = {
+    settings: { linuxEngine: "docker" },
+    emit() {},
+    store: new Store(path.join(root, "data")),
+    security: { engagementOf: () => engagement },
+  };
+  const calls = () =>
+    fs.existsSync(log)
+      ? fs
+          .readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : [];
+  return {
+    linux: new Linux(app),
+    app,
+    cwd,
+    boxes,
+    calls,
+    task: { id: "t", cwd, access: "edit", lanes: [] },
+    lane: { key: "main", cwd },
+  };
 }
-const locks = (calls) => calls.filter((args) => args[0] === "exec" && args.at(-1).startsWith("set -e\n")).map((args) => args.at(-1));
+const locks = (calls) =>
+  calls.filter((args) => args[0] === "exec" && args.at(-1).startsWith("set -e\n")).map((args) => args.at(-1));
 
 test("a Linux machine cannot change what git, Codex and other programs believe", async (t) => {
   const { linux, cwd, calls, task, lane } = standIn(t);
@@ -170,9 +250,17 @@ test("a Linux machine cannot change what git, Codex and other programs believe",
   await linux.exec(task, lane, "alpine", "true");
   const run = calls().find((args) => args[0] === "run");
   const shares = run.flatMap((arg, n) => (arg === "-v" ? [run[n + 1].replace(cwd, "")] : []));
-  assert.deepEqual(shares, [":/work", "/.git:/work/.git:ro", "/.codex:/work/.codex:ro", "/.agents:/work/.agents:ro"]);
+  assert.deepEqual(shares, [
+    ":/work",
+    "/.git:/work/.git:ro",
+    "/.codex:/work/.codex:ro",
+    "/.agents:/work/.agents:ro",
+  ]);
   const command = calls().at(-1);
-  assert.deepEqual(command.slice(command.indexOf("setpriv"), command.indexOf("setpriv") + 2), ["setpriv", "--no-new-privs"]);
+  assert.deepEqual(command.slice(command.indexOf("setpriv"), command.indexOf("setpriv") + 2), [
+    "setpriv",
+    "--no-new-privs",
+  ]);
   await linux.forget(task);
   assert.ok(!fs.existsSync(path.join(cwd, ".codex")), "an empty folder that only held the place is gone");
 
@@ -182,10 +270,18 @@ test("a Linux machine cannot change what git, Codex and other programs believe",
   await linux.exec(task, lane, "alpine", "true");
   fs.writeFileSync(path.join(cwd, ".git"), "gitdir: evil\n");
   const { restored } = await linux.exec(task, lane, "alpine", "true");
-  assert.deepEqual([fs.readFileSync(path.join(cwd, ".git"), "utf8"), restored.length], ["gitdir: /real\n", 1]);
+  assert.deepEqual(
+    [fs.readFileSync(path.join(cwd, ".git"), "utf8"), restored.length],
+    ["gitdir: /real\n", 1],
+  );
 
   await linux.exec({ ...task, locked: ["a.test.js"] }, lane, "alpine", "true");
-  assert.ok(calls().findLast((args) => args[0] === "run").includes(`${cwd}:/work:ro`), "with locked tests, all of it can only be read");
+  assert.ok(
+    calls()
+      .findLast((args) => args[0] === "run")
+      .includes(`${cwd}:/work:ro`),
+    "with locked tests, all of it can only be read",
+  );
 });
 
 test("commands side by side keep each other's hosts, and looking at a job changes nothing", async (t) => {
@@ -195,8 +291,18 @@ test("commands side by side keep each other's hosts, and looking at a job change
   const count = locks(calls()).length;
   await linux.job(task, job);
   assert.equal(locks(calls()).length, count);
-  await Promise.all([linux.exec(task, lane, "kali", "SLOW a.example.test"), linux.exec(task, lane, "kali", "true b.example.test")]);
-  assert.equal(new Set(calls().filter((args) => args[0] === "run").map((args) => args[args.indexOf("--name") + 1])).size, 1);
+  await Promise.all([
+    linux.exec(task, lane, "kali", "SLOW a.example.test"),
+    linux.exec(task, lane, "kali", "true b.example.test"),
+  ]);
+  assert.equal(
+    new Set(
+      calls()
+        .filter((args) => args[0] === "run")
+        .map((args) => args[args.indexOf("--name") + 1]),
+    ).size,
+    1,
+  );
 });
 
 test("three first commands share one machine, and a removed one starts again", async (t) => {
@@ -210,11 +316,20 @@ test("three first commands share one machine, and a removed one starts again", a
 
 test("installing opens the network for root only, and names that mean something else are refused", async (t) => {
   const { linux, calls, task, lane } = standIn(t);
-  for (const name of ["iptables-", "tree+", "-y", "a b", "x;y"]) await assert.rejects(linux.add(task, lane, "kali", [name]), /not a package name/, name);
+  for (const name of ["iptables-", "tree+", "-y", "a b", "x;y"])
+    await assert.rejects(linux.add(task, lane, "kali", [name]), /not a package name/, name);
   await linux.add(task, lane, "kali", ["tree", "g++"]);
-  const scripts = calls().filter((args) => args[0] === "exec").map((args) => args.at(-1));
-  assert.ok(!scripts.some((script) => /OUTPUT ACCEPT/.test(script)), "the way out is never open for everybody");
-  assert.ok(scripts.some((script) => /-m owner --uid-owner/.test(script)) && scripts.some((script) => /--no-remove 'tree' 'g\+\+'/.test(script)));
+  const scripts = calls()
+    .filter((args) => args[0] === "exec")
+    .map((args) => args.at(-1));
+  assert.ok(
+    !scripts.some((script) => /OUTPUT ACCEPT/.test(script)),
+    "the way out is never open for everybody",
+  );
+  assert.ok(
+    scripts.some((script) => /-m owner --uid-owner/.test(script)) &&
+      scripts.some((script) => /--no-remove 'tree' 'g\+\+'/.test(script)),
+  );
   assert.match(scripts.at(-1), /^set -e\n[^]*OUTPUT -j REJECT/, "the lock is back at the end");
 });
 
@@ -234,13 +349,17 @@ test("machines that a crash left behind are ended, those of another copy are not
 test("a late answer never reaches a question of the next engine", async (t) => {
   const { root } = place(t);
   const bin = path.join(root, "engine");
-  fs.writeFileSync(bin, `#!${process.execPath}
+  fs.writeFileSync(
+    bin,
+    `#!${process.execPath}
 const say = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, result } = JSON.parse(line);
   if (method === "initialize") say({ id, result: {} }), say({ id: 0, method: "ask", params: { pid: process.pid } });
   if (!method) say({ method: "heard", params: { result } });
-});`, { mode: 0o755 });
+});`,
+    { mode: 0o755 },
+  );
   const engine = new Engine();
   const [asked, heard] = [[], []];
   engine.on("request", (message) => asked.push(message));
@@ -267,20 +386,42 @@ test("a step that only reads stays that way in an engagement", () => {
   assert.equal(accessSettings({ access: "look", readOnly: true, engagement: {}, name }).permissions, "read");
 });
 
-test("with \"Everything, ask me\", commands and websites wait, and the web never gets a hidden password", async (t) => {
+test('with "Everything, ask me", commands and websites wait, and the web never gets a hidden password', async (t) => {
   const { app, cwd } = await toolBench(t, { "a.txt": "x" });
   const asked = [];
   app.tasks.leave = async (_task, _lane, { title, detail }) => (asked.push([title, detail]), false);
   const task = { id: "t", cwd, access: "full", lanes: [], models: {} };
-  const use = (id, args) => app.tools.call(task, { key: "main", cwd, model: "m" }, id, args, { signal: AbortSignal.timeout(5000) });
-  for (const [id, args] of [["linux_run", { command: "rm -rf /work/src" }], ["linux_install", { packages: ["nmap"] }], ["read_page", { url: "https://example.com/a" }], ["search_web", { query: "weather" }], ["lookup_cve", { id: "CVE-2021-44228" }], ["write_file", { file: "b.txt", content: "x" }]]) await assert.rejects(use(id, args), /did not allow/, id);
-  assert.deepEqual(asked.map(([title]) => title), ["May I run this in Linux?", "May I run this in Linux?", "May I read example.com?", "May I search the web?", asked[4][0], "May I change files in this folder?"]);
+  const use = (id, args) =>
+    app.tools.call(task, { key: "main", cwd, model: "m" }, id, args, { signal: AbortSignal.timeout(5000) });
+  for (const [id, args] of [
+    ["linux_run", { command: "rm -rf /work/src" }],
+    ["linux_install", { packages: ["nmap"] }],
+    ["read_page", { url: "https://example.com/a" }],
+    ["search_web", { query: "weather" }],
+    ["lookup_cve", { id: "CVE-2021-44228" }],
+    ["write_file", { file: "b.txt", content: "x" }],
+  ])
+    await assert.rejects(use(id, args), /did not allow/, id);
+  assert.deepEqual(
+    asked.map(([title]) => title),
+    [
+      "May I run this in Linux?",
+      "May I run this in Linux?",
+      "May I read example.com?",
+      "May I search the web?",
+      asked[4][0],
+      "May I change files in this folder?",
+    ],
+  );
   assert.match(asked[0][1], /rm -rf \/work\/src/);
 
   const secret = "password = 'Zebra-Crossing-4711-x'";
   app.shield.mask(secret);
   await assert.rejects(use("search_web", { query: `what does ${secret} mean` }), /did not allow/);
-  assert.ok(!asked.at(-1)[1].includes("Zebra") && asked.at(-1)[1].includes("[[masked-password-"), asked.at(-1)[1]);
+  assert.ok(
+    !asked.at(-1)[1].includes("Zebra") && asked.at(-1)[1].includes("[[masked-password-"),
+    asked.at(-1)[1],
+  );
 });
 
 test("a log notices when its last entries are gone, and survives a full disk", (t) => {
@@ -305,16 +446,26 @@ test("a log notices when its last entries are gone, and survives a full disk", (
 test("made-up keys and pages of blanks do not slow the app down", () => {
   const shield = new SecretShield("salt");
   shield.protect("key", "my-real-key-123456");
-  for (let n = 0; n < 40; n++) shield.mask(Array.from({ length: 400 }, (_, i) => `token = 'Aa1${n}x${i}abcdefghijkl'`).join("\n"));
+  for (let n = 0; n < 40; n++)
+    shield.mask(Array.from({ length: 400 }, (_, i) => `token = 'Aa1${n}x${i}abcdefghijkl'`).join("\n"));
   const started = performance.now();
   const text = shield.mask(`my-real-key-123456 ${"lorem ipsum ".repeat(30_000)}`);
-  assert.ok(text.startsWith("[[masked-key-") && performance.now() - started < 1500, `${performance.now() - started} ms`);
+  assert.ok(
+    text.startsWith("[[masked-key-") && performance.now() - started < 1500,
+    `${performance.now() - started} ms`,
+  );
 
   const from = performance.now();
-  const { text: read } = readHtml(`<p>before</p><pre>${" ".repeat(300_000)}x</pre>${"<b> </b>\n".repeat(3000)}<ul><li>one<ul><li>two</ul></ul>`, "https://example.com/");
+  const { text: read } = readHtml(
+    `<p>before</p><pre>${" ".repeat(300_000)}x</pre>${"<b> </b>\n".repeat(3000)}<ul><li>one<ul><li>two</ul></ul>`,
+    "https://example.com/",
+  );
   assert.ok(performance.now() - from < 2000, `${performance.now() - from} ms`);
   assert.match(read, /^before[^]*- one\n\n {2}- two$/);
-  assert.match(readHtml("<pre>def f():\n    return 1\n</pre>", "https://example.com/").text, /def f\(\):\n {4}return 1/);
+  assert.match(
+    readHtml("<pre>def f():\n    return 1\n</pre>", "https://example.com/").text,
+    /def f\(\):\n {4}return 1/,
+  );
 });
 
 test("Undo keeps what you wrote while the task was thinking", live, async (t) => {
@@ -334,7 +485,10 @@ test("Undo keeps what you wrote while the task was thinking", live, async (t) =>
   const task = await start({ prompt: "Make a file" });
   const [{ runId }] = events(task.id, "run/finished");
   await api.undo({ taskId: task.id, runId });
-  assert.deepEqual([fs.existsSync(path.join(cwd, "made.txt")), fs.existsSync(mine) && fs.readFileSync(mine, "utf8")], [false, "my own notes\n"]);
+  assert.deepEqual(
+    [fs.existsSync(path.join(cwd, "made.txt")), fs.existsSync(mine) && fs.readFileSync(mine, "utf8")],
+    [false, "my own notes\n"],
+  );
   const [{ left, before }] = events(task.id, "app/undone");
   assert.deepEqual(left, ["notes.md"]);
   await api.restoreFiles({ taskId: task.id, checkpoint: before, only: left });
@@ -346,7 +500,8 @@ test("the list of what happened keeps no password, however short, and stays read
     [`curl -d '{"name":"alice","password":"a1"}' http://x/login`]: `curl -d '{"name":"alice","password":"•••"}' http://x/login`,
     "curl -d 'name=bob&password=b1&next=/home'": "curl -d 'name=bob&password=•••&next=/home'",
     "curl -u admin:pw http://x/": "curl -u admin:••• http://x/",
-    "curl -H 'Authorization: Bearer abc' -H 'Cookie: s=1; t=2' http://x": "curl -H 'Authorization: Bearer •••' -H 'Cookie: •••' http://x",
+    "curl -H 'Authorization: Bearer abc' -H 'Cookie: s=1; t=2' http://x":
+      "curl -H 'Authorization: Bearer •••' -H 'Cookie: •••' http://x",
     "mysql --password hunter2 -h db": "mysql --password ••• -h db",
     "git clone https://me:tok@example.com/a": "git clone https://me:•••@example.com/a",
     [`grep -n "password" src/login.js; echo max_tokens: 500; tool --token -v`]: `grep -n "password" src/login.js; echo max_tokens: 500; tool --token -v`,

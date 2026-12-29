@@ -48,7 +48,8 @@ test("a repository inside the folder is recorded, and its settings never run", a
   const cwd = path.join(root, "project");
   const inner = path.join(cwd, "inner");
   const ran = path.join(root, "ran");
-  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: inner });
+  const git = (...args) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: inner });
   fs.mkdirSync(inner, { recursive: true });
   fs.writeFileSync(path.join(inner, "a.txt"), "a\n");
   fs.writeFileSync(path.join(cwd, "swap"), "a file\n");
@@ -107,17 +108,34 @@ test("what the project ignored stays untouched and unseen, also when a new .giti
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "snap-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, "project");
-  const write = (name, text) => (fs.mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true }), fs.writeFileSync(path.join(cwd, name), text));
-  for (const [name, text] of Object.entries({ ".gitignore": "*.env\n/data/\n", "a.js": "one\n", "prod.env": "KEY=1\n", "data/deep/local.db": "rows\n" })) write(name, text);
+  const write = (name, text) => (
+    fs.mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true }),
+    fs.writeFileSync(path.join(cwd, name), text)
+  );
+  for (const [name, text] of Object.entries({
+    ".gitignore": "*.env\n/data/\n",
+    "a.js": "one\n",
+    "prod.env": "KEY=1\n",
+    "data/deep/local.db": "rows\n",
+  }))
+    write(name, text);
   fs.mkdirSync(path.join(root, "store"));
   const snapshots = new Snapshots(path.join(root, "store"));
   const before = await snapshots.take(cwd);
-  for (const [name, text] of Object.entries({ ".gitignore": "", "a.js": "two\n", "new.js": "x\n" })) write(name, text);
+  for (const [name, text] of Object.entries({ ".gitignore": "", "a.js": "two\n", "new.js": "x\n" }))
+    write(name, text);
   await snapshots.take(cwd); // another task in the same folder, for which these files are ordinary ones
   const after = await snapshots.take(cwd, before);
-  assert.equal(await snapshots.diff(cwd, before, after, "--name-only"), ".gitignore\na.js\nnew.js\n", "nobody is shown the uncovered files");
+  assert.equal(
+    await snapshots.diff(cwd, before, after, "--name-only"),
+    ".gitignore\na.js\nnew.js\n",
+    "nobody is shown the uncovered files",
+  );
   await snapshots.restore(cwd, before, [[before, after]]);
-  assert.deepEqual([fs.readFileSync(path.join(cwd, "a.js"), "utf8"), fs.existsSync(path.join(cwd, "new.js"))], ["one\n", false]);
+  assert.deepEqual(
+    [fs.readFileSync(path.join(cwd, "a.js"), "utf8"), fs.existsSync(path.join(cwd, "new.js"))],
+    ["one\n", false],
+  );
   write(".gitignore", "");
   await snapshots.take(cwd);
   await snapshots.restore(cwd, before);
@@ -131,17 +149,32 @@ test("checkpoints older than 30 days are forgotten, and their space comes back",
   for (const folder of [cwd, dir]) fs.mkdirSync(folder);
   const store = storeOf(dir, cwd);
   const git = (...args) => execFileSync("git", [`--git-dir=${store}`, ...args], { encoding: "utf8" }).trim();
-  const snapshots = walledSnapshots(dir, async (at, [program, ...args]) => execFileSync(program, args, { cwd: at, encoding: "utf8", stdio: "pipe" }));
+  const snapshots = walledSnapshots(dir, async (at, [program, ...args]) =>
+    execFileSync(program, args, { cwd: at, encoding: "utf8", stdio: "pipe" }),
+  );
   fs.writeFileSync(path.join(cwd, "a.txt"), "old\n");
   const before = await snapshots.take(cwd);
   fs.writeFileSync(path.join(cwd, "a.txt"), "new\n");
   const now = await snapshots.take(cwd);
   // The same state, but saved 40 days ago.
-  const env = { ...process.env, GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) - 40 * 86_400} +0000`, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
-  const old = execFileSync("git", [`--git-dir=${store}`, "commit-tree", `${before}^{tree}`, "-m", "x"], { env, encoding: "utf8" }).trim();
+  const env = {
+    ...process.env,
+    GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) - 40 * 86_400} +0000`,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@t",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@t",
+  };
+  const old = execFileSync("git", [`--git-dir=${store}`, "commit-tree", `${before}^{tree}`, "-m", "x"], {
+    env,
+    encoding: "utf8",
+  }).trim();
   git("update-ref", `refs/checkpoints/${old}`, old);
   await snapshots.tidy();
-  assert.deepEqual(git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/checkpoints").split("\n").sort(), [before, now].sort());
+  assert.deepEqual(
+    git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/checkpoints").split("\n").sort(),
+    [before, now].sort(),
+  );
   fs.writeFileSync(path.join(cwd, "a.txt"), "changed\n");
   await snapshots.restore(cwd, before);
   assert.equal(fs.readFileSync(path.join(cwd, "a.txt"), "utf8"), "old\n");
@@ -163,11 +196,19 @@ test("source in folders named build is kept, compiler output is not, and one unr
   fs.writeFileSync(path.join(cwd, "build/config.js"), "two\n");
   fs.mkdirSync(path.join(cwd, "target"));
   for (const name of ["CACHEDIR.TAG", "big.o"]) fs.writeFileSync(path.join(cwd, "target", name), "x");
-  assert.equal(await snapshots.diff(cwd, plain, await snapshots.take(cwd), "--name-only"), "build/config.js\n");
+  assert.equal(
+    await snapshots.diff(cwd, plain, await snapshots.take(cwd), "--name-only"),
+    "build/config.js\n",
+  );
   const start = await snapshots.take(cwd);
-  for (const name of ["build/config.js", "a.txt", "naïve new.txt"]) fs.writeFileSync(path.join(cwd, name), "three\n");
+  for (const name of ["build/config.js", "a.txt", "naïve new.txt"])
+    fs.writeFileSync(path.join(cwd, name), "three\n");
   await snapshots.restore(cwd, start, ["build/config.js", "naïve new.txt"]);
   assert.equal(fs.readFileSync(path.join(cwd, "build/config.js"), "utf8"), "two\n");
   assert.ok(!fs.existsSync(path.join(cwd, "naïve new.txt")));
-  assert.equal(fs.readFileSync(path.join(cwd, "a.txt"), "utf8"), "three\n", "not on the list, so not touched");
+  assert.equal(
+    fs.readFileSync(path.join(cwd, "a.txt"), "utf8"),
+    "three\n",
+    "not on the list, so not touched",
+  );
 });

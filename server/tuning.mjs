@@ -39,11 +39,14 @@ const CONTROL_TOKENS = {
 };
 
 /** Mistral refuses call ids that are not nine letters or digits, also those of other hosts. */
-const shortId = (id) => (/^[a-z0-9]{9}$/i.test(id) ? id : createHash("sha256").update(id).digest("hex").slice(0, 9));
+const shortId = (id) =>
+  /^[a-z0-9]{9}$/i.test(id) ? id : createHash("sha256").update(id).digest("hex").slice(0, 9);
 const shortIds = (message) => ({
   ...message,
   ...(message.tool_call_id && { tool_call_id: shortId(message.tool_call_id) }),
-  ...(message.tool_calls && { tool_calls: message.tool_calls.map((call) => ({ ...call, id: shortId(call.id) })) }),
+  ...(message.tool_calls && {
+    tool_calls: message.tool_calls.map((call) => ({ ...call, id: shortId(call.id) })),
+  }),
 });
 
 function tuneMessage(message, family, field) {
@@ -70,9 +73,11 @@ export function tune(request, { host, model, effort, maxOutput, session }) {
   return {
     ...request,
     model: model.id,
-    messages: request.messages.map((message) => (family === "mistral" ? shortIds(message) : message)).map((message) =>
-      tuneMessage(message, family, host.thinking === undefined ? "reasoning_content" : host.thinking),
-    ),
+    messages: request.messages
+      .map((message) => (family === "mistral" ? shortIds(message) : message))
+      .map((message) =>
+        tuneMessage(message, family, host.thinking === undefined ? "reasoning_content" : host.thinking),
+      ),
     max_tokens: maxOutput,
     ...Object.fromEntries(sampling),
     ...(effort && model.efforts?.length && host.effort(pickEffort(effort, model.efforts))),
@@ -81,7 +86,18 @@ export function tune(request, { host, model, effort, maxOutput, session }) {
   };
 }
 
-const SCHEMA_KEYS = ["type", "description", "properties", "required", "additionalProperties", "items", "enum", "anyOf", "$ref", "$defs"];
+const SCHEMA_KEYS = [
+  "type",
+  "description",
+  "properties",
+  "required",
+  "additionalProperties",
+  "items",
+  "enum",
+  "anyOf",
+  "$ref",
+  "$defs",
+];
 
 /**
  * Extra tools bring schemas with keywords that strict hosts reject, and one
@@ -97,10 +113,12 @@ export function portableSchema(schema) {
   if (Array.isArray(type)) {
     const [first, ...others] = type.filter((name) => name !== "null");
     source.type = first;
-    if (others.length) Object.assign(source, { type: undefined, anyOf: [first, ...others].map((name) => ({ type: name })) });
+    if (others.length)
+      Object.assign(source, { type: undefined, anyOf: [first, ...others].map((name) => ({ type: name })) });
   }
   if (source.anyOf) delete source.type;
-  const each = (map) => Object.fromEntries(Object.entries(map).map(([key, value]) => [key, portableSchema(value)]));
+  const each = (map) =>
+    Object.fromEntries(Object.entries(map).map(([key, value]) => [key, portableSchema(value)]));
   return Object.fromEntries(
     Object.entries(source)
       .filter(([key, value]) => SCHEMA_KEYS.includes(key) && value !== undefined)
@@ -119,7 +137,9 @@ const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 export function pickEffort(wanted = "high", offered = []) {
   if (!offered.length || offered.includes(wanted)) return offered.length ? wanted : undefined;
   const steps = EFFORTS.filter((step) => offered.includes(step));
-  return steps.find((step) => EFFORTS.indexOf(step) >= EFFORTS.indexOf(wanted)) ?? steps.at(-1) ?? offered.at(-1);
+  return (
+    steps.find((step) => EFFORTS.indexOf(step) >= EFFORTS.indexOf(wanted)) ?? steps.at(-1) ?? offered.at(-1)
+  );
 }
 
 // ------------------------------------------------------------ tool calls
@@ -142,7 +162,9 @@ const RENAMES = {
 function commandOf(words) {
   if (words.length === 1) return words[0];
   if (/^(?:\/\S*\/)?(?:ba|z|da)?sh$/.test(words[0]) && /^-l?c$/.test(words[1])) return words[2];
-  return words.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)).join(" ");
+  return words
+    .map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`))
+    .join(" ");
 }
 
 /**
@@ -166,7 +188,8 @@ export function repairArguments(name, json, schema = {}) {
     const { type } = schema.properties?.[key] ?? {};
     if (value === null && !schema.required?.includes(key)) delete args[key];
     if (typeof value !== "string") continue;
-    if ((type === "number" || type === "integer") && value.trim() && !Number.isNaN(+value)) args[key] = +value;
+    if ((type === "number" || type === "integer") && value.trim() && !Number.isNaN(+value))
+      args[key] = +value;
     if (type === "boolean" && /^(?:true|false)$/.test(value)) args[key] = value === "true";
     if (type === "array" && Array.isArray(parse(value))) args[key] = parse(value);
   }
@@ -185,7 +208,10 @@ export function repairArguments(name, json, schema = {}) {
 export function repairPatch(args) {
   const parsed = parse(args);
   const isPatch = (value) => typeof value === "string" && value.includes("*** Begin Patch");
-  const text = typeof parsed === "string" ? parsed : (isObject(parsed) && (Object.values(parsed).find(isPatch) ?? parsed.input)) || args;
+  const text =
+    typeof parsed === "string"
+      ? parsed
+      : (isObject(parsed) && (Object.values(parsed).find(isPatch) ?? parsed.input)) || args;
   let updating = false;
   return String(text)
     .replace(/^\s*```[^\n]*\n([\s\S]*?)\n?```\s*$/, "$1")
@@ -207,7 +233,8 @@ export function repairPatch(args) {
 
 /** Some hosts now and then fail to separate a call from the text. */
 export const LEAKED_CALL = /<\|(?:tool_calls?_(?:section_)?begin|open)\|>|<｜DSML｜|<tool_call>/;
-const CALL_END = /(?:<\|tool_calls?_(?:section_)?end\|>|<\|close\|>\w*<\|sep\|>|<\/｜DSML｜[^<>]*>|<\/tool_call>)\s*$/;
+const CALL_END =
+  /(?:<\|tool_calls?_(?:section_)?end\|>|<\|close\|>\w*<\|sep\|>|<\/｜DSML｜[^<>]*>|<\/tool_call>)\s*$/;
 
 /**
  * Whether an answer ends in such a call. It is never run, because a page the
@@ -217,7 +244,12 @@ const CALL_END = /(?:<\|tool_calls?_(?:section_)?end\|>|<\|close\|>\w*<\|sep\|>|
 export function endsInCall(text, tools, history) {
   const at = text.search(LEAKED_CALL);
   const call = text.slice(at);
-  return at >= 0 && CALL_END.test(call) && tools.some((name) => call.includes(name)) && !bare(history).includes(bare(call));
+  return (
+    at >= 0 &&
+    CALL_END.test(call) &&
+    tools.some((name) => call.includes(name)) &&
+    !bare(history).includes(bare(call))
+  );
 }
 
 /** A page and a quote of it differ in escapes and spacing; letters and digits stay. */
@@ -228,7 +260,8 @@ export function readFinish(reason) {
   if (/^(?:length|max_tokens|model_length)$/.test(reason)) return "length";
   if (/^(?:content_filter|sensitive)$/.test(reason)) return "filter";
   if (reason === "model_context_window_exceeded") return "overflow";
-  if (/^(?:repeat|repetition|error|network_error|aborted|insufficient_system_resource)/.test(reason)) return "broken";
+  if (/^(?:repeat|repetition|error|network_error|aborted|insufficient_system_resource)/.test(reason))
+    return "broken";
   return "stop";
 }
 
@@ -275,27 +308,44 @@ export function compactionSink(send) {
 
 /** Shorter command output, for a conversation that has outgrown the window. */
 export const shortenResults = (input, limit) => {
-  const short = (text) => (text.length > limit ? `${text.slice(0, limit / 2)}\n… (cut, the conversation is too long) …\n${text.slice(-limit / 2)}` : text);
+  const short = (text) =>
+    text.length > limit
+      ? `${text.slice(0, limit / 2)}\n… (cut, the conversation is too long) …\n${text.slice(-limit / 2)}`
+      : text;
   return input.map((item) =>
     typeof item.output === "string"
       ? { ...item, output: short(item.output) }
-      : Array.isArray(item.output) ? { ...item, output: item.output.map((part) => (part.text ? { ...part, text: short(part.text) } : part)) } : item,
+      : Array.isArray(item.output)
+        ? {
+            ...item,
+            output: item.output.map((part) => (part.text ? { ...part, text: short(part.text) } : part)),
+          }
+        : item,
   );
 };
 
 const UNSEEN = { type: "input_text", text: "(There is a picture here, but this model cannot see pictures.)" };
-const unseen = (parts) => (Array.isArray(parts) ? parts.map((part) => (part.type === "input_image" ? UNSEEN : part)) : parts);
+const unseen = (parts) =>
+  Array.isArray(parts) ? parts.map((part) => (part.type === "input_image" ? UNSEEN : part)) : parts;
 
 /** For a model that cannot see: without the tool that opens pictures, which only fails, and without those another model has seen. */
 export const withoutPictures = ({ tools, input, ...body }) => ({
   ...body,
   tools: tools?.filter(({ name }) => name !== "view_image"),
-  input: input.map((item) => ({ ...item, ...(item.content && { content: unseen(item.content) }), ...(item.output && { output: unseen(item.output) }) })),
+  input: input.map((item) => ({
+    ...item,
+    ...(item.content && { content: unseen(item.content) }),
+    ...(item.output && { output: unseen(item.output) }),
+  })),
 });
 
 /** Codex forgets that the window was full, so its counter has to say so. */
 export const askForSummary = (send) => (event) =>
-  send(event.type === "response.completed" ? { ...event, response: { ...event.response, usage: { ...event.response.usage, total_tokens: 1e9 } } } : event);
+  send(
+    event.type === "response.completed"
+      ? { ...event, response: { ...event.response, usage: { ...event.response.usage, total_tokens: 1e9 } } }
+      : event,
+  );
 
 /** Models wrap JSON in prose or fences; take the last complete object. */
 export function parseJson(text) {

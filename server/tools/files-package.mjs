@@ -1,6 +1,17 @@
 // What kind of package an archive is and what it may do once installed: Android
 // and iOS apps, Java archives, packages of npm, Python and NuGet, browser extensions.
-import { count, certificatesIn, decodeText, line, many, nameOf, numbersIn, sizeText, some, wideTextAt } from "./files-bytes.mjs";
+import {
+  count,
+  certificatesIn,
+  decodeText,
+  line,
+  many,
+  nameOf,
+  numbersIn,
+  sizeText,
+  some,
+  wideTextAt,
+} from "./files-bytes.mjs";
 import { textOf, xmlTokens } from "./files-xml.mjs";
 
 const TEXT = 4 << 20; // bytes of one description that are read
@@ -8,7 +19,12 @@ const LONGEST = 100_000; // characters of one text in it
 
 const isDate = (value) => value instanceof Date;
 /** One value as text. Lists are only named, because a file can give them a "toString" that breaks. */
-const word = (value) => (Buffer.isBuffer(value) ? `(${many(value.length, "byte")})` : value !== null && typeof value === "object" && !isDate(value) ? "(a list)" : String(value));
+const word = (value) =>
+  Buffer.isBuffer(value)
+    ? `(${many(value.length, "byte")})`
+    : value !== null && typeof value === "object" && !isDate(value)
+      ? "(a list)"
+      : String(value);
 const words = (value) => [value].flat().map(word).join(", ");
 const json = (value) => {
   try {
@@ -25,7 +41,13 @@ function readBinaryPlist(bytes) {
   if (bytes.toString("latin1", 0, 7) !== "bplist0" || bytes.length < 40) return undefined;
   const { u8, u16, u32, u64, double } = numbersIn(bytes, false);
   const end = bytes.length - 32;
-  const [offsetSize, refSize, objects, top, table] = [u8(end + 6), u8(end + 7), u64(end + 8), u64(end + 16), u64(end + 24)];
+  const [offsetSize, refSize, objects, top, table] = [
+    u8(end + 6),
+    u8(end + 7),
+    u64(end + 8),
+    u64(end + 16),
+    u64(end + 24),
+  ];
   const whole = (at, size) => {
     let value = 0;
     for (let i = 0; i < Math.min(size, 16); i++) value = value * 256 + u8(at + i);
@@ -41,9 +63,17 @@ function readBinaryPlist(bytes) {
     const intSize = long ? 2 ** (u8(at + 1) & 15) : 0;
     const size = Math.min(long ? whole(at + 2, intSize) : low, bytes.length);
     const start = at + 1 + (long ? 1 + intSize : 0);
-    const refs = (from) => Array.from({ length: Math.min(size, left, Math.floor((end - start) / (refSize || 1))) }, (_, i) => whole(from + i * refSize, refSize));
+    const refs = (from) =>
+      Array.from({ length: Math.min(size, left, Math.floor((end - start) / (refSize || 1))) }, (_, i) =>
+        whole(from + i * refSize, refSize),
+      );
     if (kind === 0) return low === 8 ? false : low === 9 ? true : null;
-    if (kind === 1) return low > 3 ? whole(at + 1, 2 ** low) : low === 3 ? Number(at + 9 <= end ? bytes.readBigInt64BE(at + 1) : 0) : whole(at + 1, 2 ** low);
+    if (kind === 1)
+      return low > 3
+        ? whole(at + 1, 2 ** low)
+        : low === 3
+          ? Number(at + 9 <= end ? bytes.readBigInt64BE(at + 1) : 0)
+          : whole(at + 1, 2 ** low);
     if (kind === 2) return low === 2 ? (at + 5 <= end ? bytes.readFloatBE(at + 1) : 0) : double(at + 1);
     if (kind === 3) return new Date(Math.min(8e15, (double(at + 1) + 978_307_200) * 1000)); // counted from 2001
     if (kind === 4) return bytes.subarray(start, start + size);
@@ -52,7 +82,13 @@ function readBinaryPlist(bytes) {
     if (kind === 6) return wideTextAt(bytes, start, Math.min(size, LONGEST), false);
     if (kind === 8) return u32(at + 1) || u16(at + 1) || u8(at + 1);
     if (kind === 10 || kind === 12) return refs(start).map((ref) => read(ref, depth + 1));
-    if (kind === 13) return Object.fromEntries(refs(start).map((ref, i) => [word(read(ref, depth + 1)).slice(0, 500), read(whole(start + (size + i) * refSize, refSize), depth + 1)]));
+    if (kind === 13)
+      return Object.fromEntries(
+        refs(start).map((ref, i) => [
+          word(read(ref, depth + 1)).slice(0, 500),
+          read(whole(start + (size + i) * refSize, refSize), depth + 1),
+        ]),
+      );
     return "…";
   };
   return read(top, 0);
@@ -67,7 +103,12 @@ function readXmlPlist(xml) {
     const into = open.at(-1);
     if (into.list) into.list.push(value);
     else if (into.key !== undefined) {
-      Object.defineProperty(into.map, into.key, { value, enumerable: true, configurable: true, writable: true }); // the key can be "__proto__"
+      Object.defineProperty(into.map, into.key, {
+        value,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      }); // the key can be "__proto__"
       into.key = undefined;
     }
   };
@@ -106,21 +147,69 @@ export function readPlist(bytes) {
 /** Plain values as indented lines. */
 export function plainLines(value, indent = "") {
   if (Buffer.isBuffer(value)) return [`${indent}(${many(value.length, "byte")})`];
-  if (value === null || typeof value !== "object" || isDate(value)) return [`${indent}${line(isDate(value) ? (Number.isNaN(+value) ? "impossible date" : value.toISOString()) : String(value), 1000)}`];
-  const entries = Array.isArray(value) ? value.map((item) => ["-", item]) : Object.entries(value).map(([key, item]) => [`${line(key, 200)}:`, item]);
+  if (value === null || typeof value !== "object" || isDate(value))
+    return [
+      `${indent}${line(isDate(value) ? (Number.isNaN(+value) ? "impossible date" : value.toISOString()) : String(value), 1000)}`,
+    ];
+  const entries = Array.isArray(value)
+    ? value.map((item) => ["-", item])
+    : Object.entries(value).map(([key, item]) => [`${line(key, 200)}:`, item]);
   if (!entries.length) return [`${indent}(empty)`];
-  return entries.flatMap(([key, item]) => (item !== null && typeof item === "object" && !Buffer.isBuffer(item) && !isDate(item) && Object.keys(item).length ? [`${indent}${key}`, ...plainLines(item, `${indent}  `)] : [`${indent}${key} ${plainLines(item)[0]}`]));
+  return entries.flatMap(([key, item]) =>
+    item !== null &&
+    typeof item === "object" &&
+    !Buffer.isBuffer(item) &&
+    !isDate(item) &&
+    Object.keys(item).length
+      ? [`${indent}${key}`, ...plainLines(item, `${indent}  `)]
+      : [`${indent}${key} ${plainLines(item)[0]}`],
+  );
 }
 
 // ----------------------------------------------------- binary Android XML
 
 // The system goes by these numbers, not by the names in the file.
 const ATTRIBUTES = {
-  0x01010000: "theme", 0x01010001: "label", 0x01010002: "icon", 0x01010003: "name", 0x01010006: "permission", 0x01010007: "readPermission", 0x01010008: "writePermission", 0x01010009: "protectionLevel",
-  0x0101000b: "sharedUserId", 0x0101000c: "hasCode", 0x0101000d: "persistent", 0x0101000e: "enabled", 0x0101000f: "debuggable", 0x01010010: "exported", 0x01010011: "process", 0x01010012: "taskAffinity",
-  0x01010018: "authorities", 0x0101001b: "grantUriPermissions", 0x0101001c: "priority", 0x0101001d: "launchMode", 0x01010024: "value", 0x01010025: "resource", 0x01010026: "mimeType", 0x01010027: "scheme",
-  0x01010028: "host", 0x01010029: "port", 0x0101002a: "path", 0x0101002b: "pathPrefix", 0x0101002c: "pathPattern", 0x0101020c: "minSdkVersion", 0x0101021b: "versionCode", 0x0101021c: "versionName",
-  0x01010270: "targetSdkVersion", 0x01010271: "maxSdkVersion", 0x01010272: "testOnly", 0x01010280: "allowBackup", 0x010104eb: "fullBackupContent", 0x010104ec: "usesCleartextTraffic", 0x010104ee: "autoVerify", 0x01010527: "networkSecurityConfig",
+  0x01010000: "theme",
+  0x01010001: "label",
+  0x01010002: "icon",
+  0x01010003: "name",
+  0x01010006: "permission",
+  0x01010007: "readPermission",
+  0x01010008: "writePermission",
+  0x01010009: "protectionLevel",
+  0x0101000b: "sharedUserId",
+  0x0101000c: "hasCode",
+  0x0101000d: "persistent",
+  0x0101000e: "enabled",
+  0x0101000f: "debuggable",
+  0x01010010: "exported",
+  0x01010011: "process",
+  0x01010012: "taskAffinity",
+  0x01010018: "authorities",
+  0x0101001b: "grantUriPermissions",
+  0x0101001c: "priority",
+  0x0101001d: "launchMode",
+  0x01010024: "value",
+  0x01010025: "resource",
+  0x01010026: "mimeType",
+  0x01010027: "scheme",
+  0x01010028: "host",
+  0x01010029: "port",
+  0x0101002a: "path",
+  0x0101002b: "pathPrefix",
+  0x0101002c: "pathPattern",
+  0x0101020c: "minSdkVersion",
+  0x0101021b: "versionCode",
+  0x0101021c: "versionName",
+  0x01010270: "targetSdkVersion",
+  0x01010271: "maxSdkVersion",
+  0x01010272: "testOnly",
+  0x01010280: "allowBackup",
+  0x010104eb: "fullBackupContent",
+  0x010104ec: "usesCleartextTraffic",
+  0x010104ee: "autoVerify",
+  0x01010527: "networkSecurityConfig",
 };
 
 /** -> { name, attributes, children } */
@@ -133,7 +222,8 @@ function readAxml(bytes) {
   const root = { name: "", attributes: {}, children: [] };
   const open = [root];
   let nodes = 0;
-  const attributeName = (index) => ATTRIBUTES[ids[index]] ?? (string(index) || `0x${(ids[index] ?? index).toString(16)}`);
+  const attributeName = (index) =>
+    ATTRIBUTES[ids[index]] ?? (string(index) || `0x${(ids[index] ?? index).toString(16)}`);
   const value = (type, data, raw) => {
     if (type === 3 || (raw !== 0xffffffff && type === 0)) return string(type === 3 ? data : raw);
     if (type === 0x12) return data ? "true" : "false";
@@ -145,11 +235,16 @@ function readAxml(bytes) {
     const [type, size] = [u16(at), u32(at + 4)];
     if (size < 8) break;
     if (type === 1) string = stringPool(bytes.subarray(at, at + size), budget);
-    if (type === 0x0180) ids = Array.from({ length: Math.min((size - 8) / 4, 5000) }, (_, i) => u32(at + 8 + i * 4));
+    if (type === 0x0180)
+      ids = Array.from({ length: Math.min((size - 8) / 4, 5000) }, (_, i) => u32(at + 8 + i * 4));
     if (type === 0x0102 && nodes < 50_000) {
       nodes++;
       const node = { name: string(u32(at + 20)), attributes: {}, children: [] };
-      const [start, step, total] = [at + 16 + u16(at + 24), Math.max(20, u16(at + 26)), Math.min(u16(at + 28), 500)];
+      const [start, step, total] = [
+        at + 16 + u16(at + 24),
+        Math.max(20, u16(at + 26)),
+        Math.min(u16(at + 28), 500),
+      ];
       for (let i = 0; i < total && start + (i + 1) * step <= at + size && budget.attributes-- > 0; i++) {
         const from = start + i * step;
         node.attributes[attributeName(u32(from + 4))] = value(u8(from + 15), u32(from + 16), u32(from + 8));
@@ -218,45 +313,124 @@ export function readable(bytes) {
 
 // -------------------------------------------------------------- Android
 
-const DANGEROUS = /\.(?:READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CONTACTS|WRITE_CONTACTS|READ_CALL_LOG|PROCESS_OUTGOING_CALLS|CALL_PHONE|RECORD_AUDIO|CAMERA|ACCESS_(?:FINE|COARSE|BACKGROUND)_LOCATION|READ_PHONE_STATE|READ_PHONE_NUMBERS|SYSTEM_ALERT_WINDOW|REQUEST_INSTALL_PACKAGES|DELETE_PACKAGES|MANAGE_EXTERNAL_STORAGE|QUERY_ALL_PACKAGES|BIND_ACCESSIBILITY_SERVICE|BIND_DEVICE_ADMIN|BIND_NOTIFICATION_LISTENER_SERVICE|WRITE_SETTINGS|PACKAGE_USAGE_STATS|GET_ACCOUNTS|READ_CALENDAR|BODY_SENSORS|MANAGE_ACCOUNTS|USE_FULL_SCREEN_INTENT)$/;
-const FRAMEWORKS = [[/^assets\/index\.android\.bundle$/, "React Native"], [/libflutter\.so$/, "Flutter"], [/^assets\/www\/cordova\.js$/, "Cordova"], [/^assets\/(?:public|capacitor)/, "Capacitor"], [/^assemblies\/|libmonodroid\.so$/, "Xamarin or .NET"], [/libunity\.so$/, "Unity"], [/^assets\/www\//, "web pages"]];
+const DANGEROUS =
+  /\.(?:READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CONTACTS|WRITE_CONTACTS|READ_CALL_LOG|PROCESS_OUTGOING_CALLS|CALL_PHONE|RECORD_AUDIO|CAMERA|ACCESS_(?:FINE|COARSE|BACKGROUND)_LOCATION|READ_PHONE_STATE|READ_PHONE_NUMBERS|SYSTEM_ALERT_WINDOW|REQUEST_INSTALL_PACKAGES|DELETE_PACKAGES|MANAGE_EXTERNAL_STORAGE|QUERY_ALL_PACKAGES|BIND_ACCESSIBILITY_SERVICE|BIND_DEVICE_ADMIN|BIND_NOTIFICATION_LISTENER_SERVICE|WRITE_SETTINGS|PACKAGE_USAGE_STATS|GET_ACCOUNTS|READ_CALENDAR|BODY_SENSORS|MANAGE_ACCOUNTS|USE_FULL_SCREEN_INTENT)$/;
+const FRAMEWORKS = [
+  [/^assets\/index\.android\.bundle$/, "React Native"],
+  [/libflutter\.so$/, "Flutter"],
+  [/^assets\/www\/cordova\.js$/, "Cordova"],
+  [/^assets\/(?:public|capacitor)/, "Capacitor"],
+  [/^assemblies\/|libmonodroid\.so$/, "Xamarin or .NET"],
+  [/libunity\.so$/, "Unity"],
+  [/^assets\/www\//, "web pages"],
+];
 
 function manifestFacts(root) {
   const app = root.children.find(({ name }) => name === "application") ?? { attributes: {}, children: [] };
   const sdk = root.children.find(({ name }) => name === "uses-sdk")?.attributes ?? {};
-  const [min, target] = [Number(sdk.minSdkVersion) || 1, Number(sdk.targetSdkVersion) || Number(sdk.minSdkVersion) || 1];
-  const asked = root.children.filter(({ name }) => /^uses-permission/.test(name ?? "")).map(({ attributes }) => attributes.name ?? "");
-  const own = new Map(root.children.filter(({ name }) => name === "permission").map(({ attributes }) => [attributes.name ?? "?", attributes.protectionLevel ?? "normal"]));
-  const isStrong = (level = "") => /signature/.test(level) || (parseInt(level) & 15) === 2 || (parseInt(level) & 15) === 3;
-  const short = (name = "") => line(name.slice(0, 500).replace((root.attributes.package ?? "\0").slice(0, 300), ""), 120);
-  const components = app.children.filter(({ name }) => /^(?:activity|activity-alias|service|receiver|provider)$/.test(name ?? "")).map(({ name, attributes, children }) => {
-    const filters = children.filter((child) => child.name === "intent-filter");
-    const byDefault = name === "provider" ? target < 17 : filters.length > 0; // from Android 12 on it has to be written out
-    const links = filters.flatMap((filter) => {
-      const data = filter.children.filter((child) => child.name === "data").slice(0, 50).map((child) => child.attributes);
-      const hosts = data.map(({ host }) => host).filter(Boolean);
-      return data.map(({ scheme }) => scheme).filter(Boolean).flatMap((scheme) => (hosts.length ? hosts.map((host) => `${scheme}://${host}`) : [`${scheme}://`]));
+  const [min, target] = [
+    Number(sdk.minSdkVersion) || 1,
+    Number(sdk.targetSdkVersion) || Number(sdk.minSdkVersion) || 1,
+  ];
+  const asked = root.children
+    .filter(({ name }) => /^uses-permission/.test(name ?? ""))
+    .map(({ attributes }) => attributes.name ?? "");
+  const own = new Map(
+    root.children
+      .filter(({ name }) => name === "permission")
+      .map(({ attributes }) => [attributes.name ?? "?", attributes.protectionLevel ?? "normal"]),
+  );
+  const isStrong = (level = "") =>
+    /signature/.test(level) || (parseInt(level) & 15) === 2 || (parseInt(level) & 15) === 3;
+  const short = (name = "") =>
+    line(name.slice(0, 500).replace((root.attributes.package ?? "\0").slice(0, 300), ""), 120);
+  const components = app.children
+    .filter(({ name }) => /^(?:activity|activity-alias|service|receiver|provider)$/.test(name ?? ""))
+    .map(({ name, attributes, children }) => {
+      const filters = children.filter((child) => child.name === "intent-filter");
+      const byDefault = name === "provider" ? target < 17 : filters.length > 0; // from Android 12 on it has to be written out
+      const links = filters.flatMap((filter) => {
+        const data = filter.children
+          .filter((child) => child.name === "data")
+          .slice(0, 50)
+          .map((child) => child.attributes);
+        const hosts = data.map(({ host }) => host).filter(Boolean);
+        return data
+          .map(({ scheme }) => scheme)
+          .filter(Boolean)
+          .flatMap((scheme) =>
+            hosts.length ? hosts.map((host) => `${scheme}://${host}`) : [`${scheme}://`],
+          );
+      });
+      const isLauncher = filters.some((filter) =>
+        filter.children.some((child) => child.attributes?.name === "android.intent.category.LAUNCHER"),
+      );
+      return {
+        kind: name,
+        name: short(attributes.name),
+        exported: attributes.exported === "true" || (attributes.exported === undefined && byDefault),
+        guard: attributes.permission ?? attributes.readPermission ?? attributes.writePermission,
+        links: [...new Set(links)],
+        isLauncher,
+        authorities: attributes.authorities,
+      };
     });
-    const isLauncher = filters.some((filter) => filter.children.some((child) => child.attributes?.name === "android.intent.category.LAUNCHER"));
-    return { kind: name, name: short(attributes.name), exported: attributes.exported === "true" || (attributes.exported === undefined && byDefault), guard: attributes.permission ?? attributes.readPermission ?? attributes.writePermission, links: [...new Set(links)], isLauncher, authorities: attributes.authorities };
-  });
   const reachable = components.filter(({ exported }) => exported);
   const { debuggable, allowBackup, usesCleartextTraffic, testOnly, networkSecurityConfig } = app.attributes;
   const facts = [
     `Package: ${line(root.attributes.package ?? "?", 200)}, version ${line(root.attributes.versionName ?? "?", 60)} (${line(root.attributes.versionCode ?? "?", 20)})`,
     `Android versions: from API ${min}, made for API ${target}`,
-    ...(asked.length ? [`Permissions (${count(asked.length)}), sensitive ones first: ${some([...new Set([...asked.filter((name) => DANGEROUS.test(name)), ...asked])].map((name) => line(name.replace(/^android\.permission\./, ""), 80)), 40).join(", ")}`] : ["No permissions"]),
-    `Components: ${many(components.length, "component")}, ${count(reachable.length)} that other apps can reach${reachable.length ? `:\n${some(reachable.map(({ kind, name, guard, links, isLauncher, authorities }) => `  ${kind} ${name}${isLauncher ? " (start screen)" : ""}${authorities ? ` ${line(authorities, 100)}` : ""}${guard ? `, needs ${line(guard, 100)}${own.has(guard) && !isStrong(own.get(guard)) ? " (any app can get it)" : ""}` : isLauncher ? "" : ", no permission needed"}${links.length ? `, opens ${some(links.map((link) => line(link, 80)), 4).join(" ")}` : ""}`), 40).join("\n")}` : ""}`,
+    ...(asked.length
+      ? [
+          `Permissions (${count(asked.length)}), sensitive ones first: ${some(
+            [...new Set([...asked.filter((name) => DANGEROUS.test(name)), ...asked])].map((name) =>
+              line(name.replace(/^android\.permission\./, ""), 80),
+            ),
+            40,
+          ).join(", ")}`,
+        ]
+      : ["No permissions"]),
+    `Components: ${many(components.length, "component")}, ${count(reachable.length)} that other apps can reach${
+      reachable.length
+        ? `:\n${some(
+            reachable.map(
+              ({ kind, name, guard, links, isLauncher, authorities }) =>
+                `  ${kind} ${name}${isLauncher ? " (start screen)" : ""}${authorities ? ` ${line(authorities, 100)}` : ""}${guard ? `, needs ${line(guard, 100)}${own.has(guard) && !isStrong(own.get(guard)) ? " (any app can get it)" : ""}` : isLauncher ? "" : ", no permission needed"}${
+                  links.length
+                    ? `, opens ${some(
+                        links.map((link) => line(link, 80)),
+                        4,
+                      ).join(" ")}`
+                    : ""
+                }`,
+            ),
+            40,
+          ).join("\n")}`
+        : ""
+    }`,
   ];
   const open = reachable.filter(({ guard, isLauncher }) => !guard && !isLauncher);
   const leads = [
-    debuggable === "true" && "debuggable is on: anyone with the device can run code in the app and read its data.",
+    debuggable === "true" &&
+      "debuggable is on: anyone with the device can run code in the app and read its data.",
     testOnly === "true" && "testOnly is on: this is a test build.",
-    allowBackup !== "false" && `Backup of the app's data is ${allowBackup === "true" ? "allowed" : "not switched off (allowBackup)"}.`,
-    usesCleartextTraffic === "true" ? "Unencrypted traffic (HTTP) is allowed for the whole app." : usesCleartextTraffic === undefined && !networkSecurityConfig && target < 28 && "Unencrypted traffic (HTTP) is allowed, because that is the default for this target version.",
+    allowBackup !== "false" &&
+      `Backup of the app's data is ${allowBackup === "true" ? "allowed" : "not switched off (allowBackup)"}.`,
+    usesCleartextTraffic === "true"
+      ? "Unencrypted traffic (HTTP) is allowed for the whole app."
+      : usesCleartextTraffic === undefined &&
+        !networkSecurityConfig &&
+        target < 28 &&
+        "Unencrypted traffic (HTTP) is allowed, because that is the default for this target version.",
     open.length && `${many(open.length, "component")} can be used by any other app without a permission.`,
-    min < 24 && `It also runs on Android versions before 7 (API ${min}), which trust certificates that the user added.`,
-    ...[...own].filter(([, level]) => !isStrong(level)).map(([name]) => `Its own permission ${line(name, 100)} can be had by any app (protection level is not "signature").`),
+    min < 24 &&
+      `It also runs on Android versions before 7 (API ${min}), which trust certificates that the user added.`,
+    ...[...own]
+      .filter(([, level]) => !isStrong(level))
+      .map(
+        ([name]) =>
+          `Its own permission ${line(name, 100)} can be had by any app (protection level is not "signature").`,
+      ),
   ];
   return { facts, leads: leads.filter(Boolean) };
 }
@@ -279,22 +453,46 @@ function signatureBlock(source, listStart) {
 }
 
 async function describeApk(entries, read, { source, listStart }) {
-  const manifest = readAxml((await read(entries.find(({ name }) => name === "AndroidManifest.xml"), TEXT)).bytes);
-  const { facts, leads } = manifest ? manifestFacts(manifest) : { facts: [], leads: ["AndroidManifest.xml cannot be decoded."] };
+  const manifest = readAxml(
+    (
+      await read(
+        entries.find(({ name }) => name === "AndroidManifest.xml"),
+        TEXT,
+      )
+    ).bytes,
+  );
+  const { facts, leads } = manifest
+    ? manifestFacts(manifest)
+    : { facts: [], leads: ["AndroidManifest.xml cannot be decoded."] };
   const signed = entries.find(({ name }) => /^META-INF\/[^/]{1,200}\.(?:RSA|DSA|EC)$/i.test(name));
   const schemes = [...(signed ? ["v1"] : []), ...signatureBlock(source, listStart)];
   const signer = signed && certificatesIn((await read(signed, 1 << 20)).bytes)[0];
-  const processors = [...new Set(entries.map(({ name }) => name.match(/^lib\/([^/]{1,40})\//)?.[1]).filter(Boolean))];
-  const frameworks = FRAMEWORKS.filter(([pattern]) => entries.some(({ name }) => pattern.test(name))).map(([, name]) => name);
-  facts.push(schemes.length ? `Signature: ${schemes.join(", ")}${signer ? `, by ${nameOf(signer)}` : ""} (not checked)` : "No signature found");
-  if (/CN=Android Debug/.test(signer?.subject ?? "")) leads.push("It is signed with the debug key that every developer's computer has.");
-  if (schemes.join() === "v1") leads.push("It only has the old signature (v1), which older Android versions let others change (Janus).");
-  if (processors.length) facts.push(`Native code for: ${processors.map((name) => line(name, 40)).join(", ")}`);
+  const processors = [
+    ...new Set(entries.map(({ name }) => name.match(/^lib\/([^/]{1,40})\//)?.[1]).filter(Boolean)),
+  ];
+  const frameworks = FRAMEWORKS.filter(([pattern]) => entries.some(({ name }) => pattern.test(name))).map(
+    ([, name]) => name,
+  );
+  facts.push(
+    schemes.length
+      ? `Signature: ${schemes.join(", ")}${signer ? `, by ${nameOf(signer)}` : ""} (not checked)`
+      : "No signature found",
+  );
+  if (/CN=Android Debug/.test(signer?.subject ?? ""))
+    leads.push("It is signed with the debug key that every developer's computer has.");
+  if (schemes.join() === "v1")
+    leads.push("It only has the old signature (v1), which older Android versions let others change (Janus).");
+  if (processors.length)
+    facts.push(`Native code for: ${processors.map((name) => line(name, 40)).join(", ")}`);
   if (frameworks.length) facts.push(`Made with: ${frameworks.join(", ")}`);
-  for (const entry of entries.filter(({ name }) => /^res\/[^/]{1,40}\/[^/]{0,80}(?:network|security)[^/]{0,80}\.xml$/i.test(name)).slice(0, 3)) {
+  for (const entry of entries
+    .filter(({ name }) => /^res\/[^/]{1,40}\/[^/]{0,80}(?:network|security)[^/]{0,80}\.xml$/i.test(name))
+    .slice(0, 3)) {
     const text = readable((await read(entry, 1 << 20)).bytes) ?? "";
-    if (/cleartextTrafficPermitted="true"/.test(text)) leads.push(`${line(entry.name, 100)} allows unencrypted traffic for some hosts.`);
-    if (/src="user"/.test(text)) leads.push(`${line(entry.name, 100)} trusts certificates that the user added.`);
+    if (/cleartextTrafficPermitted="true"/.test(text))
+      leads.push(`${line(entry.name, 100)} allows unencrypted traffic for some hosts.`);
+    if (/src="user"/.test(text))
+      leads.push(`${line(entry.name, 100)} trusts certificates that the user added.`);
   }
   return { name: "Android app (APK)", facts, leads };
 }
@@ -305,24 +503,42 @@ async function describeApk(entries, read, { source, listStart }) {
 function appFacts(info) {
   if (!info || typeof info !== "object") return { facts: [], leads: ["Info.plist cannot be read."] };
   const text = (key) => (info[key] === undefined ? undefined : line(word(info[key]), 200));
-  const asks = Object.keys(info).filter((key) => /UsageDescription$/.test(key)).map((key) => line(key.replace(/^NS|UsageDescription$/g, ""), 60));
-  const schemes = [info.CFBundleURLTypes].flat().flatMap((type) => type?.CFBundleURLSchemes ?? []).map((scheme) => line(word(scheme), 80));
+  const asks = Object.keys(info)
+    .filter((key) => /UsageDescription$/.test(key))
+    .map((key) => line(key.replace(/^NS|UsageDescription$/g, ""), 60));
+  const schemes = [info.CFBundleURLTypes]
+    .flat()
+    .flatMap((type) => type?.CFBundleURLSchemes ?? [])
+    .map((scheme) => line(word(scheme), 80));
   const ats = info.NSAppTransportSecurity ?? {};
-  const loose = Object.entries(ats.NSExceptionDomains ?? {}).filter(([, rules]) => rules?.NSExceptionAllowsInsecureHTTPLoads || rules?.NSTemporaryExceptionAllowsInsecureHTTPLoads).map(([host]) => line(host, 80));
+  const loose = Object.entries(ats.NSExceptionDomains ?? {})
+    .filter(
+      ([, rules]) =>
+        rules?.NSExceptionAllowsInsecureHTTPLoads || rules?.NSTemporaryExceptionAllowsInsecureHTTPLoads,
+    )
+    .map(([host]) => line(host, 80));
   const facts = [
     `App: ${text("CFBundleDisplayName") ?? text("CFBundleName") ?? "?"}, ${text("CFBundleIdentifier") ?? "no identifier"}, version ${text("CFBundleShortVersionString") ?? "?"} (${text("CFBundleVersion") ?? "?"})`,
-    (text("MinimumOSVersion") ?? text("LSMinimumSystemVersion")) && `Needs at least: ${text("MinimumOSVersion") ?? text("LSMinimumSystemVersion")}`,
+    (text("MinimumOSVersion") ?? text("LSMinimumSystemVersion")) &&
+      `Needs at least: ${text("MinimumOSVersion") ?? text("LSMinimumSystemVersion")}`,
     text("DTXcode") && `Built with: Xcode ${text("DTXcode")}, SDK ${text("DTSDKName") ?? "?"}`,
     asks.length && `Asks to use: ${some(asks, 30).join(", ")}`,
-    schemes.length && `Opens addresses that begin with: ${some(schemes.map((scheme) => `${scheme}://`), 20).join(", ")}`,
+    schemes.length &&
+      `Opens addresses that begin with: ${some(
+        schemes.map((scheme) => `${scheme}://`),
+        20,
+      ).join(", ")}`,
     info.UIBackgroundModes && `Works in the background: ${line(words(info.UIBackgroundModes), 200)}`,
   ];
   const leads = [
-    ats.NSAllowsArbitraryLoads === true && "Unencrypted traffic is allowed to every host (NSAllowsArbitraryLoads).",
+    ats.NSAllowsArbitraryLoads === true &&
+      "Unencrypted traffic is allowed to every host (NSAllowsArbitraryLoads).",
     ats.NSAllowsArbitraryLoadsInWebContent === true && "Unencrypted traffic is allowed in web views.",
     loose.length && `Unencrypted traffic is allowed to: ${some(loose, 10).join(", ")}`,
-    info.UIFileSharingEnabled === true && "The app's documents can be read over a cable (UIFileSharingEnabled).",
-    schemes.length && "Other apps can call it through its own addresses. Look at what it does with what they send.",
+    info.UIFileSharingEnabled === true &&
+      "The app's documents can be read over a cable (UIFileSharingEnabled).",
+    schemes.length &&
+      "Other apps can call it through its own addresses. Look at what it does with what they send.",
   ];
   return { facts: facts.filter(Boolean), leads: leads.filter(Boolean) };
 }
@@ -335,9 +551,15 @@ async function describeIpa(entries, read) {
   const profile = own("embedded.mobileprovision");
   if (profile) {
     const text = (await read(profile, TEXT)).bytes.toString("latin1");
-    const list = readPlist(Buffer.from(text.slice(Math.max(0, text.indexOf("<?xml")), text.indexOf("</plist>") + 8), "latin1")) ?? {};
-    facts.push(`Profile: ${line(word(list.Name ?? "?"), 100)}, team ${line(word(list.TeamName ?? "?"), 100)}, until ${isDate(list.ExpirationDate) && !Number.isNaN(+list.ExpirationDate) ? list.ExpirationDate.toISOString().slice(0, 10) : "?"}${Array.isArray(list.ProvisionedDevices) ? `, ${many(list.ProvisionedDevices.length, "device")}` : ""}`);
-    if (list.Entitlements?.["get-task-allow"] === true) leads.push("get-task-allow is on: a debugger can attach, so this is a development build.");
+    const list =
+      readPlist(
+        Buffer.from(text.slice(Math.max(0, text.indexOf("<?xml")), text.indexOf("</plist>") + 8), "latin1"),
+      ) ?? {};
+    facts.push(
+      `Profile: ${line(word(list.Name ?? "?"), 100)}, team ${line(word(list.TeamName ?? "?"), 100)}, until ${isDate(list.ExpirationDate) && !Number.isNaN(+list.ExpirationDate) ? list.ExpirationDate.toISOString().slice(0, 10) : "?"}${Array.isArray(list.ProvisionedDevices) ? `, ${many(list.ProvisionedDevices.length, "device")}` : ""}`,
+    );
+    if (list.Entitlements?.["get-task-allow"] === true)
+      leads.push("get-task-allow is on: a debugger can attach, so this is a development build.");
   }
   return { name: "iOS app (IPA)", facts, leads };
 }
@@ -345,25 +567,84 @@ async function describeIpa(entries, read) {
 // ------------------------------------------------------------- packages
 
 /** The first part of a Java manifest; long lines go on in the next one. */
-const readManifest = (text) => Object.fromEntries(text.replace(/\r\n?/g, "\n").replace(/\n /g, "").split("\n\n")[0].split("\n").map((row) => [row.slice(0, row.indexOf(":")), row.slice(row.indexOf(":") + 1).trim()]).filter(([key]) => key));
+const readManifest = (text) =>
+  Object.fromEntries(
+    text
+      .replace(/\r\n?/g, "\n")
+      .replace(/\n /g, "")
+      .split("\n\n")[0]
+      .split("\n")
+      .map((row) => [row.slice(0, row.indexOf(":")), row.slice(row.indexOf(":") + 1).trim()])
+      .filter(([key]) => key),
+  );
 
 async function describeJar(entries, read) {
-  const manifest = readManifest(decodeText((await read(entries.find(({ name }) => name.toUpperCase() === "META-INF/MANIFEST.MF"), TEXT)).bytes));
-  const shown = ["Main-Class", "Start-Class", "Implementation-Title", "Implementation-Version", "Bundle-SymbolicName", "Bundle-Version", "Created-By", "Build-Jdk", "Build-Jdk-Spec", "Class-Path", "Premain-Class", "Agent-Class", "Launcher-Agent-Class", "Automatic-Module-Name"].filter((key) => manifest[key]).map((key) => `${key}: ${line(manifest[key], 300)}`);
+  const manifest = readManifest(
+    decodeText(
+      (
+        await read(
+          entries.find(({ name }) => name.toUpperCase() === "META-INF/MANIFEST.MF"),
+          TEXT,
+        )
+      ).bytes,
+    ),
+  );
+  const shown = [
+    "Main-Class",
+    "Start-Class",
+    "Implementation-Title",
+    "Implementation-Version",
+    "Bundle-SymbolicName",
+    "Bundle-Version",
+    "Created-By",
+    "Build-Jdk",
+    "Build-Jdk-Spec",
+    "Class-Path",
+    "Premain-Class",
+    "Agent-Class",
+    "Launcher-Agent-Class",
+    "Automatic-Module-Name",
+  ]
+    .filter((key) => manifest[key])
+    .map((key) => `${key}: ${line(manifest[key], 300)}`);
   const first = entries.find(({ name }) => name.endsWith(".class") && !/module-info|META-INF/.test(name));
   const version = first && numbersIn((await read(first, 64)).bytes, false).u16(6);
-  const libraries = entries.filter(({ name }) => /\.jar$/.test(name)).map(({ name }) => line(name.split("/").at(-1), 80));
+  const libraries = entries
+    .filter(({ name }) => /\.jar$/.test(name))
+    .map(({ name }) => line(name.split("/").at(-1), 80));
   const ids = [];
-  for (const entry of entries.filter(({ name }) => /^META-INF\/maven\/.{1,300}\/pom\.properties$/.test(name)).slice(0, 40)) {
+  for (const entry of entries
+    .filter(({ name }) => /^META-INF\/maven\/.{1,300}\/pom\.properties$/.test(name))
+    .slice(0, 40)) {
     const text = decodeText((await read(entry, 1 << 16)).bytes);
-    const [group, artifact, number] = ["groupId", "artifactId", "version"].map((key) => text.match(new RegExp(`^${key}=(.{1,100})$`, "m"))?.[1].trim());
+    const [group, artifact, number] = ["groupId", "artifactId", "version"].map((key) =>
+      text.match(new RegExp(`^${key}=(.{1,100})$`, "m"))?.[1].trim(),
+    );
     if (artifact) ids.push(`${group}:${artifact}:${number}`);
   }
   const signed = entries.some(({ name }) => /^META-INF\/[^/]{1,100}\.SF$/i.test(name));
   return {
     name: "Java archive (JAR)",
-    facts: [...shown, ...(version >= 45 ? [`Compiled for: Java ${version - 44}`] : []), ...(ids.length ? [`Contains: ${some(ids.map((id) => line(id, 120)), 20).join(", ")}`] : []), ...(libraries.length ? [`Libraries inside (${count(libraries.length)}): ${some(libraries, 60).join(", ")}`] : []), signed ? "Signed (not checked)" : "Not signed"],
-    leads: manifest["Premain-Class"] || manifest["Agent-Class"] ? ["It is a Java agent: it can change other code while that runs."] : [],
+    facts: [
+      ...shown,
+      ...(version >= 45 ? [`Compiled for: Java ${version - 44}`] : []),
+      ...(ids.length
+        ? [
+            `Contains: ${some(
+              ids.map((id) => line(id, 120)),
+              20,
+            ).join(", ")}`,
+          ]
+        : []),
+      ...(libraries.length
+        ? [`Libraries inside (${count(libraries.length)}): ${some(libraries, 60).join(", ")}`]
+        : []),
+      signed ? "Signed (not checked)" : "Not signed",
+    ],
+    leads:
+      manifest["Premain-Class"] || manifest["Agent-Class"]
+        ? ["It is a Java agent: it can change other code while that runs."]
+        : [],
   };
 }
 
@@ -377,27 +658,64 @@ const parseJson = (bytes) => {
 };
 
 function npmFacts(info) {
-  const scripts = Object.entries(info.scripts ?? {}).filter(([name]) => /^(?:pre|post)?install$|^prepare$/.test(name)).map(([name, script]) => `${name}: ${line(word(script), 300)}`);
+  const scripts = Object.entries(info.scripts ?? {})
+    .filter(([name]) => /^(?:pre|post)?install$|^prepare$/.test(name))
+    .map(([name, script]) => `${name}: ${line(word(script), 300)}`);
   return {
     name: "npm package",
-    facts: [`Name: ${line(word(info.name), 100)} ${line(word(info.version), 40)}`, info.description && `About: ${line(word(info.description), 200)}`, info.repository && `Source: ${line(word(info.repository.url ?? info.repository), 200)}`, info.dependencies && `Needs: ${some(Object.entries(info.dependencies).map(([name, version]) => line(`${name}@${word(version)}`, 80)), 30).join(", ")}`].filter(Boolean),
+    facts: [
+      `Name: ${line(word(info.name), 100)} ${line(word(info.version), 40)}`,
+      info.description && `About: ${line(word(info.description), 200)}`,
+      info.repository && `Source: ${line(word(info.repository.url ?? info.repository), 200)}`,
+      info.dependencies &&
+        `Needs: ${some(
+          Object.entries(info.dependencies).map(([name, version]) => line(`${name}@${word(version)}`, 80)),
+          30,
+        ).join(", ")}`,
+    ].filter(Boolean),
     leads: scripts.length ? [`It runs commands when it is installed: ${scripts.join("; ")}`] : [],
   };
 }
 
 function extensionFacts(info, name) {
-  const list = (value) => [value].flat().filter((item) => typeof item === "string").map((item) => line(item, 100));
-  const rights = [...list(info.permissions), ...list(info.host_permissions), ...list(info.optional_permissions)];
+  const list = (value) =>
+    [value]
+      .flat()
+      .filter((item) => typeof item === "string")
+      .map((item) => line(item, 100));
+  const rights = [
+    ...list(info.permissions),
+    ...list(info.host_permissions),
+    ...list(info.optional_permissions),
+  ];
   const pages = [...new Set([info.content_scripts].flat().flatMap((script) => list(script?.matches)))];
-  const strong = rights.filter((right) => /^(?:<all_urls>|\*:\/\/\*\/|https?:\/\/\*\/|debugger|nativeMessaging|cookies|webRequest|webRequestBlocking|management|proxy|history|tabs|scripting|declarativeNetRequest|clipboardRead|desktopCapture|downloads|privacy)/.test(right));
+  const strong = rights.filter((right) =>
+    /^(?:<all_urls>|\*:\/\/\*\/|https?:\/\/\*\/|debugger|nativeMessaging|cookies|webRequest|webRequestBlocking|management|proxy|history|tabs|scripting|declarativeNetRequest|clipboardRead|desktopCapture|downloads|privacy)/.test(
+      right,
+    ),
+  );
   return {
     name,
-    facts: [`Name: ${line(word(info.name), 100)} ${line(word(info.version), 40)}, manifest version ${line(word(info.manifest_version), 4)}`, rights.length && `Rights: ${some(rights, 40).join(", ")}`, pages.length && `Runs inside of: ${some(pages, 20).join(", ")}`, info.externally_connectable && `Other pages may talk to it: ${line(json(info.externally_connectable), 300)}`].filter(Boolean),
-    leads: [strong.length && `Far-reaching rights: ${some(strong, 20).join(", ")}`, /unsafe-eval|https?:/.test(json(info.content_security_policy)) && `Its content security policy allows code from elsewhere: ${line(json(info.content_security_policy), 300)}`].filter(Boolean),
+    facts: [
+      `Name: ${line(word(info.name), 100)} ${line(word(info.version), 40)}, manifest version ${line(word(info.manifest_version), 4)}`,
+      rights.length && `Rights: ${some(rights, 40).join(", ")}`,
+      pages.length && `Runs inside of: ${some(pages, 20).join(", ")}`,
+      info.externally_connectable &&
+        `Other pages may talk to it: ${line(json(info.externally_connectable), 300)}`,
+    ].filter(Boolean),
+    leads: [
+      strong.length && `Far-reaching rights: ${some(strong, 20).join(", ")}`,
+      /unsafe-eval|https?:/.test(json(info.content_security_policy)) &&
+        `Its content security policy allows code from elsewhere: ${line(json(info.content_security_policy), 300)}`,
+    ].filter(Boolean),
   };
 }
 
-const mailFields = (text, names) => names.map((name) => [name, text.match(new RegExp(`^${name}: ([^\\r\\n]{1,300})`, "m"))?.[1]]).filter(([, value]) => value).map(([name, value]) => `${name}: ${line(value, 200)}`);
+const mailFields = (text, names) =>
+  names
+    .map((name) => [name, text.match(new RegExp(`^${name}: ([^\\r\\n]{1,300})`, "m"))?.[1]])
+    .filter(([, value]) => value)
+    .map(([name, value]) => `${name}: ${line(value, 200)}`);
 
 // [name, usual extensions, a file that only this kind has, what to say about it]
 const PACKAGES = [
@@ -408,34 +726,136 @@ const PACKAGES = [
   ["Excel workbook", "xlsx xlsm xltx xltm xlsb xlam", /^xl\/workbook\.(?:xml|bin)$/, office],
   ["PowerPoint presentation", "pptx pptm potx ppsx ppsm potm", /^ppt\/presentation\.xml$/, office],
   ["Visio drawing", "vsdx vsdm", /^visio\/document\.xml$/, office],
-  ["EPUB book", "epub", /^META-INF\/container\.xml$/, () => ({ facts: ["Use read_document to read the text."] })],
-  ["OpenDocument file", "odt ods odp odg ott ots odf", /^META-INF\/manifest\.xml$/, () => ({ facts: ["Use read_document to read the text."] })],
-  ["Python wheel", "whl", /^[^/]{1,200}\.dist-info\/METADATA$/, async (entries, read, _place, found) => ({
-    facts: mailFields(decodeText((await read(found, TEXT)).bytes), ["Name", "Version", "Summary", "Author", "Author-email", "Home-page", "License"]),
-    leads: entries.some(({ name }) => /\.pth$/.test(name)) ? ["It brings a .pth file, which runs whenever Python starts."] : [],
-  })],
-  ["Python source package", "gz", /^[^/]{1,200}\/PKG-INFO$/, async (_entries, read, _place, found) => ({ facts: mailFields(decodeText((await read(found, TEXT)).bytes), ["Name", "Version", "Summary", "Author", "Author-email", "Home-page", "License"]), leads: ["Its setup.py runs when it is installed. Read it first."] })],
-  ["NuGet package", "nupkg snupkg", /^[^/]{1,200}\.nuspec$/, async (entries, read, _place, found) => {
-    const xml = decodeText((await read(found, TEXT)).bytes);
-    const scripts = entries.filter(({ name }) => /(?:^|\/)(?:install|init|uninstall)\.ps1$|^build(?:Transitive)?\/.{1,200}\.(?:targets|props)$/i.test(name));
-    return { facts: ["id", "version", "authors", "description"].map((tag) => `${tag}: ${line(textOf(xml, tag), 200)}`), leads: scripts.length ? [`These run in the developer's tools: ${some(scripts.map(({ name }) => line(name, 100)), 8).join(", ")}`] : [] };
-  }],
-  ["VS Code extension", "vsix", /^extension\.vsixmanifest$/, async (entries, read) => {
-    const info = parseJson((await read(entries.find(({ name }) => name === "extension/package.json"), TEXT)).bytes) ?? {};
-    return { facts: [`Name: ${line(`${word(info.publisher)}.${word(info.name)} ${word(info.version)}`, 150)}`, `Starts on: ${line(words(info.activationEvents ?? "its own commands"), 300)}`], leads: [] };
-  }],
-  ["npm package", "tgz", /^package\/package\.json$/, async (_entries, read, _place, found) => npmFacts(parseJson((await read(found, TEXT)).bytes) ?? {})],
+  [
+    "EPUB book",
+    "epub",
+    /^META-INF\/container\.xml$/,
+    () => ({ facts: ["Use read_document to read the text."] }),
+  ],
+  [
+    "OpenDocument file",
+    "odt ods odp odg ott ots odf",
+    /^META-INF\/manifest\.xml$/,
+    () => ({ facts: ["Use read_document to read the text."] }),
+  ],
+  [
+    "Python wheel",
+    "whl",
+    /^[^/]{1,200}\.dist-info\/METADATA$/,
+    async (entries, read, _place, found) => ({
+      facts: mailFields(decodeText((await read(found, TEXT)).bytes), [
+        "Name",
+        "Version",
+        "Summary",
+        "Author",
+        "Author-email",
+        "Home-page",
+        "License",
+      ]),
+      leads: entries.some(({ name }) => /\.pth$/.test(name))
+        ? ["It brings a .pth file, which runs whenever Python starts."]
+        : [],
+    }),
+  ],
+  [
+    "Python source package",
+    "gz",
+    /^[^/]{1,200}\/PKG-INFO$/,
+    async (_entries, read, _place, found) => ({
+      facts: mailFields(decodeText((await read(found, TEXT)).bytes), [
+        "Name",
+        "Version",
+        "Summary",
+        "Author",
+        "Author-email",
+        "Home-page",
+        "License",
+      ]),
+      leads: ["Its setup.py runs when it is installed. Read it first."],
+    }),
+  ],
+  [
+    "NuGet package",
+    "nupkg snupkg",
+    /^[^/]{1,200}\.nuspec$/,
+    async (entries, read, _place, found) => {
+      const xml = decodeText((await read(found, TEXT)).bytes);
+      const scripts = entries.filter(({ name }) =>
+        /(?:^|\/)(?:install|init|uninstall)\.ps1$|^build(?:Transitive)?\/.{1,200}\.(?:targets|props)$/i.test(
+          name,
+        ),
+      );
+      return {
+        facts: ["id", "version", "authors", "description"].map(
+          (tag) => `${tag}: ${line(textOf(xml, tag), 200)}`,
+        ),
+        leads: scripts.length
+          ? [
+              `These run in the developer's tools: ${some(
+                scripts.map(({ name }) => line(name, 100)),
+                8,
+              ).join(", ")}`,
+            ]
+          : [],
+      };
+    },
+  ],
+  [
+    "VS Code extension",
+    "vsix",
+    /^extension\.vsixmanifest$/,
+    async (entries, read) => {
+      const info =
+        parseJson(
+          (
+            await read(
+              entries.find(({ name }) => name === "extension/package.json"),
+              TEXT,
+            )
+          ).bytes,
+        ) ?? {};
+      return {
+        facts: [
+          `Name: ${line(`${word(info.publisher)}.${word(info.name)} ${word(info.version)}`, 150)}`,
+          `Starts on: ${line(words(info.activationEvents ?? "its own commands"), 300)}`,
+        ],
+        leads: [],
+      };
+    },
+  ],
+  [
+    "npm package",
+    "tgz",
+    /^package\/package\.json$/,
+    async (_entries, read, _place, found) => npmFacts(parseJson((await read(found, TEXT)).bytes) ?? {}),
+  ],
   ["Java archive (JAR)", "jar war ear aar jmod", /^META-INF\/MANIFEST\.MF$/i, describeJar],
   ["Windows app package", "msix appx msixbundle appxbundle", /^Appx(?:Bundle)?Manifest\.xml$/i],
-  ["Model of PyTorch", "pt pth ckpt bin zip", /(?:^|\/)data\.pkl$/, () => ({ leads: ["It contains a pickle, which can run any code when it is loaded. Load it with weights_only, or convert it to safetensors in a sandbox."] })],
+  [
+    "Model of PyTorch",
+    "pt pth ckpt bin zip",
+    /(?:^|\/)data\.pkl$/,
+    () => ({
+      leads: [
+        "It contains a pickle, which can run any code when it is loaded. Load it with weights_only, or convert it to safetensors in a sandbox.",
+      ],
+    }),
+  ],
   ["NumPy arrays", "npz", /\.npy$/],
   ["Map (KMZ)", "kmz", /^doc\.kml$/],
   ["3D model (3MF)", "3mf", /^3D\/3dmodel\.model$/i],
   ["Pages, Numbers or Keynote document", "pages numbers key", /^Index\/Document\.iwa$/],
-  ["Docker image", "tar", /^(?:manifest\.json|repositories|oci-layout)$/, async (entries, read, _place, found) => {
-    const [image] = [parseJson((await read(found, TEXT)).bytes) ?? []].flat();
-    return Array.isArray(image?.Layers) ? { facts: [`Image: ${line(words(image.RepoTags), 200)}, ${many(image.Layers.length, "layer")}`] } : describeExtension(entries, read);
-  }],
+  [
+    "Docker image",
+    "tar",
+    /^(?:manifest\.json|repositories|oci-layout)$/,
+    async (entries, read, _place, found) => {
+      const [image] = [parseJson((await read(found, TEXT)).bytes) ?? []].flat();
+      return Array.isArray(image?.Layers)
+        ? { facts: [`Image: ${line(words(image.RepoTags), 200)}, ${many(image.Layers.length, "layer")}`] }
+        : describeExtension(entries, read);
+    },
+  ],
 ];
 
 /** Browser extensions only have a manifest.json, as many other archives do. */
@@ -447,7 +867,10 @@ async function describeExtension(entries, read) {
 
 function office(entries) {
   const macros = entries.find(({ name }) => /vbaProject\.bin$/i.test(name));
-  return { facts: ["Use read_document to read the text."], leads: macros ? [`It contains macros (${line(macros.name, 100)}).`] : [] };
+  return {
+    facts: ["Use read_document to read the text."],
+    leads: macros ? [`It contains macros (${line(macros.name, 100)}).`] : [],
+  };
 }
 
 /** -> { name, extensions } for the usual kinds of archives, or nothing */
@@ -471,7 +894,15 @@ export async function describePackage(entries, read, place) {
 export function describePlist(bytes, name) {
   const info = readPlist(bytes);
   if (info === undefined) return undefined;
-  if (!info?.CFBundleIdentifier) return `${line(name, 120)}: property list, ${sizeText(bytes.length)}\n\n${plainLines(info).join("\n")}`;
+  if (!info?.CFBundleIdentifier)
+    return `${line(name, 120)}: property list, ${sizeText(bytes.length)}\n\n${plainLines(info).join("\n")}`;
   const { facts, leads } = appFacts(info);
-  return [`${line(name, 120)}: description of an app`, ...facts, ...(leads.length ? ["", "Worth a look:", ...leads.map((lead) => `- ${lead}`)] : []), "", "Everything in it:", ...some(plainLines(info), 200)].join("\n");
+  return [
+    `${line(name, 120)}: description of an app`,
+    ...facts,
+    ...(leads.length ? ["", "Worth a look:", ...leads.map((lead) => `- ${lead}`)] : []),
+    "",
+    "Everything in it:",
+    ...some(plainLines(info), 200),
+  ].join("\n");
 }

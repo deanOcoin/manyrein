@@ -21,22 +21,93 @@ function entries(run) {
   const task = taskNow(state.taskId);
   const go = (page, more) => () => set({ page, taskId: null, ...more });
   const start = (draft) => () => set({ page: "task", taskId: null, draft });
-  const command = (name, icon, title, shortcut, words = "") => ({ kind: "Do", icon, title, words, shortcut, act: () => run(name) });
+  const command = (name, icon, title, shortcut, words = "") => ({
+    kind: "Do",
+    icon,
+    title,
+    words,
+    shortcut,
+    act: () => run(name),
+  });
   return [
     command("new-task", "plus", "New task", keys("Mod+N"), "start"),
     ...(task?.status !== "idle" && task ? [command("stop", "stop", "Stop this task", keys("Mod+."))] : []),
     command("save-setup", "export", "Save setup…", keys("Mod+S"), "export"),
     command("import-setup", "import", "Import setup…", keys("Mod+Shift+O"), "open file"),
     command("explain", "help", "Explain what I click", keys("Mod+Shift+H"), "help"),
-    { kind: "Do", icon: "target", title: "Start the practice target", words: "security test vulnerable", act: async () => (await attempt("practice", {})) && set({ page: "security", taskId: null }) },
-    { kind: "Do", icon: "graph", title: "New flow", words: "graph editor orchestration", act: () => openFlow() },
-    ...[["flows", "graph", "Flows", "graph orchestration editor"], ["tools", "wrench", "Tools", "linux kali mcp scanners"], ["activity", "clock", "Activity", "log audit history"], ["models", "layers", "Models and keys", "api key host nanogpt"], ["security", "shield", "Security work", "engagement findings report"], ["insights", "chart", "Spending", "cost money"], ["settings", "gear", "Settings", "theme notifications"]].map(([page, icon, title, words]) => ({ kind: "Go to", icon, title, words, act: go(page) })),
-    ...state.tasks.map((entry) => ({ kind: "Tasks", icon: "file", title: entry.title, words: entry.cwd, note: entry.cwd.split("/").at(-1), act: () => openTask(entry.id) })),
-    ...state.modes.filter((mode) => !mode.hidden && !mode.security).map((mode) => ({ kind: "Work like this", icon: mode.flow ? "graph" : "steps", title: mode.name, words: mode.tagline, note: mode.tagline, act: start({ mode: mode.id }) })),
-    ...state.flows.map((flow) => ({ kind: "Flows", icon: "graph", title: flow.name, words: flow.about, note: flow.group, act: () => openFlow(flow.id) })),
-    ...suggestions().map(({ name, about, model }) => ({ kind: "Models", icon: "layers", title: `${name}: ${model.name}`, words: about, act: start({ models: { main: model.slug } }) })),
-    ...state.engagements.map((entry) => ({ kind: "Engagements", icon: "target", title: entry.name, words: entry.scope.join(" "), act: go("security", { engagementId: entry.id }) })),
-    ...state.packs.flatMap((pack) => pack.tools.map((tool) => ({ kind: "Tools", icon: pack.icon, title: tool.name, words: `${tool.id} ${tool.about} ${pack.name}`, note: pack.name, act: go("tools", { toolQuery: tool.name }) }))),
+    {
+      kind: "Do",
+      icon: "target",
+      title: "Start the practice target",
+      words: "security test vulnerable",
+      act: async () => (await attempt("practice", {})) && set({ page: "security", taskId: null }),
+    },
+    {
+      kind: "Do",
+      icon: "graph",
+      title: "New flow",
+      words: "graph editor orchestration",
+      act: () => openFlow(),
+    },
+    ...[
+      ["flows", "graph", "Flows", "graph orchestration editor"],
+      ["tools", "wrench", "Tools", "linux kali mcp scanners"],
+      ["activity", "clock", "Activity", "log audit history"],
+      ["models", "layers", "Models and keys", "api key host nanogpt"],
+      ["security", "shield", "Security work", "engagement findings report"],
+      ["insights", "chart", "Spending", "cost money"],
+      ["settings", "gear", "Settings", "theme notifications"],
+    ].map(([page, icon, title, words]) => ({ kind: "Go to", icon, title, words, act: go(page) })),
+    ...state.tasks.map((entry) => ({
+      kind: "Tasks",
+      icon: "file",
+      title: entry.title,
+      words: entry.cwd,
+      note: entry.cwd.split("/").at(-1),
+      act: () => openTask(entry.id),
+    })),
+    ...state.modes
+      .filter((mode) => !mode.hidden && !mode.security)
+      .map((mode) => ({
+        kind: "Work like this",
+        icon: mode.flow ? "graph" : "steps",
+        title: mode.name,
+        words: mode.tagline,
+        note: mode.tagline,
+        act: start({ mode: mode.id }),
+      })),
+    ...state.flows.map((flow) => ({
+      kind: "Flows",
+      icon: "graph",
+      title: flow.name,
+      words: flow.about,
+      note: flow.group,
+      act: () => openFlow(flow.id),
+    })),
+    ...suggestions().map(({ name, about, model }) => ({
+      kind: "Models",
+      icon: "layers",
+      title: `${name}: ${model.name}`,
+      words: about,
+      act: start({ models: { main: model.slug } }),
+    })),
+    ...state.engagements.map((entry) => ({
+      kind: "Engagements",
+      icon: "target",
+      title: entry.name,
+      words: entry.scope.join(" "),
+      act: go("security", { engagementId: entry.id }),
+    })),
+    ...state.packs.flatMap((pack) =>
+      pack.tools.map((tool) => ({
+        kind: "Tools",
+        icon: pack.icon,
+        title: tool.name,
+        words: `${tool.id} ${tool.about} ${pack.name}`,
+        note: pack.name,
+        act: go("tools", { toolQuery: tool.name }),
+      })),
+    ),
   ];
 }
 
@@ -51,10 +122,21 @@ export function Palette({ run }) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const found = useMemo(() => {
     if (!words.length) return all.filter((entry) => FIRST.includes(entry.kind)).slice(0, 24);
-    return all.map((entry) => [Math.max(fit(entry.title, words) * 2, fit(`${entry.title} ${entry.words ?? ""}`, words)), entry]).filter(([points]) => points > 0).sort((a, b) => b[0] - a[0]).slice(0, 40).map(([, entry]) => entry);
+    return all
+      .map((entry) => [
+        Math.max(fit(entry.title, words) * 2, fit(`${entry.title} ${entry.words ?? ""}`, words)),
+        entry,
+      ])
+      .filter(([points]) => points > 0)
+      .sort((a, b) => b[0] - a[0])
+      .slice(0, 40)
+      .map(([, entry]) => entry);
   }, [query]);
   useEffect(() => dialog.current.showModal(), []);
-  useEffect(() => list.current.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }), [at, query]);
+  useEffect(
+    () => list.current.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }),
+    [at, query],
+  );
   const act = (entry) => {
     dialog.current.close();
     entry?.act();

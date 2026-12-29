@@ -19,7 +19,10 @@ if (keys.length && process.platform === "darwin" && process.execve) {
 if (fs.existsSync(held)) {
   Object.assign(process.env, JSON.parse(fs.readFileSync(held, "utf8"))); // what is set later stays private
   fs.rmSync(held);
-  if (process.env.npm_command) console.log(`\n  npm keeps your shell's keys where commands of a model can read them. Better: node ${process.argv[1]}`);
+  if (process.env.npm_command)
+    console.log(
+      `\n  npm keeps your shell's keys where commands of a model can read them. Better: node ${process.argv[1]}`,
+    );
 }
 
 function openWindow(url) {
@@ -29,7 +32,9 @@ function openWindow(url) {
   const [command, ...args] = fs.existsSync(chrome)
     ? [chrome, `--app=${url}`]
     : [{ darwin: "open", win32: "explorer" }[process.platform] ?? "xdg-open", url];
-  spawn(command, args, { stdio: "ignore", detached: true, env: clean }).on("error", () => {}).unref();
+  spawn(command, args, { stdio: "ignore", detached: true, env: clean })
+    .on("error", () => {})
+    .unref();
 }
 
 const already = await runningCopy();

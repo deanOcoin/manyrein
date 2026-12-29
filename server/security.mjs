@@ -34,7 +34,9 @@ const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 function spotOf(target) {
   const url = URL.parse(target.match(/https?:\/\/[^\s)"']+/)?.[0] ?? "");
   if (!url) return target.trim().toLowerCase();
-  const parts = url.pathname.split("/").map((part) => (/^(?:\d+|(?:\{|%7B).*|:\w+|\*|[0-9a-f-]{16,})$/i.test(part) ? "*" : part.toLowerCase()));
+  const parts = url.pathname
+    .split("/")
+    .map((part) => (/^(?:\d+|(?:\{|%7B).*|:\w+|\*|[0-9a-f-]{16,})$/i.test(part) ? "*" : part.toLowerCase()));
   return `${url.host} ${parts.join("/").replace(/\/$/, "")}`;
 }
 /** Numbers that people give to one and the same mistake. */
@@ -48,7 +50,11 @@ const mistakeOf = (cwe) => {
   const number = Number(cwe.match(/\d+/)?.[0]);
   return SAME_MISTAKE.find((group) => group.includes(number))?.[0] ?? number;
 };
-const isAlike = (a, b) => Boolean(a.cwe && b.cwe) && a.status !== "rejected" && mistakeOf(a.cwe) === mistakeOf(b.cwe) && spotOf(a.target) === spotOf(b.target);
+const isAlike = (a, b) =>
+  Boolean(a.cwe && b.cwe) &&
+  a.status !== "rejected" &&
+  mistakeOf(a.cwe) === mistakeOf(b.cwe) &&
+  spotOf(a.target) === spotOf(b.target);
 
 export class Security {
   #app;
@@ -94,7 +100,10 @@ export class Security {
       starts: input.starts || null,
       ends: input.ends || null,
       passive: Boolean(input.passive),
-      rate: Number(input.rate) > 0 ? Math.min(["own", "lab"].includes(input.kind) ? 500 : 50, Number(input.rate)) : null, // requests per second of the app's own tools; see rateOf
+      rate:
+        Number(input.rate) > 0
+          ? Math.min(["own", "lab"].includes(input.kind) ? 500 : 50, Number(input.rate))
+          : null, // requests per second of the app's own tools; see rateOf
       private: Boolean(input.private),
       check: CHECKS[input.check] ? input.check : "auto",
       checker: input.checker || null,
@@ -105,7 +114,8 @@ export class Security {
     if (!KINDS[engagement.kind]) throw new Error("Choose what kind of work this is.");
     if (!engagement.authorization) throw new Error("Say who authorized this and where that is written down.");
     if (!engagement.confirmed) throw new Error("Confirm that you are authorized to test these targets.");
-    if (!engagement.scope.length) throw new Error("List at least one target. Everything not listed is blocked.");
+    if (!engagement.scope.length)
+      throw new Error("List at least one target. Everything not listed is blocked.");
     if (engagement.check === "off" && !["own", "lab"].includes(engagement.kind)) {
       throw new Error("Running commands without a check is only for your own systems and labs.");
     }
@@ -118,7 +128,10 @@ export class Security {
   }
 
   removeEngagement(id) {
-    this.#app.store.write("engagements.json", this.#records().map((entry) => (entry.id === id ? { ...entry, removed: true } : entry)));
+    this.#app.store.write(
+      "engagements.json",
+      this.#records().map((entry) => (entry.id === id ? { ...entry, removed: true } : entry)),
+    );
     const { tasks } = this.#app;
     for (const task of tasks.list()) if (task.engagementId === id) tasks.stop(task.id); // also what an idle one left running
     this.#changed();
@@ -132,13 +145,16 @@ export class Security {
   assertActive(task) {
     const engagement = this.engagementOf(task);
     if (!engagement) return;
-    if (engagement.removed) throw new Error(`"${engagement.name}" was removed, so its tasks cannot run any more.`);
+    if (engagement.removed)
+      throw new Error(`"${engagement.name}" was removed, so its tasks cannot run any more.`);
     const today = new Date().toLocaleDateString("sv"); // YYYY-MM-DD, local time
     if (engagement.starts && today < engagement.starts) {
       throw new Error(`"${engagement.name}" starts on ${engagement.starts}. Nothing runs before that date.`);
     }
     if (engagement.ends && today > engagement.ends) {
-      throw new Error(`"${engagement.name}" ended on ${engagement.ends}. Extend its dates if the authorization was extended.`);
+      throw new Error(
+        `"${engagement.name}" ended on ${engagement.ends}. Extend its dates if the authorization was extended.`,
+      );
     }
   }
 
@@ -181,19 +197,29 @@ The app checks every command and blocks every other host. A block is an answer, 
     const { score, severity } = scoreVector(given.cvss_vector);
     const kind = readWeakness(given.cwe ?? "");
     const receipt = this.receipt(engagement.id, given.evidence);
-    if (!receipt) throw new No("None of that evidence appears in the output of a command that ran here. Copy the output exactly, or run the check again first.");
+    if (!receipt)
+      throw new No(
+        "None of that evidence appears in the output of a command that ran here. Copy the output exactly, or run the check again first.",
+      );
     const parts = [given.proof_command, given.proof_shows, given.control_command, given.control_shows];
     const proven = parts.every(Boolean);
-    if (!proven && parts.some(Boolean)) throw new No("A proof needs all four: proof_command, proof_shows, control_command and control_shows.");
+    if (!proven && parts.some(Boolean))
+      throw new No("A proof needs all four: proof_command, proof_shows, control_command and control_shows.");
 
     // Models working side by side give one issue different names, but the output that proves it is the same.
     const isSame = ({ title, target, proof }) =>
       (title === given.title && target === given.target) ||
-      (proven && (proof?.command === parts[0] || (parts[1].length >= MIN_QUOTE && proof?.shows === parts[1])));
+      (proven &&
+        (proof?.command === parts[0] || (parts[1].length >= MIN_QUOTE && proof?.shows === parts[1])));
     const same = this.findings().find((entry) => entry.engagementId === engagement.id && isSame(entry));
-    if (same && (same.status !== "unverified" || same.proof?.result?.verdict === "proven")) return `Already recorded as "${same.title}". It is settled; go on with something else or finish.`;
+    if (same && (same.status !== "unverified" || same.proof?.result?.verdict === "proven"))
+      return `Already recorded as "${same.title}". It is settled; go on with something else or finish.`;
     // The same weakness at the same place is probably one that somebody else just reported. Whoever insists is believed.
-    const alike = !same && this.findings().find((entry) => entry.engagementId === engagement.id && isAlike(entry, { ...kind, target: given.target }));
+    const alike =
+      !same &&
+      this.findings().find(
+        (entry) => entry.engagementId === engagement.id && isAlike(entry, { ...kind, target: given.target }),
+      );
     const insisted = `${engagement.id} ${given.title} ${given.target}`;
     if (alike && !this.#doubted.delete(insisted)) {
       this.#doubted.add(insisted);
@@ -211,7 +237,9 @@ The app checks every command and blocks every other host. A block is an answer, 
       steps,
       evidence,
       receipt,
-      ...(proven && { proof: { command: parts[0], shows: parts[1], control: { command: parts[2], shows: parts[3] } } }),
+      ...(proven && {
+        proof: { command: parts[0], shows: parts[1], control: { command: parts[2], shows: parts[3] } },
+      }),
       impact,
       remediation,
       ...kind,
@@ -219,19 +247,34 @@ The app checks every command and blocks every other host. A block is an answer, 
       score,
       severity,
       status: "unverified",
-      history: [...(same?.history ?? []), { at: Date.now(), status: "unverified", by: lane.model, note: same ? "Reported again with corrections" : "Reported" }],
+      history: [
+        ...(same?.history ?? []),
+        {
+          at: Date.now(),
+          status: "unverified",
+          by: lane.model,
+          note: same ? "Reported again with corrections" : "Reported",
+        },
+      ],
     };
-    this.#app.store.write("findings.json", [finding, ...this.findings().filter((entry) => entry.id !== finding.id)]);
+    this.#app.store.write("findings.json", [
+      finding,
+      ...this.findings().filter((entry) => entry.id !== finding.id),
+    ]);
     this.#changed();
     const recorded = `Recorded as ${finding.id}: ${severity} (CVSS ${score}). It stays unverified until another agent confirms it.`;
     if (!proven) return recorded;
     const { verdict, why, printed } = await this.replay(finding);
-    if (verdict === "proven") return `${recorded} The app replayed the proof: ${why} Do not report this one again.`;
+    if (verdict === "proven")
+      return `${recorded} The app replayed the proof: ${why} Do not report this one again.`;
     return `${recorded} But the app could not confirm the proof. ${why}${printed === undefined ? "" : ` What it printed:\n${printed.slice(0, 600) || "(nothing)"}\n`} To correct the proof, report the same title and target again, with text copied exactly from the output.`;
   }
 
   #change(id, patch) {
-    this.#app.store.write("findings.json", this.findings().map((finding) => (finding.id === id ? { ...finding, ...patch } : finding)));
+    this.#app.store.write(
+      "findings.json",
+      this.findings().map((finding) => (finding.id === id ? { ...finding, ...patch } : finding)),
+    );
     this.#changed();
   }
 
@@ -241,14 +284,19 @@ The app checks every command and blocks every other host. A block is an answer, 
    */
   receipt(engagementId, text, lane) {
     const said = this.#app.shield.mask(text);
-    const quotes = said.split("\n").map(oneLine).filter((line) => /[a-z0-9]/i.test(line));
+    const quotes = said
+      .split("\n")
+      .map(oneLine)
+      .filter((line) => /[a-z0-9]/i.test(line));
     const all = oneLine(said);
     for (const entry of this.evidence(engagementId).reverse()) {
       if (lane && entry.lane !== lane) continue;
       const printed = entry.output.split("\n").map(oneLine);
       const flat = oneLine(entry.output);
       const [quote] = [
-        ...quotes.filter((line) => printed.includes(line) || (line.length >= MIN_QUOTE && flat.includes(line))),
+        ...quotes.filter(
+          (line) => printed.includes(line) || (line.length >= MIN_QUOTE && flat.includes(line)),
+        ),
         ...printed.filter((line) => line.length >= MIN_QUOTE && all.includes(line)),
       ].sort((a, b) => b.length - a.length);
       if (quote) return { hash: entry.hash, command: entry.command, quote };
@@ -263,13 +311,32 @@ The app checks every command and blocks every other host. A block is an answer, 
   async run(task, command, { byHand, ask, quiet, cwd = task.cwd, ...options }) {
     const { tasks } = this.#app;
     const engagement = this.engagementOf(task);
-    const check = engagement && (await (ask ? tasks.mayRun(task, command, cwd, options.signal) : tasks.reviewCommand(task, { ...task.lanes[0], cwd }, command)));
+    const check =
+      engagement &&
+      (await (ask
+        ? tasks.mayRun(task, command, cwd, options.signal)
+        : tasks.reviewCommand(task, { ...task.lanes[0], cwd }, command)));
     if (check?.decision === "deny") throw new Error(`The app does not run this: ${check.reason}`);
-    if (check?.decision === "ask" && !byHand) throw new Error(`The app does not run "${command.slice(0, 80)}" without you: ${check.reason}`);
+    if (check?.decision === "ask" && !byHand)
+      throw new Error(`The app does not run "${command.slice(0, 80)}" without you: ${check.reason}`);
     const started = Date.now();
     const result = await tasks.exec(task, command, { cwd, ...options });
-    if (!quiet) this.#app.activity.add(task, undefined, { kind: "command", what: command, ok: result.exitCode === 0, code: result.exitCode, ms: Date.now() - started, by: "the app" });
-    if (engagement) this.#record(task, { key: "app", model: "the app" }, engagement, { command, exitCode: result.exitCode, output: `${result.stdout}\n${result.stderr}`.trim(), check });
+    if (!quiet)
+      this.#app.activity.add(task, undefined, {
+        kind: "command",
+        what: command,
+        ok: result.exitCode === 0,
+        code: result.exitCode,
+        ms: Date.now() - started,
+        by: "the app",
+      });
+    if (engagement)
+      this.#record(task, { key: "app", model: "the app" }, engagement, {
+        command,
+        exitCode: result.exitCode,
+        output: `${result.stdout}\n${result.stderr}`.trim(),
+        check,
+      });
     return result;
   }
 
@@ -283,27 +350,49 @@ The app checks every command and blocks every other host. A block is an answer, 
     const { tasks } = this.#app;
     const task = tasks.get(finding.taskId);
     const run = async (command) => {
-      const { stdout, stderr } = await this.run(task, command, { byHand, timeoutMs: REPLAY_TIMEOUT, signal: tasks.signalOf(task) });
+      const { stdout, stderr } = await this.run(task, command, {
+        byHand,
+        timeoutMs: REPLAY_TIMEOUT,
+        signal: tasks.signalOf(task),
+      });
       return `${stdout}\n${stderr}`.trim();
     };
     const prints = (output, text) => oneLine(output).includes(oneLine(text));
     const decide = async () => {
       const normal = await run(proof.control.command);
-      if (!prints(normal, proof.control.shows)) return { verdict: "inconclusive", why: `The normal command did not print "${proof.control.shows}", so the target may be down or the proof is wrong.`, printed: normal };
-      if (prints(normal, proof.shows)) return { verdict: "inconclusive", why: "The normal command prints the same text, so that text proves nothing.", printed: normal };
+      if (!prints(normal, proof.control.shows))
+        return {
+          verdict: "inconclusive",
+          why: `The normal command did not print "${proof.control.shows}", so the target may be down or the proof is wrong.`,
+          printed: normal,
+        };
+      if (prints(normal, proof.shows))
+        return {
+          verdict: "inconclusive",
+          why: "The normal command prints the same text, so that text proves nothing.",
+          printed: normal,
+        };
       let good = 0;
       let attack;
       for (let i = 0; i < REPLAYS; i++) if (prints((attack = await run(proof.command)), proof.shows)) good++;
-      return { verdict: good === REPLAYS ? "proven" : good ? "flaky" : "failed", why: `The attack worked in ${good} of ${REPLAYS} runs, and the normal command behaved.`, printed: attack };
+      return {
+        verdict: good === REPLAYS ? "proven" : good ? "flaky" : "failed",
+        why: `The attack worked in ${good} of ${REPLAYS} runs, and the normal command behaved.`,
+        printed: attack,
+      };
     };
-    const { printed, ...result } = await decide().catch((error) => ({ verdict: "inconclusive", why: error.message }));
+    const { printed, ...result } = await decide().catch((error) => ({
+      verdict: "inconclusive",
+      why: error.message,
+    }));
     this.#change(finding.id, { proof: { ...proof, result: { ...result, at: Date.now() } } });
     return { ...result, printed };
   }
 
   /** status: unverified | confirmed | rejected | fixed */
   setFinding(id, { status, by = "you", note = "" }) {
-    if (!["unverified", "confirmed", "rejected", "fixed"].includes(status)) throw new Error("Unknown status.");
+    if (!["unverified", "confirmed", "rejected", "fixed"].includes(status))
+      throw new Error("Unknown status.");
     const { history } = this.finding(id);
     this.#change(id, { status, history: [...history, { at: Date.now(), status, by, note }] });
   }
@@ -318,9 +407,30 @@ The app checks every command and blocks every other host. A block is an answer, 
     const log = this.evidence(task.engagementId);
     const rows = hunted.map(({ area, lane, status, text }) => {
       const commands = log.filter((entry) => lane && entry.lane === lane.key).length;
-      const findings = this.findings().filter((finding) => finding.taskId === task.id && lane && finding.lane === lane.key).length;
-      const outcome = area.skipped ? "skipped" : findings ? "found" : status !== "completed" ? "unfinished" : commands ? "clean" : "untouched";
-      return { id: newId(), at: Date.now(), engagementId: task.engagementId, taskId: task.id, name: area.name, where: area.where, outcome, commands, findings, summary: words(text) };
+      const findings = this.findings().filter(
+        (finding) => finding.taskId === task.id && lane && finding.lane === lane.key,
+      ).length;
+      const outcome = area.skipped
+        ? "skipped"
+        : findings
+          ? "found"
+          : status !== "completed"
+            ? "unfinished"
+            : commands
+              ? "clean"
+              : "untouched";
+      return {
+        id: newId(),
+        at: Date.now(),
+        engagementId: task.engagementId,
+        taskId: task.id,
+        name: area.name,
+        where: area.where,
+        outcome,
+        commands,
+        findings,
+        summary: words(text),
+      };
     });
     this.#app.store.write("coverage.json", [...rows, ...this.#app.store.read("coverage.json", [])]);
   }
@@ -328,7 +438,10 @@ The app checks every command and blocks every other host. A block is an answer, 
   coverage(id) {
     const areas = this.#app.store.read("coverage.json", []).filter((row) => row.engagementId === id);
     const commands = this.evidence(id).map((entry) => entry.command);
-    const named = (line) => parseTarget(line).some((host) => commands.some((command) => command.includes(host.replace(/^\*+\./, ""))));
+    const named = (line) =>
+      parseTarget(line).some((host) =>
+        commands.some((command) => command.includes(host.replace(/^\*+\./, ""))),
+      );
     return { areas, untouched: this.engagement(id).scope.filter((line) => !named(line)) };
   }
 
@@ -376,18 +489,32 @@ The app checks every command and blocks every other host. A block is an answer, 
   onTurnEnd(task, lane, open) {
     const engagement = this.engagementOf(task);
     if (!engagement) return;
-    for (const item of open) this.#record(task, lane, engagement, { command: plainCommand(item.command), exitCode: null, output: "(still running when the turn ended)", check: this.#checks.get(item.id) });
+    for (const item of open)
+      this.#record(task, lane, engagement, {
+        command: plainCommand(item.command),
+        exitCode: null,
+        output: "(still running when the turn ended)",
+        check: this.#checks.get(item.id),
+      });
   }
 
   onItem(task, lane, item) {
     const engagement = this.engagementOf(task);
     if (item.type !== "commandExecution") return;
     if (engagement) {
-      this.#record(task, lane, engagement, { command: plainCommand(item.command), exitCode: item.exitCode, output: item.aggregatedOutput, check: this.#checks.get(item.id) });
+      this.#record(task, lane, engagement, {
+        command: plainCommand(item.command),
+        exitCode: item.exitCode,
+        output: item.aggregatedOutput,
+        check: this.#checks.get(item.id),
+      });
       this.#checks.delete(item.id);
     }
     // The engine ends the command itself and says so last. The same words in a page mean nothing.
-    const [, host, why] = (item.exitCode === -1 && item.aggregatedOutput?.match(/Network access to "([^"]+)" was blocked: (.+)$/)) || [];
+    const [, host, why] =
+      (item.exitCode === -1 &&
+        item.aggregatedOutput?.match(/Network access to "([^"]+)" was blocked: (.+)$/)) ||
+      [];
     if (host) this.#app.tasks.note(task, lane, "app/blocked", { host, why, engagementId: engagement?.id });
   }
 
@@ -411,12 +538,20 @@ The app checks every command and blocks every other host. A block is an answer, 
     // Written by a model, so it stays inside a quote: no headings or status lines of its own, and no HTML.
     const quoted = (text) => noHtml(text).replace(/^/gm, "> ");
     const code = (text) => `\`\`\`text\n${text.replaceAll("```", "'''")}\n\`\`\``;
-    const table = (head, rows) => `| ${head.join(" | ")} |\n|${"---|".repeat(head.length)}\n${rows.map((row) => `| ${row.map(cell).join(" | ")} |`).join("\n")}`;
+    const table = (head, rows) =>
+      `| ${head.join(" | ")} |\n|${"---|".repeat(head.length)}\n${rows.map((row) => `| ${row.map(cell).join(" | ")} |`).join("\n")}`;
     const models = [...new Set(evidence.map((entry) => entry.model))].filter((model) => model !== "the app");
     const stopped = evidence.filter((entry) => entry.check?.decision === "deny").length;
-    const approved = evidence.filter((entry) => entry.check?.by === "you" && entry.check.decision === "allow").length;
+    const approved = evidence.filter(
+      (entry) => entry.check?.by === "you" && entry.check.decision === "allow",
+    ).length;
 
-    const proof = ({ command, shows, control, result }) => `**Proof** (${result?.verdict ?? "not replayed"}${result ? `, ${day(result.at)}. ${plain(result.why)}` : ""})
+    const proof = ({
+      command,
+      shows,
+      control,
+      result,
+    }) => `**Proof** (${result?.verdict ?? "not replayed"}${result ? `, ${day(result.at)}. ${plain(result.why)}` : ""})
 
 ${code(`${command}\n  -> prints: ${shows}\n\nWithout the attack:\n${control.command}\n  -> prints: ${control.shows}`)}
 `;
@@ -446,7 +581,13 @@ ${f.proof ? proof(f.proof) : ""}
 
 ${quoted(f.remediation)}
 `;
-    const OUTCOMES = { found: "Issue reported", clean: "Nothing found", unfinished: "Not finished", untouched: "Not tested: no command ran", skipped: "Skipped by the tester" };
+    const OUTCOMES = {
+      found: "Issue reported",
+      clean: "Nothing found",
+      unfinished: "Not finished",
+      untouched: "Not tested: no command ran",
+      skipped: "Skipped by the tester",
+    };
     const text = `# Security assessment: ${engagement.name}
 
 Report date: ${day(Date.now())}. Kind of work: ${KINDS[engagement.kind]}.
@@ -458,18 +599,40 @@ Report date: ${day(Date.now())}. Kind of work: ${KINDS[engagement.kind]}.
 
 ## Summary
 
-${listed.length ? table(["Finding", "Severity", "CVSS 4.0", "Status"], listed.map((f) => [f.title, f.severity, f.score, f.status])) : "No issues were found in what was tested. That does not mean there are none."}
+${
+  listed.length
+    ? table(
+        ["Finding", "Severity", "CVSS 4.0", "Status"],
+        listed.map((f) => [f.title, f.severity, f.score, f.status]),
+      )
+    : "No issues were found in what was tested. That does not mean there are none."
+}
 
 Findings marked confirmed or fixed were reproduced by a second agent, by an automatic replay, or by the tester. Quoted text was written by a model; everything else comes from the app's own records.
 
 ## What was tested
 
-${areas.length ? table(["Area", "Where", "Result", "Commands"], areas.map((row) => [row.name, row.where ?? "", OUTCOMES[row.outcome], row.commands])) : "Nothing was tested area by area, so there is no list."}
+${
+  areas.length
+    ? table(
+        ["Area", "Where", "Result", "Commands"],
+        areas.map((row) => [row.name, row.where ?? "", OUTCOMES[row.outcome], row.commands]),
+      )
+    : "Nothing was tested area by area, so there is no list."
+}
 ${untouched.length ? `\nIn scope, but not named in any command: ${untouched.join(", ")}.\n` : ""}
 ## Findings
 
 ${having("confirmed", "fixed").map(section).join("\n") || "None confirmed."}
-${having("unverified").length ? `\n## Not verified\n\nThese were reported but not confirmed. Treat them as leads.\n\n${having("unverified").map(section).join("\n")}` : ""}${having("rejected").length ? `\n## Checked and not confirmed\n\nReported at first, then not reproduced. A failed attempt is not proof that the target is safe.\n\n${having("rejected").map((f) => `- **${plain(f.title)}** (${plain(f.target)}): ${plain(f.history.at(-1).note)}`).join("\n")}\n` : ""}
+${having("unverified").length ? `\n## Not verified\n\nThese were reported but not confirmed. Treat them as leads.\n\n${having("unverified").map(section).join("\n")}` : ""}${
+      having("rejected").length
+        ? `\n## Checked and not confirmed\n\nReported at first, then not reproduced. A failed attempt is not proof that the target is safe.\n\n${having(
+            "rejected",
+          )
+            .map((f) => `- **${plain(f.title)}** (${plain(f.target)}): ${plain(f.history.at(-1).note)}`)
+            .join("\n")}\n`
+        : ""
+    }
 ## Method
 
 - **Models used:** ${models.join(", ") || "none yet"}
@@ -482,7 +645,9 @@ ${having("unverified").length ? `\n## Not verified\n\nThese were reported but no
 
   /** SARIF is what GitHub code scanning and most trackers import. */
   sarif(id) {
-    const findings = this.findings().filter((f) => f.engagementId === id && ["confirmed", "unverified"].includes(f.status));
+    const findings = this.findings().filter(
+      (f) => f.engagementId === id && ["confirmed", "unverified"].includes(f.status),
+    );
     const level = { critical: "error", high: "error", medium: "warning" };
     const mask = (text) => this.#app.shield.mask(text);
     const rules = [...Map.groupBy(findings, (f) => f.cwe || "finding")].map(([rule, same]) => {
@@ -509,7 +674,14 @@ ${having("unverified").length ? `\n## Not verified\n\nThese were reported but no
               ruleId: f.cwe || "finding",
               level: level[f.severity] ?? "note",
               message: { text: mask(`${f.title}. ${f.description}`) },
-              locations: [{ physicalLocation: { artifactLocation: { uri: file ?? f.target }, region: { startLine: Number(line ?? 1) } } }],
+              locations: [
+                {
+                  physicalLocation: {
+                    artifactLocation: { uri: file ?? f.target },
+                    region: { startLine: Number(line ?? 1) },
+                  },
+                },
+              ],
               partialFingerprints: { primaryLocationLineHash: `${sha256(f.id).slice(0, 16)}:1` },
               properties: { status: f.status, cvss: f.vector, score: f.score },
             };

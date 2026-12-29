@@ -14,14 +14,19 @@ import { describeCertificate } from "./decode.mjs";
 
 /** Words of a stranger as part of one line: they cannot start a new line, color a terminal or hide. */
 export const tidy = (text, most = 160) => {
-  const line = String(text ?? "").slice(0, most * 4).replace(/[\0-\x20\x7f-\xa0\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufffd]+/g, " ").trim();
+  const line = String(text ?? "")
+    .slice(0, most * 4)
+    .replace(/[\0-\x20\x7f-\xa0\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufffd]+/g, " ")
+    .trim();
   return line.length > most ? `${line.slice(0, most)}…` : line;
 };
-export const some = (list, most, glue = ", ") => `${list.slice(0, most).join(glue)}${list.length > most ? `${glue}… and ${list.length - most} more` : ""}`;
+export const some = (list, most, glue = ", ") =>
+  `${list.slice(0, most).join(glue)}${list.length > most ? `${glue}… and ${list.length - most} more` : ""}`;
 export const count = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 /** Answers of others can have anything where a list should be. */
 export const list = (value) => (Array.isArray(value) ? value : []);
-export const block = (title, lines) => (lines.length ? `\n${title}\n${lines.map((line) => `- ${line}`).join("\n")}` : "");
+export const block = (title, lines) =>
+  lines.length ? `\n${title}\n${lines.map((line) => `- ${line}`).join("\n")}` : "";
 
 /** Does `job` for every entry, a few at a time, and keeps the order. */
 async function inTurn(list, together, signal, job) {
@@ -38,31 +43,47 @@ async function inTurn(list, together, signal, job) {
   return out;
 }
 
-const NAME = /^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.){0,40}[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/;
+const NAME =
+  /^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.){0,40}[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/;
 
 /** "https://example.com:8443/x", "example.com." or an address -> { host, port } */
 export function readPlace(text) {
   const given = String(text).trim();
   if (net.isIP(given)) return { host: given.toLowerCase() };
-  const url = /[\0-\x20]/.test(given) ? undefined : URL.parse(`https://${given.replace(/^[a-z][a-z0-9+.-]{0,20}:\/\//i, "")}`); // it would drop a line break
+  const url = /[\0-\x20]/.test(given)
+    ? undefined
+    : URL.parse(`https://${given.replace(/^[a-z][a-z0-9+.-]{0,20}:\/\//i, "")}`); // it would drop a line break
   const host = url?.hostname.replace(/^\[|\]$|\.$/g, "") ?? "";
-  if (!net.isIP(host) && !NAME.test(host)) throw new No(`"${tidy(given, 80)}" is not a host name or an address.`);
+  if (!net.isIP(host) && !NAME.test(host))
+    throw new No(`"${tidy(given, 80)}" is not a host name or an address.`);
   return { host, port: Number(url.port) || undefined };
 }
 
 /** "*.example.com" in the scope means every name below it, and looking them up starts at example.com itself. */
 function scopedName(target, text) {
   const { host } = readPlace(text);
-  if (!target.includes(host) && !target.includes(`any-name.${host}`)) throw new No(`${host} is not in scope.`);
+  if (!target.includes(host) && !target.includes(`any-name.${host}`))
+    throw new No(`${host} is not in scope.`);
   return host;
 }
 
 function mayAskOthers({ engagement }) {
-  if (engagement.private) throw new No("This engagement keeps its data away from other services, so they cannot be asked about its names.");
+  if (engagement.private)
+    throw new No(
+      "This engagement keeps its data away from other services, so they cannot be asked about its names.",
+    );
 }
 
 /** What somebody registered: example.co.uk for a.b.example.co.uk. A guess, because the full list of such endings is long. */
-export const registered = (host) => host.split(".").slice(/\.(?:ac|co|com|edu|gob|gouv|gov|go|ltd|mil|ne|net|nhs|nom|or|org|plc|sch)\.[a-z]{2}$/.test(`.${host}`) ? -3 : -2).join(".");
+export const registered = (host) =>
+  host
+    .split(".")
+    .slice(
+      /\.(?:ac|co|com|edu|gob|gouv|gov|go|ltd|mil|ne|net|nhs|nom|or|org|plc|sch)\.[a-z]{2}$/.test(`.${host}`)
+        ? -3
+        : -2,
+    )
+    .join(".");
 
 /** These services count every question, so an answer is good for an hour. */
 async function kept(memory, key, ask) {
@@ -94,37 +115,114 @@ const DATABASE = "a database that strangers should not reach";
 
 // Service, its usual ports, and why it should not be open to everybody.
 const SERVICES = [
-  ["echo", [7]], ["chargen", [19], "it sends endless text and is misused for attacks on others"], ["SSH", [22, 2222]], ["DNS", [53]], ["Kerberos", [88]], ["BGP", [179]], ["NNTP", [119]],
+  ["echo", [7]],
+  ["chargen", [19], "it sends endless text and is misused for attacks on others"],
+  ["SSH", [22, 2222]],
+  ["DNS", [53]],
+  ["Kerberos", [88]],
+  ["BGP", [179]],
+  ["NNTP", [119]],
   ["FTP", [21], "it sends passwords unencrypted, and some servers let everybody in as anonymous"],
   ["Telnet", [23], "it sends everything unencrypted, passwords included"],
-  ["SMTP", [25, 587]], ["SMTP over TLS", [465]], ["POP3", [110]], ["POP3 over TLS", [995]], ["IMAP", [143]], ["IMAP over TLS", [993]],
-  ["HTTP", [80, 81, 3000, 5000, 5601, 8000, 8001, 8008, 8080, 8081, 8082, 8088, 8090, 8888, 9000, 9090, 9091]], ["HTTPS", [443, 4443, 8443, 9443, 10443]],
-  ["finger", [79], "it tells who has an account"], ["rpcbind", [111], "it lists internal services"], ["Windows RPC", [135], "it belongs behind a firewall"],
-  ["SMB", [139, 445], "Windows file sharing belongs behind a firewall"], ["LDAP", [389, 3268], "a directory of users, often readable without a password"], ["LDAP over TLS", [636, 3269]],
-  ["rexec", [512], "an old remote login without encryption"], ["rlogin", [513], "an old remote login without encryption"], ["rsh", [514], "an old remote login without encryption"],
-  ["LPD printer", [515]], ["IPP printer", [631]], ["AFP", [548], "file sharing belongs behind a firewall"], ["RTSP camera", [554, 8554], "cameras often show their picture without a password"],
-  ["rsync", [873], "it often lets everybody copy files"], ["VMware", [902]], ["SOCKS proxy", [1080], "it may pass on traffic for everybody"], ["Squid", [3128], "it may pass on traffic for everybody"],
-  ["Java RMI", [1099, 1098], "old versions run the code they are sent"], ["Java debugging (JDWP)", [5005, 8787], "whoever reaches it can run code"], ["PPTP", [1723], "a VPN whose encryption is broken"],
-  ["SQL Server", [1433], DATABASE], ["Oracle database", [1521], DATABASE], ["MySQL", [3306, 33060], DATABASE], ["PostgreSQL", [5432, 5433], DATABASE], ["MongoDB", [27017, 27018], DATABASE], ["Redis", [6379, 6380], DATABASE],
-  ["memcached", [11211], DATABASE], ["Cassandra", [9042], DATABASE], ["CouchDB", [5984], DATABASE], ["Elasticsearch", [9200, 9300], DATABASE], ["InfluxDB", [8086], DATABASE], ["Neo4j", [7474, 7687], DATABASE], ["ClickHouse", [8123], DATABASE],
-  ["MQTT", [1883], "devices talk over it, often without a password"], ["RabbitMQ", [5672]], ["RabbitMQ management", [15672]], ["ActiveMQ", [61616], "old versions run the code they are sent"], ["Kafka", [9092], "it often has no login"],
-  ["NFS", [2049], "file sharing belongs behind a firewall"], ["cPanel", [2082, 2083, 2086, 2087]], ["Webmin", [10000], "it controls the whole server"], ["ZooKeeper", [2181], "it holds settings of other services and rarely asks for a password"],
-  ["Docker API", [2375, 2376], "whoever reaches it controls the computer"], ["etcd", [2379, 2380], "it holds the secrets of a Kubernetes cluster"], ["Kubernetes API", [6443]],
-  ["kubelet", [10250, 10255], "it may show or control the containers of a Kubernetes node"], ["Consul", [8500], "it can hold passwords and run commands"], ["Vault", [8200]],
-  ["RDP", [3389], "remote desktops are a common way in for ransomware"], ["VNC", [5900, 5901], "a remote screen, often with a weak password or none"], ["X11", [6000], "others may see the screen and type"], ["WinRM", [5985, 5986], "remote administration belongs behind a firewall"],
-  ["Android debugging (ADB)", [5555], "whoever reaches it controls the device"], ["AJP", [8009], "old Tomcat versions give away files through it"], ["Hadoop", [50070, 9870], "it often has no login"], ["Splunk", [8089]], ["WebLogic", [7001, 7002], "old versions run the code they are sent"],
-  ["Ollama", [11434], "everybody can use the model"], ["MikroTik Winbox", [8291], "it controls the router"], ["Salt", [4505, 4506], "old versions let strangers run commands"], ["SIP", [5060, 5061]], ["XMPP", [5222, 5269]], ["IRC", [6667]], ["Git", [9418]],
+  ["SMTP", [25, 587]],
+  ["SMTP over TLS", [465]],
+  ["POP3", [110]],
+  ["POP3 over TLS", [995]],
+  ["IMAP", [143]],
+  ["IMAP over TLS", [993]],
+  [
+    "HTTP",
+    [80, 81, 3000, 5000, 5601, 8000, 8001, 8008, 8080, 8081, 8082, 8088, 8090, 8888, 9000, 9090, 9091],
+  ],
+  ["HTTPS", [443, 4443, 8443, 9443, 10443]],
+  ["finger", [79], "it tells who has an account"],
+  ["rpcbind", [111], "it lists internal services"],
+  ["Windows RPC", [135], "it belongs behind a firewall"],
+  ["SMB", [139, 445], "Windows file sharing belongs behind a firewall"],
+  ["LDAP", [389, 3268], "a directory of users, often readable without a password"],
+  ["LDAP over TLS", [636, 3269]],
+  ["rexec", [512], "an old remote login without encryption"],
+  ["rlogin", [513], "an old remote login without encryption"],
+  ["rsh", [514], "an old remote login without encryption"],
+  ["LPD printer", [515]],
+  ["IPP printer", [631]],
+  ["AFP", [548], "file sharing belongs behind a firewall"],
+  ["RTSP camera", [554, 8554], "cameras often show their picture without a password"],
+  ["rsync", [873], "it often lets everybody copy files"],
+  ["VMware", [902]],
+  ["SOCKS proxy", [1080], "it may pass on traffic for everybody"],
+  ["Squid", [3128], "it may pass on traffic for everybody"],
+  ["Java RMI", [1099, 1098], "old versions run the code they are sent"],
+  ["Java debugging (JDWP)", [5005, 8787], "whoever reaches it can run code"],
+  ["PPTP", [1723], "a VPN whose encryption is broken"],
+  ["SQL Server", [1433], DATABASE],
+  ["Oracle database", [1521], DATABASE],
+  ["MySQL", [3306, 33060], DATABASE],
+  ["PostgreSQL", [5432, 5433], DATABASE],
+  ["MongoDB", [27017, 27018], DATABASE],
+  ["Redis", [6379, 6380], DATABASE],
+  ["memcached", [11211], DATABASE],
+  ["Cassandra", [9042], DATABASE],
+  ["CouchDB", [5984], DATABASE],
+  ["Elasticsearch", [9200, 9300], DATABASE],
+  ["InfluxDB", [8086], DATABASE],
+  ["Neo4j", [7474, 7687], DATABASE],
+  ["ClickHouse", [8123], DATABASE],
+  ["MQTT", [1883], "devices talk over it, often without a password"],
+  ["RabbitMQ", [5672]],
+  ["RabbitMQ management", [15672]],
+  ["ActiveMQ", [61616], "old versions run the code they are sent"],
+  ["Kafka", [9092], "it often has no login"],
+  ["NFS", [2049], "file sharing belongs behind a firewall"],
+  ["cPanel", [2082, 2083, 2086, 2087]],
+  ["Webmin", [10000], "it controls the whole server"],
+  ["ZooKeeper", [2181], "it holds settings of other services and rarely asks for a password"],
+  ["Docker API", [2375, 2376], "whoever reaches it controls the computer"],
+  ["etcd", [2379, 2380], "it holds the secrets of a Kubernetes cluster"],
+  ["Kubernetes API", [6443]],
+  ["kubelet", [10250, 10255], "it may show or control the containers of a Kubernetes node"],
+  ["Consul", [8500], "it can hold passwords and run commands"],
+  ["Vault", [8200]],
+  ["RDP", [3389], "remote desktops are a common way in for ransomware"],
+  ["VNC", [5900, 5901], "a remote screen, often with a weak password or none"],
+  ["X11", [6000], "others may see the screen and type"],
+  ["WinRM", [5985, 5986], "remote administration belongs behind a firewall"],
+  ["Android debugging (ADB)", [5555], "whoever reaches it controls the device"],
+  ["AJP", [8009], "old Tomcat versions give away files through it"],
+  ["Hadoop", [50070, 9870], "it often has no login"],
+  ["Splunk", [8089]],
+  ["WebLogic", [7001, 7002], "old versions run the code they are sent"],
+  ["Ollama", [11434], "everybody can use the model"],
+  ["MikroTik Winbox", [8291], "it controls the router"],
+  ["Salt", [4505, 4506], "old versions let strangers run commands"],
+  ["SIP", [5060, 5061]],
+  ["XMPP", [5222, 5269]],
+  ["IRC", [6667]],
+  ["Git", [9418]],
 ];
 const BY_PORT = new Map(SERVICES.flatMap(([name, ports]) => ports.map((port) => [port, name])));
 const RISKS = new Map(SERVICES.map(([name, , risk]) => [name, risk]));
 
 // Printers print whatever arrives, and industrial controllers may stop.
-const NEVER_ASK = new Set([102, 502, 515, 789, 1911, 1962, 2404, 4911, 5006, 5007, 9100, 9101, 9102, 9103, 9104, 9105, 9106, 9107, 9600, 18245, 20000, 20547, 44818]);
-const TLS_FIRST = new Set([443, 465, 636, 993, 995, 2083, 2087, 2376, 3269, 4443, 5061, 5986, 6443, 8443, 9443, 10250, 10443]);
+const NEVER_ASK = new Set([
+  102, 502, 515, 789, 1911, 1962, 2404, 4911, 5006, 5007, 9100, 9101, 9102, 9103, 9104, 9105, 9106, 9107,
+  9600, 18245, 20000, 20547, 44818,
+]);
+const TLS_FIRST = new Set([
+  443, 465, 636, 993, 995, 2083, 2087, 2376, 3269, 4443, 5061, 5986, 6443, 8443, 9443, 10250, 10443,
+]);
 
 /** The first question to services that wait for one. None of them changes anything. */
-const QUESTIONS = { 2181: "srvr\n", 5432: Buffer.from("0000000804d2162f", "hex"), 5433: Buffer.from("0000000804d2162f", "hex"), 6379: "PING\r\n", 6380: "PING\r\n", 11211: "version\r\n" };
-const ask = (host) => `HEAD / HTTP/1.1\r\nHost: ${net.isIPv6(host) ? `[${host}]` : host}\r\nUser-Agent: Manyrein/1.0 (authorized security test)\r\nAccept: */*\r\nConnection: close\r\n\r\n`;
+const QUESTIONS = {
+  2181: "srvr\n",
+  5432: Buffer.from("0000000804d2162f", "hex"),
+  5433: Buffer.from("0000000804d2162f", "hex"),
+  6379: "PING\r\n",
+  6380: "PING\r\n",
+  11211: "version\r\n",
+};
+const ask = (host) =>
+  `HEAD / HTTP/1.1\r\nHost: ${net.isIPv6(host) ? `[${host}]` : host}\r\nUser-Agent: Manyrein/1.0 (authorized security test)\r\nAccept: */*\r\nConnection: close\r\n\r\n`;
 
 // Who talks like this. A group holds what it says about itself; a third entry is worth knowing.
 const GREETINGS = [
@@ -138,7 +236,11 @@ const GREETINGS = [
   ["VNC", /^RFB (\d{3}\.\d{3})/],
   ["Redis", /^\+PONG/, "it answers without a password"],
   ["Redis", /^-(?:NOAUTH|DENIED|ERR)([^\r\n]{0,100})/],
-  ["memcached", /^VERSION ([\w.-]{1,40})/, "it has no passwords: whoever connects can read and change everything"],
+  [
+    "memcached",
+    /^VERSION ([\w.-]{1,40})/,
+    "it has no passwords: whoever connects can read and change everything",
+  ],
   ["ZooKeeper", /^Zookeeper version: ([\w.-]{1,40})/i, "it answers without a password"],
   ["PostgreSQL", /^[SN]$/],
   ["RabbitMQ", /^AMQP/],
@@ -150,7 +252,8 @@ export function parsePorts(text) {
   const ports = new Set();
   for (const part of String(text).split(",")) {
     const [, from, to = from] = part.trim().match(/^(\d+)(?:-(\d+))?$/) ?? [];
-    if (!from || +from < 1 || +to > 65535 || +from > +to) throw new No(`"${part.trim()}" is not a port or range.`);
+    if (!from || +from < 1 || +to > 65535 || +from > +to)
+      throw new No(`"${part.trim()}" is not a port or range.`);
     for (let port = +from; port <= +to; port++) ports.add(port);
     if (ports.size > MAX_PORTS) throw new No(`At most ${MAX_PORTS} ports per check.`);
   }
@@ -218,9 +321,12 @@ function readHttp(text) {
   const [server, powered, elastic] = [header("server"), header("x-powered-by"), header("x-elastic-product")];
   const status = text.slice(9, 12);
   const open = status === "200" && "it answers without a login";
-  const facts = [`status ${status}`, server && `Server: ${server}`, powered && `X-Powered-By: ${powered}`].filter(Boolean).join(", ");
+  const facts = [`status ${status}`, server && `Server: ${server}`, powered && `X-Powered-By: ${powered}`]
+    .filter(Boolean)
+    .join(", ");
   if (elastic) return { name: "Elasticsearch", says: facts, lead: open };
-  if (/^Docker\//i.test(server)) return { name: "Docker API", says: facts, lead: "it answers without a login" };
+  if (/^Docker\//i.test(server))
+    return { name: "Docker API", says: facts, lead: "it answers without a login" };
   return { name: "HTTP", says: facts };
 }
 
@@ -233,10 +339,17 @@ export function recognize(bytes) {
     if (found) return { name, says: tidy(found[1]), lead };
   }
   const odd = text.match(/[^\t\r\n\x20-\x7e]/g)?.length ?? 0;
-  return { says: odd > text.length / 4 ? `${bytes.length} bytes that are not text: ${bytes.subarray(0, 24).toString("hex")}${bytes.length > 24 ? "…" : ""}` : tidy(text) };
+  return {
+    says:
+      odd > text.length / 4
+        ? `${bytes.length} bytes that are not text: ${bytes.subarray(0, 24).toString("hex")}${bytes.length > 24 ? "…" : ""}`
+        : tidy(text),
+  };
 }
 
-const speaksTls = (bytes) => (bytes[0] === 0x15 && bytes[1] === 3) || /^HTTP\/1\.\d 400[^]{0,2000}(?:HTTPS|SSL|TLS)/i.test(bytes.toString("latin1"));
+const speaksTls = (bytes) =>
+  (bytes[0] === 0x15 && bytes[1] === 3) ||
+  /^HTTP\/1\.\d 400[^]{0,2000}(?:HTTPS|SSL|TLS)/i.test(bytes.toString("latin1"));
 
 async function introduceTls(target, host, port) {
   const socket = await target.connect(host, port, { secure: true, timeout: 3000 });
@@ -245,7 +358,11 @@ async function introduceTls(target, host, port) {
     const said = await converse(socket, host, port);
     const { name, says, lead } = said.length ? recognize(said) : {};
     const names = tidy(certificate?.subjectAltName ?? certificate?.subject ?? "nobody", 120);
-    return { name: name === "HTTP" ? "HTTPS" : name ? `${name} over TLS` : "TLS", says: [says, `${version}, certificate for ${names}`].filter(Boolean).join(", "), lead };
+    return {
+      name: name === "HTTP" ? "HTTPS" : name ? `${name} over TLS` : "TLS",
+      says: [says, `${version}, certificate for ${names}`].filter(Boolean).join(", "),
+      lead,
+    };
   } finally {
     socket.destroy();
   }
@@ -253,7 +370,8 @@ async function introduceTls(target, host, port) {
 
 /** Lets an open port say what it is. */
 async function introduce(target, host, port) {
-  if (NEVER_ASK.has(port)) return { says: "not asked, because printers and controllers act on whatever they are sent" };
+  if (NEVER_ASK.has(port))
+    return { says: "not asked, because printers and controllers act on whatever they are sent" };
   if (TLS_FIRST.has(port)) {
     const found = await introduceTls(target, host, port).catch(() => undefined);
     if (found) return found;
@@ -262,7 +380,9 @@ async function introduce(target, host, port) {
   try {
     const said = await converse(socket, host, port);
     if (said.length && !speaksTls(said)) return recognize(said);
-    return await introduceTls(target, host, port).catch(() => (said.length ? recognize(said) : { says: "it connects, but says nothing" }));
+    return await introduceTls(target, host, port).catch(() =>
+      said.length ? recognize(said) : { says: "it connects, but says nothing" },
+    );
   } finally {
     socket.destroy();
   }
@@ -280,12 +400,18 @@ function describePort(port, { name, says, lead } = {}) {
 // ------------------------------------------------------------------ dns
 
 const RECORDS = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA", "SRV", "DS"];
-const SRV_NAMES = "_autodiscover._tcp _sip._tls _sip._tcp _sip._udp _sips._tcp _sipfederationtls._tcp _xmpp-client._tcp _xmpp-server._tcp _ldap._tcp _ldap._tcp.dc._msdcs _gc._tcp _kerberos._tcp _kerberos._udp _kpasswd._tcp _caldav._tcp _caldavs._tcp _carddav._tcp _carddavs._tcp _imap._tcp _imaps._tcp _pop3s._tcp _submission._tcp _submissions._tcp _matrix._tcp _matrix-fed._tcp _stun._udp _turn._udp _h323cs._tcp _minecraft._tcp _mongodb._tcp _etcd-client._tcp _vlmcs._tcp _http._tcp _ftp._tcp".split(" ");
+const SRV_NAMES =
+  "_autodiscover._tcp _sip._tls _sip._tcp _sip._udp _sips._tcp _sipfederationtls._tcp _xmpp-client._tcp _xmpp-server._tcp _ldap._tcp _ldap._tcp.dc._msdcs _gc._tcp _kerberos._tcp _kerberos._udp _kpasswd._tcp _caldav._tcp _caldavs._tcp _carddav._tcp _carddavs._tcp _imap._tcp _imaps._tcp _pop3s._tcp _submission._tcp _submissions._tcp _matrix._tcp _matrix-fed._tcp _stun._udp _turn._udp _h323cs._tcp _minecraft._tcp _mongodb._tcp _etcd-client._tcp _vlmcs._tcp _http._tcp _ftp._tcp".split(
+    " ",
+  );
 const WRITTEN = {
   MX: ({ priority, exchange }) => `${priority} ${exchange || ". (it accepts no mail)"}`,
   TXT: (chunks) => `"${tidy(chunks.join(""), 300)}"`,
   SOA: ({ nsname, hostmaster, serial }) => `primary ${nsname}, contact ${hostmaster}, serial ${serial}`,
-  CAA: ({ critical, ...rule }) => Object.entries(rule).map(([key, value]) => `${key} ${String(value).replace(/^\s{0,9};?\s{0,9}$/, "nobody")}`).join(" "),
+  CAA: ({ critical, ...rule }) =>
+    Object.entries(rule)
+      .map(([key, value]) => `${key} ${String(value).replace(/^\s{0,9};?\s{0,9}$/, "nobody")}`)
+      .join(" "),
   SRV: ({ service, name, port }) => `${service} -> ${name}:${port}`,
 };
 const MANY = 25; // records of one type that are shown
@@ -298,14 +424,18 @@ async function dig(resolver, name, type) {
   try {
     return { found: [await resolver.resolve(name, type)].flat() };
   } catch ({ code }) {
-    return { found: [], gone: code === "ENOTFOUND", failed: code !== "ENOTFOUND" && code !== "ENODATA" && (code ?? "no answer") };
+    return {
+      found: [],
+      gone: code === "ENOTFOUND",
+      failed: code !== "ENOTFOUND" && code !== "ENODATA" && (code ?? "no answer"),
+    };
   }
 }
 
 /** The names a name is an alias of, one after the other. They may go in circles. */
 async function aliasesOf(resolver, name) {
   const chain = [];
-  for (let at = name; chain.length < 8; ) {
+  for (let at = name; chain.length < 8;) {
     const [next] = (await dig(resolver, at, "CNAME")).found;
     if (!next || next === name || chain.includes(next)) break;
     chain.push((at = next));
@@ -318,13 +448,16 @@ async function follow(resolver, name) {
   const [v4, chain] = await Promise.all([dig(resolver, name, "A"), aliasesOf(resolver, name)]);
   const v6 = v4.found.length || (v4.gone && !chain.length) ? [] : (await dig(resolver, name, "AAAA")).found;
   const addresses = [...v4.found, ...v6];
-  const dead = !addresses.length && chain.length > 0 && Boolean((await dig(resolver, chain.at(-1), "A")).gone);
+  const dead =
+    !addresses.length && chain.length > 0 && Boolean((await dig(resolver, chain.at(-1), "A")).gone);
   return { name, addresses, chain, dead, failed: v4.failed };
 }
 
 /** What names that nobody created lead to. With a wildcard record, that is something. */
 async function wildcardOf(resolver, domain) {
-  const probes = await Promise.all([1, 2, 3].map(() => follow(resolver, `${randomBytes(8).toString("hex")}.${domain}`)));
+  const probes = await Promise.all(
+    [1, 2, 3].map(() => follow(resolver, `${randomBytes(8).toString("hex")}.${domain}`)),
+  );
   const addresses = new Set(probes.flatMap((probe) => probe.addresses));
   const aliases = new Set(probes.flatMap((probe) => probe.chain.slice(-1)));
   return {
@@ -332,7 +465,8 @@ async function wildcardOf(resolver, domain) {
     exists: addresses.size + aliases.size > 0,
     dead: probes.find((probe) => probe.dead)?.chain.at(-1),
     leadsTo: tidy([...aliases, ...addresses].slice(0, 3).join(", "), 200),
-    explains: ({ addresses: own, chain }) => (own.length > 0 && own.every((address) => addresses.has(address))) || aliases.has(chain.at(-1)),
+    explains: ({ addresses: own, chain }) =>
+      (own.length > 0 && own.every((address) => addresses.has(address))) || aliases.has(chain.at(-1)),
   };
 }
 
@@ -343,12 +477,20 @@ function isSigned(domain, server) {
   const address = hostname.replace(/^\[|\]$/g, "");
   const id = randomBytes(2);
   const labels = domain.split(".").map((label) => Buffer.from([label.length, ...Buffer.from(label)]));
-  const question = Buffer.concat([id, Buffer.from("01200001000000000000", "hex"), ...labels, Buffer.from("00002b0001", "hex")]);
+  const question = Buffer.concat([
+    id,
+    Buffer.from("01200001000000000000", "hex"),
+    ...labels,
+    Buffer.from("00002b0001", "hex"),
+  ]);
   return new Promise((resolve) => {
     const socket = dgram.createSocket(net.isIPv6(address) ? "udp6" : "udp4");
     const done = (answer) => {
       clearTimeout(limit);
-      socket.removeAllListeners().on("error", () => {}).close();
+      socket
+        .removeAllListeners()
+        .on("error", () => {})
+        .close();
       resolve(answer);
     };
     const limit = setTimeout(done, 2000);
@@ -377,7 +519,10 @@ const CLAIMABLE = [
   [/\.bitbucket\.io$/, "Bitbucket", "Repository not found"],
   [/\.s3[.-][\w.-]{0,40}amazonaws\.com$/, "Amazon S3", "NoSuchBucket"],
   [/\.elasticbeanstalk\.com$/, "AWS Elastic Beanstalk"],
-  [/\.(?:azurewebsites|cloudapp|azure-api|azurehdinsight|azureedge|azurefd|trafficmanager|azurestaticapps)\.net$|\.(?:cloudapp\.azure|visualstudio)\.com$|\.azurecontainer\.io$|\.(?:blob\.core|database|redis\.cache|search|servicebus)\.windows\.net$/, "Microsoft Azure"],
+  [
+    /\.(?:azurewebsites|cloudapp|azure-api|azurehdinsight|azureedge|azurefd|trafficmanager|azurestaticapps)\.net$|\.(?:cloudapp\.azure|visualstudio)\.com$|\.azurecontainer\.io$|\.(?:blob\.core|database|redis\.cache|search|servicebus)\.windows\.net$/,
+    "Microsoft Azure",
+  ],
   [/^c\.storage\.googleapis\.com$/, "Google Cloud Storage", "The specified bucket does not exist"],
   [/\.(?:firebaseapp\.com|web\.app)$/, "Firebase", "Site Not Found"],
   [/\.(?:herokuapp|herokudns|herokussl)\.com$/, "Heroku", "No such app"],
@@ -393,10 +538,18 @@ const CLAIMABLE = [
   [/\.kinsta\.(?:cloud|page)$/, "Kinsta", "No Site For Domain"],
   [/\.wpengine\.com$/, "WP Engine"],
   [/\.wordpress\.com$/, "WordPress.com", "Do you want to register"],
-  [/^domains\.tumblr\.com$/, "Tumblr", "Whatever you were looking for doesn't currently exist at this address"],
+  [
+    /^domains\.tumblr\.com$/,
+    "Tumblr",
+    "Whatever you were looking for doesn't currently exist at this address",
+  ],
   [/\.ghost\.io$/, "Ghost"],
   [/\.surge\.sh$/, "Surge", "project not found"],
-  [/^proxy(?:-ssl)?\.webflow\.com$/, "Webflow", "The page you are looking for doesn't exist or has been moved"],
+  [
+    /^proxy(?:-ssl)?\.webflow\.com$/,
+    "Webflow",
+    "The page you are looking for doesn't exist or has been moved",
+  ],
   [/\.strikinglydns\.com$/, "Strikingly", "PAGE NOT FOUND"],
   [/\.unbouncepages\.com$/, "Unbounce", "The requested URL was not found on this server"],
   [/\.zendesk\.com$/, "Zendesk", "Help Center Closed"],
@@ -420,8 +573,13 @@ const claimable = (host) => CLAIMABLE.find(([ending]) => ending.test(host)) ?? [
 async function takeoverOf(resolver, name) {
   const [, service] = claimable(name);
   const parent = tidy(registered(name));
-  if (service) return { isFree: true, text: `Lead, possible takeover: strangers can create that name at ${service}.` };
-  if ((await dig(resolver, parent, "NS")).gone) return { isFree: true, text: `Lead, possible takeover: the domain ${parent} does not exist either, so strangers may be able to register it.` };
+  if (service)
+    return { isFree: true, text: `Lead, possible takeover: strangers can create that name at ${service}.` };
+  if ((await dig(resolver, parent, "NS")).gone)
+    return {
+      isFree: true,
+      text: `Lead, possible takeover: the domain ${parent} does not exist either, so strangers may be able to register it.`,
+    };
   return { isFree: false, text: `Only the owner of ${parent} can create it, so it is probably a leftover.` };
 }
 async function deadAlias(resolver, name, alias) {
@@ -436,10 +594,12 @@ async function reverse(resolver, address) {
     throw new Error(`No DNS server answered (${code}). Try again later.`);
   });
   if (!names.length) return `${address} has no name in DNS (PTR).`;
-  const lines = await Promise.all(names.slice(0, 10).map(async (name) => {
-    const { addresses } = NAME.test(name.toLowerCase()) ? await follow(resolver, name) : { addresses: [] };
-    return `PTR: ${tidy(name)} (${addresses.includes(address) ? "leads back to the address" : "does not lead back to it, so the name proves nothing"})`;
-  }));
+  const lines = await Promise.all(
+    names.slice(0, 10).map(async (name) => {
+      const { addresses } = NAME.test(name.toLowerCase()) ? await follow(resolver, name) : { addresses: [] };
+      return `PTR: ${tidy(name)} (${addresses.includes(address) ? "leads back to the address" : "does not lead back to it, so the name proves nothing"})`;
+    }),
+  );
   return [address, ...lines].join("\n");
 }
 
@@ -448,14 +608,27 @@ async function lookAtDns(resolver, host, wanted) {
   const [answers, caa, services, signed, wildcard] = await Promise.all([
     Promise.all(simple.map(async (type) => [type, await dig(resolver, host, type)])).then(Object.fromEntries),
     wanted.includes("CAA") ? caaOf(resolver, host) : undefined,
-    wanted.includes("SRV") ? inTurn(SRV_NAMES, 8, undefined, async (service) => ({ service, ...(await dig(resolver, `${service}.${host}`, "SRV")) })) : [],
+    wanted.includes("SRV")
+      ? inTurn(SRV_NAMES, 8, undefined, async (service) => ({
+          service,
+          ...(await dig(resolver, `${service}.${host}`, "SRV")),
+        }))
+      : [],
     wanted.includes("DS") ? isSigned(registered(host), resolver.getServers?.()[0]) : undefined,
     wildcardOf(resolver, host),
   ]);
   const chain = answers.CNAME?.found.length ? await aliasesOf(resolver, host) : [];
   if (chain.length && answers.SOA?.failed === "EBADRESP") answers.SOA.failed = false; // an alias has none, and Node calls that a bad answer
-  const srv = services.length && { found: services.flatMap(({ service, found }) => found.map((entry) => ({ service, ...entry }))), failed: services.every(({ failed }) => failed) && services[0].failed };
-  return { answers: { ...answers, ...(caa && { CAA: caa }), ...(srv && { SRV: srv }) }, chain, signed, wildcard };
+  const srv = services.length && {
+    found: services.flatMap(({ service, found }) => found.map((entry) => ({ service, ...entry }))),
+    failed: services.every(({ failed }) => failed) && services[0].failed,
+  };
+  return {
+    answers: { ...answers, ...(caa && { CAA: caa }), ...(srv && { SRV: srv }) },
+    chain,
+    signed,
+    wildcard,
+  };
 }
 
 /** What in these records deserves a second look. */
@@ -466,28 +639,57 @@ async function dnsNotes(resolver, host, { answers, chain, wildcard }) {
   if (last && (await dig(resolver, last, "A")).gone) notes.push((await deadAlias(resolver, host, last)).text);
   const inside = [...(answers.A?.found ?? []), ...(answers.AAAA?.found ?? [])].filter(isPrivate);
   if (inside.length) notes.push(`Lead: public DNS gives away internal addresses: ${some(inside, 5)}.`);
-  const servers = [...(answers.MX?.found ?? []).map(({ exchange }) => ["mail server", exchange]), ...(answers.NS?.found ?? []).map((name) => ["name server", name]), ...(answers.SRV?.found ?? []).map(({ name }) => ["server", name])];
-  for (const [what, name] of servers.filter(([, name]) => name && NAME.test(name.toLowerCase())).slice(0, 15)) {
-    if ((await dig(resolver, name, "A")).gone) notes.push(`The ${what} ${tidy(name)} does not exist. ${(await takeoverOf(resolver, name)).text}`);
+  const servers = [
+    ...(answers.MX?.found ?? []).map(({ exchange }) => ["mail server", exchange]),
+    ...(answers.NS?.found ?? []).map((name) => ["name server", name]),
+    ...(answers.SRV?.found ?? []).map(({ name }) => ["server", name]),
+  ];
+  for (const [what, name] of servers
+    .filter(([, name]) => name && NAME.test(name.toLowerCase()))
+    .slice(0, 15)) {
+    if ((await dig(resolver, name, "A")).gone)
+      notes.push(`The ${what} ${tidy(name)} does not exist. ${(await takeoverOf(resolver, name)).text}`);
   }
-  if (answers.NS?.found.length === 1) notes.push("There is only one name server. If it fails, nobody finds the domain.");
-  if (answers.CAA && !answers.CAA.found.length && !answers.CAA.failed) notes.push("No CAA record, so every certificate authority may issue certificates for it.");
-  if (wildcard.dead) notes.push((await deadAlias(resolver, `every unknown name below ${host}`, wildcard.dead)).text);
-  else if (wildcard.exists) notes.push(`Wildcard DNS: every name below ${host} leads to ${wildcard.leadsTo}, so a name that resolves proves nothing.`);
+  if (answers.NS?.found.length === 1)
+    notes.push("There is only one name server. If it fails, nobody finds the domain.");
+  if (answers.CAA && !answers.CAA.found.length && !answers.CAA.failed)
+    notes.push("No CAA record, so every certificate authority may issue certificates for it.");
+  if (wildcard.dead)
+    notes.push((await deadAlias(resolver, `every unknown name below ${host}`, wildcard.dead)).text);
+  else if (wildcard.exists)
+    notes.push(
+      `Wildcard DNS: every name below ${host} leads to ${wildcard.leadsTo}, so a name that resolves proves nothing.`,
+    );
   return notes;
 }
 
 // ----------------------------------------------------------------- mail
 
-const SELECTORS = "default dkim dkim1 mail email smtp mx key key1 key2 s1 s2 s1024 s2048 k1 k2 k3 google selector1 selector2 mandrill mte1 mte2 everlytickey1 everlytickey2 fm1 fm2 fm3 protonmail protonmail2 protonmail3 zoho zmail sig1 cm pm turbo-smtp mailjet sendinblue brevo1 brevo2 kl kl2 zendesk1 zendesk2 ctct1 ctct2 scph0920 intercom hs1 hs2 resend ml litesrv mailo titan1 firebase1 mbo0001 amazonses 20230601 20210112".split(" ");
+const SELECTORS =
+  "default dkim dkim1 mail email smtp mx key key1 key2 s1 s2 s1024 s2048 k1 k2 k3 google selector1 selector2 mandrill mte1 mte2 everlytickey1 everlytickey2 fm1 fm2 fm3 protonmail protonmail2 protonmail3 zoho zmail sig1 cm pm turbo-smtp mailjet sendinblue brevo1 brevo2 kl kl2 zendesk1 zendesk2 ctct1 ctct2 scph0920 intercom hs1 hs2 resend ml litesrv mailo titan1 firebase1 mbo0001 amazonses 20230601 20210112".split(
+    " ",
+  );
 
 /** The TXT records of a name that start with a word such as "v=spf1". */
 async function textOf(resolver, name, start) {
   const { found, ...rest } = await dig(resolver, name, "TXT");
-  return { ...rest, records: found.map((chunks) => chunks.join("")).filter((text) => text.toLowerCase().startsWith(start)) };
+  return {
+    ...rest,
+    records: found.map((chunks) => chunks.join("")).filter((text) => text.toLowerCase().startsWith(start)),
+  };
 }
 
-const tagsOf = (record) => Object.fromEntries(record.split(";").slice(0, 40).filter((part) => part.includes("=")).map((part) => [part.slice(0, part.indexOf("=")).trim().toLowerCase(), part.slice(part.indexOf("=") + 1).trim()]));
+const tagsOf = (record) =>
+  Object.fromEntries(
+    record
+      .split(";")
+      .slice(0, 40)
+      .filter((part) => part.includes("="))
+      .map((part) => [
+        part.slice(0, part.indexOf("=")).trim().toLowerCase(),
+        part.slice(part.indexOf("=") + 1).trim(),
+      ]),
+  );
 
 /**
  * SPF lists who may send, spread over the records of others. Receivers give up
@@ -501,20 +703,31 @@ async function readSpf(resolver, domain) {
     seen.add(name);
     const { records, gone, failed } = await textOf(resolver, name, "v=spf1");
     if (!from) Object.assign(spf, { record: records[0], failed });
-    if (from && failed) spf.notes.push(`It relies on ${name}, which gave no answer, so the count may be too low.`);
-    if (from && !failed && !records.length) spf.notes.push(gone ? `It relies on ${name}, which does not exist. ${(await takeoverOf(resolver, name)).text}` : `It relies on ${name}, which has no SPF record. Receivers then ignore the whole list.`);
-    if (records.length > 1) spf.notes.push(`${name} has ${records.length} SPF records. Receivers then ignore them all.`);
+    if (from && failed)
+      spf.notes.push(`It relies on ${name}, which gave no answer, so the count may be too low.`);
+    if (from && !failed && !records.length)
+      spf.notes.push(
+        gone
+          ? `It relies on ${name}, which does not exist. ${(await takeoverOf(resolver, name)).text}`
+          : `It relies on ${name}, which has no SPF record. Receivers then ignore the whole list.`,
+      );
+    if (records.length > 1)
+      spf.notes.push(`${name} has ${records.length} SPF records. Receivers then ignore them all.`);
     let ends;
     let other;
     for (const term of (records[0] ?? "").split(/\s+/).slice(1, 100)) {
-      const [, sign = "", what = "", value = ""] = /^([+?~-]?)([a-z0-9]{1,12})(?:[:=/](.{0,300}))?$/i.exec(term) ?? [];
+      const [, sign = "", what = "", value = ""] =
+        /^([+?~-]?)([a-z0-9]{1,12})(?:[:=/](.{0,300}))?$/i.exec(term) ?? [];
       const kind = what.toLowerCase();
       if (kind === "all") ends ??= sign || "+";
       else if (["include", "a", "mx", "ptr", "exists", "redirect"].includes(kind)) spf.asks++;
-      else if (/^ip[46]$/.test(kind) && Number(/\/(\d{1,3})$/.exec(value)?.[1] ?? 32) < 8 && sign !== "-") spf.open = true;
-      else if (term && !/^ip[46]$|^exp$/.test(kind) && !/^[\w.-]{1,30}=/.test(term)) spf.notes.push(`"${tidy(term, 60)}" is not valid SPF. Receivers then ignore the whole list.`);
+      else if (/^ip[46]$/.test(kind) && Number(/\/(\d{1,3})$/.exec(value)?.[1] ?? 32) < 8 && sign !== "-")
+        spf.open = true;
+      else if (term && !/^ip[46]$|^exp$/.test(kind) && !/^[\w.-]{1,30}=/.test(term))
+        spf.notes.push(`"${tidy(term, 60)}" is not valid SPF. Receivers then ignore the whole list.`);
       const next = value.toLowerCase().replace(/\.$/, "");
-      if (!["include", "redirect"].includes(kind) || !NAME.test(next) || seen.has(next) || spf.asks > 25) continue;
+      if (!["include", "redirect"].includes(kind) || !NAME.test(next) || seen.has(next) || spf.asks > 25)
+        continue;
       const inner = await read(next, name);
       if (kind === "include" && inner === "+") spf.open = true;
       if (kind === "redirect") other = inner;
@@ -523,7 +736,10 @@ async function readSpf(resolver, domain) {
   };
   spf.ends = await read(domain);
   if (spf.ends === "+") spf.open = true;
-  if (spf.asks > 10) spf.notes.push(`It needs ${spf.asks > 25 ? "more than 25" : spf.asks} DNS questions, and receivers stop at 10. Then the whole list counts for nothing.`);
+  if (spf.asks > 10)
+    spf.notes.push(
+      `It needs ${spf.asks > 25 ? "more than 25" : spf.asks} DNS questions, and receivers stop at 10. Then the whole list counts for nothing.`,
+    );
   return spf;
 }
 
@@ -532,7 +748,8 @@ async function readDmarc(resolver, domain) {
   for (const name of new Set([domain, registered(domain)])) {
     const { records, failed } = await textOf(resolver, `_dmarc.${name}`, "v=dmarc1");
     if (failed) return { failed };
-    if (records.length === 1) return { name, record: records[0], inherited: name !== domain, ...tagsOf(records[0]) };
+    if (records.length === 1)
+      return { name, record: records[0], inherited: name !== domain, ...tagsOf(records[0]) };
     if (records.length > 1) return { name, many: records.length };
   }
   return {};
@@ -548,10 +765,16 @@ export function canForge(spf, dmarc, below = false) {
   if (spf.open && !below) return ["Yes, and it even passes the checks", "SPF lets everybody send"];
   if (dmarc.failed) return ["Unknown", "the DMARC record gave no answer"];
   if (dmarc.many) return ["Yes", `there are ${dmarc.many} DMARC records, so receivers ignore them all`];
-  if (!dmarc.record) return ["Yes", `there is no DMARC record, so nobody is told to refuse a forged sender${spf.record ? ". SPF alone does not help, because it checks a hidden address and not the one people see" : ""}`];
+  if (!dmarc.record)
+    return [
+      "Yes",
+      `there is no DMARC record, so nobody is told to refuse a forged sender${spf.record ? ". SPF alone does not help, because it checks a hidden address and not the one people see" : ""}`,
+    ];
   if (!["reject", "quarantine"].includes(policy)) return ["Yes", "DMARC only asks for reports (policy none)"];
   const rest = part < 100 ? `, but only for ${part}% of it` : "";
-  return policy === "reject" ? ["Hardly", `DMARC tells receivers to refuse forged mail${rest}`] : ["Partly", `DMARC tells receivers to put forged mail into the spam folder${rest}`];
+  return policy === "reject"
+    ? ["Hardly", `DMARC tells receivers to refuse forged mail${rest}`]
+    : ["Partly", `DMARC tells receivers to put forged mail into the spam folder${rest}`];
 }
 
 /** One line about a DKIM key, or nothing if that is none. */
@@ -562,7 +785,8 @@ export function describeDkim(selector, record) {
   let bits;
   for (const type of ["spki", "pkcs1"]) {
     try {
-      bits ??= createPublicKey({ key: Buffer.from(p, "base64"), format: "der", type }).asymmetricKeyDetails.modulusLength;
+      bits ??= createPublicKey({ key: Buffer.from(p, "base64"), format: "der", type }).asymmetricKeyDetails
+        .modulusLength;
     } catch {
       // The other form may fit.
     }
@@ -575,17 +799,25 @@ export function describeDkim(selector, record) {
 async function readMtaSts(resolver, target, domain) {
   const { records, failed } = await textOf(resolver, `_mta-sts.${domain}`, "v=stsv1");
   if (failed) return `no answer (${failed})`;
-  if (!records.length) return "none. Without it (or DANE), an attacker in the network can switch off the encryption between mail servers";
-  if (!target.includes(`mta-sts.${domain}`)) return `announced. Its rules are at mta-sts.${domain}, which is not in scope, so they were not read`;
-  const answer = await target.request(`https://mta-sts.${domain}/.well-known/mta-sts.txt`, { max: 64_000, timeout: 10_000 }).catch((error) => ({ error }));
-  if (answer.status !== 200) return `announced, but its rules cannot be read (${tidy(answer.error?.message ?? `status ${answer.status}`, 100)}), so it does nothing`;
+  if (!records.length)
+    return "none. Without it (or DANE), an attacker in the network can switch off the encryption between mail servers";
+  if (!target.includes(`mta-sts.${domain}`))
+    return `announced. Its rules are at mta-sts.${domain}, which is not in scope, so they were not read`;
+  const answer = await target
+    .request(`https://mta-sts.${domain}/.well-known/mta-sts.txt`, { max: 64_000, timeout: 10_000 })
+    .catch((error) => ({ error }));
+  if (answer.status !== 200)
+    return `announced, but its rules cannot be read (${tidy(answer.error?.message ?? `status ${answer.status}`, 100)}), so it does nothing`;
   const mode = /^\s{0,5}mode\s{0,5}:\s{0,5}(\w{1,20})/im.exec(answer.body.toString("utf8"))?.[1] ?? "missing";
   return `mode ${mode}${mode === "enforce" ? "" : ", so it does not protect yet"}${answer.tls?.trusted === false ? ". Its certificate is not trusted, so senders ignore it" : ""}`;
 }
 
 // ----------------------------------------------------------- subdomains
 
-const WORDS = "www mail webmail smtp imap pop pop3 mx mx1 mx2 email ns ns1 ns2 ns3 dns ftp sftp ssh vpn remote rdp gateway gw proxy admin administrator portal login sso auth id idp accounts account my user users dashboard panel cpanel whm webdisk autodiscover autoconfig api api1 api2 graphql ws app apps m mobile dev develop development staging stage stg test testing uat qa sandbox demo preprod prod production beta alpha old new legacy backup db database mysql sql postgres mongo redis elastic kibana grafana prometheus monitor monitoring status nagios zabbix jenkins ci build git gitlab github svn repo registry docker k8s kubernetes rancher jira confluence wiki docs doc help support helpdesk ticket kb forum community blog news shop store cart checkout pay payment payments billing invoice crm erp hr intranet extranet internal corp office files file share cloud owncloud nextcloud drive cdn static assets img images media video download downloads upload uploads s3 storage search analytics stats metrics logs events calendar meet chat voip sip exchange owa partner partners client clients customer jobs careers go link links info secure web web1 web2 www1 www2 server host vps origin edge lb".split(" ");
+const WORDS =
+  "www mail webmail smtp imap pop pop3 mx mx1 mx2 email ns ns1 ns2 ns3 dns ftp sftp ssh vpn remote rdp gateway gw proxy admin administrator portal login sso auth id idp accounts account my user users dashboard panel cpanel whm webdisk autodiscover autoconfig api api1 api2 graphql ws app apps m mobile dev develop development staging stage stg test testing uat qa sandbox demo preprod prod production beta alpha old new legacy backup db database mysql sql postgres mongo redis elastic kibana grafana prometheus monitor monitoring status nagios zabbix jenkins ci build git gitlab github svn repo registry docker k8s kubernetes rancher jira confluence wiki docs doc help support helpdesk ticket kb forum community blog news shop store cart checkout pay payment payments billing invoice crm erp hr intranet extranet internal corp office files file share cloud owncloud nextcloud drive cdn static assets img images media video download downloads upload uploads s3 storage search analytics stats metrics logs events calendar meet chat voip sip exchange owa partner partners client clients customer jobs careers go link links info secure web web1 web2 www1 www2 server host vps origin edge lb".split(
+    " ",
+  );
 const LOOKED_UP = 600; // names that are asked for in DNS at most
 const NAME_TIME = 60_000; // and how long that may take when DNS is slow
 
@@ -595,7 +827,9 @@ export async function namesBelow(domain, texts) {
   const names = new Set();
   for (const text of texts) {
     await breathe();
-    for (const [word] of String(text).toLowerCase().matchAll(/[\w.*-]{1,300}/g)) {
+    for (const [word] of String(text)
+      .toLowerCase()
+      .matchAll(/[\w.*-]{1,300}/g)) {
       const name = word.replace(/^\*\.|\.$/g, "");
       if ((name === domain || name.endsWith(`.${domain}`)) && NAME.test(name)) names.add(name);
     }
@@ -606,14 +840,19 @@ export async function namesBelow(domain, texts) {
 // Public lists of certificates. -> the texts in which names may be
 const CERTIFICATE_LISTS = {
   "crt.sh": async (lookUp, domain) => {
-    const answer = await lookUp(`https://crt.sh/?q=${encodeURIComponent(`%.${domain}`)}&output=json`, { timeout: 30_000, max: 20_000_000 });
+    const answer = await lookUp(`https://crt.sh/?q=${encodeURIComponent(`%.${domain}`)}&output=json`, {
+      timeout: 30_000,
+      max: 20_000_000,
+    });
     if (Array.isArray(answer)) return answer.map((entry) => `${entry?.common_name}\n${entry?.name_value}`);
     // A list that was cut off is no longer JSON, but the names are still in it.
     if (!String(answer).includes('"name_value"')) throw new Error("it sent no list");
     return String(answer).replaceAll("\\n", "\n").split('"name_value"');
   },
   "api.certspotter.com": async (lookUp, domain) => {
-    const answer = await lookUp(`https://api.certspotter.com/v1/issuances?domain=${domain}&include_subdomains=true&expand=dns_names`);
+    const answer = await lookUp(
+      `https://api.certspotter.com/v1/issuances?domain=${domain}&include_subdomains=true&expand=dns_names`,
+    );
     if (!Array.isArray(answer)) throw new Error("it sent no list");
     return answer.flatMap((entry) => list(entry?.dns_names));
   },
@@ -621,16 +860,27 @@ const CERTIFICATE_LISTS = {
 
 /** Names from public lists of certificates. -> { names, said: what each list gave } */
 async function fromCertificates({ lookUp, memory, signal, target }, domain) {
-  if (target.engagement.private) return { names: new Set(), said: ["certificate lists not asked, because this engagement keeps its data away from other services"] };
-  const lists = await Promise.all(Object.entries(CERTIFICATE_LISTS).map(async ([service, read]) => {
-    try {
-      const names = await kept(memory, `${service} ${domain}`, async () => namesBelow(domain, await askTwice(() => read(lookUp, domain), signal)));
-      return { names, said: `${service}: ${count(names.length, "name")}` };
-    } catch (error) {
-      signal?.throwIfAborted();
-      return { names: [], said: `${service} gave no answer (${tidy(error.message, 100)}), so names may be missing` };
-    }
-  }));
+  if (target.engagement.private)
+    return {
+      names: new Set(),
+      said: ["certificate lists not asked, because this engagement keeps its data away from other services"],
+    };
+  const lists = await Promise.all(
+    Object.entries(CERTIFICATE_LISTS).map(async ([service, read]) => {
+      try {
+        const names = await kept(memory, `${service} ${domain}`, async () =>
+          namesBelow(domain, await askTwice(() => read(lookUp, domain), signal)),
+        );
+        return { names, said: `${service}: ${count(names.length, "name")}` };
+      } catch (error) {
+        signal?.throwIfAborted();
+        return {
+          names: [],
+          said: `${service} gave no answer (${tidy(error.message, 100)}), so names may be missing`,
+        };
+      }
+    }),
+  );
   return { names: new Set(lists.flatMap(({ names }) => names)), said: lists.map(({ said }) => said) };
 }
 
@@ -638,30 +888,67 @@ async function fromCertificates({ lookUp, memory, signal, target }, domain) {
 function describeName({ name, addresses, chain }) {
   const alias = chain.at(-1);
   const [, service, unclaimed] = alias ? claimable(alias) : [];
-  const via = alias ? ` via ${tidy(alias)}${service ? ` (${service}${unclaimed ? `; free to claim if its page says "${unclaimed}"` : ""})` : ""}` : "";
+  const via = alias
+    ? ` via ${tidy(alias)}${service ? ` (${service}${unclaimed ? `; free to claim if its page says "${unclaimed}"` : ""})` : ""}`
+    : "";
   return `${name} -> ${some(addresses, 3)}${via}${addresses.some(isPrivate) ? ". Lead: an internal address in public DNS" : ""}`;
 }
 
 // ------------------------------------------------------------------ tls
 
-const suites = (text) => text.split("|").map((entry) => [parseInt(entry.slice(0, 4), 16), `TLS_${entry.slice(5)}`]);
+const suites = (text) =>
+  text.split("|").map((entry) => [parseInt(entry.slice(0, 4), 16), `TLS_${entry.slice(5)}`]);
 // Every TLS library refuses to offer weak ciphers, and which ones it calls weak differs. So they are offered by hand, by their numbers.
-const USUAL = suites("c02b ECDHE_ECDSA_WITH_AES_128_GCM_SHA256|c02c ECDHE_ECDSA_WITH_AES_256_GCM_SHA384|c02f ECDHE_RSA_WITH_AES_128_GCM_SHA256|c030 ECDHE_RSA_WITH_AES_256_GCM_SHA384|cca8 ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256|cca9 ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256|ccaa DHE_RSA_WITH_CHACHA20_POLY1305_SHA256|009e DHE_RSA_WITH_AES_128_GCM_SHA256|009f DHE_RSA_WITH_AES_256_GCM_SHA384|c023 ECDHE_ECDSA_WITH_AES_128_CBC_SHA256|c024 ECDHE_ECDSA_WITH_AES_256_CBC_SHA384|c027 ECDHE_RSA_WITH_AES_128_CBC_SHA256|c028 ECDHE_RSA_WITH_AES_256_CBC_SHA384|c009 ECDHE_ECDSA_WITH_AES_128_CBC_SHA|c00a ECDHE_ECDSA_WITH_AES_256_CBC_SHA|c013 ECDHE_RSA_WITH_AES_128_CBC_SHA|c014 ECDHE_RSA_WITH_AES_256_CBC_SHA|0033 DHE_RSA_WITH_AES_128_CBC_SHA|0039 DHE_RSA_WITH_AES_256_CBC_SHA|0067 DHE_RSA_WITH_AES_128_CBC_SHA256|006b DHE_RSA_WITH_AES_256_CBC_SHA256");
-const PLAIN_RSA = suites("009c RSA_WITH_AES_128_GCM_SHA256|009d RSA_WITH_AES_256_GCM_SHA384|003c RSA_WITH_AES_128_CBC_SHA256|003d RSA_WITH_AES_256_CBC_SHA256|002f RSA_WITH_AES_128_CBC_SHA|0035 RSA_WITH_AES_256_CBC_SHA|0041 RSA_WITH_CAMELLIA_128_CBC_SHA|0084 RSA_WITH_CAMELLIA_256_CBC_SHA");
-const TRIPLE_DES = suites("000a RSA_WITH_3DES_EDE_CBC_SHA|0016 DHE_RSA_WITH_3DES_EDE_CBC_SHA|c008 ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA|c012 ECDHE_RSA_WITH_3DES_EDE_CBC_SHA");
-const RC4 = suites("0004 RSA_WITH_RC4_128_MD5|0005 RSA_WITH_RC4_128_SHA|c007 ECDHE_ECDSA_WITH_RC4_128_SHA|c011 ECDHE_RSA_WITH_RC4_128_SHA");
+const USUAL = suites(
+  "c02b ECDHE_ECDSA_WITH_AES_128_GCM_SHA256|c02c ECDHE_ECDSA_WITH_AES_256_GCM_SHA384|c02f ECDHE_RSA_WITH_AES_128_GCM_SHA256|c030 ECDHE_RSA_WITH_AES_256_GCM_SHA384|cca8 ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256|cca9 ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256|ccaa DHE_RSA_WITH_CHACHA20_POLY1305_SHA256|009e DHE_RSA_WITH_AES_128_GCM_SHA256|009f DHE_RSA_WITH_AES_256_GCM_SHA384|c023 ECDHE_ECDSA_WITH_AES_128_CBC_SHA256|c024 ECDHE_ECDSA_WITH_AES_256_CBC_SHA384|c027 ECDHE_RSA_WITH_AES_128_CBC_SHA256|c028 ECDHE_RSA_WITH_AES_256_CBC_SHA384|c009 ECDHE_ECDSA_WITH_AES_128_CBC_SHA|c00a ECDHE_ECDSA_WITH_AES_256_CBC_SHA|c013 ECDHE_RSA_WITH_AES_128_CBC_SHA|c014 ECDHE_RSA_WITH_AES_256_CBC_SHA|0033 DHE_RSA_WITH_AES_128_CBC_SHA|0039 DHE_RSA_WITH_AES_256_CBC_SHA|0067 DHE_RSA_WITH_AES_128_CBC_SHA256|006b DHE_RSA_WITH_AES_256_CBC_SHA256",
+);
+const PLAIN_RSA = suites(
+  "009c RSA_WITH_AES_128_GCM_SHA256|009d RSA_WITH_AES_256_GCM_SHA384|003c RSA_WITH_AES_128_CBC_SHA256|003d RSA_WITH_AES_256_CBC_SHA256|002f RSA_WITH_AES_128_CBC_SHA|0035 RSA_WITH_AES_256_CBC_SHA|0041 RSA_WITH_CAMELLIA_128_CBC_SHA|0084 RSA_WITH_CAMELLIA_256_CBC_SHA",
+);
+const TRIPLE_DES = suites(
+  "000a RSA_WITH_3DES_EDE_CBC_SHA|0016 DHE_RSA_WITH_3DES_EDE_CBC_SHA|c008 ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA|c012 ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
+);
+const RC4 = suites(
+  "0004 RSA_WITH_RC4_128_MD5|0005 RSA_WITH_RC4_128_SHA|c007 ECDHE_ECDSA_WITH_RC4_128_SHA|c011 ECDHE_RSA_WITH_RC4_128_SHA",
+);
 // What it is, its ciphers, and what that means.
 const WEAK = [
-  ["no encryption", suites("0001 RSA_WITH_NULL_MD5|0002 RSA_WITH_NULL_SHA|003b RSA_WITH_NULL_SHA256|c006 ECDHE_ECDSA_WITH_NULL_SHA|c010 ECDHE_RSA_WITH_NULL_SHA|c015 ECDH_anon_WITH_NULL_SHA"), "anybody on the way can read along"],
-  ["no certificate", suites("0018 DH_anon_WITH_RC4_128_MD5|001b DH_anon_WITH_3DES_EDE_CBC_SHA|0034 DH_anon_WITH_AES_128_CBC_SHA|003a DH_anon_WITH_AES_256_CBC_SHA|006c DH_anon_WITH_AES_128_CBC_SHA256|006d DH_anon_WITH_AES_256_CBC_SHA256|00a6 DH_anon_WITH_AES_128_GCM_SHA256|00a7 DH_anon_WITH_AES_256_GCM_SHA384|c016 ECDH_anon_WITH_RC4_128_SHA|c017 ECDH_anon_WITH_3DES_EDE_CBC_SHA|c018 ECDH_anon_WITH_AES_128_CBC_SHA|c019 ECDH_anon_WITH_AES_256_CBC_SHA"), "anybody on the way can pose as the server"],
-  ["export or DES", suites("0003 RSA_EXPORT_WITH_RC4_40_MD5|0006 RSA_EXPORT_WITH_RC2_CBC_40_MD5|0008 RSA_EXPORT_WITH_DES40_CBC_SHA|0009 RSA_WITH_DES_CBC_SHA|0014 DHE_RSA_EXPORT_WITH_DES40_CBC_SHA|0015 DHE_RSA_WITH_DES_CBC_SHA|0062 RSA_EXPORT1024_WITH_DES_CBC_SHA|0064 RSA_EXPORT1024_WITH_RC4_56_SHA"), "the key is short enough to be guessed"],
+  [
+    "no encryption",
+    suites(
+      "0001 RSA_WITH_NULL_MD5|0002 RSA_WITH_NULL_SHA|003b RSA_WITH_NULL_SHA256|c006 ECDHE_ECDSA_WITH_NULL_SHA|c010 ECDHE_RSA_WITH_NULL_SHA|c015 ECDH_anon_WITH_NULL_SHA",
+    ),
+    "anybody on the way can read along",
+  ],
+  [
+    "no certificate",
+    suites(
+      "0018 DH_anon_WITH_RC4_128_MD5|001b DH_anon_WITH_3DES_EDE_CBC_SHA|0034 DH_anon_WITH_AES_128_CBC_SHA|003a DH_anon_WITH_AES_256_CBC_SHA|006c DH_anon_WITH_AES_128_CBC_SHA256|006d DH_anon_WITH_AES_256_CBC_SHA256|00a6 DH_anon_WITH_AES_128_GCM_SHA256|00a7 DH_anon_WITH_AES_256_GCM_SHA384|c016 ECDH_anon_WITH_RC4_128_SHA|c017 ECDH_anon_WITH_3DES_EDE_CBC_SHA|c018 ECDH_anon_WITH_AES_128_CBC_SHA|c019 ECDH_anon_WITH_AES_256_CBC_SHA",
+    ),
+    "anybody on the way can pose as the server",
+  ],
+  [
+    "export or DES",
+    suites(
+      "0003 RSA_EXPORT_WITH_RC4_40_MD5|0006 RSA_EXPORT_WITH_RC2_CBC_40_MD5|0008 RSA_EXPORT_WITH_DES40_CBC_SHA|0009 RSA_WITH_DES_CBC_SHA|0014 DHE_RSA_EXPORT_WITH_DES40_CBC_SHA|0015 DHE_RSA_WITH_DES_CBC_SHA|0062 RSA_EXPORT1024_WITH_DES_CBC_SHA|0064 RSA_EXPORT1024_WITH_RC4_56_SHA",
+    ),
+    "the key is short enough to be guessed",
+  ],
   ["RC4", RC4, "it leaks parts of what it encrypts"],
   ["3DES", TRIPLE_DES, "long connections can be broken (Sweet32)"],
-  ["plain RSA", PLAIN_RSA, "whoever gets the server's key later can read recorded traffic (no forward secrecy)"],
+  [
+    "plain RSA",
+    PLAIN_RSA,
+    "whoever gets the server's key later can read recorded traffic (no forward secrecy)",
+  ],
 ];
 const SUITE_NAMES = new Map([...USUAL, ...WEAK.flatMap(([, list]) => list)]);
 const EVERYDAY = [...USUAL, ...PLAIN_RSA, ...TRIPLE_DES, ...RC4].map(([number]) => number);
-const OLDER = [[0x0302, "TLS 1.1"], [0x0301, "TLS 1.0"], [0x0300, "SSL 3.0"]];
+const OLDER = [
+  [0x0302, "TLS 1.1"],
+  [0x0301, "TLS 1.0"],
+  [0x0300, "SSL 3.0"],
+];
 
 const DISTRUST = {
   DEPTH_ZERO_SELF_SIGNED_CERT: "it signed itself, so nobody vouches for it",
@@ -671,7 +958,8 @@ const DISTRUST = {
   CERT_REVOKED: "it was revoked",
   CERT_SIGNATURE_FAILURE: "its signature is wrong",
 };
-const UNKNOWN_ISSUER = "its issuer is unknown here. Often the server forgets to send the certificate in between";
+const UNKNOWN_ISSUER =
+  "its issuer is unknown here. Often the server forgets to send the certificate in between";
 
 const two = (n) => [n >> 8, n & 255];
 
@@ -687,20 +975,42 @@ function clientHello(version, numbers, host) {
     ...extension(13, [0, 24, 4, 3, 5, 3, 6, 3, 8, 4, 8, 5, 8, 6, 4, 1, 5, 1, 6, 1, 2, 3, 2, 1, 2, 2]), // signatures, also old ones
     ...extension(0xff01, [0]),
   ];
-  const body = [...two(version), ...randomBytes(32), 0, ...two(numbers.length * 2), ...numbers.flatMap(two), 1, 0, ...(version > 0x0300 ? [...two(extensions.length), ...extensions] : [])];
-  return Buffer.from([22, 3, Math.min(version & 255, 1), ...two(body.length + 4), 1, 0, ...two(body.length), ...body]);
+  const body = [
+    ...two(version),
+    ...randomBytes(32),
+    0,
+    ...two(numbers.length * 2),
+    ...numbers.flatMap(two),
+    1,
+    0,
+    ...(version > 0x0300 ? [...two(extensions.length), ...extensions] : []),
+  ];
+  return Buffer.from([
+    22,
+    3,
+    Math.min(version & 255, 1),
+    ...two(body.length + 4),
+    1,
+    0,
+    ...two(body.length),
+    ...body,
+  ]);
 }
 
 /** What a server's first answer shows without any key. Every length in it may be a lie. -> { version, suite, certificates, stapled, done } */
 export function readServerHello(bytes) {
   const parts = [];
-  for (let at = 0; at + 5 <= bytes.length && bytes[at] === 22; at += 5 + bytes.readUInt16BE(at + 3)) parts.push(bytes.subarray(at + 5, at + 5 + bytes.readUInt16BE(at + 3)));
+  for (let at = 0; at + 5 <= bytes.length && bytes[at] === 22; at += 5 + bytes.readUInt16BE(at + 3))
+    parts.push(bytes.subarray(at + 5, at + 5 + bytes.readUInt16BE(at + 3)));
   const talk = Buffer.concat(parts);
   const seen = { certificates: [], stapled: false, done: false };
   for (let at = 0; at + 4 <= talk.length; at += 4 + talk.readUIntBE(at + 1, 3)) {
     const body = talk.subarray(at + 4, at + 4 + talk.readUIntBE(at + 1, 3));
-    if (talk[at] === 2 && body.length >= 38 + body[34]) Object.assign(seen, { version: body.readUInt16BE(0), suite: body.readUInt16BE(35 + body[34]) });
-    if (talk[at] === 11) for (let i = 3; i + 3 <= body.length && seen.certificates.length < 10; i += 3 + body.readUIntBE(i, 3)) seen.certificates.push(body.subarray(i + 3, i + 3 + body.readUIntBE(i, 3)));
+    if (talk[at] === 2 && body.length >= 38 + body[34])
+      Object.assign(seen, { version: body.readUInt16BE(0), suite: body.readUInt16BE(35 + body[34]) });
+    if (talk[at] === 11)
+      for (let i = 3; i + 3 <= body.length && seen.certificates.length < 10; i += 3 + body.readUIntBE(i, 3))
+        seen.certificates.push(body.subarray(i + 3, i + 3 + body.readUIntBE(i, 3)));
     if (talk[at] === 22) seen.stapled = true;
     if (talk[at] === 14) seen.done = true;
   }
@@ -712,7 +1022,10 @@ async function offer(target, host, port, version, numbers) {
   const socket = await target.connect(host, port, { timeout: 6000 });
   try {
     socket.write(clientHello(version, numbers, host));
-    const answer = await hear(socket, 3000, { most: 60_000, isEnough: (chunks) => readServerHello(Buffer.concat(chunks)).done });
+    const answer = await hear(socket, 3000, {
+      most: 60_000,
+      isEnough: (chunks) => readServerHello(Buffer.concat(chunks)).done,
+    });
     if (answer.length && (answer[1] !== 3 || ![21, 22].includes(answer[0]))) return { alien: true };
     const seen = readServerHello(answer);
     if (numbers.includes(seen.suite)) return seen;
@@ -727,7 +1040,13 @@ async function offerAll(target, host, port, offers) {
   const seen = [];
   for (const { version, numbers, ...rest } of offers) {
     const hasStopped = seen.length > 1 && seen.slice(-2).every(({ silent }) => silent);
-    seen.push({ ...rest, asked: version, ...(hasStopped ? { silent: true } : await offer(target, host, port, version, numbers).catch(() => ({ silent: true }))) });
+    seen.push({
+      ...rest,
+      asked: version,
+      ...(hasStopped
+        ? { silent: true }
+        : await offer(target, host, port, version, numbers).catch(() => ({ silent: true }))),
+    });
   }
   return seen;
 }
@@ -746,11 +1065,27 @@ async function shake(target, host, port, options = {}) {
     };
     const limit = setTimeout(() => done({ error: new Error("no answer in time") }), 4000);
     // The name is compared separately, so a wrong name does not hide a wrong issuer.
-    const socket = tls.connect({ socket: plain, servername: net.isIP(host) ? undefined : host, rejectUnauthorized: false, requestOCSP: true, checkServerIdentity: () => undefined, ...options });
+    const socket = tls.connect({
+      socket: plain,
+      servername: net.isIP(host) ? undefined : host,
+      rejectUnauthorized: false,
+      requestOCSP: true,
+      checkServerIdentity: () => undefined,
+      ...options,
+    });
     socket.on("OCSPResponse", (response) => (stapled = response?.length > 0));
     socket.on("error", (error) => done({ error }));
     socket.on("close", () => done({ error: new Error("the server hung up") }));
-    socket.on("secureConnect", () => done({ version: socket.getProtocol(), cipher: socket.getCipher()?.standardName ?? socket.getCipher()?.name, certificate: socket.getPeerX509Certificate(), trusted: socket.authorized, why: String(socket.authorizationError ?? ""), stapled }));
+    socket.on("secureConnect", () =>
+      done({
+        version: socket.getProtocol(),
+        cipher: socket.getCipher()?.standardName ?? socket.getCipher()?.name,
+        certificate: socket.getPeerX509Certificate(),
+        trusted: socket.authorized,
+        why: String(socket.authorizationError ?? ""),
+        stapled,
+      }),
+    );
   });
 }
 
@@ -765,7 +1100,12 @@ const readCertificate = (bytes) => {
 /** The certificates that a server sent along, from its own one upwards. */
 function chainOf(certificate) {
   const chain = [];
-  for (let next = certificate; next && chain.length < 10 && !chain.some(({ fingerprint256 }) => fingerprint256 === next.fingerprint256); next = next.issuerCertificate) chain.push(next);
+  for (
+    let next = certificate;
+    next && chain.length < 10 && !chain.some(({ fingerprint256 }) => fingerprint256 === next.fingerprint256);
+    next = next.issuerCertificate
+  )
+    chain.push(next);
   return chain;
 }
 
@@ -776,8 +1116,15 @@ function describeChain([own, ...rest]) {
   } catch (error) {
     text = `Subject: ${own.subject}\nNames: ${own.subjectAltName}\nValid: ${own.validFrom} to ${own.validTo}\nIts key cannot be read (${error.message})`;
   }
-  const above = rest.map((certificate) => tidy(/(?:^|\n)CN=([^\n]{1,200})/.exec(certificate.subject)?.[1] ?? certificate.subject, 80));
-  return [...text.split("\n").map((line) => tidy(line, 600)), above.length ? `Sent with it: ${above.join(", ")}` : own.subject !== own.issuer && "Sent alone, without the certificate of its issuer"].filter(Boolean);
+  const above = rest.map((certificate) =>
+    tidy(/(?:^|\n)CN=([^\n]{1,200})/.exec(certificate.subject)?.[1] ?? certificate.subject, 80),
+  );
+  return [
+    ...text.split("\n").map((line) => tidy(line, 600)),
+    above.length
+      ? `Sent with it: ${above.join(", ")}`
+      : own.subject !== own.issuer && "Sent alone, without the certificate of its issuer",
+  ].filter(Boolean);
 }
 
 const matches = (certificate, host) => {
@@ -792,8 +1139,15 @@ function describeHsts(answer) {
   if (!answer?.status) return ["HSTS: not checked, no web server answered here"];
   const header = tidy(answer.headers["strict-transport-security"]);
   const days = Math.round(Number(/max-age\s{0,3}=\s{0,3}"?(\d{1,12})/i.exec(header)?.[1] ?? 0) / 86_400);
-  if (!header) return ["HSTS: no such header", "No HSTS header: a browser may still make its first visit without encryption."];
-  return [`HSTS: ${header} (${days ? count(days, "day") : "less than a day"})`, days < 180 && "The HSTS time is short; half a year or more is usual."];
+  if (!header)
+    return [
+      "HSTS: no such header",
+      "No HSTS header: a browser may still make its first visit without encryption.",
+    ];
+  return [
+    `HSTS: ${header} (${days ? count(days, "day") : "less than a day"})`,
+    days < 180 && "The HSTS time is short; half a year or more is usual.",
+  ];
 }
 
 // ----------------------------------------------------------- technology
@@ -900,7 +1254,12 @@ const SIGNS = [
   ["Joomla", "CMS", "icon", /^1627330242$/],
   ["Drupal", "CMS", "x-generator", /^Drupal(?: ([\d.]{1,8}))?/i],
   ["Drupal", "CMS", "generator", /^Drupal(?: ([\d.]{1,8}))?/i],
-  ["Drupal", "CMS", "page", /data-drupal-|Drupal\.settings|\/sites\/(?:default|all)\/(?:files|modules|themes)\//],
+  [
+    "Drupal",
+    "CMS",
+    "page",
+    /data-drupal-|Drupal\.settings|\/sites\/(?:default|all)\/(?:files|modules|themes)\//,
+  ],
   ["Drupal", "CMS", "x-drupal-cache", /./],
   ["Drupal", "CMS", "icon", /^1015329088$/],
   ["TYPO3", "CMS", "generator", /^TYPO3(?: CMS)?(?: ([\d.]{1,8}))?/i],
@@ -997,7 +1356,12 @@ const SIGNS = [
   ["Elasticsearch", "database", "page", /"number"\s?:\s?"([\d.]{1,12})"[^]{0,400}"lucene_version"/],
   ["CouchDB", "database", "server", /^CouchDB\/([\d.]{1,12})/i],
   ["MinIO", "file storage", "server", /^MinIO/i],
-  ["Kubernetes API", "container platform", "page", /"kind":\s?"Status"[^]{0,300}"reason":\s?"(?:Forbidden|Unauthorized)"/],
+  [
+    "Kubernetes API",
+    "container platform",
+    "page",
+    /"kind":\s?"Status"[^]{0,300}"reason":\s?"(?:Forbidden|Unauthorized)"/,
+  ],
   ["Docker registry", "container platform", "docker-distribution-api-version", /./],
   ["Portainer", "container platform", "page", /<title>Portainer/i],
   ["Portainer", "container platform", "icon", /^-585062213$/],
@@ -1018,7 +1382,12 @@ const SIGNS = [
   ["Webmin", "admin panel", "server", /^MiniServ\/([\d.]{1,8})/i],
   ["cPanel", "admin panel", "server", /^cpsrvd(?:\/([\d.]{1,12}))?/i],
   ["Plesk", "admin panel", "x-powered-by", /^Plesk/i],
-  ["Swagger UI", "API documentation", "page", /swagger-ui(?:-bundle|-standalone-preset)?\.(?:js|css)|SwaggerUIBundle/],
+  [
+    "Swagger UI",
+    "API documentation",
+    "page",
+    /swagger-ui(?:-bundle|-standalone-preset)?\.(?:js|css)|SwaggerUIBundle/,
+  ],
   ["Swagger UI", "API documentation", "icon", /^-1128940573$/],
   ["GraphQL Playground", "API tool", "page", /GraphQL Playground|graphiql(?:\.min)?\.js/i],
   ["Citrix Gateway", "remote access", "page", /\/vpn\/(?:index\.html|js\/)|_ctxstxt_/],
@@ -1099,7 +1468,10 @@ const FILE_STYLES = [
   /\/((?:@[\w.-]{1,40}\/)?[\w.-]{1,60})@(\d{1,4}(?:\.[\w-]{1,12}){0,4})(?:\/|$)/, // npm/vue@3.2.1/
   new RegExp(String.raw`\/libs?\/([\w.-]{1,60})\/${VERSION}\/`), // ajax/libs/jquery/3.4.1/
   new RegExp(String.raw`\/([a-z][\w.-]{0,50}?)[.-]v?${VERSION}${EXTRA}\.(?:js|css)`, "i"), // jquery-3.4.1.min.js
-  new RegExp(String.raw`\/([a-z][\w.-]{0,50}?)${EXTRA}\.(?:js|css)\?(?:v|ver|version)=${VERSION}(?:&|$)`, "i"), // jquery.min.js?ver=3.6.0
+  new RegExp(
+    String.raw`\/([a-z][\w.-]{0,50}?)${EXTRA}\.(?:js|css)\?(?:v|ver|version)=${VERSION}(?:&|$)`,
+    "i",
+  ), // jquery.min.js?ver=3.6.0
   new RegExp(String.raw`\/${VERSION}\/(?:[\w-]{1,20}\/){0,2}([a-z][\w.-]{0,50}?)${EXTRA}\.(?:js|css)`, "i"), // 3.3.7/js/bootstrap.min.js
   new RegExp(String.raw`\/([a-z][\w.-]{0,50}?)${EXTRA}\.(?:js|css)`, "i"),
 ];
@@ -1159,7 +1531,11 @@ export function iconHash(bytes) {
   return hash ^ (hash >>> 16);
 }
 
-const attribute = (tag, name) => new RegExp(`\\s${name}\\s{0,5}=\\s{0,5}(?:"([^"]{0,600})"|'([^']{0,600})'|([^\\s"'>]{1,600}))`, "i").exec(tag)?.slice(1).find((value) => value !== undefined) ?? "";
+const attribute = (tag, name) =>
+  new RegExp(`\\s${name}\\s{0,5}=\\s{0,5}(?:"([^"]{0,600})"|'([^']{0,600})'|([^\\s"'>]{1,600}))`, "i")
+    .exec(tag)
+    ?.slice(1)
+    .find((value) => value !== undefined) ?? "";
 
 /** What a page loads and says about itself. Only three kinds of tags matter, so it is not taken apart completely. -> { scripts, generator, icon } */
 function partsOf(html) {
@@ -1171,7 +1547,8 @@ function partsOf(html) {
     if (end < 0 || parts.scripts.length >= 300) break;
     const tag = html.slice(index, Math.min(end, index + 1500));
     if (/meta/i.test(kind)) {
-      if (parts.generator.length < 10 && /^generator$/i.test(attribute(tag, "name"))) parts.generator.push(attribute(tag, "content").slice(0, 200));
+      if (parts.generator.length < 10 && /^generator$/i.test(attribute(tag, "name")))
+        parts.generator.push(attribute(tag, "content").slice(0, 200));
       continue;
     }
     const isScript = /script/i.test(kind);
@@ -1208,7 +1585,15 @@ async function matchSigns(found, headers, seen) {
     for (const text of seen[where] ?? [headers[where]].flat().filter((value) => value !== undefined)) {
       const hit = pattern.exec(text);
       if (!hit) continue;
-      const evidence = { page: `page has ${tidy(hit[0], 80)}`, cookie: `cookie ${tidy(text, 60)}`, generator: `generator tag "${tidy(text, 80)}"`, script: `loads ${tidy(text, 120)}`, robots: `robots.txt has ${tidy(hit[0], 60)}`, icon: "its icon" }[where] ?? `header ${where}: ${tidy(text, 100)}`;
+      const evidence =
+        {
+          page: `page has ${tidy(hit[0], 80)}`,
+          cookie: `cookie ${tidy(text, 60)}`,
+          generator: `generator tag "${tidy(text, 80)}"`,
+          script: `loads ${tidy(text, 120)}`,
+          robots: `robots.txt has ${tidy(hit[0], 60)}`,
+          icon: "its icon",
+        }[where] ?? `header ${where}: ${tidy(text, 100)}`;
       found.add(name, { kind, version: hit.slice(1).find(Boolean), evidence });
       break;
     }
@@ -1219,47 +1604,83 @@ async function matchSigns(found, headers, seen) {
 function matchFiles(found, scripts, base) {
   for (const src of scripts) {
     const library = libraryIn(src);
-    if (library) found.add(library.name, { kind: "JavaScript library", version: library.version, npm: library.npm, evidence: `loads ${tidy(src, 120)}`, address: URL.parse(src, base)?.href });
+    if (library)
+      found.add(library.name, {
+        kind: "JavaScript library",
+        version: library.version,
+        npm: library.npm,
+        evidence: `loads ${tidy(src, 120)}`,
+        address: URL.parse(src, base)?.href,
+      });
     const [, plugin] = /\/wp-content\/plugins\/([a-z0-9-]{2,60})\//.exec(src) ?? [];
     const version = plugin && /[?&]ver=([\d.]{1,15})/.exec(src)?.[1];
-    if (plugin) found.add(`WordPress plugin ${plugin}`, { kind: "plugin", version, evidence: `loads ${tidy(src, 120)}${version ? " (some plugins show the version of WordPress there)" : ""}` });
+    if (plugin)
+      found.add(`WordPress plugin ${plugin}`, {
+        kind: "plugin",
+        version,
+        evidence: `loads ${tidy(src, 120)}${version ? " (some plugins show the version of WordPress there)" : ""}`,
+      });
   }
 }
 
 // -------------------------------------------------------------- owners
 
 const RDAP = { accept: "application/rdap+json, application/json" };
-const day = (text) => (Number.isNaN(Date.parse(text)) ? "unknown" : new Date(text).toISOString().slice(0, 10));
+const day = (text) =>
+  Number.isNaN(Date.parse(text)) ? "unknown" : new Date(text).toISOString().slice(0, 10);
 /** The name of somebody in a registry's answer. Contact details of people are left out. */
 const nameOf = (record, role) => {
-  const card = list(list(list(record?.entities).find((entity) => list(entity?.roles).includes(role))?.vcardArray)[1]);
-  return tidy(card.find((line) => line?.[0] === "fn")?.[3] || card.find((line) => line?.[0] === "org")?.[3], 100);
+  const card = list(
+    list(list(record?.entities).find((entity) => list(entity?.roles).includes(role))?.vcardArray)[1],
+  );
+  return tidy(
+    card.find((line) => line?.[0] === "fn")?.[3] || card.find((line) => line?.[0] === "org")?.[3],
+    100,
+  );
 };
 
 export function describeDomain(record) {
-  const dates = Object.fromEntries(list(record.events).map((event) => [event?.eventAction, event?.eventDate]));
+  const dates = Object.fromEntries(
+    list(record.events).map((event) => [event?.eventAction, event?.eventDate]),
+  );
   const status = list(record.status).map((word) => tidy(word, 40));
   const left = Math.floor((Date.parse(dates.expiration) - Date.now()) / 86_400_000);
   const notes = [
-    left < 0 ? "It has expired." : left < 45 && `Lead: it expires in ${count(left, "day")}. If nobody renews it, somebody else can register it.`,
-    status.some((word) => /pending delete|redemption/i.test(word)) && "Lead: it is about to be deleted. Then everybody can register it.",
-    !status.some((word) => /transfer prohibited/i.test(word)) && "The registry shows no lock against a transfer to another registrar.",
-    Date.now() - Date.parse(dates.registration) < 30 * 86_400_000 && "It was registered less than a month ago.",
+    left < 0
+      ? "It has expired."
+      : left < 45 &&
+        `Lead: it expires in ${count(left, "day")}. If nobody renews it, somebody else can register it.`,
+    status.some((word) => /pending delete|redemption/i.test(word)) &&
+      "Lead: it is about to be deleted. Then everybody can register it.",
+    !status.some((word) => /transfer prohibited/i.test(word)) &&
+      "The registry shows no lock against a transfer to another registrar.",
+    Date.now() - Date.parse(dates.registration) < 30 * 86_400_000 &&
+      "It was registered less than a month ago.",
   ].filter(Boolean);
   return [
     `Registrar: ${nameOf(record, "registrar") || "not named"}`,
     ...(nameOf(record, "registrant") ? [`Owner: ${nameOf(record, "registrant")}`] : []),
     `Registered ${day(dates.registration)}, last changed ${day(dates["last changed"])}, expires ${day(dates.expiration)}`,
     `Status: ${some(status, 12) || "none"}`,
-    `Name servers: ${some(list(record.nameservers).map((server) => tidy(server?.ldhName, 100).toLowerCase()), 12) || "none"}`,
+    `Name servers: ${
+      some(
+        list(record.nameservers).map((server) => tidy(server?.ldhName, 100).toLowerCase()),
+        12,
+      ) || "none"
+    }`,
     `DNSSEC: ${record.secureDNS?.delegationSigned ? "signed" : "not signed"}`,
     ...notes,
   ].join("\n");
 }
 
 export function describeNetwork(address, record) {
-  const range = list(record.cidr0_cidrs).map((cidr) => tidy(`${cidr?.v4prefix ?? cidr?.v6prefix}/${cidr?.length}`, 60));
-  const owner = nameOf(record, "registrant") || nameOf(record, "administrative") || tidy(list(list(record.remarks)[0]?.description)[0], 100);
+  const range = list(record.cidr0_cidrs).map((cidr) =>
+    tidy(`${cidr?.v4prefix ?? cidr?.v6prefix}/${cidr?.length}`, 60),
+  );
+  const owner =
+    nameOf(record, "registrant") ||
+    nameOf(record, "administrative") ||
+    tidy(list(list(record.remarks)[0]?.description)[0], 100);
   return `${address} is in the network ${tidy(record.name, 80) || "without a name"} (${some(range, 3) || `${tidy(record.startAddress, 60)} to ${tidy(record.endAddress, 60)}`})${owner ? `, owned by ${owner}` : ""}${record.country ? `, ${tidy(record.country, 10)}` : ""}`;
 }
 
@@ -1271,7 +1692,9 @@ async function askRegistry(lookUp, domain) {
   const ending = domain.split(".").at(-1);
   const registries = await lookUp("https://data.iana.org/rdap/dns.json");
   const known = list(registries?.services).some((service) => list(service?.[0]).includes(ending));
-  return known ? `The registry does not know ${domain}, so it is probably not registered. Lead: then everybody can register it.` : `The registry of .${ending} does not offer this kind of lookup. Its website has a search page.`;
+  return known
+    ? `The registry does not know ${domain}, so it is probably not registered. Lead: then everybody can register it.`
+    : `The registry of .${ending} does not offer this kind of lookup. Its website has a search page.`;
 }
 
 // ------------------------------------------------------------- archive
@@ -1282,11 +1705,17 @@ const ARCHIVE_TIME = 60_000; // after this no further part of the list is fetche
 async function readArchive({ lookUp, memory, signal }, { domain, everyName, filter }) {
   const isFolder = filter.startsWith("/");
   const where = `${isFolder ? `url=${encodeURIComponent(domain + filter)}&matchType=prefix` : `url=${domain}&matchType=${everyName ? "domain" : "host"}`}&pageSize=10`;
-  const rule = filter && !isFolder ? `&filter=${encodeURIComponent(`original:(?i).*${filter.replace(/[.?+]/g, "\\$&")}.*`)}` : "";
+  const rule =
+    filter && !isFolder
+      ? `&filter=${encodeURIComponent(`original:(?i).*${filter.replace(/[.?+]/g, "\\$&")}.*`)}`
+      : "";
   const seen = { addresses: [], read: 0, parts: undefined, trouble: undefined };
   const ask = async (question, fits) => {
     const read = async () => {
-      const answer = await lookUp(`https://web.archive.org/cdx/search/cdx?${where}${question}`, { timeout: 30_000, max: 10_000_000 });
+      const answer = await lookUp(`https://web.archive.org/cdx/search/cdx?${where}${question}`, {
+        timeout: 30_000,
+        max: 10_000_000,
+      });
       if (!fits(answer)) throw new Error("web.archive.org sent something that cannot be read."); // an error page is not an empty list
       return answer;
     };
@@ -1300,7 +1729,10 @@ async function readArchive({ lookUp, memory, signal }, { domain, everyName, filt
   const until = Date.now() + ARCHIVE_TIME;
   seen.parts = await ask("&showNumPages=true", Number.isInteger);
   while (seen.read < seen.parts && Date.now() < until && seen.addresses.length < 20_000) {
-    const rows = await ask(`&page=${seen.read}&output=json&fl=original&filter=!statuscode:404&collapse=urlkey${rule}`, Array.isArray);
+    const rows = await ask(
+      `&page=${seen.read}&output=json&fl=original&filter=!statuscode:404&collapse=urlkey${rule}`,
+      Array.isArray,
+    );
     if (!rows) break;
     seen.addresses.push(...rows.slice(1).map((row) => row?.[0])); // the first row names the columns
     seen.read++;
@@ -1312,12 +1744,25 @@ const JUNK = /https?:\/|%(?:22|27|3c|3e|5b|5d|7b|7d|60)|["'<>[\]{}`$|\\]/i; // p
 const BORING = /\.(?:png|jpe?g|gif|svg|ico|webp|css|woff2?|ttf|eot|mp[34]|webm|avif)$/i;
 // What is worth trying again: title, what the path looks like.
 const INTERESTING = [
-  ["Files that may not be meant for the public", /\.(?:bak|old|orig|save|sw[op]|sql|sqlite3?|db|mdb|dump|tar|tgz|gz|bz2|zip|rar|7z|env|ini|conf|config|cfg|log|pem|key|p12|pfx|htpasswd|git|svn|ya?ml|toml|csv|xlsx?|docx?)(?:$|\/|~)|\/\.(?:git|svn|env|aws|ssh)/i],
-  ["Admin and sign-in", /\/(?:[\w-]{0,20}admin[\w-]{0,20}|manage(?:r|ment)?|console|dashboard|log-?in|sign-?in|phpmyadmin|cpanel|backend|controlpanel|wp-login\.php)(?:$|[/.])/i],
-  ["APIs", /\/(?:api|apis|graphql|rest|swagger|openapi|wsdl|soap|odata|rpc|xmlrpc\.php|actuator|v\d{1,2})(?:$|[/.-])/i],
-  ["Tests and leftovers", /\/(?:tests?|testing|dev|staging|beta|old|backups?|debug|temp|tmp|phpinfo\.php|info\.php|server-status|examples?|demo)(?:$|[/.])/i],
+  [
+    "Files that may not be meant for the public",
+    /\.(?:bak|old|orig|save|sw[op]|sql|sqlite3?|db|mdb|dump|tar|tgz|gz|bz2|zip|rar|7z|env|ini|conf|config|cfg|log|pem|key|p12|pfx|htpasswd|git|svn|ya?ml|toml|csv|xlsx?|docx?)(?:$|\/|~)|\/\.(?:git|svn|env|aws|ssh)/i,
+  ],
+  [
+    "Admin and sign-in",
+    /\/(?:[\w-]{0,20}admin[\w-]{0,20}|manage(?:r|ment)?|console|dashboard|log-?in|sign-?in|phpmyadmin|cpanel|backend|controlpanel|wp-login\.php)(?:$|[/.])/i,
+  ],
+  [
+    "APIs",
+    /\/(?:api|apis|graphql|rest|swagger|openapi|wsdl|soap|odata|rpc|xmlrpc\.php|actuator|v\d{1,2})(?:$|[/.-])/i,
+  ],
+  [
+    "Tests and leftovers",
+    /\/(?:tests?|testing|dev|staging|beta|old|backups?|debug|temp|tmp|phpinfo\.php|info\.php|server-status|examples?|demo)(?:$|[/.])/i,
+  ],
 ];
-const TELLING = /^(?:url|uri|u|link|src|source|dest|destination|target|redirect(?:_?ur[il])?|return(?:_?(?:to|url))?|next|continue|goto|out|view|file|filename|path|dir|folder|page|template|include|doc|document|load|read|cmd|exec|command|run|query|search|q|s|id|uid|user(?:_?id)?|account|order|key|token|debug|callback|jsonp|lang|xml|data)$/i;
+const TELLING =
+  /^(?:url|uri|u|link|src|source|dest|destination|target|redirect(?:_?ur[il])?|return(?:_?(?:to|url))?|next|continue|goto|out|view|file|filename|path|dir|folder|page|template|include|doc|document|load|read|cmd|exec|command|run|query|search|q|s|id|uid|user(?:_?id)?|account|order|key|token|debug|callback|jsonp|lang|xml|data)$/i;
 
 /** Addresses from the archive, one entry per page, with the names of its parameters but never their values. */
 export async function groupPages(addresses, includes) {
@@ -1337,14 +1782,18 @@ export async function groupPages(addresses, includes) {
     }
     const page = tidy(url.hostname + url.pathname, 200);
     if (!pages.has(page)) pages.set(page, new Set());
-    for (const name of url.searchParams.keys()) if (pages.get(page).size < 20) pages.get(page).add(tidy(name.replace(/^amp;/, ""), 40));
+    for (const name of url.searchParams.keys())
+      if (pages.get(page).size < 20) pages.get(page).add(tidy(name.replace(/^amp;/, ""), 40));
   }
   return { pages, outside, junk };
 }
 
 /** Pages that differ only in numbers take one line. */
 const families = (pages) =>
-  [...Map.groupBy(pages, ([page]) => page.replace(/\d+/g, "0")).values()].map(([[page, names], ...others]) => `${page}${names.size ? ` ? ${[...names].join(", ")}` : ""}${others.length ? ` (and ${others.length} more that differ only in numbers)` : ""}`);
+  [...Map.groupBy(pages, ([page]) => page.replace(/\d+/g, "0")).values()].map(
+    ([[page, names], ...others]) =>
+      `${page}${names.size ? ` ? ${[...names].join(", ")}` : ""}${others.length ? ` (and ${others.length} more that differ only in numbers)` : ""}`,
+  );
 
 // ---------------------------------------------------------------- tools
 
@@ -1352,14 +1801,17 @@ export default {
   id: "recon",
   name: "Map a target",
   icon: "target",
-  about: "Finds out what a target offers: names, ports, encryption, technology. Only hosts in the scope of an engagement.",
+  about:
+    "Finds out what a target offers: names, ports, encryption, technology. Only hosts in the scope of an engagement.",
   when: ({ engagement }) => (engagement ? "always" : "off"),
   tools: [
     {
       id: "check_ports",
       name: "Check ports",
-      about: "Finds the open TCP ports of a host in scope, gently. If you like, it also lets each service say what it is.",
-      description: "Check which TCP ports are open on one in-scope host. Use this instead of nmap, which gives false results in this sandbox. With banners it also reads each service's greeting, or asks one harmless question, to name the service and its version.",
+      about:
+        "Finds the open TCP ports of a host in scope, gently. If you like, it also lets each service say what it is.",
+      description:
+        "Check which TCP ports are open on one in-scope host. Use this instead of nmap, which gives false results in this sandbox. With banners it also reads each service's greeting, or asks one harmless question, to name the service and its version.",
       input: {
         host: { type: "string" },
         ports: { type: "string", description: "For example 22,80,443,8000-8100" },
@@ -1371,7 +1823,8 @@ export default {
       expect: /Checked 104 TCP ports/,
       shown: ({ host, ports, banners }) => `${host} ${ports}${banners ? " with banners" : ""}`,
       async run({ host: given, ports: wanted, banners }, { target, signal }) {
-        if (target.engagement.passive) throw new No("This engagement is look-only. Port checks are not allowed.");
+        if (target.engagement.passive)
+          throw new No("This engagement is look-only. Port checks are not allowed.");
         const { host } = readPlace(given);
         const found = await target.addresses(host);
         // Programs on this computer often listen on only one of the two addresses that "localhost" stands for.
@@ -1381,32 +1834,72 @@ export default {
         const states = new Map();
         for (let i = 0; i < ports.length; i += AT_ONCE) {
           signal?.throwIfAborted();
-          await Promise.all(ports.slice(i, i + AT_ONCE).map(async (port) => {
-            const all = await Promise.all(checked.map((one) => knock(one.address, port)));
-            states.set(port, ["open", "closed"].find((state) => all.includes(state)) ?? all[0]);
-          }));
+          await Promise.all(
+            ports.slice(i, i + AT_ONCE).map(async (port) => {
+              const all = await Promise.all(checked.map((one) => knock(one.address, port)));
+              states.set(port, ["open", "closed"].find((state) => all.includes(state)) ?? all[0]);
+            }),
+          );
         }
-        const [open, silent] = ["open", "silent"].map((state) => ports.filter((port) => states.get(port) === state));
-        const asked = banners ? await inTurn(open.slice(0, INTRODUCED), 6, signal, (port) => introduce(target, host, port).catch((error) => ({ says: `it did not answer (${tidy(error.message, 80)})` }))) : [];
+        const [open, silent] = ["open", "silent"].map((state) =>
+          ports.filter((port) => states.get(port) === state),
+        );
+        const asked = banners
+          ? await inTurn(open.slice(0, INTRODUCED), 6, signal, (port) =>
+              introduce(target, host, port).catch((error) => ({
+                says: `it did not answer (${tidy(error.message, 80)})`,
+              })),
+            )
+          : [];
         const lines = open.map((port, n) => describePort(port, asked[n])).filter(Boolean);
         return [
           `${host} (${address}): ${open.length ? `open: ${open.join(", ")}` : "none open"}. Checked ${ports.length} TCP ports.`,
-          ...(others.length ? [`It also leads to ${some(others.map((other) => other.address), 5)}. Only the first address was checked; services can differ.`] : []),
-          ...(open.length > 100 && open.length > ports.length * 0.9 ? ["Almost every port is open. Then a firewall or proxy usually answers for all of them, and this list proves little."] : []),
+          ...(others.length
+            ? [
+                `It also leads to ${some(
+                  others.map((other) => other.address),
+                  5,
+                )}. Only the first address was checked; services can differ.`,
+              ]
+            : []),
+          ...(open.length > 100 && open.length > ports.length * 0.9
+            ? [
+                "Almost every port is open. Then a firewall or proxy usually answers for all of them, and this list proves little.",
+              ]
+            : []),
           ...lines.slice(0, 60),
-          ...(lines.length > 60 ? [`… and ${lines.length - 60} more. Check fewer ports at once to see them.`] : []),
-          ...(lines.length && !banners ? ["The names are guesses from the port numbers. Set banners to true to ask the services."] : []),
-          ...(silent.length ? [`No answer, probably because of a firewall: ${some(ranges(silent), 20)}`] : []),
-          ...(asked.some(({ name }) => name) ? ["Look up versions with search_vulnerabilities. They can be faked, or fixed without a new number."] : []),
+          ...(lines.length > 60
+            ? [`… and ${lines.length - 60} more. Check fewer ports at once to see them.`]
+            : []),
+          ...(lines.length && !banners
+            ? ["The names are guesses from the port numbers. Set banners to true to ask the services."]
+            : []),
+          ...(silent.length
+            ? [`No answer, probably because of a firewall: ${some(ranges(silent), 20)}`]
+            : []),
+          ...(asked.some(({ name }) => name)
+            ? [
+                "Look up versions with search_vulnerabilities. They can be faked, or fixed without a new number.",
+              ]
+            : []),
         ].join("\n");
       },
     },
     {
       id: "dns_records",
       name: "Read DNS records",
-      about: "Shows what the public DNS entries of a name say and points out mistakes, such as internal addresses or entries that lead nowhere.",
-      description: "Read the DNS records of an in-scope name: A, AAAA, CNAME, MX, NS, TXT, SOA, CAA, common SRV services and DNSSEC (DS), or the name behind an address (PTR). Points out wildcard DNS, aliases and servers that do not exist, internal addresses and a missing CAA record. Only DNS servers are contacted.",
-      input: { name: { type: "string", description: "A name or an IP address" }, types: { type: "array", items: { type: "string" }, description: `Only some of ${RECORDS.join(", ")}; all by default` } },
+      about:
+        "Shows what the public DNS entries of a name say and points out mistakes, such as internal addresses or entries that lead nowhere.",
+      description:
+        "Read the DNS records of an in-scope name: A, AAAA, CNAME, MX, NS, TXT, SOA, CAA, common SRV services and DNSSEC (DS), or the name behind an address (PTR). Points out wildcard DNS, aliases and servers that do not exist, internal addresses and a missing CAA record. Only DNS servers are contacted.",
+      input: {
+        name: { type: "string", description: "A name or an IP address" },
+        types: {
+          type: "array",
+          items: { type: "string" },
+          description: `Only some of ${RECORDS.join(", ")}; all by default`,
+        },
+      },
       required: ["name"],
       reach: "target",
       passive: true,
@@ -1416,36 +1909,71 @@ export default {
         const host = scopedName(target, name);
         const resolver = resolverOf(memory);
         if (net.isIP(host)) return reverse(resolver, host);
-        const asked = String(types ?? "").toUpperCase().match(/[A-Z]+/g) ?? RECORDS;
+        const asked =
+          String(types ?? "")
+            .toUpperCase()
+            .match(/[A-Z]+/g) ?? RECORDS;
         const wrong = asked.find((type) => !RECORDS.includes(type));
         if (wrong) throw new No(`"${tidy(wrong, 20)}" is not one of the types ${RECORDS.join(", ")}.`);
-        const seen = await lookAtDns(resolver, host, RECORDS.filter((type) => asked.includes(type)));
+        const seen = await lookAtDns(
+          resolver,
+          host,
+          RECORDS.filter((type) => asked.includes(type)),
+        );
         const answers = Object.entries(seen.answers);
         const failed = answers.filter(([, answer]) => answer.failed);
-        if (failed.length && failed.length === answers.length) throw new Error(`No DNS server answered (${failed[0][1].failed}). Try again later.`);
+        if (failed.length && failed.length === answers.length)
+          throw new Error(`No DNS server answered (${failed[0][1].failed}). Try again later.`);
         const own = answers.filter(([type]) => type !== "CAA" && type !== "SRV"); // the others ask for more than this name
-        if (own.length && own.every(([, { gone }]) => gone) && !seen.chain.length) return `${host} does not exist in DNS.`;
-        const lines = answers.filter(([, { found }]) => found.length).map(([type, { found, name: from }]) => {
-          const shown = type === "CNAME" ? [seen.chain.map((alias) => tidy(alias)).join(" -> ")] : found.map((record) => WRITTEN[type]?.(record) ?? tidy(record)).map((line) => tidy(line, 320));
-          return `${type}${from && from !== host ? ` (from ${from})` : ""}: ${some(shown, MANY, type === "A" || type === "AAAA" ? ", " : "\n  ")}`;
-        });
-        const nothing = answers.filter(([, { found, failed: why }]) => !found.length && !why).map(([type]) => type);
+        if (own.length && own.every(([, { gone }]) => gone) && !seen.chain.length)
+          return `${host} does not exist in DNS.`;
+        const lines = answers
+          .filter(([, { found }]) => found.length)
+          .map(([type, { found, name: from }]) => {
+            const shown =
+              type === "CNAME"
+                ? [seen.chain.map((alias) => tidy(alias)).join(" -> ")]
+                : found
+                    .map((record) => WRITTEN[type]?.(record) ?? tidy(record))
+                    .map((line) => tidy(line, 320));
+            return `${type}${from && from !== host ? ` (from ${from})` : ""}: ${some(shown, MANY, type === "A" || type === "AAAA" ? ", " : "\n  ")}`;
+          });
+        const nothing = answers
+          .filter(([, { found, failed: why }]) => !found.length && !why)
+          .map(([type]) => type);
         return [
           host,
           ...lines,
-          ...(asked.includes("DS") ? [`DNSSEC: ${seen.signed === undefined ? "unknown, because the DNS server does not say" : `${registered(host)} is ${seen.signed ? "signed" : "not signed"}`}`] : []),
+          ...(asked.includes("DS")
+            ? [
+                `DNSSEC: ${seen.signed === undefined ? "unknown, because the DNS server does not say" : `${registered(host)} is ${seen.signed ? "signed" : "not signed"}`}`,
+              ]
+            : []),
           ...(nothing.length ? [`No records: ${nothing.join(", ")}`] : []),
-          ...(failed.length ? [`No answer: ${failed.map(([type, { failed: why }]) => `${type} (${why})`).join(", ")}`] : []),
+          ...(failed.length
+            ? [`No answer: ${failed.map(([type, { failed: why }]) => `${type} (${why})`).join(", ")}`]
+            : []),
           block("Worth a look:", await dnsNotes(resolver, host, seen)),
-        ].filter(Boolean).join("\n");
+        ]
+          .filter(Boolean)
+          .join("\n");
       },
     },
     {
       id: "check_email_security",
       name: "Check mail protection",
-      about: "Says in plain words whether others could send mail in a domain's name. It reads public entries and sends no mail.",
-      description: "Check whether mail from an in-scope domain can be forged: SPF with its 10 lookup limit, DMARC policy, DKIM keys under common selectors, MTA-STS, TLS reports and mail servers. Starts with the verdict and lists what is weak. Sends no mail.",
-      input: { domain: { type: "string", description: "The part after the @" }, selectors: { type: "array", items: { type: "string" }, description: "More DKIM selectors to try, from the s= in a DKIM-Signature header" } },
+      about:
+        "Says in plain words whether others could send mail in a domain's name. It reads public entries and sends no mail.",
+      description:
+        "Check whether mail from an in-scope domain can be forged: SPF with its 10 lookup limit, DMARC policy, DKIM keys under common selectors, MTA-STS, TLS reports and mail servers. Starts with the verdict and lists what is weak. Sends no mail.",
+      input: {
+        domain: { type: "string", description: "The part after the @" },
+        selectors: {
+          type: "array",
+          items: { type: "string" },
+          description: "More DKIM selectors to try, from the s= in a DKIM-Signature header",
+        },
+      },
       required: ["domain"],
       reach: "target",
       rare: true,
@@ -1456,7 +1984,10 @@ export default {
         const domain = scopedName(target, given);
         if (net.isIP(domain)) throw new No("Give the domain that stands after the @, not an address.");
         const resolver = resolverOf(memory);
-        const more = list(selectors).map((name) => String(name).toLowerCase()).filter((name) => NAME.test(name)).slice(0, 30);
+        const more = list(selectors)
+          .map((name) => String(name).toLowerCase())
+          .filter((name) => NAME.test(name))
+          .slice(0, 30);
         const probe = randomBytes(6).toString("hex"); // a wildcard record would answer for every selector
         const [mx, spf, dmarc, sts, reports, keys] = await Promise.all([
           dig(resolver, domain, "MX"),
@@ -1466,25 +1997,38 @@ export default {
           textOf(resolver, `_smtp._tls.${domain}`, "v=tlsrptv1"),
           inTurn([...new Set([probe, ...more, ...SELECTORS])], 10, signal, async (selector) => {
             const { found, failed } = await dig(resolver, `${selector}._domainkey.${domain}`, "TXT");
-            return { failed, key: found.map((chunks) => describeDkim(selector, chunks.join(""))).find(Boolean) };
+            return {
+              failed,
+              key: found.map((chunks) => describeDkim(selector, chunks.join(""))).find(Boolean),
+            };
           }),
         ]);
-        if (mx.failed && spf.failed && dmarc.failed) throw new Error(`No DNS server answered (${mx.failed}). Try again later.`);
+        if (mx.failed && spf.failed && dmarc.failed)
+          throw new Error(`No DNS server answered (${mx.failed}). Try again later.`);
         const [answer, why] = canForge(spf, dmarc);
         const [below, whyBelow] = canForge(spf, dmarc, true);
         const [everywhere, ...tried] = keys;
         const found = tried.flatMap(({ key }) => key ?? []);
         const unanswered = tried.filter(({ failed }) => failed).length;
         const noMail = mx.found.length === 1 && !mx.found[0].exchange;
-        const servers = mx.found.toSorted((a, b) => a.priority - b.priority).map((record) => tidy(WRITTEN.MX(record)));
+        const servers = mx.found
+          .toSorted((a, b) => a.priority - b.priority)
+          .map((record) => tidy(WRITTEN.MX(record)));
         const reportsTo = tidy([dmarc.rua, dmarc.ruf].filter(Boolean).join(", "), 200);
         const notes = [
           ...spf.notes,
           spf.record && spf.ends === "?" && "SPF ends with ?all, which says nothing about other servers.",
           spf.record && !spf.ends && "SPF does not say what to do with other servers. End it with -all.",
-          !spf.record && !spf.failed && "There is no SPF record. Add one that lists your senders and ends with -all.",
-          dmarc.record && !dmarc.rua && !noMail && "DMARC sends no reports (rua), so nobody notices forged mail.",
-          noMail && !(answer === "Hardly" && spf.ends === "-") && "The domain takes no mail. Then SPF \"v=spf1 -all\" and DMARC \"p=reject\" would stop forgery completely.",
+          !spf.record &&
+            !spf.failed &&
+            "There is no SPF record. Add one that lists your senders and ends with -all.",
+          dmarc.record &&
+            !dmarc.rua &&
+            !noMail &&
+            "DMARC sends no reports (rua), so nobody notices forged mail.",
+          noMail &&
+            !(answer === "Hardly" && spf.ends === "-") &&
+            'The domain takes no mail. Then SPF "v=spf1 -all" and DMARC "p=reject" would stop forgery completely.',
         ].filter(Boolean);
         return [
           `Can others send mail as ${domain}? ${answer}: ${why}.`,
@@ -1497,15 +2041,26 @@ export default {
           `MTA-STS: ${noMail ? "not needed without mail servers" : sts}`,
           `TLS reports: ${noMail ? "not needed" : reports.failed ? `no answer (${reports.failed})` : reports.records.length ? tidy(reports.records[0]) : "none"}`,
           block("Worth a look:", notes),
-        ].join("\n").trim();
+        ]
+          .join("\n")
+          .trim();
       },
     },
     {
       id: "find_subdomains",
       name: "Find subdomains",
-      about: "Collects names below a domain from public lists of certificates and by trying common words, and shows where they lead.",
-      description: "Find names below an in-scope domain: public certificate lists (crt.sh, Cert Spotter) and about 200 common words tried in DNS. Shows which exist, where they lead, which are outside the scope (never contact those), and aliases that somebody else could take over. Can take a minute.",
-      input: { domain: { type: "string" }, words: { type: "array", items: { type: "string" }, description: "More names to try, for example api-v2 or eu.dev" } },
+      about:
+        "Collects names below a domain from public lists of certificates and by trying common words, and shows where they lead.",
+      description:
+        "Find names below an in-scope domain: public certificate lists (crt.sh, Cert Spotter) and about 200 common words tried in DNS. Shows which exist, where they lead, which are outside the scope (never contact those), and aliases that somebody else could take over. Can take a minute.",
+      input: {
+        domain: { type: "string" },
+        words: {
+          type: "array",
+          items: { type: "string" },
+          description: "More names to try, for example api-v2 or eu.dev",
+        },
+      },
       required: ["domain"],
       reach: "target",
       rare: true,
@@ -1519,48 +2074,110 @@ export default {
         const domain = scopedName(target, given);
         if (net.isIP(domain)) throw new No("Give a domain, not an address.");
         const resolver = resolverOf(memory);
-        const own = list(words).slice(0, 500).map((word) => String(word).trim().toLowerCase());
+        const own = list(words)
+          .slice(0, 500)
+          .map((word) => String(word).trim().toLowerCase());
         const wrong = own.find((word) => !NAME.test(`${word}.${domain}`));
         if (wrong !== undefined) throw new No(`"${tidy(wrong, 60)}" cannot be part of a name.`);
-        const [wildcard, { names: listed, said }] = await Promise.all([wildcardOf(resolver, domain), fromCertificates(context, domain)]);
-        const tried = [...new Set([...own, ...WORDS])].map((word) => `${word}.${domain}`).filter((name) => !listed.has(name) && target.includes(name));
-        const [inside, outside] = [true, false].map((wanted) => [...listed].filter((name) => target.includes(name) === wanted));
+        const [wildcard, { names: listed, said }] = await Promise.all([
+          wildcardOf(resolver, domain),
+          fromCertificates(context, domain),
+        ]);
+        const tried = [...new Set([...own, ...WORDS])]
+          .map((word) => `${word}.${domain}`)
+          .filter((name) => !listed.has(name) && target.includes(name));
+        const [inside, outside] = [true, false].map((wanted) =>
+          [...listed].filter((name) => target.includes(name) === wanted),
+        );
         const all = [...inside.slice(0, LOOKED_UP), ...tried];
         const pause = 1500 / target.pace.perSecond; // ten at a time, so about 60 names a second at the usual pace
         const until = Date.now() + NAME_TIME;
-        const results = (await inTurn(all, 10, signal, async (name) => (Date.now() < until ? (await Promise.all([follow(resolver, name), sleep(pause)]))[0] : undefined))).filter(Boolean);
+        const results = (
+          await inTurn(all, 10, signal, async (name) =>
+            Date.now() < until ? (await Promise.all([follow(resolver, name), sleep(pause)]))[0] : undefined,
+          )
+        ).filter(Boolean);
         // With a wildcard, a guessed name proves nothing if it only leads where every name does.
-        const real = results.filter((entry) => listed.has(entry.name) || (!wildcard.unknown && !wildcard.explains(entry)));
+        const real = results.filter(
+          (entry) => listed.has(entry.name) || (!wildcard.unknown && !wildcard.explains(entry)),
+        );
         const alive = real.filter(({ addresses }) => addresses.length);
         const dead = real.filter((entry) => entry.dead);
-        const failed = results.filter((entry) => entry.failed && !entry.addresses.length).map(({ name }) => name);
-        const rest = real.filter((entry) => !entry.addresses.length && !entry.dead && !entry.failed && listed.has(entry.name));
-        if (failed.length && failed.length === results.length) throw new Error("No DNS server answered. Try again later.");
-        const broken = [...(wildcard.dead ? [[`every unknown name below ${domain}`, wildcard.dead]] : []), ...dead.map(({ name, chain }) => [name, chain.at(-1)])];
-        const claims = await inTurn(broken.slice(0, 100), 10, signal, ([name, alias]) => deadAlias(resolver, name, alias));
-        const [free, leftovers] = [true, false].map((wanted) => claims.filter(({ isFree }) => isFree === wanted).map(({ text }) => text));
+        const failed = results
+          .filter((entry) => entry.failed && !entry.addresses.length)
+          .map(({ name }) => name);
+        const rest = real.filter(
+          (entry) => !entry.addresses.length && !entry.dead && !entry.failed && listed.has(entry.name),
+        );
+        if (failed.length && failed.length === results.length)
+          throw new Error("No DNS server answered. Try again later.");
+        const broken = [
+          ...(wildcard.dead ? [[`every unknown name below ${domain}`, wildcard.dead]] : []),
+          ...dead.map(({ name, chain }) => [name, chain.at(-1)]),
+        ];
+        const claims = await inTurn(broken.slice(0, 100), 10, signal, ([name, alias]) =>
+          deadAlias(resolver, name, alias),
+        );
+        const [free, leftovers] = [true, false].map((wanted) =>
+          claims.filter(({ isFree }) => isFree === wanted).map(({ text }) => text),
+        );
         return [
           `${domain}: ${count(alive.length, "name")} in scope with an address, ${free.length} possibly free to take over, ${outside.length} outside the scope.`,
           `Sources: ${said.join("; ")}; ${tried.length ? `${tried.length} common words tried in DNS` : `no words tried, because names below ${domain} are not in scope`}.`,
-          ...(wildcard.exists && !wildcard.dead ? [`Wildcard DNS: every name below ${domain} leads to ${wildcard.leadsTo}. Names that were only guessed and lead there are left out.`] : []),
-          ...(inside.length > LOOKED_UP ? [`Only ${LOOKED_UP} of ${inside.length} names from certificates were looked up. Ask for a part, such as dev.${domain}, to see the others.`] : []),
-          ...(wildcard.unknown ? ["DNS did not answer the check for wildcard records, so names that were only guessed are left out. Try again later."] : []),
-          ...(results.length < all.length ? [`DNS was so slow that ${count(all.length - results.length, "name")} could not be looked up. Try again later.`] : []),
-          ...(failed.length ? [`No answer from DNS for ${count(failed.length, "name")}: ${some(failed, 20)}`] : []),
+          ...(wildcard.exists && !wildcard.dead
+            ? [
+                `Wildcard DNS: every name below ${domain} leads to ${wildcard.leadsTo}. Names that were only guessed and lead there are left out.`,
+              ]
+            : []),
+          ...(inside.length > LOOKED_UP
+            ? [
+                `Only ${LOOKED_UP} of ${inside.length} names from certificates were looked up. Ask for a part, such as dev.${domain}, to see the others.`,
+              ]
+            : []),
+          ...(wildcard.unknown
+            ? [
+                "DNS did not answer the check for wildcard records, so names that were only guessed are left out. Try again later.",
+              ]
+            : []),
+          ...(results.length < all.length
+            ? [
+                `DNS was so slow that ${count(all.length - results.length, "name")} could not be looked up. Try again later.`,
+              ]
+            : []),
+          ...(failed.length
+            ? [`No answer from DNS for ${count(failed.length, "name")}: ${some(failed, 20)}`]
+            : []),
           block("Strangers may take over:", free.slice(0, 30)),
           block("In scope:", alive.slice(0, 80).map(describeName)),
-          ...(alive.length > 80 ? [`More of them: ${some(alive.slice(80).map(({ name }) => name), 200)}`] : []),
+          ...(alive.length > 80
+            ? [
+                `More of them: ${some(
+                  alive.slice(80).map(({ name }) => name),
+                  200,
+                )}`,
+              ]
+            : []),
           block("Broken aliases:", leftovers.slice(0, 20)),
-          ...(rest.length ? [`\nIn certificates, but without an address now: ${some(rest.map(({ name }) => name), 60)}`] : []),
+          ...(rest.length
+            ? [
+                `\nIn certificates, but without an address now: ${some(
+                  rest.map(({ name }) => name),
+                  60,
+                )}`,
+              ]
+            : []),
           ...(outside.length ? [`\nOutside the scope, do not touch: ${some(outside, 60)}`] : []),
-        ].filter(Boolean).join("\n");
+        ]
+          .filter(Boolean)
+          .join("\n");
       },
     },
     {
       id: "inspect_tls",
       name: "Check encryption",
       about: "Looks at a server's certificate and at the versions of TLS and the ciphers it accepts.",
-      description: "Inspect TLS on an in-scope host and port: certificate, chain, names, days left, trust, accepted versions (SSL 3.0 to TLS 1.3) with the cipher chosen, weak ciphers, OCSP stapling and HSTS. About a dozen short connections. For ports that speak TLS from the start, so not for STARTTLS on 25, 143 or 587.",
+      description:
+        "Inspect TLS on an in-scope host and port: certificate, chain, names, days left, trust, accepted versions (SSL 3.0 to TLS 1.3) with the cipher chosen, weak ciphers, OCSP stapling and HSTS. About a dozen short connections. For ports that speak TLS from the start, so not for STARTTLS on 25, 143 or 587.",
       input: { host: { type: "string" }, port: { type: "integer", description: "443 by default" } },
       required: ["host"],
       reach: "target",
@@ -1569,40 +2186,104 @@ export default {
       shown: ({ host, port }) => `${host}${port ? ` ${port}` : ""}`,
       async run({ host: place, port: given }, { target }) {
         const { host, port = 443 } = { ...readPlace(place), ...(given && { port: Number(given) }) };
-        if (!Number.isInteger(port) || port < 1 || port > 65535) throw new No("The port is a number from 1 to 65535.");
+        if (!Number.isInteger(port) || port < 1 || port > 65535)
+          throw new No("The port is a number from 1 to 65535.");
         const [{ address }, ...others] = await target.addresses(host);
         const at = `${net.isIPv6(host) ? `[${host}]` : host}:${port}`;
         const first = await offer(target, host, port, 0x0303, EVERYDAY).catch((error) => {
-          if (error.code === "ECONNREFUSED") throw new No(`Nothing listens on ${at} (${address}).${others.length ? ` The name also leads to ${some(others.map((other) => other.address), 5)}, which was not tried.` : ""}`);
+          if (error.code === "ECONNREFUSED")
+            throw new No(
+              `Nothing listens on ${at} (${address}).${
+                others.length
+                  ? ` The name also leads to ${some(
+                      others.map((other) => other.address),
+                      5,
+                    )}, which was not tried.`
+                  : ""
+              }`,
+            );
           throw error;
         });
-        if (first.alien) return `${at} (${address}) does not speak TLS. Something else answered, such as a web server without encryption, or a mail server that switches with STARTTLS.`;
-        if (first.silent) throw new Error(`${at} (${address}) accepts connections but did not answer a TLS greeting. Try again later, or another port.`);
+        if (first.alien)
+          return `${at} (${address}) does not speak TLS. Something else answered, such as a web server without encryption, or a mail server that switches with STARTTLS.`;
+        if (first.silent)
+          throw new Error(
+            `${at} (${address}) accepts connections but did not answer a TLS greeting. Try again later, or another port.`,
+          );
         const normal = await shake(target, host, port);
-        const latest = normal.version === "TLSv1.3" ? normal : await shake(target, host, port, { minVersion: "TLSv1.3", maxVersion: "TLSv1.3" });
-        const offers = await offerAll(target, host, port, [...OLDER.map(([version, name]) => ({ name, version, numbers: EVERYDAY })), ...WEAK.map(([name, list, meaning]) => ({ name, meaning, version: 0x0303, numbers: list.map(([number]) => number) }))]);
-        const [older, weak] = [[{ ...first, name: "TLS 1.2", asked: 0x0303 }, ...offers.slice(0, OLDER.length)], offers.slice(OLDER.length)];
+        const latest =
+          normal.version === "TLSv1.3"
+            ? normal
+            : await shake(target, host, port, { minVersion: "TLSv1.3", maxVersion: "TLSv1.3" });
+        const offers = await offerAll(target, host, port, [
+          ...OLDER.map(([version, name]) => ({ name, version, numbers: EVERYDAY })),
+          ...WEAK.map(([name, list, meaning]) => ({
+            name,
+            meaning,
+            version: 0x0303,
+            numbers: list.map(([number]) => number),
+          })),
+        ]);
+        const [older, weak] = [
+          [{ ...first, name: "TLS 1.2", asked: 0x0303 }, ...offers.slice(0, OLDER.length)],
+          offers.slice(OLDER.length),
+        ];
         const isWeb = !/ over TLS$/.test(BY_PORT.get(port)) && !offers.at(-1).silent;
-        const head = isWeb && await target.request(`https://${at}/`, { method: "HEAD", timeout: 5000, max: 1000 }).catch(() => undefined);
+        const head =
+          isWeb &&
+          (await target
+            .request(`https://${at}/`, { method: "HEAD", timeout: 5000, max: 1000 })
+            .catch(() => undefined));
 
-        const versions = [{ name: "TLS 1.3", accepted: !latest.error, cipher: latest.cipher }, ...older.map((seen) => ({ ...seen, accepted: seen.version === seen.asked, cipher: SUITE_NAMES.get(seen.suite) }))];
+        const versions = [
+          { name: "TLS 1.3", accepted: !latest.error, cipher: latest.cipher },
+          ...older.map((seen) => ({
+            ...seen,
+            accepted: seen.version === seen.asked,
+            cipher: SUITE_NAMES.get(seen.suite),
+          })),
+        ];
         const accepted = versions.filter((version) => version.accepted);
-        if (!accepted.length && normal.error) throw new Error(`${at} (${address}) speaks TLS, but no handshake worked (${tidy(normal.error.code ?? normal.error.message, 80)}).`);
+        if (!accepted.length && normal.error)
+          throw new Error(
+            `${at} (${address}) speaks TLS, but no handshake worked (${tidy(normal.error.code ?? normal.error.message, 80)}).`,
+          );
         const unclear = [...older, ...weak].filter(({ silent }) => silent).map(({ name }) => name);
         const holes = weak.filter(({ suite }) => suite !== undefined);
-        const refused = weak.filter(({ suite, silent }) => suite === undefined && !silent).map(({ name }) => name);
+        const refused = weak
+          .filter(({ suite, silent }) => suite === undefined && !silent)
+          .map(({ name }) => name);
 
         const { trusted, why } = normal;
-        const chain = normal.certificate ? chainOf(normal.certificate) : first.certificates?.map(readCertificate).filter(Boolean) ?? [];
+        const chain = normal.certificate
+          ? chainOf(normal.certificate)
+          : (first.certificates?.map(readCertificate).filter(Boolean) ?? []);
         const named = chain.length > 0 && matches(chain[0], host);
-        const trust = normal.error ? "trust not checked, because this computer refuses such an old connection" : trusted ? "trusted by this computer" : "NOT trusted";
-        const stapled = first.stapled || normal.stapled ? "yes" : first.done ? "no" : "not seen, which proves little when a server only speaks TLS 1.3";
+        const trust = normal.error
+          ? "trust not checked, because this computer refuses such an old connection"
+          : trusted
+            ? "trusted by this computer"
+            : "NOT trusted";
+        const stapled =
+          first.stapled || normal.stapled
+            ? "yes"
+            : first.done
+              ? "no"
+              : "not seen, which proves little when a server only speaks TLS 1.3";
         const [hsts, hstsNote] = describeHsts(head);
         const notes = [
-          chain.length && !normal.error && !trusted && `This computer does not trust the certificate: ${DISTRUST[why] ?? UNKNOWN_ISSUER} (${tidy(why, 60)}).`,
+          chain.length &&
+            !normal.error &&
+            !trusted &&
+            `This computer does not trust the certificate: ${DISTRUST[why] ?? UNKNOWN_ISSUER} (${tidy(why, 60)}).`,
           chain.length && !named && `The certificate is not for ${host}, so browsers warn.`,
-          ...accepted.filter(({ name }) => /1\.[01]$|SSL/.test(name)).map(({ name }) => `It still accepts ${name}, which is outdated and has known weaknesses.`),
-          ...holes.map(({ name, suite, meaning }) => `It accepts ciphers with ${name}, such as ${SUITE_NAMES.get(suite)}: ${meaning}.`),
+          ...accepted
+            .filter(({ name }) => /1\.[01]$|SSL/.test(name))
+            .map(({ name }) => `It still accepts ${name}, which is outdated and has known weaknesses.`),
+          ...holes.map(
+            ({ name, suite, meaning }) =>
+              `It accepts ciphers with ${name}, such as ${SUITE_NAMES.get(suite)}: ${meaning}.`,
+          ),
           !accepted.some(({ name }) => name === "TLS 1.3") && "It does not offer TLS 1.3.",
           !net.isIP(host) && hstsNote,
         ].filter(Boolean);
@@ -1611,20 +2292,29 @@ export default {
           `Certificate: ${chain.length ? `${trust}, ${named ? "" : "NOT "}valid for ${host}` : "none seen"}`,
           ...(chain.length ? describeChain(chain) : []),
           `Accepted: ${accepted.map(({ name, cipher }) => `${name} (${cipher})`).join(", ")}`,
-          `Refused: ${versions.filter((version) => !version.accepted && !version.silent).map(({ name }) => name).join(", ") || "none"}`,
+          `Refused: ${
+            versions
+              .filter((version) => !version.accepted && !version.silent)
+              .map(({ name }) => name)
+              .join(", ") || "none"
+          }`,
           `Weak ciphers accepted: ${holes.map(({ name }) => name).join(", ") || "none"}${refused.length ? `. Refused: ${refused.join(", ")}` : ""}`,
           ...(unclear.length ? [`No answer in time for: ${unclear.join(", ")}`] : []),
           `OCSP stapling: ${stapled}`,
           hsts,
           block("Worth a look:", notes),
-        ].filter(Boolean).join("\n");
+        ]
+          .filter(Boolean)
+          .join("\n");
       },
     },
     {
       id: "detect_technology",
       name: "Detect technology",
-      about: "Recognizes the software behind a website by its headers, cookies, page and icon, and says how it knows.",
-      description: "Recognize servers, frameworks, CMS, JavaScript libraries, CDNs and firewalls of an in-scope website from headers, cookies, HTML, favicon and a few well-known files, with versions where visible. Shows the evidence for each. Sends 3 to 12 ordinary requests.",
+      about:
+        "Recognizes the software behind a website by its headers, cookies, page and icon, and says how it knows.",
+      description:
+        "Recognize servers, frameworks, CMS, JavaScript libraries, CDNs and firewalls of an in-scope website from headers, cookies, HTML, favicon and a few well-known files, with versions where visible. Shows the evidence for each. Sends 3 to 12 ordinary requests.",
       input: { url: { type: "string", description: "A page of the site, best the start page" } },
       required: ["url"],
       reach: "target",
@@ -1638,56 +2328,116 @@ export default {
         // A redirect may leave the scope. Then the redirect itself is all there is to see.
         let away;
         const page = await get(start, { follow: 4 }).catch((error) => {
-          if (!(error instanceof No)) throw new Error(`${tidy(start, 200)} did not answer (${tidy(error.message, 100)}). Check the address, or try ${start.startsWith("https:") ? "http://" : "https://"} instead.`);
+          if (!(error instanceof No))
+            throw new Error(
+              `${tidy(start, 200)} did not answer (${tidy(error.message, 100)}). Check the address, or try ${start.startsWith("https:") ? "http://" : "https://"} instead.`,
+            );
           if (!target.includes(URL.parse(start)?.hostname ?? "")) throw error;
           away = error.message;
           return get(start);
         });
-        const quiet = (url, options) => get(url, options).then((answer) => (answer.status === 200 ? answer.body : undefined), () => undefined);
+        const quiet = (url, options) =>
+          get(url, options).then(
+            (answer) => (answer.status === 200 ? answer.body : undefined),
+            () => undefined,
+          );
         const html = page.body.toString("utf8");
         const { scripts, generator, icon } = partsOf(html);
-        const [image, robots] = await Promise.all([quiet(URL.parse(icon || "/favicon.ico", page.url)?.href, { follow: 2, max: 300_000 }), quiet(new URL("/robots.txt", page.url).href, { max: 100_000 })]);
-        const hash = image?.length && !/^\s{0,50}<(?:!doctype|html)/i.test(image.subarray(0, 200).toString("latin1")) ? iconHash(image) : undefined;
-        const cookies = [page.headers["set-cookie"]].flat().filter(Boolean).map((cookie) => cookie.split("=")[0].trim());
+        const [image, robots] = await Promise.all([
+          quiet(URL.parse(icon || "/favicon.ico", page.url)?.href, { follow: 2, max: 300_000 }),
+          quiet(new URL("/robots.txt", page.url).href, { max: 100_000 }),
+        ]);
+        const hash =
+          image?.length && !/^\s{0,50}<(?:!doctype|html)/i.test(image.subarray(0, 200).toString("latin1"))
+            ? iconHash(image)
+            : undefined;
+        const cookies = [page.headers["set-cookie"]]
+          .flat()
+          .filter(Boolean)
+          .map((cookie) => cookie.split("=")[0].trim());
         const found = new Findings();
-        await matchSigns(found, page.headers, { cookie: cookies, generator, script: scripts, page: [html], robots: robots ? [robots.toString("utf8")] : [], icon: hash === undefined ? [] : [`${hash}`] });
+        await matchSigns(found, page.headers, {
+          cookie: cookies,
+          generator,
+          script: scripts,
+          page: [html],
+          robots: robots ? [robots.toString("utf8")] : [],
+          icon: hash === undefined ? [] : [`${hash}`],
+        });
         matchFiles(found, scripts, page.url);
         const unclear = found.list().filter(({ version }) => !version);
-        await Promise.all(unclear.filter(({ name }) => TELLS_VERSION[name]).slice(0, 4).map(async ({ name, kind }) => {
-          const [file, pattern] = TELLS_VERSION[name];
-          const version = pattern.exec((await quiet(new URL(file, page.url).href, { max: 200_000 }))?.toString("utf8") ?? "")?.[1];
-          if (version) found.add(name, { kind, version, evidence: `/${file}` });
-        }));
-        await Promise.all(unclear.filter(({ address }) => address).slice(0, 5).map(async ({ name, kind, address }) => {
-          const top = (await quiet(address, { max: 4000 }))?.subarray(0, 1000).toString("utf8") ?? "";
-          const version = /(?:\bv|version[: ]{1,3}|@|\bVersion )(\d{1,3}\.\d{1,4}\.\d{1,4})/i.exec(top)?.[1];
-          if (version) found.add(name, { kind, version, evidence: "the first lines of that file" });
-        }));
+        await Promise.all(
+          unclear
+            .filter(({ name }) => TELLS_VERSION[name])
+            .slice(0, 4)
+            .map(async ({ name, kind }) => {
+              const [file, pattern] = TELLS_VERSION[name];
+              const version = pattern.exec(
+                (await quiet(new URL(file, page.url).href, { max: 200_000 }))?.toString("utf8") ?? "",
+              )?.[1];
+              if (version) found.add(name, { kind, version, evidence: `/${file}` });
+            }),
+        );
+        await Promise.all(
+          unclear
+            .filter(({ address }) => address)
+            .slice(0, 5)
+            .map(async ({ name, kind, address }) => {
+              const top = (await quiet(address, { max: 4000 }))?.subarray(0, 1000).toString("utf8") ?? "";
+              const version = /(?:\bv|version[: ]{1,3}|@|\bVersion )(\d{1,3}\.\d{1,4}\.\d{1,4})/i.exec(
+                top,
+              )?.[1];
+              if (version) found.add(name, { kind, version, evidence: "the first lines of that file" });
+            }),
+        );
         const all = found.list();
-        const banners = ["server", "x-powered-by", "x-generator"].filter((name) => page.headers[name] && !all.some(({ evidence }) => evidence.some((line) => line.startsWith(`header ${name}:`)))).map((name) => `${name}: ${tidy(page.headers[name], 100)}`);
+        const banners = ["server", "x-powered-by", "x-generator"]
+          .filter(
+            (name) =>
+              page.headers[name] &&
+              !all.some(({ evidence }) => evidence.some((line) => line.startsWith(`header ${name}:`))),
+          )
+          .map((name) => `${name}: ${tidy(page.headers[name], 100)}`);
         const versioned = all.filter(({ version }) => version?.includes("."));
         return [
           `${page.url} answered ${page.status}${page.via.length ? ` after ${count(page.via.length, "redirect")}` : ""}`,
           ...(away ? [`It redirects to ${tidy(page.headers.location, 200)}. ${away}`] : []),
-          ...all.map(({ name, version, kind, evidence }) => `- ${name}${version ? ` ${version}` : ""} (${kind}): ${evidence.join("; ")}`),
+          ...all.map(
+            ({ name, version, kind, evidence }) =>
+              `- ${name}${version ? ` ${version}` : ""} (${kind}): ${evidence.join("; ")}`,
+          ),
           ...(all.length ? [] : ["Nothing of what it shows is in the table of signs."]),
           ...(banners.length ? [`Not recognized: ${banners.join("; ")}`] : []),
           ...(hash === undefined ? [] : [`Icon hash: ${hash} (the way Shodan counts)`]),
-          ...(scripts.some((src) => /\bpolyfill\.io\//i.test(src)) ? ["Lead: it loads code from polyfill.io, a domain that was sold and spread malware in 2024."] : []),
-          ...(versioned.length ? [`Next, look for known holes with search_vulnerabilities: ${some(versioned.map(({ name, version, npm }) => (npm ? `${npm} ${version} (npm)` : `${name} ${version}`)), 12)}. Versions can be faked, or fixed without a new number.`] : []),
+          ...(scripts.some((src) => /\bpolyfill\.io\//i.test(src))
+            ? ["Lead: it loads code from polyfill.io, a domain that was sold and spread malware in 2024."]
+            : []),
+          ...(versioned.length
+            ? [
+                `Next, look for known holes with search_vulnerabilities: ${some(
+                  versioned.map(({ name, version, npm }) =>
+                    npm ? `${npm} ${version} (npm)` : `${name} ${version}`,
+                  ),
+                  12,
+                )}. Versions can be faked, or fixed without a new number.`,
+              ]
+            : []),
         ].join("\n");
       },
     },
     {
       id: "who_owns",
       name: "Who owns it",
-      about: "Asks the public registries who registered a domain or runs a network, since when and until when.",
-      description: "Look up an in-scope domain or IP address in the public registries (RDAP, the successor of whois): registrar, dates, status, name servers, network and its owner. For a name it also tells whose network its address is in.",
+      about:
+        "Asks the public registries who registered a domain or runs a network, since when and until when.",
+      description:
+        "Look up an in-scope domain or IP address in the public registries (RDAP, the successor of whois): registrar, dates, status, name servers, network and its owner. For a name it also tells whose network its address is in.",
       input: { name: { type: "string", description: "A domain, a host name or an IP address" } },
       required: ["name"],
       reach: "target",
       asks: ["rdap.org", "rdap.arin.net", "data.iana.org"],
-      sends: "The domain and its address, to rdap.org and rdap.arin.net, which pass them on to the registry in charge",
+      sends:
+        "The domain and its address, to rdap.org and rdap.arin.net, which pass them on to the registry in charge",
       rare: true,
       passive: true,
       sample: { name: "127.0.0.1" },
@@ -1699,28 +2449,46 @@ export default {
         const network = async (address) => {
           const record = await lookUp(`https://rdap.arin.net/registry/ip/${address}`, { headers: RDAP });
           if (record === undefined) return `No registry knows ${address}.`;
-          if (!record?.objectClassName && !record?.startAddress) throw new Error("the registry sent something that cannot be read");
+          if (!record?.objectClassName && !record?.startAddress)
+            throw new Error("the registry sent something that cannot be read");
           return describeNetwork(address, record);
         };
         if (net.isIP(host)) return network(host);
         const domain = registered(host);
         const { addresses, failed } = await follow(resolverOf(memory), host);
         const place = async () => {
-          if (!addresses.length) return failed ? `DNS did not answer for ${host} (${failed}).` : `${host} has no address right now.`;
+          if (!addresses.length)
+            return failed
+              ? `DNS did not answer for ${host} (${failed}).`
+              : `${host} has no address right now.`;
           if (isPrivate(addresses[0])) return `${host} leads to ${addresses[0]}, an internal address.`;
           return `${host}: ${await network(addresses[0]).catch((error) => `the network of ${addresses[0]} is unknown (${tidy(error.message, 100)})`)}`;
         };
         // What one registry does not say must not hide what the other does.
-        const owner = await askRegistry(lookUp, domain).catch((error) => (signal?.throwIfAborted(), `Unknown, because the registry did not help (${tidy(error.message, 100)}). Try again later.`));
+        const owner = await askRegistry(lookUp, domain).catch(
+          (error) => (
+            signal?.throwIfAborted(),
+            `Unknown, because the registry did not help (${tidy(error.message, 100)}). Try again later.`
+          ),
+        );
         return `${domain}\n${owner}\n\n${await place()}`;
       },
     },
     {
       id: "archived_pages",
       name: "Find old pages",
-      about: "Lists addresses of a website that the Internet Archive has seen over the years. Some forgotten ones may still work.",
-      description: "List old addresses of an in-scope domain from the Internet Archive (web.archive.org): backups, admin pages, APIs, tests, parameters worth trying, and folders. They existed once; check with http_request whether they still answer. The archive is slow and can take a minute.",
-      input: { domain: { type: "string" }, filter: { type: "string", description: "Only addresses that contain this, for example .php. With a slash first, such as /api/, only this folder of the domain itself, which is much faster" } },
+      about:
+        "Lists addresses of a website that the Internet Archive has seen over the years. Some forgotten ones may still work.",
+      description:
+        "List old addresses of an in-scope domain from the Internet Archive (web.archive.org): backups, admin pages, APIs, tests, parameters worth trying, and folders. They existed once; check with http_request whether they still answer. The archive is slow and can take a minute.",
+      input: {
+        domain: { type: "string" },
+        filter: {
+          type: "string",
+          description:
+            "Only addresses that contain this, for example .php. With a slash first, such as /api/, only this folder of the domain itself, which is much faster",
+        },
+      },
       required: ["domain"],
       reach: "target",
       asks: ["web.archive.org"],
@@ -1734,34 +2502,70 @@ export default {
         const domain = scopedName(target, given);
         mayAskOthers(target);
         const wanted = String(filter ?? "").trim();
-        if (/[^\w./?=&%~:@+-]/.test(wanted) || wanted.length > 100) throw new No("The filter is a plain piece of an address, such as /api/ or .php.");
-        const { addresses, read, parts, trouble } = await readArchive(context, { domain, everyName: target.includes(`any-name.${domain}`), filter: wanted });
-        if (!addresses.length && !read && trouble) throw new Error(`The Internet Archive did not answer (${trouble}). It is often overloaded; try again later.`);
+        if (/[^\w./?=&%~:@+-]/.test(wanted) || wanted.length > 100)
+          throw new No("The filter is a plain piece of an address, such as /api/ or .php.");
+        const { addresses, read, parts, trouble } = await readArchive(context, {
+          domain,
+          everyName: target.includes(`any-name.${domain}`),
+          filter: wanted,
+        });
+        if (!addresses.length && !read && trouble)
+          throw new Error(
+            `The Internet Archive did not answer (${trouble}). It is often overloaded; try again later.`,
+          );
         const isAll = read === parts;
         const what = `${domain}${wanted.startsWith("/") ? wanted : wanted ? ` with "${wanted}"` : ""}`;
-        const advice = wanted.startsWith("/") ? "Try again later, or a deeper folder." : "One folder as the filter, such as /api/, takes less time.";
+        const advice = wanted.startsWith("/")
+          ? "Try again later, or a deeper folder."
+          : "One folder as the filter, such as /api/, takes less time.";
         const reason = trouble ? `, because it stopped answering (${trouble})` : " in the time there was";
-        const cut = isAll ? [] : [`Only ${read} of ${parts ?? "an unknown number of"} parts of its list were read${reason}. ${advice}`];
-        if (!addresses.length) return [`${isAll ? "The Internet Archive knows no address of" : "Nothing found so far of"} ${what}.`, ...cut].join("\n");
+        const cut = isAll
+          ? []
+          : [
+              `Only ${read} of ${parts ?? "an unknown number of"} parts of its list were read${reason}. ${advice}`,
+            ];
+        if (!addresses.length)
+          return [
+            `${isAll ? "The Internet Archive knows no address of" : "Nothing found so far of"} ${what}.`,
+            ...cut,
+          ].join("\n");
         const { pages, outside, junk } = await groupPages(addresses, (host) => target.includes(host));
         const all = [...pages];
         const taken = new Set();
         const groups = INTERESTING.map(([title, pattern]) => {
-          const fits = all.filter(([page]) => !taken.has(page) && pattern.test(page.slice(page.indexOf("/"))));
+          const fits = all.filter(
+            ([page]) => !taken.has(page) && pattern.test(page.slice(page.indexOf("/"))),
+          );
           for (const [page] of fits) taken.add(page);
           return fits.length ? `\n${title} (${fits.length}):\n${some(families(fits), 15, "\n")}` : "";
         });
-        const telling = all.filter(([page, names]) => !taken.has(page) && [...names].some((name) => TELLING.test(name)));
-        const folders = Map.groupBy(all.filter(([page]) => !BORING.test(page)), ([page]) => page.split("/").slice(0, 2).join("/"));
+        const telling = all.filter(
+          ([page, names]) => !taken.has(page) && [...names].some((name) => TELLING.test(name)),
+        );
+        const folders = Map.groupBy(
+          all.filter(([page]) => !BORING.test(page)),
+          ([page]) => page.split("/").slice(0, 2).join("/"),
+        );
         return [
           `The Internet Archive knows ${count(pages.size, "page")} of ${what}. They existed once and may be gone.`,
           ...cut,
           ...(outside ? [`Left out: ${count(outside, "address", "addresses")} outside the scope.`] : []),
           ...(junk ? [`Left out: ${count(junk, "broken link")}.`] : []),
           ...groups,
-          telling.length ? `\nParameters worth trying (${telling.length} pages; values are left out):\n${some(families(telling), 25, "\n")}` : "",
-          folders.size ? `\nFolders:\n${some([...folders].sort((a, b) => b[1].length - a[1].length).map(([folder, inside]) => `${folder} (${inside.length})`), 40)}` : "",
-        ].filter(Boolean).join("\n");
+          telling.length
+            ? `\nParameters worth trying (${telling.length} pages; values are left out):\n${some(families(telling), 25, "\n")}`
+            : "",
+          folders.size
+            ? `\nFolders:\n${some(
+                [...folders]
+                  .sort((a, b) => b[1].length - a[1].length)
+                  .map(([folder, inside]) => `${folder} (${inside.length})`),
+                40,
+              )}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
       },
     },
   ],

@@ -42,7 +42,16 @@ export class Browser {
   async #open(id, rules) {
     if (this.#views.has(id)) return void Object.assign(this.#views.get(id).rules, rules);
     this.#stage ??= new BrowserWindow({ ...SIZE, show: false, webPreferences: { sandbox: true } });
-    const view = new WebContentsView({ webPreferences: { partition: rules.profile, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, webviewTag: false } });
+    const view = new WebContentsView({
+      webPreferences: {
+        partition: rules.profile,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        backgroundThrottling: false,
+        webviewTag: false,
+      },
+    });
     const entry = { view, rules: { ...rules } };
     this.#views.set(id, entry);
     const { gate } = rules;
@@ -55,7 +64,13 @@ export class Browser {
     const page = view.webContents;
     page.setUserAgent(page.getUserAgent().replace(/ (?:manyrein[^ ]*|Electron)\/\S+/gi, "")); // sites turn unknown programs away
     page.setWebRTCIPHandlingPolicy("disable_non_proxied_udp"); // calls between browsers would go around the gate
-    page.on("login", (event, _details, { isProxy }, answer) => (event.preventDefault(), isProxy ? answer(gate.name, gate.password) : answer()));
+    page.on(
+      "login",
+      (event, _details, { isProxy }, answer) => (
+        event.preventDefault(),
+        isProxy ? answer(gate.name, gate.password) : answer()
+      ),
+    );
     page.setWindowOpenHandler(({ url }) => (page.loadURL(url).catch(() => {}), { action: "deny" })); // one page at a time
     page.on("will-prevent-unload", (event) => event.preventDefault()); // no "Leave this page?" that nobody answers
     await page.loadURL("about:blank"); // without a page, the protocol never answers
@@ -73,15 +88,27 @@ export class Browser {
     profile.on("will-download", (event, item) => {
       event.preventDefault();
       const id = [...this.#views].find(([, { view }]) => view.webContents.session === profile)?.[0];
-      this.#tell("browser", { id, method: "download", params: { url: item.getURL(), name: item.getFilename(), size: item.getTotalBytes() } });
+      this.#tell("browser", {
+        id,
+        method: "download",
+        params: { url: item.getURL(), name: item.getFilename(), size: item.getTotalBytes() },
+      });
     });
     profile.webRequest.onBeforeRequest(({ url, method, webContentsId }, decide) => {
       if (/^(?:chrome-extension|devtools):/.test(url)) return decide({});
-      const views = [...this.#views].filter(([, { view }]) => !view.webContents.isDestroyed() && view.webContents.session === profile);
-      const [id, entry] = views.find(([, { view }]) => view.webContents.id === webContentsId) ?? views[0] ?? []; // a page's worker has no number of its own
+      const views = [...this.#views].filter(
+        ([, { view }]) => !view.webContents.isDestroyed() && view.webContents.session === profile,
+      );
+      const [id, entry] =
+        views.find(([, { view }]) => view.webContents.id === webContentsId) ?? views[0] ?? []; // a page's worker has no number of its own
       if (!entry) return decide({ cancel: true });
       const why = refusal({ url, method }, entry.rules);
-      if (why) this.#tell("browser", { id, method: "refused", params: { host: URL.parse(url)?.host || url.slice(0, 100), why } });
+      if (why)
+        this.#tell("browser", {
+          id,
+          method: "refused",
+          params: { host: URL.parse(url)?.host || url.slice(0, 100), why },
+        });
       decide({ cancel: Boolean(why) });
     });
   }
@@ -99,7 +126,9 @@ export class Browser {
     }
     if (next && window && !window.isDestroyed()) {
       if (this.#shown !== next) window.contentView.addChildView(next.view);
-      const { x, y, width, height } = Object.fromEntries(Object.entries(area).map(([key, value]) => [key, Math.max(0, Math.round(value))]));
+      const { x, y, width, height } = Object.fromEntries(
+        Object.entries(area).map(([key, value]) => [key, Math.max(0, Math.round(value))]),
+      );
       next.view.setBounds({ x, y, width, height });
       next.view.setBorderRadius(8);
       next.view.webContents.setZoomFactor(Math.max(0.25, Math.min(1, width / SIZE.width)));

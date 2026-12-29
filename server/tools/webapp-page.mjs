@@ -3,15 +3,23 @@
 // page once, from start to end like a browser, so none can make it slow.
 
 // Their content is text up to the end tag, whatever is written in it.
-const RAW = new Map(["script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes"].map((name) => [name, new RegExp(`</${name}(?=[\\s/>])`, "gi")]));
+const RAW = new Map(
+  ["script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes"].map((name) => [
+    name,
+    new RegExp(`</${name}(?=[\\s/>])`, "gi"),
+  ]),
+);
 const NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
 const decodeEntities = (text) =>
-  text.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(amp|lt|gt|quot|apos|nbsp));?/gi, (all, hex, number, name) => {
-    if (name) return NAMED[name.toLowerCase()];
-    const code = hex ? parseInt(hex, 16) : Number(number);
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
-  });
+  text.replace(
+    /&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(amp|lt|gt|quot|apos|nbsp));?/gi,
+    (all, hex, number, name) => {
+      if (name) return NAMED[name.toLowerCase()];
+      const code = hex ? parseInt(hex, 16) : Number(number);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    },
+  );
 
 const isSpace = (c) => c === " " || c === "\n" || c === "\t" || c === "\r" || c === "\f";
 
@@ -24,7 +32,12 @@ function readTag(html, at) {
     if (i >= html.length || html[i] === ">") break;
     const from = i++;
     while (i < html.length && !isSpace(html[i]) && !"/>=".includes(html[i])) i++;
-    const attribute = { name: html.slice(from, Math.min(i, from + 60)).toLowerCase(), start: i, end: i, quote: "" };
+    const attribute = {
+      name: html.slice(from, Math.min(i, from + 60)).toLowerCase(),
+      start: i,
+      end: i,
+      quote: "",
+    };
     while (isSpace(html[i])) i++;
     if (html[i] === "=") {
       i++;
@@ -80,32 +93,57 @@ function* piecesOf(html) {
   }
 }
 
-const valuesOf = (html, attributes) => new Map(attributes.map(({ name, start, end }) => [name, decodeEntities(html.slice(start, Math.min(end, start + 5000)))]).reverse()); // the first of two counts
+const valuesOf = (html, attributes) =>
+  new Map(
+    attributes
+      .map(({ name, start, end }) => [name, decodeEntities(html.slice(start, Math.min(end, start + 5000)))])
+      .reverse(),
+  ); // the first of two counts
 
 const resolve = (href, base) => {
   const url = href && URL.parse(href.trim(), base);
-  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.href.length > 2000) return undefined;
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.href.length > 2000)
+    return undefined;
   url.hash = "";
   return url.href;
 };
 
-const TELLS = /\b(?:to-?do|fix-?me|hack|bug|passw(?:or)?d|secret|credentials?|api[ _-]?key|token|admin|debug|staging|internal|removed?|backup|disabled|deprecated|temporary|version|sql|database)\b|(?:^|[\s"'=(])\/[\w-]{2,40}|https?:\/\//i;
+const TELLS =
+  /\b(?:to-?do|fix-?me|hack|bug|passw(?:or)?d|secret|credentials?|api[ _-]?key|token|admin|debug|staging|internal|removed?|backup|disabled|deprecated|temporary|version|sql|database)\b|(?:^|[\s"'=(])\/[\w-]{2,40}|https?:\/\//i;
 
 /** -> { title, generator, policy, links: address -> what is written on it, scripts, code, forms: [{ method, action, fields }], calls: [{ method, path }], comments } */
 export function readPage(html, address) {
-  const page = { title: "", generator: "", policy: "", links: new Map(), scripts: new Set(), code: [], forms: [], calls: [], comments: [] };
+  const page = {
+    title: "",
+    generator: "",
+    policy: "",
+    links: new Map(),
+    scripts: new Set(),
+    code: [],
+    forms: [],
+    calls: [],
+    comments: [],
+  };
   let [base, form, open] = [address, undefined, undefined];
   const link = (href, label = "") => {
     const url = resolve(href, base);
-    if (url && page.links.size < 2000) page.links.set(url, `${page.links.get(url) ?? ""} ${label}`.slice(0, 500));
+    if (url && page.links.size < 2000)
+      page.links.set(url, `${page.links.get(url) ?? ""} ${label}`.slice(0, 500));
     return url;
   };
   for (const { kind, name, isEnd, attributes, start, end } of piecesOf(html)) {
     if (kind === "comment") {
-      const text = html.slice(start, Math.min(end, start + 1000)).replace(/\s+/g, " ").trim();
-      if (text && page.comments.length < 100 && !/^\[if |^<!\[endif/i.test(text) && TELLS.test(text)) page.comments.push(text);
+      const text = html
+        .slice(start, Math.min(end, start + 1000))
+        .replace(/\s+/g, " ")
+        .trim();
+      if (text && page.comments.length < 100 && !/^\[if |^<!\[endif/i.test(text) && TELLS.test(text))
+        page.comments.push(text);
     }
-    if (kind === "raw" && name === "title") page.title ||= decodeEntities(html.slice(start, Math.min(end, start + 1000))).replace(/\s+/g, " ").trim();
+    if (kind === "raw" && name === "title")
+      page.title ||= decodeEntities(html.slice(start, Math.min(end, start + 1000)))
+        .replace(/\s+/g, " ")
+        .trim();
     if (kind === "raw" && name === "script" && end > start) page.code.push(html.slice(start, end));
     if (kind === "text" && open && end - start < 30) link(open, html.slice(start, end)); // short words on a link say what it does
     if (kind !== "tag") continue;
@@ -118,11 +156,20 @@ export function readPage(html, address) {
     if (name === "base" && has.get("href")) base = resolve(has.get("href"), address) ?? base;
     if (name === "a" || name === "area") {
       const asksFirst = has.has("data-confirm") || /\bconfirm\(/.test(has.get("onclick"));
-      open = link(has.get("href"), [...["title", "aria-label", "class", "id"].map((key) => has.get(key)), asksFirst && "delete"].filter(Boolean).join(" "));
+      open = link(
+        has.get("href"),
+        [...["title", "aria-label", "class", "id"].map((key) => has.get(key)), asksFirst && "delete"]
+          .filter(Boolean)
+          .join(" "),
+      );
     }
     if (name === "iframe" || name === "frame" || name === "embed") link(has.get("src"));
     if (name === "img" && has.get("src")?.includes("?")) link(has.get("src")); // made by a program, so it takes parameters
-    if (name === "link" && !/stylesheet|icon|preconnect|dns-prefetch|preload|prefetch|preinit/i.test(has.get("rel") ?? "")) link(has.get("href"));
+    if (
+      name === "link" &&
+      !/stylesheet|icon|preconnect|dns-prefetch|preload|prefetch|preinit/i.test(has.get("rel") ?? "")
+    )
+      link(has.get("href"));
     if (name === "script" || (name === "link" && /modulepreload/i.test(has.get("rel") ?? ""))) {
       const script = resolve(has.get("src") ?? has.get("href"), base);
       if (script && page.scripts.size < 200) page.scripts.add(script);
@@ -130,18 +177,32 @@ export function readPage(html, address) {
     if (name === "meta") {
       const content = has.get("content") ?? "";
       if (/^generator$/i.test(has.get("name") ?? "")) page.generator ||= content.slice(0, 80);
-      if (/^refresh$/i.test(has.get("http-equiv") ?? "")) link(/url\s{0,5}=\s{0,5}["']?([^"']{1,1000})/i.exec(content)?.[1]);
+      if (/^refresh$/i.test(has.get("http-equiv") ?? ""))
+        link(/url\s{0,5}=\s{0,5}["']?([^"']{1,1000})/i.exec(content)?.[1]);
       if (/^content-security-policy$/i.test(has.get("http-equiv") ?? "")) page.policy ||= content;
     }
     if (name === "form" && page.forms.length < 100) {
-      form = { method: /^(?:post|dialog)$/i.test(has.get("method") ?? "") ? has.get("method").toUpperCase() : "GET", action: resolve(has.get("action") || base, base), fields: [] };
+      form = {
+        method: /^(?:post|dialog)$/i.test(has.get("method") ?? "") ? has.get("method").toUpperCase() : "GET",
+        action: resolve(has.get("action") || base, base),
+        fields: [],
+      };
       page.forms.push(form);
     }
-    if (["input", "select", "textarea", "button"].includes(name) && has.get("name") && form?.fields.length < 100) {
-      form.fields.push({ name: has.get("name").slice(0, 80), type: name === "input" ? (has.get("type") || "text").slice(0, 20) : name });
+    if (
+      ["input", "select", "textarea", "button"].includes(name) &&
+      has.get("name") &&
+      form?.fields.length < 100
+    ) {
+      form.fields.push({
+        name: has.get("name").slice(0, 80),
+        type: name === "input" ? (has.get("type") || "text").slice(0, 20) : name,
+      });
     }
     // Pages made with htmx keep their calls in the tags.
-    for (const method of ["get", "post", "put", "patch", "delete"]) if (has.has(`hx-${method}`)) page.calls.push({ method: method.toUpperCase(), path: has.get(`hx-${method}`) });
+    for (const method of ["get", "post", "put", "patch", "delete"])
+      if (has.has(`hx-${method}`))
+        page.calls.push({ method: method.toUpperCase(), path: has.get(`hx-${method}`) });
   }
   return page;
 }
@@ -150,7 +211,8 @@ export function readPage(html, address) {
 export function visibleText(text) {
   if (!/^\s*</.test(text)) return text;
   let out = "";
-  for (const { kind, name, start, end } of piecesOf(text)) if (kind === "text" || (kind === "raw" && name === "title")) out += ` ${text.slice(start, end)}`;
+  for (const { kind, name, start, end } of piecesOf(text))
+    if (kind === "text" || (kind === "raw" && name === "title")) out += ` ${text.slice(start, end)}`;
   return decodeEntities(out).replace(/\s+/g, " ").trim();
 }
 
@@ -159,18 +221,41 @@ export function visibleText(text) {
 const STRING = "[\"'`]([^\"'`\\s<>]{1,300})[\"'`]";
 /** Ways to write a call -> [method, path]. An unknown method stays empty. */
 const CALLS = [
-  [new RegExp(`\\bfetch\\(\\s{0,20}${STRING}(?:\\s{0,20},\\s{0,20}\\{([^}]{0,400}))?`, "g"), ([, path, options = ""]) => [/\bmethod["']?\s{0,5}:\s{0,5}["'`](\w{3,8})["'`]/i.exec(options)?.[1] ?? "GET", path]],
-  [new RegExp(`\\.(get|post|put|patch|delete|head|getJSON)\\(\\s{0,20}${STRING}`, "g"), ([, method, path]) => [method === "getJSON" ? "GET" : method, path]],
-  [new RegExp(`\\.open\\(\\s{0,20}["'\`](\\w{3,8})["'\`]\\s{0,20},\\s{0,20}${STRING}`, "g"), ([, method, path]) => [method, path]],
-  [new RegExp(`\\burl["']?\\s{0,5}:\\s{0,5}${STRING}\\s{0,20},([^{}]{0,200})`, "g"), ([, path, more]) => [/\b(?:method|type)["']?\s{0,5}:\s{0,5}["'`](GET|POST|PUT|PATCH|DELETE)["'`]/i.exec(more)?.[1] ?? "", path]],
+  [
+    new RegExp(`\\bfetch\\(\\s{0,20}${STRING}(?:\\s{0,20},\\s{0,20}\\{([^}]{0,400}))?`, "g"),
+    ([, path, options = ""]) => [
+      /\bmethod["']?\s{0,5}:\s{0,5}["'`](\w{3,8})["'`]/i.exec(options)?.[1] ?? "GET",
+      path,
+    ],
+  ],
+  [
+    new RegExp(`\\.(get|post|put|patch|delete|head|getJSON)\\(\\s{0,20}${STRING}`, "g"),
+    ([, method, path]) => [method === "getJSON" ? "GET" : method, path],
+  ],
+  [
+    new RegExp(`\\.open\\(\\s{0,20}["'\`](\\w{3,8})["'\`]\\s{0,20},\\s{0,20}${STRING}`, "g"),
+    ([, method, path]) => [method, path],
+  ],
+  [
+    new RegExp(`\\burl["']?\\s{0,5}:\\s{0,5}${STRING}\\s{0,20},([^{}]{0,200})`, "g"),
+    ([, path, more]) => [
+      /\b(?:method|type)["']?\s{0,5}:\s{0,5}["'`](GET|POST|PUT|PATCH|DELETE)["'`]/i.exec(more)?.[1] ?? "",
+      path,
+    ],
+  ],
 ];
-const ROUTE = /["'`]((?:https?:\/\/[\w.-]{1,100}(?::\d{1,5})?)?\/[\w.~$&(){}+,;=:@%/-]{1,300}(?:\?[^"'`\s<>]{0,200})?)["'`]/g;
-export const isAsset = (address) => /\.(?:png|jpe?g|gif|svg|ico|webp|avif|bmp|css|s[ac]ss|less|woff2?|ttf|eot|otf|mp[34]|webm|og[gv]|wav|pdf|vue|tsx?|jsx)$/i.test(address.split(/[?#]/)[0]);
+const ROUTE =
+  /["'`]((?:https?:\/\/[\w.-]{1,100}(?::\d{1,5})?)?\/[\w.~$&(){}+,;=:@%/-]{1,300}(?:\?[^"'`\s<>]{0,200})?)["'`]/g;
+export const isAsset = (address) =>
+  /\.(?:png|jpe?g|gif|svg|ico|webp|avif|bmp|css|s[ac]ss|less|woff2?|ttf|eot|otf|mp[34]|webm|og[gv]|wav|pdf|vue|tsx?|jsx)$/i.test(
+    address.split(/[?#]/)[0],
+  );
 
 /** `/notes/${note.id}` -> /notes/{id}, or nothing if it is no address. */
 function asRoute(text) {
   const path = text.replace(/\$?\{[^{}]{0,80}?(\w{1,40})[^\w{}]{0,40}\}/g, "{$1}");
-  if (!/^(?:https?:\/\/[^/]+)?\/[\w.~{$@:%-]/.test(path) || !/[a-z]/i.test(path) || path.includes("/>")) return undefined;
+  if (!/^(?:https?:\/\/[^/]+)?\/[\w.~{$@:%-]/.test(path) || !/[a-z]/i.test(path) || path.includes("/>"))
+    return undefined;
   return isAsset(path) || /\.m?js(?:\?|$)/.test(path) ? undefined : path;
 }
 
@@ -186,18 +271,29 @@ export function readScript(code) {
   for (const [pattern, read] of CALLS) for (const match of text.matchAll(pattern)) add(...read(match));
   for (const [, path] of text.matchAll(ROUTE)) if (!calls.has(asRoute(path))) add("", path);
   return {
-    calls: [...calls].flatMap(([path, methods]) => [...methods].filter((method) => method || methods.size === 1).map((method) => ({ method, path }))),
-    sockets: [...new Set([...text.matchAll(/["'`](wss?:\/\/[^"'`\s<>]{1,200})["'`]/g)].map(([, url]) => url))].slice(0, 20),
+    calls: [...calls].flatMap(([path, methods]) =>
+      [...methods].filter((method) => method || methods.size === 1).map((method) => ({ method, path })),
+    ),
+    sockets: [
+      ...new Set([...text.matchAll(/["'`](wss?:\/\/[^"'`\s<>]{1,200})["'`]/g)].map(([, url]) => url)),
+    ].slice(0, 20),
     map: /\/[/*][#@]\s{0,5}sourceMappingURL=([^\s*"']{1,300})/.exec(text.slice(-5000))?.[1],
   };
 }
 
-export const isApi = (path) => /(?:^|\/)(?:api|rest|graphql|gql|rpc|ajax|json|v\d{1,2}|internal|admin|auth|oauth2?|webhooks?)(?:[/?.]|$)/i.test(path);
+export const isApi = (path) =>
+  /(?:^|\/)(?:api|rest|graphql|gql|rpc|ajax|json|v\d{1,2}|internal|admin|auth|oauth2?|webhooks?)(?:[/?.]|$)/i.test(
+    path,
+  );
 
 /** The mail addresses in a text, to count them. */
 export function mailsIn(text) {
   const found = new Set();
-  for (let at = text.indexOf("@"), looked = 0; at >= 0 && looked < 5000; at = text.indexOf("@", at + 1), looked++) {
+  for (
+    let at = text.indexOf("@"), looked = 0;
+    at >= 0 && looked < 5000;
+    at = text.indexOf("@", at + 1), looked++
+  ) {
     const [name] = /[\w.+-]{1,64}$/.exec(text.slice(Math.max(0, at - 64), at)) ?? [];
     const [host] = /^@(?:[\w-]{1,63}\.){1,4}[a-z]{2,10}\b/i.exec(text.slice(at, at + 200)) ?? [];
     if (name && host) found.add((name + host).toLowerCase());
@@ -211,8 +307,21 @@ export function mailsIn(text) {
 export function without(text, value) {
   if (value.length < 4) return text; // too short to tell from the rest
   const html = value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  const forms = [value, html, encodeURI(value.toWellFormed()), encodeURIComponent(value.toWellFormed()), JSON.stringify(value).slice(1, -1)];
-  for (const [double, single] of [["&quot;", "&#39;"], ["&quot;", "&#x27;"], ["&quot;", "&#039;"], ["&#34;", "&#39;"], ["&quot;", "'"]]) forms.push(html.replaceAll('"', double).replaceAll("'", single));
+  const forms = [
+    value,
+    html,
+    encodeURI(value.toWellFormed()),
+    encodeURIComponent(value.toWellFormed()),
+    JSON.stringify(value).slice(1, -1),
+  ];
+  for (const [double, single] of [
+    ["&quot;", "&#39;"],
+    ["&quot;", "&#x27;"],
+    ["&quot;", "&#039;"],
+    ["&#34;", "&#39;"],
+    ["&quot;", "'"],
+  ])
+    forms.push(html.replaceAll('"', double).replaceAll("'", single));
   for (const form of new Set(forms)) text = text.replaceAll(form, "");
   return text;
 }
@@ -230,28 +339,49 @@ function quoteAt(code, at) {
       const end = code.indexOf(code[i + 1] === "/" ? "\n" : "*/", i + 2);
       if (end < 0 || end >= at) return "comment";
       i = end;
-    } else if (c === "/" && /(?:^|[(,=:[!&|?{};+*~^<>%-]|\breturn)\s{0,10}$/.test(code.slice(Math.max(0, i - 20), i))) {
+    } else if (
+      c === "/" &&
+      /(?:^|[(,=:[!&|?{};+*~^<>%-]|\breturn)\s{0,10}$/.test(code.slice(Math.max(0, i - 20), i))
+    ) {
       // A pattern such as /["']/ may hold quotes that open nothing.
-      const pattern = /^\/(?:[^\\/[\n]|\\.|\[(?:[^\]\\\n]|\\.){0,100}\]){1,200}\//.exec(code.slice(i, i + 200));
+      const pattern = /^\/(?:[^\\/[\n]|\\.|\[(?:[^\]\\\n]|\\.){0,100}\]){1,200}\//.exec(
+        code.slice(i, i + 200),
+      );
       if (pattern) i += pattern[0].length - 1;
     }
   }
   return quote;
 }
 
-const ADDRESSES = { href: ["a", "area", "base"], src: ["iframe", "frame", "embed", "script"], action: ["form"], formaction: ["button", "input"], data: ["object"] };
+const ADDRESSES = {
+  href: ["a", "area", "base"],
+  src: ["iframe", "frame", "embed", "script"],
+  action: ["form"],
+  formaction: ["button", "input"],
+  data: ["object"],
+};
 
 /** Where in a page a place is. -> { where: "text" | "comment" | "script" | "attribute" | "tag" | the name of a raw element, … } */
 export function placeOf(html, at) {
   for (const { kind, name, attributes, start, end } of piecesOf(html)) {
     if (at >= end) continue;
-    if (kind === "raw") return name === "script" ? { where: "script", quote: quoteAt(html.slice(start, end), at - start) } : { where: name };
+    if (kind === "raw")
+      return name === "script"
+        ? { where: "script", quote: quoteAt(html.slice(start, end), at - start) }
+        : { where: name };
     if (kind !== "tag") return { where: kind === "markup" ? "tag" : kind };
     const attribute = attributes.find((one) => at >= one.start && at < one.end);
     if (!attribute) return { where: "tag", tag: name };
     const { name: key, quote } = attribute;
     const before = decodeEntities(html.slice(attribute.start, at));
-    return { where: "attribute", tag: name, attribute: key, quote, isAddress: !before.trim() && Boolean(ADDRESSES[key]?.includes(name)), ...(key.startsWith("on") && { inner: quoteAt(before, before.length) }) };
+    return {
+      where: "attribute",
+      tag: name,
+      attribute: key,
+      quote,
+      isAddress: !before.trim() && Boolean(ADDRESSES[key]?.includes(name)),
+      ...(key.startsWith("on") && { inner: quoteAt(before, before.length) }),
+    };
   }
   return { where: "text" };
 }

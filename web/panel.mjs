@@ -5,7 +5,19 @@ import { desktop } from "./native.mjs";
 import { api, attempt, set, state } from "./store.mjs";
 import { FindingCard, findingsOf } from "./security.mjs";
 import { Changed, StepRows, modelName, modelOf } from "./transcript.mjs";
-import { Icon, IconButton, count, customTip, html, money, tip, useEffect, useLayoutEffect, useRef, useState } from "./ui.mjs";
+import {
+  Icon,
+  IconButton,
+  count,
+  customTip,
+  html,
+  money,
+  tip,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "./ui.mjs";
 
 const PARTS = {
   instructions: ["Instructions", "var(--muted)"],
@@ -55,7 +67,9 @@ export function Panel({ task, close }) {
 /** The flow of the last request: the graph, and below it what each step has done. A click opens what it said. */
 const LiveFlow = ({ run }) => html`
   <p class="clip muted small">${run.text}</p>
-  <${FlowView} flow=${run.flow} steps=${run.steps ?? []} running=${run.status === "running"} height=${170} onOpen=${(id) => {
+  <${FlowView} flow=${run.flow} steps=${run.steps ?? []} running=${run.status === "running"} height=${170} onOpen=${(
+    id,
+  ) => {
     const lane = run.steps?.findLast((step) => step.node === id)?.lane;
     if (lane) set({ laneKey: lane });
   }} />
@@ -76,7 +90,7 @@ function LiveBrowser({ task, page }) {
       // Menus and dialogs of this page would lie behind the real page, so it steps aside for them.
       const isCovered = document.querySelector("dialog[open], .menu:popover-open");
       const next = isCovered ? null : { id: page.id, x, y, width, height };
-      if (JSON.stringify(next) !== last) desktop.placeBrowser(next), (last = JSON.stringify(next));
+      if (JSON.stringify(next) !== last) (desktop.placeBrowser(next), (last = JSON.stringify(next)));
     };
     let last;
     place();
@@ -88,7 +102,11 @@ function LiveBrowser({ task, page }) {
     if (desktop) return;
     let timer;
     const look = async () => {
-      if (!document.hidden) await api("browserPicture", { taskId: task.id }).then(({ url }) => url && setPicture(url), () => {});
+      if (!document.hidden)
+        await api("browserPicture", { taskId: task.id }).then(
+          ({ url }) => url && setPicture(url),
+          () => {},
+        );
       timer = setTimeout(look, PICTURE_EVERY);
     };
     look();
@@ -102,8 +120,11 @@ function LiveBrowser({ task, page }) {
 }
 
 function Changes({ task, view }) {
-  const runs = Object.values(view?.runs ?? {}).filter((run) => run.files?.length && !run.undone && (!run.candidates || run.chosen));
-  if (!runs.length) return html`<div class="empty">No files changed yet. Every request gets a checkpoint first, so changes can always be undone here.</div>`;
+  const runs = Object.values(view?.runs ?? {}).filter(
+    (run) => run.files?.length && !run.undone && (!run.candidates || run.chosen),
+  );
+  if (!runs.length)
+    return html`<div class="empty">No files changed yet. Every request gets a checkpoint first, so changes can always be undone here.</div>`;
   return runs.reverse().map(
     (run, n) => html`
       <section key=${run.runId} class="stack" style=${{ gap: "6px" }}>
@@ -119,7 +140,8 @@ function Context({ view, task }) {
   const price = modelOf(task.lanes.find((lane) => lane.key === state.laneKey)?.model)?.price;
   /** An item is read in full once and from the cache at every later step. */
   const rent = ({ tokens, sent }) => (tokens * (price.in + (sent - 1) * (price.cached ?? price.in))) / 1e6;
-  if (!context) return html`<div class="empty">This fills in with the next step. It shows what the model is being sent and which parts take the most room.</div>`;
+  if (!context)
+    return html`<div class="empty">This fills in with the next step. It shows what the model is being sent and which parts take the most room.</div>`;
   const entries = Object.entries(context.parts).filter(([, tokens]) => tokens > 0);
   const total = entries.reduce((sum, [, tokens]) => sum + tokens, 0);
   const share = context.window ? total / context.window : 0;
@@ -147,7 +169,11 @@ function Context({ view, task }) {
 /** What earlier tasks in this folder wrote down for later ones. Models can read it, so you should be able to, too. */
 function Notes({ task }) {
   const [notes, setNotes] = useState([]);
-  const load = () => api("notes", { taskId: task.id }).then((answer) => setNotes(answer.notes), () => {});
+  const load = () =>
+    api("notes", { taskId: task.id }).then(
+      (answer) => setNotes(answer.notes),
+      () => {},
+    );
   useEffect(() => void load(), [task.id, task.status]);
   if (!notes.length) return null;
   const remove = async (at) => (await attempt("removeNote", { taskId: task.id, at }), load());
@@ -157,7 +183,9 @@ function Notes({ task }) {
 }
 
 function Cost({ view, task }) {
-  const receipts = Object.values(view?.lanes ?? {}).flatMap((lane) => lane.turns.map((turn) => turn.receipt).filter(Boolean));
+  const receipts = Object.values(view?.lanes ?? {}).flatMap((lane) =>
+    lane.turns.map((turn) => turn.receipt).filter(Boolean),
+  );
   const models = Map.groupBy(receipts, (receipt) => receipt.model);
   const sum = (list, key) => list.reduce((total, receipt) => total + (receipt[key] ?? 0), 0);
   const unknown = receipts.some((receipt) => receipt.requests && receipt.cost == null);
@@ -168,8 +196,9 @@ function Cost({ view, task }) {
       ${unknown && html`<p class="small" style=${{ color: "var(--warn)" }}>Part of the work has no known price and is not counted here.</p>`}
       ${task.cap != null && html`<div class=${`meter ${used > 0.9 ? "bad" : used > 0.7 ? "warn" : ""}`}><i style=${{ width: `${used * 100}%` }}></i></div>`}
     </div>
-    ${models.size > 0 &&
-    html`<table>
+    ${
+      models.size > 0 &&
+      html`<table>
       <thead><tr><th>Model</th><th class="num" ...${tip("receipt")}>Tokens</th><th class="num" ...${tip("cachedShare")}>Cached</th><th class="num">Cost</th></tr></thead>
       <tbody>
         ${[...models].map(([slug, list]) => {
@@ -177,13 +206,15 @@ function Cost({ view, task }) {
           return html`<tr key=${slug}><td>${modelName(slug)}</td><td class="num">${count(input + sum(list, "output"))}</td><td class="num">${input ? Math.round((sum(list, "cached") / input) * 100) : 0}%</td><td class="num">${modelOf(slug)?.plan ? "plan" : money(sum(list, "cost"))}</td></tr>`;
         })}
       </tbody>
-    </table>`}
+    </table>`
+    }
     <button type="button" class="quiet" onClick=${() => set({ page: "insights" })}>All spending</button>
   `;
 }
 
 function Findings({ task }) {
   const findings = findingsOf(task.engagementId);
-  if (!findings.length) return html`<div class="empty">No findings yet. Models record them here as they work.</div>`;
+  if (!findings.length)
+    return html`<div class="empty">No findings yet. Models record them here as they work.</div>`;
   return findings.map((finding) => html`<${FindingCard} key=${finding.id} finding=${finding} />`);
 }

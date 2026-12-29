@@ -1,0 +1,6 @@
+server/vendor
+server/samples
+web/vendor
+desktop/out
+*.md
+*.html

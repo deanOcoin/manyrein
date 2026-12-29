@@ -12,9 +12,14 @@ const code = fs
   .join("\n");
 
 test("every explanation a control asks for exists", () => {
-  const asked = [...code.matchAll(/\b(?:quietT|t)ip\(\s*"(\w+)"|tipKey="(\w+)"/g)].map((match) => match[1] ?? match[2]);
+  const asked = [...code.matchAll(/\b(?:quietT|t)ip\(\s*"(\w+)"|tipKey="(\w+)"/g)].map(
+    (match) => match[1] ?? match[2],
+  );
   assert.ok(asked.length > 80);
-  assert.deepEqual(asked.filter((key) => !WORDS[key]), []);
+  assert.deepEqual(
+    asked.filter((key) => !WORDS[key]),
+    [],
+  );
 });
 
 test("every explanation is used, short and plain", () => {
@@ -28,7 +33,11 @@ test("every explanation is used, short and plain", () => {
 });
 
 test("every button, field and menu has an explanation or a visible label", () => {
-  const bare = [...code.matchAll(/<(button|select)\b((?:[^<>]|=>|<\$\{)*?)>\s*(?=<\$\{Icon\}[^>]*\/>\s*<\/button>)/g)]
-    .filter(([, , attributes]) => !/tip\(|customTip\(|aria-label/.test(attributes));
-  assert.deepEqual(bare.map(([all]) => all.slice(0, 120)), []);
+  const bare = [
+    ...code.matchAll(/<(button|select)\b((?:[^<>]|=>|<\$\{)*?)>\s*(?=<\$\{Icon\}[^>]*\/>\s*<\/button>)/g),
+  ].filter(([, , attributes]) => !/tip\(|customTip\(|aria-label/.test(attributes));
+  assert.deepEqual(
+    bare.map(([all]) => all.slice(0, 120)),
+    [],
+  );
 });

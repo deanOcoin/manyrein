@@ -12,27 +12,133 @@ const IDLE = 10 * 60_000;
 
 /** Endings, the programs to try in this order, and how to get one. */
 const SERVERS = [
-  { id: "typescript", ends: { ".ts": "typescript", ".tsx": "typescriptreact", ".mts": "typescript", ".cts": "typescript", ".js": "javascript", ".jsx": "javascriptreact", ".mjs": "javascript", ".cjs": "javascript" }, try: ["node_modules/.bin/typescript-language-server --stdio", "typescript-language-server --stdio", "vtsls --stdio", "node_modules/.bin/tsgo --lsp --stdio"], get: "npm install -g typescript typescript-language-server" },
-  { id: "python", ends: { ".py": "python", ".pyi": "python" }, try: ["basedpyright-langserver --stdio", "pyright-langserver --stdio", ".venv/bin/pyright-langserver --stdio", "pylsp", "jedi-language-server"], get: "npm install -g pyright" },
+  {
+    id: "typescript",
+    ends: {
+      ".ts": "typescript",
+      ".tsx": "typescriptreact",
+      ".mts": "typescript",
+      ".cts": "typescript",
+      ".js": "javascript",
+      ".jsx": "javascriptreact",
+      ".mjs": "javascript",
+      ".cjs": "javascript",
+    },
+    try: [
+      "node_modules/.bin/typescript-language-server --stdio",
+      "typescript-language-server --stdio",
+      "vtsls --stdio",
+      "node_modules/.bin/tsgo --lsp --stdio",
+    ],
+    get: "npm install -g typescript typescript-language-server",
+  },
+  {
+    id: "python",
+    ends: { ".py": "python", ".pyi": "python" },
+    try: [
+      "basedpyright-langserver --stdio",
+      "pyright-langserver --stdio",
+      ".venv/bin/pyright-langserver --stdio",
+      "pylsp",
+      "jedi-language-server",
+    ],
+    get: "npm install -g pyright",
+  },
   { id: "go", ends: { ".go": "go" }, try: ["gopls"], get: "go install golang.org/x/tools/gopls@latest" },
   { id: "rust", ends: { ".rs": "rust" }, try: ["rust-analyzer"], get: "rustup component add rust-analyzer" },
-  { id: "c", ends: { ".c": "c", ".h": "c", ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp", ".m": "objective-c", ".mm": "objective-cpp" }, try: ["clangd --background-index=false", "xcrun clangd --background-index=false"], get: "xcode-select --install, or brew install llvm" },
+  {
+    id: "c",
+    ends: {
+      ".c": "c",
+      ".h": "c",
+      ".cpp": "cpp",
+      ".cc": "cpp",
+      ".cxx": "cpp",
+      ".hpp": "cpp",
+      ".hh": "cpp",
+      ".m": "objective-c",
+      ".mm": "objective-cpp",
+    },
+    try: ["clangd --background-index=false", "xcrun clangd --background-index=false"],
+    get: "xcode-select --install, or brew install llvm",
+  },
   { id: "swift", ends: { ".swift": "swift" }, try: ["sourcekit-lsp", "xcrun sourcekit-lsp"], get: "Xcode" },
   { id: "java", ends: { ".java": "java" }, try: ["jdtls"], get: "brew install jdtls" },
-  { id: "kotlin", ends: { ".kt": "kotlin", ".kts": "kotlin" }, try: ["kotlin-lsp --stdio", "kotlin-language-server"], get: "brew install kotlin-language-server" },
-  { id: "csharp", ends: { ".cs": "csharp" }, try: ["csharp-ls"], get: "dotnet tool install --global csharp-ls" },
+  {
+    id: "kotlin",
+    ends: { ".kt": "kotlin", ".kts": "kotlin" },
+    try: ["kotlin-lsp --stdio", "kotlin-language-server"],
+    get: "brew install kotlin-language-server",
+  },
+  {
+    id: "csharp",
+    ends: { ".cs": "csharp" },
+    try: ["csharp-ls"],
+    get: "dotnet tool install --global csharp-ls",
+  },
   { id: "ruby", ends: { ".rb": "ruby" }, try: ["ruby-lsp", "solargraph stdio"], get: "gem install ruby-lsp" },
-  { id: "php", ends: { ".php": "php" }, try: ["intelephense --stdio", "phpactor language-server"], get: "npm install -g intelephense" },
-  { id: "lua", ends: { ".lua": "lua" }, try: ["lua-language-server"], get: "brew install lua-language-server" },
+  {
+    id: "php",
+    ends: { ".php": "php" },
+    try: ["intelephense --stdio", "phpactor language-server"],
+    get: "npm install -g intelephense",
+  },
+  {
+    id: "lua",
+    ends: { ".lua": "lua" },
+    try: ["lua-language-server"],
+    get: "brew install lua-language-server",
+  },
   { id: "zig", ends: { ".zig": "zig" }, try: ["zls"], get: "brew install zls" },
-  { id: "bash", ends: { ".sh": "shellscript", ".bash": "shellscript" }, try: ["bash-language-server start"], get: "npm install -g bash-language-server" },
-  { id: "elixir", ends: { ".ex": "elixir", ".exs": "elixir" }, try: ["elixir-ls"], get: "brew install elixir-ls" },
-  { id: "terraform", ends: { ".tf": "terraform" }, try: ["terraform-ls serve"], get: "brew install hashicorp/tap/terraform-ls" },
-  { id: "vue", ends: { ".vue": "vue" }, try: ["node_modules/.bin/vue-language-server --stdio", "vue-language-server --stdio"], get: "npm install -g @vue/language-server" },
-  { id: "svelte", ends: { ".svelte": "svelte" }, try: ["svelteserver --stdio"], get: "npm install -g svelte-language-server" },
+  {
+    id: "bash",
+    ends: { ".sh": "shellscript", ".bash": "shellscript" },
+    try: ["bash-language-server start"],
+    get: "npm install -g bash-language-server",
+  },
+  {
+    id: "elixir",
+    ends: { ".ex": "elixir", ".exs": "elixir" },
+    try: ["elixir-ls"],
+    get: "brew install elixir-ls",
+  },
+  {
+    id: "terraform",
+    ends: { ".tf": "terraform" },
+    try: ["terraform-ls serve"],
+    get: "brew install hashicorp/tap/terraform-ls",
+  },
+  {
+    id: "vue",
+    ends: { ".vue": "vue" },
+    try: ["node_modules/.bin/vue-language-server --stdio", "vue-language-server --stdio"],
+    get: "npm install -g @vue/language-server",
+  },
+  {
+    id: "svelte",
+    ends: { ".svelte": "svelte" },
+    try: ["svelteserver --stdio"],
+    get: "npm install -g svelte-language-server",
+  },
 ];
 const SEVERITY = { 1: "error", 2: "warning", 3: "note", 4: "hint" };
-const KIND = { 2: "module", 3: "namespace", 5: "class", 6: "method", 7: "property", 8: "field", 9: "constructor", 10: "enum", 11: "interface", 12: "function", 13: "variable", 14: "constant", 22: "enum member", 23: "struct", 26: "type parameter" };
+const KIND = {
+  2: "module",
+  3: "namespace",
+  5: "class",
+  6: "method",
+  7: "property",
+  8: "field",
+  9: "constructor",
+  10: "enum",
+  11: "interface",
+  12: "function",
+  13: "variable",
+  14: "constant",
+  22: "enum member",
+  23: "struct",
+  26: "type parameter",
+};
 
 const serverFor = (file) => SERVERS.find(({ ends }) => ends[path.extname(file).toLowerCase()]);
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -55,21 +161,39 @@ class Session {
   async start(stream) {
     const name = path.basename(this.setup.command.find((word) => !word.endsWith("xcrun")));
     this.process = await stream(this.setup.command, (chunk) => this.#hear(chunk));
-    this.process.done.then(() => this.#gone(), () => this.#gone());
+    this.process.done.then(
+      () => this.#gone(),
+      () => this.#gone(),
+    );
     const root = pathToFileURL(this.folder).href;
-    const work = this.#ask("initialize", {
-      processId: null,
-      rootUri: root,
-      workspaceFolders: [{ uri: root, name: path.basename(this.folder) }],
-      capabilities: {
-        textDocument: { definition: {}, references: {}, hover: { contentFormat: ["plaintext", "markdown"] }, documentSymbol: { hierarchicalDocumentSymbolSupport: true }, rename: {}, publishDiagnostics: {}, implementation: {}, synchronization: { didSave: true } },
-        workspace: { workspaceFolders: true, configuration: true, symbol: {} },
-        window: { workDoneProgress: false },
+    const work = this.#ask(
+      "initialize",
+      {
+        processId: null,
+        rootUri: root,
+        workspaceFolders: [{ uri: root, name: path.basename(this.folder) }],
+        capabilities: {
+          textDocument: {
+            definition: {},
+            references: {},
+            hover: { contentFormat: ["plaintext", "markdown"] },
+            documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+            rename: {},
+            publishDiagnostics: {},
+            implementation: {},
+            synchronization: { didSave: true },
+          },
+          workspace: { workspaceFolders: true, configuration: true, symbol: {} },
+          window: { workDoneProgress: false },
+        },
       },
-    }, START_LIMIT);
+      START_LIMIT,
+    );
     await work.catch((error) => {
       this.end();
-      throw new No(`${name} did not start: ${this.process.complaint() || error.message}. Use find_symbol and search_files instead. (To get it: ${this.setup.get})`);
+      throw new No(
+        `${name} did not start: ${this.process.complaint() || error.message}. Use find_symbol and search_files instead. (To get it: ${this.setup.get})`,
+      );
     });
     this.#say("initialized", {});
   }
@@ -109,7 +233,10 @@ class Session {
     this.#size += chunk.length;
     if (this.#size < this.#need) return;
     let rest = Buffer.concat(this.#chunks);
-    const keep = (need) => (([this.#chunks, this.#size, this.#need] = [[rest], rest.length, need]), undefined);
+    const keep = (need) => (
+      ([this.#chunks, this.#size, this.#need] = [[rest], rest.length, need]),
+      undefined
+    );
     for (;;) {
       const end = rest.indexOf("\r\n\r\n");
       if (end < 0) return rest.length > 64_000 ? this.end() : keep(0); // whatever this is, it does not speak the protocol
@@ -133,7 +260,16 @@ class Session {
       return;
     }
     // Questions of the server: it gets the plainest answer that lets it go on.
-    if (method && id !== undefined) return this.#send({ id, result: method === "workspace/configuration" ? params.items.map(() => null) : method === "workspace/applyEdit" ? { applied: false } : null });
+    if (method && id !== undefined)
+      return this.#send({
+        id,
+        result:
+          method === "workspace/configuration"
+            ? params.items.map(() => null)
+            : method === "workspace/applyEdit"
+              ? { applied: false }
+              : null,
+      });
     if (method) return;
     const waiting = this.#open.get(id);
     this.#open.delete(id);
@@ -146,11 +282,21 @@ class Session {
     const known = this.#documents.get(uri);
     if (!known) {
       this.#documents.set(uri, { text, version: 1 });
-      this.#say("textDocument/didOpen", { textDocument: { uri, languageId: this.setup.ends[path.extname(file).toLowerCase()], version: 1, text } });
+      this.#say("textDocument/didOpen", {
+        textDocument: {
+          uri,
+          languageId: this.setup.ends[path.extname(file).toLowerCase()],
+          version: 1,
+          text,
+        },
+      });
     } else if (known.text !== text) {
       Object.assign(known, { text, version: known.version + 1 });
       this.#problems.delete(uri);
-      this.#say("textDocument/didChange", { textDocument: { uri, version: known.version }, contentChanges: [{ text }] });
+      this.#say("textDocument/didChange", {
+        textDocument: { uri, version: known.version },
+        contentChanges: [{ text }],
+      });
     }
     return uri;
   }
@@ -163,7 +309,10 @@ class Session {
       await new Promise((resolve) => {
         const timer = setTimeout(resolve, limit);
         // The first list is often empty, with the real one shortly after.
-        const tell = () => (clearTimeout(timer), setTimeout(resolve, this.#problems.get(uri)?.length ? 150 : 1200));
+        const tell = () => (
+          clearTimeout(timer),
+          setTimeout(resolve, this.#problems.get(uri)?.length ? 150 : 1200)
+        );
         this.#heard.set(uri, [...(this.#heard.get(uri) ?? []), tell]);
       });
       this.#heard.delete(uri);
@@ -187,21 +336,33 @@ export class LanguageServers {
     for (const line of server.try) {
       const [name, ...args] = line.split(" ");
       if (name === "xcrun") {
-        if (process.platform === "darwin" && fs.existsSync("/usr/bin/xcrun") && fs.existsSync("/Library/Developer")) return ["/usr/bin/xcrun", ...args];
+        if (
+          process.platform === "darwin" &&
+          fs.existsSync("/usr/bin/xcrun") &&
+          fs.existsSync("/Library/Developer")
+        )
+          return ["/usr/bin/xcrun", ...args];
       } else if (name.includes("/")) {
         if (folder.has(name)) return [path.join(folder.root, name), ...args];
       } else {
-        const found = places.map((dir) => path.join(dir, name)).find((file) => path.isAbsolute(file) && fs.existsSync(file));
+        const found = places
+          .map((dir) => path.join(dir, name))
+          .find((file) => path.isAbsolute(file) && fs.existsSync(file));
         if (found) return [found, ...args];
       }
     }
-    throw new No(`No language server for ${server.id} is installed on this computer. Use find_symbol and search_files instead. (To get one: ${server.get})`);
+    throw new No(
+      `No language server for ${server.id} is installed on this computer. Use find_symbol and search_files instead. (To get one: ${server.get})`,
+    );
   }
 
   async #session(context, file) {
     const { folder, task, lane } = context;
     const server = serverFor(file);
-    if (!server) throw new No(`There is no language server for ${path.extname(file) || "this kind of file"}. Use find_symbol and search_files instead.`);
+    if (!server)
+      throw new No(
+        `There is no language server for ${path.extname(file) || "this kind of file"}. Use find_symbol and search_files instead.`,
+      );
     const key = `${folder.root}\0${server.id}`;
     clearTimeout(this.#timers.get(key));
     this.#timers.set(key, setTimeout(() => this.#end(key), IDLE).unref());
@@ -213,7 +374,10 @@ export class LanguageServers {
       if (this.#sessions.has(key) && this.#sessions.get(key) !== known) return this.#session(context, file); // somebody was quicker
     }
     const starting = (async () => {
-      const session = new Session(folder.root, { ...server, command: await this.#findCommand(server, folder) });
+      const session = new Session(folder.root, {
+        ...server,
+        command: await this.#findCommand(server, folder),
+      });
       await session.start((command, hear) => this.#app.tasks.stream(task, command, { cwd: lane.cwd, hear }));
       return session;
     })();
@@ -225,7 +389,10 @@ export class LanguageServers {
   }
 
   #end(key) {
-    Promise.resolve(this.#sessions.get(key)).then((session) => session?.end(), () => {});
+    Promise.resolve(this.#sessions.get(key)).then(
+      (session) => session?.end(),
+      () => {},
+    );
     this.#sessions.delete(key);
   }
 
@@ -252,7 +419,14 @@ export class LanguageServers {
     const inside = context.folder.relative(path.resolve(context.folder.root, String(file)));
     const text = context.folder.text(inside);
     const session = await this.#session(context, inside);
-    return { session, inside, params: { textDocument: { uri: session.show(inside, text) }, position: this.#positionOf(text, { symbol: String(symbol), line: Number(line) || undefined }, inside) } };
+    return {
+      session,
+      inside,
+      params: {
+        textDocument: { uri: session.show(inside, text) },
+        position: this.#positionOf(text, { symbol: String(symbol), line: Number(line) || undefined }, inside),
+      },
+    };
   }
 
   /** Lines of code at places the server named, also outside the project, such as in a library. */
@@ -264,9 +438,18 @@ export class LanguageServers {
     }
     return [...byFile].map(([file, rows]) => {
       const name = context.folder.relative(file);
-      if (name.startsWith("..")) return `${file} (outside the project), line ${rows.map((row) => row + 1).join(", ")}`;
+      if (name.startsWith(".."))
+        return `${file} (outside the project), line ${rows.map((row) => row + 1).join(", ")}`;
       const lines = context.folder.textOr(name).split("\n");
-      const shown = [...new Set(rows.flatMap((row) => Array.from({ length: around * 2 + 1 }, (_, i) => row - Math.min(around, 1) + i)))].filter((row) => row >= 0 && row < lines.length).sort((a, b) => a - b);
+      const shown = [
+        ...new Set(
+          rows.flatMap((row) =>
+            Array.from({ length: around * 2 + 1 }, (_, i) => row - Math.min(around, 1) + i),
+          ),
+        ),
+      ]
+        .filter((row) => row >= 0 && row < lines.length)
+        .sort((a, b) => a - b);
       return `${name}\n${shown.map((row) => `  ${row + 1}${rows.includes(row) ? ":" : "-"} ${lines[row].slice(0, 220)}`).join("\n")}`;
     });
   }
@@ -274,31 +457,48 @@ export class LanguageServers {
   async definition(context, args) {
     const { session, params } = await this.#at(context, args);
     const places = [await session.ask("textDocument/definition", params)].flat().filter(Boolean);
-    return places.length ? this.#lines(context, places.slice(0, 10), 4).join("\n\n") : "The language server knows no definition of it.";
+    return places.length
+      ? this.#lines(context, places.slice(0, 10), 4).join("\n\n")
+      : "The language server knows no definition of it.";
   }
 
   async references(context, args) {
     const { session, params } = await this.#at(context, args);
-    const places = [await session.ask("textDocument/references", { ...params, context: { includeDeclaration: true } })].flat().filter(Boolean);
+    const places = [
+      await session.ask("textDocument/references", { ...params, context: { includeDeclaration: true } }),
+    ]
+      .flat()
+      .filter(Boolean);
     const files = new Set(places.map(({ uri }) => uri));
-    return places.length ? `${places.length} places in ${files.size} ${files.size === 1 ? "file" : "files"}\n\n${this.#lines(context, places.slice(0, 120), 0).join("\n\n")}${places.length > 120 ? `\n(${places.length - 120} more)` : ""}` : "Nothing refers to it.";
+    return places.length
+      ? `${places.length} places in ${files.size} ${files.size === 1 ? "file" : "files"}\n\n${this.#lines(context, places.slice(0, 120), 0).join("\n\n")}${places.length > 120 ? `\n(${places.length - 120} more)` : ""}`
+      : "Nothing refers to it.";
   }
 
   async describe(context, args) {
     const { session, params } = await this.#at(context, args);
     const hover = await session.ask("textDocument/hover", params);
-    const text = [hover?.contents ?? []].flat().map((part) => (typeof part === "string" ? part : part.value)).join("\n").trim();
+    const text = [hover?.contents ?? []]
+      .flat()
+      .map((part) => (typeof part === "string" ? part : part.value))
+      .join("\n")
+      .trim();
     return text ? text.slice(0, 5000) : "The language server says nothing about it.";
   }
 
   async symbols(context, { file }) {
     const inside = context.folder.relative(path.resolve(context.folder.root, String(file)));
     const session = await this.#session(context, inside);
-    const list = (await session.ask("textDocument/documentSymbol", { textDocument: { uri: session.show(inside, context.folder.text(inside)) } })) ?? [];
+    const list =
+      (await session.ask("textDocument/documentSymbol", {
+        textDocument: { uri: session.show(inside, context.folder.text(inside)) },
+      })) ?? [];
     const lines = [];
     const visit = (symbol, depth) => {
       const range = symbol.range ?? symbol.location.range;
-      lines.push(`${"  ".repeat(depth)}${range.start.line + 1}-${range.end.line + 1} ${KIND[symbol.kind] ?? "symbol"} ${symbol.name}${symbol.detail ? ` ${symbol.detail.slice(0, 120)}` : ""}`);
+      lines.push(
+        `${"  ".repeat(depth)}${range.start.line + 1}-${range.end.line + 1} ${KIND[symbol.kind] ?? "symbol"} ${symbol.name}${symbol.detail ? ` ${symbol.detail.slice(0, 120)}` : ""}`,
+      );
       if (depth < 3) for (const child of symbol.children ?? []) visit(child, depth + 1);
     };
     for (const symbol of list) visit(symbol, 0);
@@ -309,27 +509,51 @@ export class LanguageServers {
     const inside = context.folder.relative(path.resolve(context.folder.root, String(file)));
     const session = await this.#session(context, inside);
     const list = await session.problems(session.show(inside, context.folder.text(inside)));
-    if (!list) return "The language server has not reported anything yet. It may still be loading the project; try again, or use check_code.";
-    const lines = list.sort((a, b) => (a.severity ?? 1) - (b.severity ?? 1) || a.range.start.line - b.range.start.line).map(({ range, severity, message, code }) => `${inside}:${range.start.line + 1}:${range.start.character + 1} ${SEVERITY[severity] ?? "error"}: ${message.replace(/\s+/g, " ").slice(0, 400)}${code ? ` (${typeof code === "object" ? code.value : code})` : ""}`);
-    return lines.length ? `${lines.slice(0, 80).join("\n")}${lines.length > 80 ? `\n(${lines.length - 80} more)` : ""}` : `No problems in ${inside}.`;
+    if (!list)
+      return "The language server has not reported anything yet. It may still be loading the project; try again, or use check_code.";
+    const lines = list
+      .sort((a, b) => (a.severity ?? 1) - (b.severity ?? 1) || a.range.start.line - b.range.start.line)
+      .map(
+        ({ range, severity, message, code }) =>
+          `${inside}:${range.start.line + 1}:${range.start.character + 1} ${SEVERITY[severity] ?? "error"}: ${message.replace(/\s+/g, " ").slice(0, 400)}${code ? ` (${typeof code === "object" ? code.value : code})` : ""}`,
+      );
+    return lines.length
+      ? `${lines.slice(0, 80).join("\n")}${lines.length > 80 ? `\n(${lines.length - 80} more)` : ""}`
+      : `No problems in ${inside}.`;
   }
 
   /** -> Map of file name -> its new text; nothing is written here */
   async rename(context, args) {
     const name = String(args.new_name ?? "");
-    if (!/^[\p{L}_$][\p{L}\p{N}_$]{0,100}$/u.test(name)) throw new No("The new name is not a name that code can use.");
+    if (!/^[\p{L}_$][\p{L}\p{N}_$]{0,100}$/u.test(name))
+      throw new No("The new name is not a name that code can use.");
     const { session, params } = await this.#at(context, args);
     const edit = await session.ask("textDocument/rename", { ...params, newName: name });
-    const changes = edit?.documentChanges ? edit.documentChanges.filter((entry) => entry.textDocument).map((entry) => [entry.textDocument.uri, entry.edits]) : Object.entries(edit?.changes ?? {});
+    const changes = edit?.documentChanges
+      ? edit.documentChanges
+          .filter((entry) => entry.textDocument)
+          .map((entry) => [entry.textDocument.uri, entry.edits])
+      : Object.entries(edit?.changes ?? {});
     if (!changes.length) throw new No("The language server cannot rename that.");
-    return new Map(changes.map(([uri, edits]) => {
-      const inside = context.folder.relative(fileURLToPath(uri));
-      const text = context.folder.text(inside); // throws outside the project
-      const starts = [0];
-      for (let i = 0; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
-      const place = ({ line, character }) => (starts[line] ?? text.length) + character;
-      // From the end to the start, so earlier places keep their position.
-      return [inside, [...edits].sort((a, b) => place(b.range.start) - place(a.range.start)).reduce((now, { range, newText }) => now.slice(0, place(range.start)) + newText + now.slice(place(range.end)), text)];
-    }));
+    return new Map(
+      changes.map(([uri, edits]) => {
+        const inside = context.folder.relative(fileURLToPath(uri));
+        const text = context.folder.text(inside); // throws outside the project
+        const starts = [0];
+        for (let i = 0; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
+        const place = ({ line, character }) => (starts[line] ?? text.length) + character;
+        // From the end to the start, so earlier places keep their position.
+        return [
+          inside,
+          [...edits]
+            .sort((a, b) => place(b.range.start) - place(a.range.start))
+            .reduce(
+              (now, { range, newText }) =>
+                now.slice(0, place(range.start)) + newText + now.slice(place(range.end)),
+              text,
+            ),
+        ];
+      }),
+    );
   }
 }

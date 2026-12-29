@@ -24,7 +24,8 @@ git --git-dir=. -c gc.autoDetach=false -c core.hooksPath=/dev/null gc --quiet --
 touch tidied`;
 
 /** Where the checkpoints of one folder are kept. */
-export const storeOf = (dir, cwd) => path.join(dir, `${createHash("sha256").update(cwd).digest("hex").slice(0, 16)}.git`);
+export const storeOf = (dir, cwd) =>
+  path.join(dir, `${createHash("sha256").update(cwd).digest("hex").slice(0, 16)}.git`);
 
 export class Snapshots {
   #dir;
@@ -36,7 +37,18 @@ export class Snapshots {
 
   get #env() {
     // No hooks, filters or signing from the user's own git settings.
-    return { PATH: process.env.PATH, HOME: this.#dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: "/dev/null", GIT_AUTHOR_NAME: "checkpoint", GIT_AUTHOR_EMAIL: "checkpoint@localhost", GIT_COMMITTER_NAME: "checkpoint", GIT_COMMITTER_EMAIL: "checkpoint@localhost" };
+    return {
+      PATH: process.env.PATH,
+      HOME: this.#dir,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "core.hooksPath",
+      GIT_CONFIG_VALUE_0: "/dev/null",
+      GIT_AUTHOR_NAME: "checkpoint",
+      GIT_AUTHOR_EMAIL: "checkpoint@localhost",
+      GIT_COMMITTER_NAME: "checkpoint",
+      GIT_COMMITTER_EMAIL: "checkpoint@localhost",
+    };
   }
 
   async #git(cwd, ...args) {
@@ -44,11 +56,18 @@ export class Snapshots {
   }
 
   async #run(store, cwd, args, { input = "", env } = {}) {
-    const job = run("git", [`--git-dir=${store}`, `--work-tree=${cwd}`, ...args], { cwd, timeout: TIMEOUT, maxBuffer: 256 * 1024 * 1024, env: { ...this.#env, ...env } });
+    const job = run("git", [`--git-dir=${store}`, `--work-tree=${cwd}`, ...args], {
+      cwd,
+      timeout: TIMEOUT,
+      maxBuffer: 256 * 1024 * 1024,
+      env: { ...this.#env, ...env },
+    });
     job.child.stdin.on("error", () => {}); // git's own error is reported below
     job.child.stdin.end(input);
     const { stdout } = await job.catch((error) => {
-      throw /bad object|unknown revision/.test(error.stderr) ? new Error(`Checkpoints are kept for ${KEEP_DAYS} days, and this one is older.`) : error;
+      throw /bad object|unknown revision/.test(error.stderr)
+        ? new Error(`Checkpoints are kept for ${KEEP_DAYS} days, and this one is older.`)
+        : error;
     });
     return stdout;
   }
@@ -68,10 +87,15 @@ export class Snapshots {
     fs.writeFileSync(path.join(store, "info/exclude"), [...SKIP, ...output].join("\n"));
     const empty = { GIT_INDEX_FILE: path.join(store, "no-index") }; // so every file counts as new
     const hidden = new Set(since && JSON.parse(await this.#git(cwd, "log", "-1", "--format=%b", since)));
-    const isHidden = (name) => hidden.has(name) || name.split("/").some((_, n, parts) => n > 0 && hidden.has(`${parts.slice(0, n).join("/")}/`));
+    const isHidden = (name) =>
+      hidden.has(name) ||
+      name.split("/").some((_, n, parts) => n > 0 && hidden.has(`${parts.slice(0, n).join("/")}/`));
     const ignored = [];
     const list = async (dir, at = "") => {
-      const names = async (...flags) => (await this.#run(store, dir, ["ls-files", "-oz", "--exclude-standard", ...flags], { env: empty })).split("\0").filter(Boolean);
+      const names = async (...flags) =>
+        (await this.#run(store, dir, ["ls-files", "-oz", "--exclude-standard", ...flags], { env: empty }))
+          .split("\0")
+          .filter(Boolean);
       for (const name of await names("-i", "--directory")) ignored.push(at + name);
       const files = [];
       for (const name of await names()) {
@@ -84,20 +108,32 @@ export class Snapshots {
     // git refuses to look at files whose folder has since become a link.
     const folders = new Map([[".", true]]);
     const isFolder = (dir) => {
-      if (!folders.has(dir)) folders.set(dir, isFolder(path.dirname(dir)) && fs.lstatSync(path.join(cwd, dir), { throwIfNoEntry: false })?.isDirectory());
+      if (!folders.has(dir))
+        folders.set(
+          dir,
+          isFolder(path.dirname(dir)) &&
+            fs.lstatSync(path.join(cwd, dir), { throwIfNoEntry: false })?.isDirectory(),
+        );
       return folders.get(dir);
     };
     const stays = (name) => isFolder(path.dirname(name)) && !isHidden(name);
     const [kept, gone] = [known.filter(stays), known.filter((name) => !stays(name))];
-    if (gone.length) await this.#run(store, cwd, ["update-index", "-z", "--force-remove", "--stdin"], { input: gone.join("\0") });
+    if (gone.length)
+      await this.#run(store, cwd, ["update-index", "-z", "--force-remove", "--stdin"], {
+        input: gone.join("\0"),
+      });
     const files = new Set([...kept, ...(await list(cwd))]);
     for (;;) {
       try {
-        await this.#run(store, cwd, ["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], { input: [...files].join("\0") });
+        await this.#run(store, cwd, ["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], {
+          input: [...files].join("\0"),
+        });
         return [...new Set([...ignored, ...hidden])];
       } catch (error) {
         // One file nobody may read is no reason to go without a checkpoint.
-        const locked = error.stderr?.match(/^error: open\("(.+)"\): (?:Permission denied|Operation not permitted)/m)?.[1];
+        const locked = error.stderr?.match(
+          /^error: open\("(.+)"\): (?:Permission denied|Operation not permitted)/m,
+        )?.[1];
         if (!files.delete(locked)) throw error;
       }
     }
@@ -109,7 +145,10 @@ export class Snapshots {
       const create = async () => {
         await run("git", ["init", "--quiet", "--bare", store], { env: this.#env });
         // Keep the exact bytes, whatever line endings the project asks git for.
-        fs.writeFileSync(path.join(store, "info/attributes"), "* -text !filter !ident !working-tree-encoding\n");
+        fs.writeFileSync(
+          path.join(store, "info/attributes"),
+          "* -text !filter !ident !working-tree-encoding\n",
+        );
         return store;
       };
       this.#ready.set(cwd, fs.existsSync(store) ? Promise.resolve(store) : create());
@@ -123,7 +162,9 @@ export class Snapshots {
     const tree = (await this.#git(cwd, "write-tree")).trim();
     // A commit keeps the tree from being garbage collected, and remembers what is not in it.
     const input = `checkpoint\n\n${JSON.stringify(left)}`;
-    const commit = (await this.#run(await this.#store(cwd), cwd, ["commit-tree", tree, "-F", "-"], { input })).trim();
+    const commit = (
+      await this.#run(await this.#store(cwd), cwd, ["commit-tree", tree, "-F", "-"], { input })
+    ).trim();
     await this.#git(cwd, "update-ref", `refs/checkpoints/${commit}`, commit);
     return commit;
   }
@@ -141,7 +182,16 @@ export class Snapshots {
    */
   async transfer(cwd, from, before, after) {
     const patch = path.join(await this.#store(cwd), "patch");
-    await this.#git(from, "diff", "--no-ext-diff", "--no-color", "--binary", `--output=${patch}`, before, after);
+    await this.#git(
+      from,
+      "diff",
+      "--no-ext-diff",
+      "--no-color",
+      "--binary",
+      `--output=${patch}`,
+      before,
+      after,
+    );
     await this.#git(cwd, "apply", "--whitespace=nowarn", patch);
   }
 
@@ -155,10 +205,27 @@ export class Snapshots {
     if (!only) return void (await this.#git(cwd, "read-tree", "-u", "--reset", id));
     const known = await this.#git(cwd, "diff", "--name-only", "--no-renames", "--cached", "-z", id);
     const wanted = new Set(only.filter((entry) => typeof entry === "string"));
-    for (const pair of only.filter(Array.isArray)) for (const name of (await this.diff(cwd, ...pair, "--name-only", "--no-renames", "-z")).split("\0")) wanted.add(name);
-    const input = known.split("\0").filter((name) => wanted.has(name)).join("\0");
+    for (const pair of only.filter(Array.isArray))
+      for (const name of (await this.diff(cwd, ...pair, "--name-only", "--no-renames", "-z")).split("\0"))
+        wanted.add(name);
+    const input = known
+      .split("\0")
+      .filter((name) => wanted.has(name))
+      .join("\0");
     if (!input) return;
-    await this.#run(await this.#store(cwd), cwd, ["restore", `--source=${id}`, "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"], { input, env: { GIT_LITERAL_PATHSPECS: "1" } });
+    await this.#run(
+      await this.#store(cwd),
+      cwd,
+      [
+        "restore",
+        `--source=${id}`,
+        "--staged",
+        "--worktree",
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul",
+      ],
+      { input, env: { GIT_LITERAL_PATHSPECS: "1" } },
+    );
   }
 }
 
@@ -167,26 +234,44 @@ export class Snapshots {
  * there and gives back its output.
  */
 export function walledSnapshots(dir, exec) {
-  const job = (method, options = () => undefined) => (cwd, ...args) =>
-    exec(cwd, [process.execPath, import.meta.filename, dir, method, JSON.stringify([cwd, ...args])], options(...args));
+  const job =
+    (method, options = () => undefined) =>
+    (cwd, ...args) =>
+      exec(
+        cwd,
+        [process.execPath, import.meta.filename, dir, method, JSON.stringify([cwd, ...args])],
+        options(...args),
+      );
   // Two tasks can share a folder, and git allows only one change of an index at a time.
   const busy = new Map(); // folder -> promise of the last change
-  const oneByOne = (change) => (cwd, ...args) => {
-    const start = () => change(cwd, ...args);
-    const next = (busy.get(cwd) ?? Promise.resolve()).then(start, start);
-    busy.set(cwd, next.catch(() => {}));
-    return next;
-  };
+  const oneByOne =
+    (change) =>
+    (cwd, ...args) => {
+      const start = () => change(cwd, ...args);
+      const next = (busy.get(cwd) ?? Promise.resolve()).then(start, start);
+      busy.set(
+        cwd,
+        next.catch(() => {}),
+      );
+      return next;
+    };
   /** Once a week for every store, each within its own walls. */
   const tidy = async () => {
     for (const name of fs.readdirSync(dir).filter((entry) => entry.endsWith(".git"))) {
       const store = path.join(dir, name);
       const last = fs.statSync(path.join(store, "tidied"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
-      if (Date.now() - last > 7 * DAY * 1000) await exec(store, ["/bin/sh", "-c", TIDY], { timeoutMs: 600_000 }).catch(() => {}); // again next time
+      if (Date.now() - last > 7 * DAY * 1000)
+        await exec(store, ["/bin/sh", "-c", TIDY], { timeoutMs: 600_000 }).catch(() => {}); // again next time
     }
   };
   const transfer = job("transfer", (from) => ({ read: [path.dirname(from), storeOf(dir, from)] }));
-  return { take: oneByOne(job("take")), diff: job("diff"), transfer: oneByOne(transfer), restore: oneByOne(job("restore")), tidy };
+  return {
+    take: oneByOne(job("take")),
+    diff: job("diff"),
+    transfer: oneByOne(transfer),
+    restore: oneByOne(job("restore")),
+    tidy,
+  };
 }
 
 if (process.argv[1] === import.meta.filename) {

@@ -39,8 +39,17 @@ const run = promisify(execFile);
 const CATALOG_AGE = 6 * 60 * 60_000;
 const PRACTICE_PORT = 4180;
 const PRACTICE_NAME = "Practice target";
-const { version: VERSION } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"));
-const DEFAULTS = { maskSecrets: true, failover: true, theme: "system", favorites: [], customHosts: [], servers: [] };
+const { version: VERSION } = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"),
+);
+const DEFAULTS = {
+  maskSecrets: true,
+  failover: true,
+  theme: "system",
+  favorites: [],
+  customHosts: [],
+  servers: [],
+};
 
 /** A secret that survives restarts, so open tabs and placeholders keep working. */
 function lasting(store, name) {
@@ -65,7 +74,13 @@ export async function startApp({ dataDir, bin, port, shell }) {
     shield: new SecretShield(lasting(store, "placeholders")),
     escalated: new Set(), // calls where the model asked to leave the sandbox
     // Each job can be done again, so one that a crash of the engine cut off is.
-    snapshots: walledSnapshots(checkpointsOf(store.dir), (...args) => app.tasks.helper(...args).catch((error) => (/engine stopped/i.test(error.message) ? app.tasks.helper(...args) : Promise.reject(error)))),
+    snapshots: walledSnapshots(checkpointsOf(store.dir), (...args) =>
+      app.tasks
+        .helper(...args)
+        .catch((error) =>
+          /engine stopped/i.test(error.message) ? app.tasks.helper(...args) : Promise.reject(error),
+        ),
+    ),
     emit: () => {},
   };
   fs.mkdirSync(checkpointsOf(store.dir), { recursive: true, mode: 0o700 });
@@ -114,9 +129,20 @@ export async function startApp({ dataDir, bin, port, shell }) {
       const kept = app.modes.kept(task);
       const rest = task.cap - kept - task.spent - promised;
       const isPrivate = task.private || app.security.engagementOf(task)?.private;
-      return { id: task.id, cap: task.cap, spent: task.spent, kept, rest: task.cap == null ? null : rest, left: task.cap == null ? null : rest / Math.max(1, active - running), private: isPrivate, exact: task.exact, mix: app.tasks.laneFor(threadId).mix ?? [task.models.main, task.models.second] };
+      return {
+        id: task.id,
+        cap: task.cap,
+        spent: task.spent,
+        kept,
+        rest: task.cap == null ? null : rest,
+        left: task.cap == null ? null : rest / Math.max(1, active - running),
+        private: isPrivate,
+        exact: task.exact,
+        mix: app.tasks.laneFor(threadId).mix ?? [task.models.main, task.models.second],
+      };
     },
-    pickTools: (threadId, specs) => app.tools.pick(app.tasks.taskFor(threadId), app.tasks.laneFor(threadId), specs),
+    pickTools: (threadId, specs) =>
+      app.tools.pick(app.tasks.taskFor(threadId), app.tasks.laneFor(threadId), specs),
     askForBudget: (...args) => tasks.askForBudget(...args),
     hold(id, cost) {
       const add = (n) => {
@@ -142,14 +168,17 @@ export async function startApp({ dataDir, bin, port, shell }) {
     emit: (type, data) => app.tasks.fromGateway(type, data),
   };
   const gateway = createGateway(traffic);
-  app.ask = (question) => askOnce(traffic, { effort: app.hosts.effortFor(question.model, "low"), ...question });
+  app.ask = (question) =>
+    askOnce(traffic, { effort: app.hosts.effortFor(question.model, "low"), ...question });
 
   // --------------------------------------------------------------- engine
 
   const { engine, tasks } = app;
   let engineVersion;
   const home = store.path("engine");
-  const bundledCatalog = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "vendor/codex/models.json"), "utf8"));
+  const bundledCatalog = JSON.parse(
+    fs.readFileSync(path.join(import.meta.dirname, "vendor/codex/models.json"), "utf8"),
+  );
   const listModels = () => writeModelList(home, app.hosts.models(), bundledCatalog);
   let restarts = [];
   async function startEngine() {
@@ -167,7 +196,11 @@ export async function startApp({ dataDir, bin, port, shell }) {
   };
   const failed = (error) => app.emit("toast", { tone: "bad", text: error.message });
   engine.on("notification", (message) => {
-    if (message.method === "configWarning") app.emit("toast", { tone: "bad", text: `Engine: ${message.params.summary} ${message.params.details ?? ""}` });
+    if (message.method === "configWarning")
+      app.emit("toast", {
+        tone: "bad",
+        text: `Engine: ${message.params.summary} ${message.params.details ?? ""}`,
+      });
     if (/^account\/(login\/completed|updated)$/.test(message.method)) refreshAccount();
     try {
       tasks.onNotification(message);
@@ -185,7 +218,8 @@ export async function startApp({ dataDir, bin, port, shell }) {
     if (app.closing) return;
     tasks.onEngineExit(reason);
     restarts = [...restarts.filter((at) => Date.now() - at < 60_000), Date.now()];
-    if (restarts.length > 3) return app.emit("toast", { tone: "bad", text: `The engine keeps stopping: ${reason}` });
+    if (restarts.length > 3)
+      return app.emit("toast", { tone: "bad", text: `The engine keeps stopping: ${reason}` });
     await app.engineUp()?.catch(failed);
   });
 
@@ -211,7 +245,9 @@ export async function startApp({ dataDir, bin, port, shell }) {
             context: model.context_window,
             tools: true,
             vision: true,
-            efforts: model.supported_reasoning_levels.map((level) => level.effort).filter((effort) => ["low", "medium", "high", "xhigh", "max"].includes(effort)),
+            efforts: model.supported_reasoning_levels
+              .map((level) => level.effort)
+              .filter((effort) => ["low", "medium", "high", "xhigh", "max"].includes(effort)),
             plan: true,
           }))
       : [];
@@ -300,7 +336,11 @@ export async function startApp({ dataDir, bin, port, shell }) {
     tryTool: async ({ id, args, cwd, engagementId }) => app.tools.tryOut(id, args, { cwd, engagementId }),
     checkTool: async ({ id }) => {
       const practice = app.tools.usesPractice(id) ? await api.practice({}) : undefined;
-      return app.tools.check(id, { cwd: practiceFolder(), practice: practice?.url, engagementId: practice?.engagementId });
+      return app.tools.check(id, {
+        cwd: practiceFolder(),
+        practice: practice?.url,
+        engagementId: practice?.engagementId,
+      });
     },
     /** The target with deliberate mistakes, and an engagement that allows nothing else. */
     practice: async ({ stop }) => {
@@ -314,8 +354,16 @@ export async function startApp({ dataDir, bin, port, shell }) {
         const server = await startPractice(PRACTICE_PORT).catch(() => startPractice());
         const known = app.security.engagements().find((entry) => entry.name === PRACTICE_NAME);
         const rules = `The target is ${server.url}, a small notes app with deliberate mistakes. Test nothing else on this computer. Accounts: alice / alice123 and bob / bob123.`;
-        const fresh = { name: PRACTICE_NAME, kind: "lab", authorization: "It belongs to this app and runs on this computer only.", scope: ["127.0.0.1", "localhost"], check: "auto", confirmed: true };
-        const { id } = known?.rules === rules ? known : await app.security.saveEngagement({ ...(known ?? fresh), rules });
+        const fresh = {
+          name: PRACTICE_NAME,
+          kind: "lab",
+          authorization: "It belongs to this app and runs on this computer only.",
+          scope: ["127.0.0.1", "localhost"],
+          check: "auto",
+          confirmed: true,
+        };
+        const { id } =
+          known?.rules === rules ? known : await app.security.saveEngagement({ ...(known ?? fresh), rules });
         practice = { url: server.url, engagementId: id, close: server.close };
         app.emit("patch", { patch: { practice: { url: practice.url, engagementId: id } } });
       }
@@ -337,7 +385,9 @@ export async function startApp({ dataDir, bin, port, shell }) {
     pickFolder: async () => {
       if (process.platform !== "darwin") throw new Error("Type or paste the folder's path instead.");
       const script = 'POSIX path of (choose folder with prompt "Choose the project folder")';
-      const { stdout } = await run("osascript", ["-e", script], { env: cleanEnv(process.env) }).catch(() => ({ stdout: "" }));
+      const { stdout } = await run("osascript", ["-e", script], { env: cleanEnv(process.env) }).catch(() => ({
+        stdout: "",
+      }));
       return { folder: stdout.trim().replace(/\/$/, "") };
     },
     folderInfo: async ({ cwd }) => {
@@ -362,10 +412,12 @@ export async function startApp({ dataDir, bin, port, shell }) {
     // Models and hosts
     saveKey: async ({ host, key }) => {
       const next = cleanKey(key);
-      if (/[^\x21-\x7e]/.test(next) || (key && !next)) throw new Error("That is not a key: it is empty or has characters that no key has. Copy it again.");
+      if (/[^\x21-\x7e]/.test(next) || (key && !next))
+        throw new Error("That is not a key: it is empty or has characters that no key has. Copy it again.");
       newest.set(host, next);
       if (next) await app.hosts.tryKey(host, next); // first, because a wrong key must not replace one that works
-      if (newest.get(host) !== next) throw new Error("You changed this key again meanwhile, so this one was not saved.");
+      if (newest.get(host) !== next)
+        throw new Error("You changed this key again meanwhile, so this one was not saved.");
       next ? keys.set(host, next) : keys.delete(host);
       store.write("keys.json", Object.fromEntries(keys));
       await catalogsChanged(host);
@@ -373,10 +425,19 @@ export async function startApp({ dataDir, bin, port, shell }) {
     },
     saveHost: async ({ id, name, base, wire, key }) => {
       const url = new URL(base);
-      if (!["http:", "https:"].includes(url.protocol)) throw new Error("The address must start with https:// or http://.");
+      if (!["http:", "https:"].includes(url.protocol))
+        throw new Error("The address must start with https:// or http://.");
       const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-      if (url.protocol === "http:" && !local) throw new Error("Use https:// for hosts on the internet, so your key is not sent in the open.");
-      const host = { id: id ?? `custom-${randomBytes(3).toString("hex")}`, name, base: base.replace(/\/+$/, ""), wire, local, custom: true };
+      if (url.protocol === "http:" && !local)
+        throw new Error("Use https:// for hosts on the internet, so your key is not sent in the open.");
+      const host = {
+        id: id ?? `custom-${randomBytes(3).toString("hex")}`,
+        name,
+        base: base.replace(/\/+$/, ""),
+        wire,
+        local,
+        custom: true,
+      };
       const others = () => app.settings.customHosts.filter((other) => other.id !== host.id);
       saveSettings({ customHosts: [...others(), host] });
       await api.saveKey({ host: host.id, key }).catch((error) => {
@@ -393,7 +454,8 @@ export async function startApp({ dataDir, bin, port, shell }) {
 
     // Extra tools
     saveServer: async ({ name, target }) => {
-      if (!/^[a-z0-9-]{1,30}$/.test(name)) throw new Error("Use a short name with small letters, digits and dashes.");
+      if (!/^[a-z0-9-]{1,30}$/.test(name))
+        throw new Error("Use a short name with small letters, digits and dashes.");
       if (!target?.trim()) throw new Error("Add the command or address of the tool server.");
       const server = { name, target: target.trim() };
       saveSettings({ servers: [...app.settings.servers.filter((other) => other.name !== name), server] });
@@ -405,7 +467,11 @@ export async function startApp({ dataDir, bin, port, shell }) {
     },
     serverStatus: async () => {
       const { data } = await engine.call("mcpServerStatus/list", { detail: "toolsAndAuthOnly" });
-      return data.map(({ name, tools, toolsError }) => ({ name, tools: Object.keys(tools ?? {}), error: toolsError }));
+      return data.map(({ name, tools, toolsError }) => ({
+        name,
+        tools: Object.keys(tools ?? {}),
+        error: toolsError,
+      }));
     },
     testModel: async ({ slug }) => app.hosts.testModel(slug),
     saveSettings: async (patch) => saveSettings(patch),
@@ -435,21 +501,45 @@ export async function startApp({ dataDir, bin, port, shell }) {
     traffic: async ({ id, query = "" }) => {
       const all = requestsTo(store, app.security.engagement(id).id);
       const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-      const found = all.filter((entry) => words.every((word) => `${entry.method} ${entry.url} ${entry.status} ${entry.session ?? ""} ${entry.tool}`.toLowerCase().includes(word)));
-      return { total: all.length, found: found.length, entries: found.slice(-500).reverse().map(({ request, response, ...entry }) => entry) };
+      const found = all.filter((entry) =>
+        words.every((word) =>
+          `${entry.method} ${entry.url} ${entry.status} ${entry.session ?? ""} ${entry.tool}`
+            .toLowerCase()
+            .includes(word),
+        ),
+      );
+      return {
+        total: all.length,
+        found: found.length,
+        entries: found
+          .slice(-500)
+          .reverse()
+          .map(({ request, response, ...entry }) => entry),
+      };
     },
     trafficEntry: async ({ id, n }) => {
       const found = requestsTo(store, app.security.engagement(id).id).find((entry) => entry.n === n);
       if (!found) throw new Error("That request is not in the log any more.");
       return found;
     },
-    checklists: async ({ id }) => ({ lists: CHECKLISTS, marks: checklistOf(store, { engagementId: app.security.engagement(id).id }) }),
-    guides: async () => ({ guides: GUIDES.map(([title, guides]) => ({ title, guides: guides.map(({ id, name, about, also }) => ({ id, name, about, also })) })) }),
+    checklists: async ({ id }) => ({
+      lists: CHECKLISTS,
+      marks: checklistOf(store, { engagementId: app.security.engagement(id).id }),
+    }),
+    guides: async () => ({
+      guides: GUIDES.map(([title, guides]) => ({
+        title,
+        guides: guides.map(({ id, name, about, also }) => ({ id, name, about, also })),
+      })),
+    }),
     surface: async ({ id }) => ({ hosts: surface(store, app.security.engagement(id).id) }),
     replay: async ({ id }) => app.security.replay(app.security.finding(id), { byHand: true }),
     startBuild: async ({ taskId, runId }) => app.modes.startBuild(taskId, runId),
     startHunt: async ({ taskId, runId, areas }) => app.modes.startHunt(taskId, runId, areas),
-    report: async ({ id, format }) => (format === "sarif" ? { text: JSON.stringify(app.security.sarif(id), null, 2) } : { text: app.security.report(id) }),
+    report: async ({ id, format }) =>
+      format === "sarif"
+        ? { text: JSON.stringify(app.security.sarif(id), null, 2) }
+        : { text: app.security.report(id) },
 
     // What models noted down about a folder, for later tasks in it
     notes: async ({ taskId }) => ({ notes: store.lines(notebook(tasks.get(taskId))) }),
@@ -463,12 +553,20 @@ export async function startApp({ dataDir, bin, port, shell }) {
     clearTraining: async () => app.training.clear(),
 
     // Spending and results
-    insights: async () => ({ ledger: store.lines("ledger.jsonl"), swaps: store.lines("swaps.jsonl"), ratings: store.lines("ratings.jsonl") }),
-    rate: async ({ taskId, model, good }) => store.append("ratings.jsonl", { at: Date.now(), taskId, model, good }),
+    insights: async () => ({
+      ledger: store.lines("ledger.jsonl"),
+      swaps: store.lines("swaps.jsonl"),
+      ratings: store.lines("ratings.jsonl"),
+    }),
+    rate: async ({ taskId, model, good }) =>
+      store.append("ratings.jsonl", { at: Date.now(), taskId, model, good }),
   };
 
   async function setServer(name, value) {
-    await engine.call("config/batchWrite", { edits: [{ keyPath: `mcp_servers.${name}`, value, mergeStrategy: "replace" }], reloadUserConfig: true });
+    await engine.call("config/batchWrite", {
+      edits: [{ keyPath: `mcp_servers.${name}`, value, mergeStrategy: "replace" }],
+      reloadUserConfig: true,
+    });
     await engine.call("config/mcpServer/reload");
   }
 
@@ -476,12 +574,33 @@ export async function startApp({ dataDir, bin, port, shell }) {
   async function testScope(scope, exclude) {
     const domains = parseScope(scope, exclude);
     const name = `selftest_${randomBytes(6).toString("hex")}`;
-    const value = { filesystem: { ":minimal": "read", "~/.ssh": "deny" }, network: { enabled: true, mode: "full", allow_local_binding: false, allow_upstream_proxy: false, domains } };
-    await engine.call("config/batchWrite", { edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }], reloadUserConfig: true });
-    const curl = (args) => engine.call("command/exec", { command: ["/usr/bin/curl", "-sS", "-m", "6", ...args], permissionProfile: name, timeoutMs: 10_000 });
+    const value = {
+      filesystem: { ":minimal": "read", "~/.ssh": "deny" },
+      network: {
+        enabled: true,
+        mode: "full",
+        allow_local_binding: false,
+        allow_upstream_proxy: false,
+        domains,
+      },
+    };
+    await engine.call("config/batchWrite", {
+      edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }],
+      reloadUserConfig: true,
+    });
+    const curl = (args) =>
+      engine.call("command/exec", {
+        command: ["/usr/bin/curl", "-sS", "-m", "6", ...args],
+        permissionProfile: name,
+        timeoutMs: 10_000,
+      });
     const outside = "scope-check.invalid";
-    const [proxied, direct] = await Promise.all([curl(["-D", "-", "-o", "/dev/null", `http://${outside}/`]), curl(["--noproxy", "*", "-o", "/dev/null", "https://1.1.1.1/"])]);
-    const locked = /blocked-by-allowlist/.test(proxied.stdout) && direct.exitCode !== 0 && !inScope(domains, outside);
+    const [proxied, direct] = await Promise.all([
+      curl(["-D", "-", "-o", "/dev/null", `http://${outside}/`]),
+      curl(["--noproxy", "*", "-o", "/dev/null", "https://1.1.1.1/"]),
+    ]);
+    const locked =
+      /blocked-by-allowlist/.test(proxied.stdout) && direct.exitCode !== 0 && !inScope(domains, outside);
     return { locked, hosts: Object.values(domains).filter((rule) => rule === "allow").length };
   }
 
@@ -497,7 +616,10 @@ export async function startApp({ dataDir, bin, port, shell }) {
   await refreshAccount();
   const listed = fs.statSync(store.path("models.json"), { throwIfNoEntry: false });
   const fresh = listed && Date.now() - listed.mtimeMs < CATALOG_AGE;
-  const ready = Promise.all([fresh ? app.hosts.probeLocal().then(listModels) : catalogsChanged(), tasks.closeCutOff()]);
+  const ready = Promise.all([
+    fresh ? app.hosts.probeLocal().then(listModels) : catalogsChanged(),
+    tasks.closeCutOff(),
+  ]);
   app.modes.cleanCopies();
   app.snapshots.tidy().catch(() => {}); // only saves space
   ready.catch((error) => app.emit("toast", { tone: "bad", text: error.message }));

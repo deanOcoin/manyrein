@@ -130,7 +130,10 @@ export function createWeb({ port, uiKey, code, gatewayKey, api, gateway }) {
       return send(200, await fs.promises.readFile(file), { "content-type": type });
     } catch (error) {
       if (res.headersSent) return res.end();
-      return send(error.code === "ENOENT" ? 404 : 500, error.code === "ENOENT" ? "Not found." : "Something went wrong.");
+      return send(
+        error.code === "ENOENT" ? 404 : 500,
+        error.code === "ENOENT" ? "Not found." : "Something went wrong.",
+      );
     }
   });
   // Reasoning models can hold one request open for many minutes.

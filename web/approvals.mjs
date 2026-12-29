@@ -6,11 +6,13 @@ import { attempt, state, useDraft } from "./store.mjs";
 import { Icon, customTip, html, money, quietTip, tip, useEffect, useRef, useState } from "./ui.mjs";
 
 const plainCommand = (command) => visible(unwrapped(command));
-export const diffLines = ({ kind, diff }) => (kind.type === "add" ? diff.replace(/\n$/, "").replace(/^/gm, "+") : diff).split("\n");
+export const diffLines = ({ kind, diff }) =>
+  (kind.type === "add" ? diff.replace(/\n$/, "").replace(/^/gm, "+") : diff).split("\n");
 
 export function Approvals({ task }) {
   const [first, ...rest] = state.requests.filter((request) => request.taskId === task.id);
-  const Question = { "app/budget": Budget, "app/leave": Leave, "app/question": Asked }[first?.method] ?? Approval;
+  const Question =
+    { "app/budget": Budget, "app/leave": Leave, "app/question": Asked }[first?.method] ?? Approval;
   return first && html`<${Question} key=${first.key} request=${first} task=${task} more=${rest.length} />`;
 }
 
@@ -61,11 +63,19 @@ function Asked({ request, more }) {
   const box = useRef();
   // Only if you are not doing something else: the next key you press must not answer a question you have not read.
   useEffect(() => {
-    if (!document.activeElement || document.activeElement === document.body) box.current?.querySelector("form button")?.focus({ preventScroll: true });
+    if (!document.activeElement || document.activeElement === document.body)
+      box.current?.querySelector("form button")?.focus({ preventScroll: true });
   }, []);
   const send = (words) => attempt("answer", { key: request.key, decision: "accept", text: words });
   // A flow goes the way of the first line; your own words come after it.
-  const pick = (option) => send(choose && text.trim() ? `${option}\n${text.trim()}` : choose ? option : [option, text.trim()].filter(Boolean).join("\n"));
+  const pick = (option) =>
+    send(
+      choose && text.trim()
+        ? `${option}\n${text.trim()}`
+        : choose
+          ? option
+          : [option, text.trim()].filter(Boolean).join("\n"),
+    );
   const own = (event) => {
     event.preventDefault();
     if (text.trim() && !choose) send(text.trim());
@@ -92,17 +102,30 @@ function Asked({ request, more }) {
 const RISKS = [
   [/\bsudo\b|\bdoas\b/, "bad", "Runs as administrator."],
   [/\brm\b|\bunlink\b|\bshred\b|-delete\b/, "bad", "Deletes files."],
-  [/\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|\beval\b|\bbase64\s+(?:-d|--decode|-D)/, "bad", "Runs downloaded or hidden text as code, so the command alone does not show what will happen."],
+  [
+    /\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|\beval\b|\bbase64\s+(?:-d|--decode|-D)/,
+    "bad",
+    "Runs downloaded or hidden text as code, so the command alone does not show what will happen.",
+  ],
   [/\bgit\s+push\b/, "warn", "Publishes commits to a remote."],
-  [/\bgit\s+(?:reset\s+--hard|clean|restore|rebase|checkout\s+--|branch\s+-D)/, "warn", "Can throw away work in git."],
-  [/\b(?:npm|pnpm|yarn|bun|pip3?|uv|cargo|gem|brew|apt|apt-get|go)\s+(?:i|install|add|get|ci|update|upgrade|sync)\b/, "warn", "Installs packages, which can run their own scripts."],
+  [
+    /\bgit\s+(?:reset\s+--hard|clean|restore|rebase|checkout\s+--|branch\s+-D)/,
+    "warn",
+    "Can throw away work in git.",
+  ],
+  [
+    /\b(?:npm|pnpm|yarn|bun|pip3?|uv|cargo|gem|brew|apt|apt-get|go)\s+(?:i|install|add|get|ci|update|upgrade|sync)\b/,
+    "warn",
+    "Installs packages, which can run their own scripts.",
+  ],
   [/\b(?:curl|wget|nc|ssh|scp|sftp|rsync|telnet|ftp)\b/, "warn", "Talks to another computer."],
   [/\b(?:chmod|chown)\b/, "warn", "Changes who may use a file."],
   [/\b(?:kill|pkill|killall|launchctl|systemctl|osascript)\b/, "warn", "Stops or controls other programs."],
   [/\b(?:docker|podman|kubectl)\b/, "warn", "Controls containers, which can reach outside the sandbox."],
 ];
 
-export const risksOf = (command) => RISKS.filter(([pattern]) => pattern.test(command)).map(([, tone, text]) => ({ tone, text }));
+export const risksOf = (command) =>
+  RISKS.filter(([pattern]) => pattern.test(command)).map(([, tone, text]) => ({ tone, text }));
 
 function Approval({ request, task, more }) {
   const { params, escalated, check, changes, key } = request;
@@ -110,7 +133,8 @@ function Approval({ request, task, more }) {
   const command = tool ? JSON.stringify(params._meta.tool_params, null, 2) : plainCommand(params.command);
   const risks = tool ? [{ tone: "warn", text: "Extra tools run outside the sandbox." }] : risksOf(command);
   const folder = task.lanes.find((lane) => lane.threadId === params.threadId)?.cwd ?? task.cwd;
-  if (params.cwd && params.cwd !== folder) risks.push({ tone: "warn", text: `Runs in another folder: ${visible(params.cwd)}` });
+  if (params.cwd && params.cwd !== folder)
+    risks.push({ tone: "warn", text: `Runs in another folder: ${visible(params.cwd)}` });
   const careful = check || changes || risks.some((risk) => risk.tone === "bad"); // then no answer is suggested
   const answer = (decision) => attempt("answer", { key, decision });
   return html`

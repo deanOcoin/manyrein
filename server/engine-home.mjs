@@ -36,10 +36,12 @@ export function engineModel(model) {
     slug: model.slug,
     display_name: model.name,
     description: null,
-    supported_reasoning_levels: (model.efforts ?? []).filter((effort) => effort && typeof effort === "string").map((effort) => ({
-      effort,
-      description: effort,
-    })),
+    supported_reasoning_levels: (model.efforts ?? [])
+      .filter((effort) => effort && typeof effort === "string")
+      .map((effort) => ({
+        effort,
+        description: effort,
+      })),
     shell_type: "unified_exec",
     visibility: "list",
     supported_in_api: true,
@@ -67,7 +69,13 @@ export function engineModel(model) {
 }
 
 /** Stands for whichever of two models has its turn; the gateway decides. */
-export const MIX = { slug: "mix", name: "Two models taking turns", context: 128_000, efforts: ["low", "medium", "high"], vision: true };
+export const MIX = {
+  slug: "mix",
+  name: "Two models taking turns",
+  context: 128_000,
+  efforts: ["low", "medium", "high"],
+  vision: true,
+};
 
 const text = (value) => JSON.stringify(value); // valid TOML for plain strings
 const catalogFile = (home) => path.join(home, "models.json");
@@ -78,12 +86,17 @@ const catalogFile = (home) => path.join(home, "models.json");
  */
 export function writeModelList(home, models, bundled) {
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(catalogFile(home), JSON.stringify({ models: [...bundled.models, ...[...models, MIX].map(engineModel)] }));
+  fs.writeFileSync(
+    catalogFile(home),
+    JSON.stringify({ models: [...bundled.models, ...[...models, MIX].map(engineModel)] }),
+  );
 }
 
 /** An extra tool server: a command to run here, or an address. */
 export const toolServer = ({ target }) => ({
-  ...(/^https?:\/\//.test(target) ? { url: target } : { command: process.env.SHELL ?? "/bin/sh", args: ["-c", target] }),
+  ...(/^https?:\/\//.test(target)
+    ? { url: target }
+    : { command: process.env.SHELL ?? "/bin/sh", args: ["-c", target] }),
   default_tools_approval_mode: "prompt", // otherwise a tool that calls itself harmless never asks
   startup_timeout_sec: 20, // one that stays silent holds up the answer about all of them
 });

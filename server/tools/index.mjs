@@ -58,7 +58,24 @@ import web from "./web.mjs";
 import webapp from "./webapp.mjs";
 import work from "./work.mjs";
 
-const PACKS = [help, work, code, web, browser, computer, linux, codesec, programs, decode, files, recon, webapp, intel, guides, report];
+const PACKS = [
+  help,
+  work,
+  code,
+  web,
+  browser,
+  computer,
+  linux,
+  codesec,
+  programs,
+  decode,
+  files,
+  recon,
+  webapp,
+  intel,
+  guides,
+  report,
+];
 
 const LONGEST = 30_000; // characters of one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;
@@ -67,11 +84,17 @@ const NATIVE = "chatgpt/"; // these models' traffic skips the gateway
 
 const words = (text) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 const urlsIn = (text) => String(text).match(/https?:\/\/[^\s<>"'`)\]}]+/g) ?? [];
-const plainUrl = (url) => url.replace(/#.*$/, "").replace(/[.,;:!?]+$/, "").replace(/\/$/, "");
+const plainUrl = (url) =>
+  url
+    .replace(/#.*$/, "")
+    .replace(/[.,;:!?]+$/, "")
+    .replace(/\/$/, "");
 
 /** An answer that is too long loses its middle, and says so. */
 export const shorten = (text, limit = LONGEST) =>
-  text.length <= limit ? text : `${text.slice(0, limit * 0.7)}\n\n… (${text.length - limit} characters left out; ask for a smaller part) …\n\n${text.slice(-limit * 0.3)}`;
+  text.length <= limit
+    ? text
+    : `${text.slice(0, limit * 0.7)}\n\n… (${text.length - limit} characters left out; ask for a smaller part) …\n\n${text.slice(-limit * 0.3)}`;
 
 export class Tools {
   #app;
@@ -86,7 +109,8 @@ export class Tools {
     this.#app = app;
     this.#packs = packs;
     this.#status = app.store.read("tool-status.json", {});
-    for (const pack of this.#packs) for (const tool of pack.tools) this.#tools.set(tool.id, { ...tool, pack });
+    for (const pack of this.#packs)
+      for (const tool of pack.tools) this.#tools.set(tool.id, { ...tool, pack });
   }
 
   get(id) {
@@ -95,7 +119,10 @@ export class Tools {
 
   /** For the browser: everything except the code. */
   view() {
-    const usual = (when) => ({ ...Object.fromEntries(ACCESS.map((access) => [access, when({ access, mode: "solo" })])), engagement: when({ engagement: {}, access: "edit", mode: "solo" }) });
+    const usual = (when) => ({
+      ...Object.fromEntries(ACCESS.map((access) => [access, when({ access, mode: "solo" })])),
+      engagement: when({ engagement: {}, access: "edit", mode: "solo" }),
+    });
     return this.#packs.map(({ id, name, icon, about, tools, when }) => ({
       id,
       name,
@@ -103,7 +130,22 @@ export class Tools {
       about,
       usual: usual(when), // what it is set to in each kind of task, unless you chose
       tools: tools.map((tool) => ({
-        ...Object.fromEntries(["id", "name", "about", "reach", "asks", "sends", "costs", "needs", "writes", "rare", "talk", "sample"].map((key) => [key, tool[key]])),
+        ...Object.fromEntries(
+          [
+            "id",
+            "name",
+            "about",
+            "reach",
+            "asks",
+            "sends",
+            "costs",
+            "needs",
+            "writes",
+            "rare",
+            "talk",
+            "sample",
+          ].map((key) => [key, tool[key]]),
+        ),
         input: tool.input ?? {},
         required: tool.required ?? [],
         checks: Boolean(tool.expect),
@@ -131,19 +173,29 @@ export class Tools {
   packsOf(task) {
     const engagement = this.#app.security.engagementOf(task);
     const situation = { engagement, access: task.access, mode: task.mode };
-    return Object.fromEntries(this.#packs.map((pack) => [pack.id, task.packs?.[pack.id] ?? this.#app.settings.packs?.[pack.id] ?? pack.when(situation)]));
+    return Object.fromEntries(
+      this.#packs.map((pack) => [
+        pack.id,
+        task.packs?.[pack.id] ?? this.#app.settings.packs?.[pack.id] ?? pack.when(situation),
+      ]),
+    );
   }
 
   /** Why a tool cannot be used in this place, however it is set. */
   #blocked(tool, task, lane) {
     const engagement = this.#app.security.engagementOf(task);
-    if (tool.reach === "target" && !engagement) return "It needs a security engagement, which says what may be tested.";
+    if (tool.reach === "target" && !engagement)
+      return "It needs a security engagement, which says what may be tested.";
     if (tool.reach === "computer" && engagement) return "It would get around the scope of the engagement.";
-    if (["target", "browser", "linux"].includes(tool.reach) && engagement?.passive && !tool.passive) return "This engagement is look-only.";
-    if (["lookup", "web"].includes(tool.reach) && engagement?.private) return "This engagement keeps its data away from other services.";
-    if (tool.needs && !this.#app.hosts.key(this.#app.hosts.host(tool.needs))) return `It needs a key for ${this.#app.hosts.host(tool.needs).name}.`;
+    if (["target", "browser", "linux"].includes(tool.reach) && engagement?.passive && !tool.passive)
+      return "This engagement is look-only.";
+    if (["lookup", "web"].includes(tool.reach) && engagement?.private)
+      return "This engagement keeps its data away from other services.";
+    if (tool.needs && !this.#app.hosts.key(this.#app.hosts.host(tool.needs)))
+      return `It needs a key for ${this.#app.hosts.host(tool.needs).name}.`;
     if (tool.writes && (lane?.readOnly || task.access === "look")) return "This step may not change files.";
-    if (tool.only && !tool.only({ task, lane, model: this.#app.hosts.model(lane?.model), app: this.#app })) return "It does not apply here.";
+    if (tool.only && !tool.only({ task, lane, model: this.#app.hosts.model(lane?.model), app: this.#app }))
+      return "It does not apply here.";
   }
 
   /** "always", "needed", "off" or "blocked" */
@@ -160,37 +212,67 @@ export class Tools {
     const packs = this.packsOf(task);
     const found = this.#found.get(lane.threadId);
     const isFixed = lane.model.startsWith(NATIVE); // its list cannot grow later
-    const having = (mode) => [...this.#tools.values()].filter((tool) => this.modeOf(tool, task, lane, packs) === mode);
+    const having = (mode) =>
+      [...this.#tools.values()].filter((tool) => this.modeOf(tool, task, lane, packs) === mode);
     const needed = having("needed").map((tool) => tool.id);
-    const ids = new Set([...having("always").filter((tool) => !tool.after || isFixed || found?.has(tool.id)).map((tool) => tool.id), ...needed.filter((id) => found?.has(id))]);
+    const ids = new Set([
+      ...having("always")
+        .filter((tool) => !tool.after || isFixed || found?.has(tool.id))
+        .map((tool) => tool.id),
+      ...needed.filter((id) => found?.has(id)),
+    ]);
     if (needed.every((id) => ids.has(id))) ids.delete("find_tools"); // nothing left to find
     return ids;
   }
 
   #spec({ id, description, input = {}, required = [] }) {
-    return { type: "function", name: id, description, inputSchema: { type: "object", properties: input, required, additionalProperties: false } };
+    return {
+      type: "function",
+      name: id,
+      description,
+      inputSchema: { type: "object", properties: input, required, additionalProperties: false },
+    };
   }
 
   /** What the engine is told about when a conversation starts. */
   registry(task, lane) {
     const seen = lane.model.startsWith(NATIVE) && this.visible(task, lane);
-    return [...this.#tools.values()].filter((tool) => !seen || (seen.has(tool.id) && tool.id !== "find_tools")).map((tool) => this.#spec(tool));
+    return [...this.#tools.values()]
+      .filter((tool) => !seen || (seen.has(tool.id) && tool.id !== "find_tools"))
+      .map((tool) => this.#spec(tool));
   }
 
   /** The gateway asks this for every step: the engine's own tools, and ours that are on. */
   pick(task, lane, specs) {
     if (!specs || !task || !lane) return specs;
     const ids = this.visible(task, lane);
-    return specs.filter(({ name }) => !this.#tools.has(name) || ids.has(name)).map((spec) => (spec.name === "find_tools" ? { ...spec, description: `${spec.description}\n${this.#index(task, lane, ids)}` } : spec));
+    return specs
+      .filter(({ name }) => !this.#tools.has(name) || ids.has(name))
+      .map((spec) =>
+        spec.name === "find_tools"
+          ? { ...spec, description: `${spec.description}\n${this.#index(task, lane, ids)}` }
+          : spec,
+      );
   }
 
   /** What can be found, in a line per pack: enough to know when to look. */
   #index(task, lane, ids) {
     const packs = this.packsOf(task);
-    return this.#packs.flatMap((pack) => {
-      const names = pack.tools.map((tool) => this.#tools.get(tool.id)).filter((tool) => !ids.has(tool.id) && !tool.after && this.modeOf(tool, task, lane, packs) === "needed").map((tool) => tool.id);
-      return names.length ? [`${pack.name}: ${names.length > NAMED ? `${names.slice(0, NAMED - 1).join(", ")} and ${names.length - NAMED + 1} more` : names.join(", ")}`] : [];
-    }).join("\n");
+    return this.#packs
+      .flatMap((pack) => {
+        const names = pack.tools
+          .map((tool) => this.#tools.get(tool.id))
+          .filter(
+            (tool) => !ids.has(tool.id) && !tool.after && this.modeOf(tool, task, lane, packs) === "needed",
+          )
+          .map((tool) => tool.id);
+        return names.length
+          ? [
+              `${pack.name}: ${names.length > NAMED ? `${names.slice(0, NAMED - 1).join(", ")} and ${names.length - NAMED + 1} more` : names.join(", ")}`,
+            ]
+          : [];
+      })
+      .join("\n");
   }
 
   /** The best matches for a need in plain words, which the model can use from its next step on. */
@@ -198,30 +280,55 @@ export class Tools {
     const packs = this.packsOf(task);
     const wanted = words(need);
     const score = (tool) => {
-      const [name, about] = [words(`${tool.id} ${tool.name}`), words(`${tool.about} ${tool.description} ${tool.pack.name}`)];
-      const near = (list, word) => list.some((other) => other === word || (word.length > 3 && other.length > 3 && (other.startsWith(word.slice(0, 5)) || word.startsWith(other))));
-      return wanted.reduce((sum, word) => sum + (word.length < 3 ? 0 : near(name, word) ? 5 : near(about, word) ? 1 : 0), 0) + (need.includes(tool.id) ? 50 : 0);
+      const [name, about] = [
+        words(`${tool.id} ${tool.name}`),
+        words(`${tool.about} ${tool.description} ${tool.pack.name}`),
+      ];
+      const near = (list, word) =>
+        list.some(
+          (other) =>
+            other === word ||
+            (word.length > 3 &&
+              other.length > 3 &&
+              (other.startsWith(word.slice(0, 5)) || word.startsWith(other))),
+        );
+      return (
+        wanted.reduce(
+          (sum, word) => sum + (word.length < 3 ? 0 : near(name, word) ? 5 : near(about, word) ? 1 : 0),
+          0,
+        ) + (need.includes(tool.id) ? 50 : 0)
+      );
     };
     const best = [...this.#tools.values()]
-      .filter((tool) => tool.id !== "find_tools" && ["always", "needed"].includes(this.modeOf(tool, task, lane, packs)))
+      .filter(
+        (tool) =>
+          tool.id !== "find_tools" && ["always", "needed"].includes(this.modeOf(tool, task, lane, packs)),
+      )
       .map((tool) => [score(tool), tool])
       .filter(([points]) => points > 0)
       .sort((a, b) => b[0] - a[0])
       .slice(0, FOUND_AT_ONCE)
       .map(([, tool]) => tool);
-    this.#open(lane, best.map((tool) => tool.id));
+    this.#open(
+      lane,
+      best.map((tool) => tool.id),
+    );
     return best;
   }
 
   /** Tools that a request calls by name are in front of the model at once, without looking them up. */
   mentioned(lane, text) {
     const names = new Set(String(text).match(/\b[a-z]+(?:_[a-z0-9]+)+\b/g));
-    this.#open(lane, [...names].filter((name) => this.#tools.has(name)));
+    this.#open(
+      lane,
+      [...names].filter((name) => this.#tools.has(name)),
+    );
   }
 
   /** Puts tools in front of the model from its next step on. */
   #open(lane, ids) {
-    if (ids.length) this.#found.set(lane.threadId, new Set([...(this.#found.get(lane.threadId) ?? []), ...ids]));
+    if (ids.length)
+      this.#found.set(lane.threadId, new Set([...(this.#found.get(lane.threadId) ?? []), ...ids]));
   }
 
   // ------------------------------------------------------------- running
@@ -236,7 +343,8 @@ export class Tools {
   #isKnown(task, url) {
     if (!this.#known.get(task.id)?.has(plainUrl(url))) {
       // After a restart, the task's own log still knows what you wrote.
-      for (const { method, params } of this.#app.tasks.log(task.id)) if (["run/started", "user/steered"].includes(method)) this.learn(task, params.text ?? "");
+      for (const { method, params } of this.#app.tasks.log(task.id))
+        if (["run/started", "user/steered"].includes(method)) this.learn(task, params.text ?? "");
     }
     return this.#known.get(task.id)?.has(plainUrl(url));
   }
@@ -255,7 +363,18 @@ export class Tools {
     let target;
     const charge = (cost, what, host = "nanogpt") => {
       if (!(cost > 0)) return;
-      const entry = { at: Date.now(), taskId: task.id, threadId: lane.threadId, host, model: `${host}/${what}`, input: 0, cached: 0, output: 0, cost, ms: 0 };
+      const entry = {
+        at: Date.now(),
+        taskId: task.id,
+        threadId: lane.threadId,
+        host,
+        model: `${host}/${what}`,
+        input: 0,
+        cached: 0,
+        output: 0,
+        cost,
+        ms: 0,
+      };
       app.store.append("ledger.jsonl", entry);
       app.tasks.addCost(lane.threadId, entry);
     };
@@ -276,13 +395,17 @@ export class Tools {
       charge,
       /** Money a tool is about to spend has to fit the task's budget. */
       affords(cost) {
-        if (task.cap != null && task.spent + cost > task.cap) throw new No("The budget of this task does not cover that.");
+        if (task.cap != null && task.spent + cost > task.cap)
+          throw new No("The budget of this task does not cover that.");
       },
       lookUp: (url, options) => lookUp(tool.asks ?? [], url, { signal, ...options }),
       /** Any public page, or without internet access only those that somebody named. */
       openWeb: async (url, options) => {
         const open = by !== "work" || (["internet", "full", "bypass"].includes(task.access) && !engagement);
-        if (!open && !this.#isKnown(task, url)) throw new No("This task has no internet access, so only addresses from the user, from search_web or from a page you read can be opened. Search for it first.");
+        if (!open && !this.#isKnown(task, url))
+          throw new No(
+            "This task has no internet access, so only addresses from the user, from search_web or from a page you read can be opened. Search for it first.",
+          );
         const scope = engagement && new Target(engagement);
         const check = (host) => {
           if (scope?.includes(host)) throw new No("That host is part of the test. Use http_request for it.");
@@ -295,14 +418,30 @@ export class Tools {
       /** Something outside the sandbox that needs your yes; see tasks.leave. What you do by hand does not. */
       leave: async (question) => by !== "work" || app.tasks.leave(task, lane, question, signal),
       /** Whether something may be done to a target, written as a command. By hand it is your own decision, inside the scope. */
-      mayRun: async (what) => (by === "work" ? app.tasks.mayRun(task, what, lane.cwd, signal) : { decision: "allow", reason: "You used it yourself.", by: "you" }),
+      mayRun: async (what) =>
+        by === "work"
+          ? app.tasks.mayRun(task, what, lane.cwd, signal)
+          : { decision: "allow", reason: "You used it yourself.", by: "you" },
       /** One question to a model, outside the conversation, paid from the same budget. */
-      ask: (question) => app.ask({ threadId: lane.threadId, signal: signal ?? AbortSignal.timeout(180_000), ...question }),
+      ask: (question) =>
+        app.ask({ threadId: lane.threadId, signal: signal ?? AbortSignal.timeout(180_000), ...question }),
       askYou: (question) => app.tasks.askYou(task, lane, question, signal),
       /** A command in the sandbox, with what the model itself may do and no more. In an engagement it is checked first. */
       run: async (command, options) => {
-        if (task.access === "full" && !(await context.leave({ key: `run ${command}`, title: "May I run this?", detail: command }))) throw new No("The user did not allow that command.");
-        return app.security.run(task, command, { quiet: true, ask: by === "work", byHand: by !== "work", cwd: lane.cwd, signal, access: lane.readOnly ? "look" : task.access, ...options });
+        if (
+          task.access === "full" &&
+          !(await context.leave({ key: `run ${command}`, title: "May I run this?", detail: command }))
+        )
+          throw new No("The user did not allow that command.");
+        return app.security.run(task, command, {
+          quiet: true,
+          ask: by === "work",
+          byHand: by !== "work",
+          cwd: lane.cwd,
+          signal,
+          access: lane.readOnly ? "look" : task.access,
+          ...options,
+        });
       },
       find: (need) => this.find(task, lane, need),
       describe: (found) => found.map((entry) => this.#spec(entry)),
@@ -321,21 +460,29 @@ export class Tools {
     security.assertActive(task);
     const why = this.#blocked(tool, task, lane);
     if (why) throw new No(why);
-    if (by === "work" && this.modeOf(tool, task, lane) === "off") throw new No("The user switched this tool off.");
+    if (by === "work" && this.modeOf(tool, task, lane) === "off")
+      throw new No("The user switched this tool off.");
     let ignored;
     ({ args, ignored } = fitArguments(tool, args));
     // Commands get hidden passwords back. The web does not: a search for the placeholder must not send what it stands for.
-    if (by === "work" && ["web", "lookup"].includes(tool.reach)) args = JSON.parse(mapJson(JSON.stringify(args), (text) => this.#app.shield.mask(text)));
+    if (by === "work" && ["web", "lookup"].includes(tool.reach))
+      args = JSON.parse(mapJson(JSON.stringify(args), (text) => this.#app.shield.mask(text)));
 
     const context = this.#context(tool, task, lane, signal, by);
-    const isTarget = tool.reach === "target" || (["browser", "linux"].includes(tool.reach) && Boolean(task.engagementId));
+    const isTarget =
+      tool.reach === "target" || (["browser", "linux"].includes(tool.reach) && Boolean(task.engagementId));
     let check;
     if (isTarget) {
       const engagement = security.engagementOf(task);
-      const what = tool.risky?.(args, context) ?? (engagement.check === "all" && `${id} ${tool.shown?.(args) ?? JSON.stringify(args)}`);
+      const what =
+        tool.risky?.(args, context) ??
+        (engagement.check === "all" && `${id} ${tool.shown?.(args) ?? JSON.stringify(args)}`);
       if (what) {
         check = await context.mayRun(what);
-        if (check.decision !== "allow") throw new No(`The app did not do that: ${check.reason} Do not look for another way to do the same thing.`);
+        if (check.decision !== "allow")
+          throw new No(
+            `The app did not do that: ${check.reason} Do not look for another way to do the same thing.`,
+          );
       }
     }
     if (task.access === "full" && !isTarget) await this.#askForAll(tool, args, context);
@@ -347,20 +494,39 @@ export class Tools {
       if (by === "check" || (tool.reach === "none" && !tool.writes)) return;
       const kind = tool.writes ? "edit" : ["browser", "computer"].includes(tool.reach) ? "outside" : "tool";
       // A click is worth its name, not the number it had: the tool's own first line says it.
-      const did = kind === "outside" && !exitCode && /^(?:Clicked|Typed|Pressed|Chose|Filled|Scrolled|Dragged|Opened)\b[^\n]{0,300}/.exec(output)?.[0];
-      this.#app.activity.add(task, lane, { kind, what: did || `${tool.name}: ${tool.shown?.(args) ?? gist(id, args)}`, ok: !exitCode, ms: Date.now() - started, by: by === "you" ? "you" : lane.model, where: tool.reach, ...(exitCode && { why: output }), ...(check && { allowedBy: check.by === "rule" ? "a fixed rule" : check.by }) });
+      const did =
+        kind === "outside" &&
+        !exitCode &&
+        /^(?:Clicked|Typed|Pressed|Chose|Filled|Scrolled|Dragged|Opened)\b[^\n]{0,300}/.exec(output)?.[0];
+      this.#app.activity.add(task, lane, {
+        kind,
+        what: did || `${tool.name}: ${tool.shown?.(args) ?? gist(id, args)}`,
+        ok: !exitCode,
+        ms: Date.now() - started,
+        by: by === "you" ? "you" : lane.model,
+        where: tool.reach,
+        ...(exitCode && { why: output }),
+        ...(check && { allowedBy: check.by === "rule" ? "a fixed rule" : check.by }),
+      });
     };
     try {
       const answer = await tool.run(args, context);
       let { text, images = [] } = typeof answer === "string" ? { text: answer } : answer;
-      if (ignored.length) text += `\n(${ignored.map((name) => `"${name}"`).join(", ")} ${ignored.length === 1 ? "is not an argument" : "are not arguments"} of this tool and did nothing. It takes: ${Object.keys(tool.input ?? {}).join(", ") || "nothing"}.)`;
+      if (ignored.length)
+        text += `\n(${ignored.map((name) => `"${name}"`).join(", ")} ${ignored.length === 1 ? "is not an argument" : "are not arguments"} of this tool and did nothing. It takes: ${Object.keys(tool.input ?? {}).join(", ") || "nothing"}.)`;
       this.#saw(id, { ok: true, ms: Date.now() - started, by });
-      this.#open(lane, [...this.#tools.values()].filter((other) => [other.after].flat().includes(id)).map((other) => other.id));
+      this.#open(
+        lane,
+        [...this.#tools.values()]
+          .filter((other) => [other.after].flat().includes(id))
+          .map((other) => other.id),
+      );
       log(text, 0);
       return { text: shorten(text), images };
     } catch (error) {
       signal?.throwIfAborted();
-      if (!(error instanceof No)) this.#saw(id, { ok: false, ms: Date.now() - started, by, why: error.message.slice(0, 300) });
+      if (!(error instanceof No))
+        this.#saw(id, { ok: false, ms: Date.now() - started, by, why: error.message.slice(0, 300) });
       log(error.message, 1);
       throw error;
     } finally {
@@ -374,10 +540,18 @@ export class Tools {
     const host = URL.parse(args.url ?? "")?.host;
     const question =
       (tool.writes && { key: "change files", title: "May I change files in this folder?" }) ||
-      (tool.reach === "linux" && (args.command || args.packages || args.scanner) && { key: `linux ${tool.id} ${what}`, title: "May I run this in Linux?" }) ||
-      (tool.reach === "web" && { key: `web ${host ?? tool.id}`, title: host ? `May I read ${host}?` : `May I ${tool.name.toLowerCase()}?` }) ||
+      (tool.reach === "linux" &&
+        (args.command || args.packages || args.scanner) && {
+          key: `linux ${tool.id} ${what}`,
+          title: "May I run this in Linux?",
+        }) ||
+      (tool.reach === "web" && {
+        key: `web ${host ?? tool.id}`,
+        title: host ? `May I read ${host}?` : `May I ${tool.name.toLowerCase()}?`,
+      }) ||
       (tool.reach === "lookup" && { key: `web ${tool.asks[0]}`, title: `May I ask ${tool.asks[0]}?` });
-    if (question && !(await leave({ ...question, detail: `${tool.name}: ${what}` }))) throw new No("The user did not allow that.");
+    if (question && !(await leave({ ...question, detail: `${tool.name}: ${what}` })))
+      throw new No("The user did not allow that.");
   }
 
   /** What really happened with a tool the last time, whoever used it. */
@@ -401,11 +575,28 @@ export class Tools {
     const { talk, reach, writes } = this.#tools.get(id) ?? {};
     if (talk) throw new No("This tool only makes sense inside a conversation.");
     if (!cwd && (["folder", "linux"].includes(reach) || writes)) throw new No("Choose a folder first.");
-    const task = { id: `${as}-${engagementId ?? "none"}`, suffix: randomBytes(6).toString("hex"), cwd, access: "internet", mode: "solo", engagementId, spent: 0, cap: null, models: {}, lanes: [], title: "By hand" };
+    const task = {
+      id: `${as}-${engagementId ?? "none"}`,
+      suffix: randomBytes(6).toString("hex"),
+      cwd,
+      access: "internet",
+      mode: "solo",
+      engagementId,
+      spent: 0,
+      cap: null,
+      models: {},
+      lanes: [],
+      title: "By hand",
+    };
     const lane = { key: "main", label: "You", model: "you", cwd, threadId: undefined };
     const minutes = reach === "linux" ? 45 : 2; // the first use of a system downloads and prepares it
-    return this.call(task, lane, id, args, { signal: signal ?? AbortSignal.timeout(minutes * 60_000), by }).catch((error) => {
-      throw error.name === "TimeoutError" && !signal ? new No(`This took longer than ${minutes} minutes, so it was stopped.`) : error;
+    return this.call(task, lane, id, args, {
+      signal: signal ?? AbortSignal.timeout(minutes * 60_000),
+      by,
+    }).catch((error) => {
+      throw error.name === "TimeoutError" && !signal
+        ? new No(`This took longer than ${minutes} minutes, so it was stopped.`)
+        : error;
     });
   }
 
@@ -422,14 +613,28 @@ export class Tools {
    */
   async check(id, { practice, ...place }) {
     const { sample, expect, before = [], reach } = this.#tools.get(id);
-    const machine = reach === "linux" && sample.machine ? (await this.#app.linux.status()).machines.find(({ ready }) => ready)?.id : undefined; // nothing is downloaded for a check
+    const machine =
+      reach === "linux" && sample.machine
+        ? (await this.#app.linux.status()).machines.find(({ ready }) => ready)?.id
+        : undefined; // nothing is downloaded for a check
     const as = `check-${id}`; // its own browser, because several checks run at once
-    const use = (tool, args) => this.tryOut(tool, JSON.parse(JSON.stringify(args).replaceAll("PRACTICE", practice ?? "")), { ...place, by: "check", as });
+    const use = (tool, args) =>
+      this.tryOut(tool, JSON.parse(JSON.stringify(args).replaceAll("PRACTICE", practice ?? "")), {
+        ...place,
+        by: "check",
+        as,
+      });
     try {
       for (const [tool, args] of before) await use(tool, args);
       const { text, images } = await use(id, { ...sample, ...(machine && { machine }) });
       const ok = expect.test(text) || (expect.source === "picture" && images.length > 0);
-      if (!ok) this.#saw(id, { ok: false, ms: 0, by: "check", why: `It gave an unexpected answer: ${text.slice(0, 200)}` });
+      if (!ok)
+        this.#saw(id, {
+          ok: false,
+          ms: 0,
+          by: "check",
+          why: `It gave an unexpected answer: ${text.slice(0, 200)}`,
+        });
       return { ok, why: ok ? undefined : this.#status[id].why };
     } catch (error) {
       this.#saw(id, { ok: false, ms: 0, by: "check", why: error.message.slice(0, 300) });

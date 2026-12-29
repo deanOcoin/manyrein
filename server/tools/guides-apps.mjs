@@ -144,7 +144,12 @@ How to fix: Check rights inside of every tool, with the identity of the person, 
     about: "Answers, searches and logs that show other people's data.",
     also: "llm data leak, sensitive information disclosure, system prompt leakage, vector database, embeddings, rag access control, improper output handling",
     cwe: [200, 79, 1426],
-    refs: ["LLM02:2025 Sensitive Information Disclosure", "LLM05:2025 Improper Output Handling", "LLM07:2025 System Prompt Leakage", "LLM08:2025 Vector and Embedding Weaknesses"],
+    refs: [
+      "LLM02:2025 Sensitive Information Disclosure",
+      "LLM05:2025 Improper Output Handling",
+      "LLM07:2025 System Prompt Leakage",
+      "LLM08:2025 Vector and Embedding Weaknesses",
+    ],
     tools: ["http_request", "compare_access", "browser_open"],
     text: `What it is: Around a model, data flows through searches, prompts, answers and logs. Each of these can show it to the wrong person, or run what the model wrote.
 
@@ -169,7 +174,11 @@ How to fix: Filter by the rights of the user in the search itself, not afterward
     about: "Public programs that hold money and are hard to correct.",
     also: "solidity, ethereum, evm, reentrancy, defi, blockchain, web3, flash loan, oracle manipulation",
     cwe: [841, 284, 682],
-    refs: ["OWASP SC01:2025 Access Control Vulnerabilities", "OWASP SC02:2025 Price Oracle Manipulation", "OWASP SC05:2025 Reentrancy Attacks"],
+    refs: [
+      "OWASP SC01:2025 Access Control Vulnerabilities",
+      "OWASP SC02:2025 Price Oracle Manipulation",
+      "OWASP SC05:2025 Reentrancy Attacks",
+    ],
     tools: ["read_files", "search_files", "run_tests"],
     text: `What it is: The code is public, everybody can call it, and what is wrong can cost real money within minutes. Often it cannot be changed any more.
 

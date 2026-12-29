@@ -94,7 +94,10 @@ export function useDraft(key, empty = "") {
 // and local storage, unlike a cookie, is not shared with other local servers.
 // Any web page can link here with a made-up key, so the server has to know it.
 if (location.hash.length > 20) {
-  const response = await fetch("/enter", { method: "POST", body: JSON.stringify({ code: location.hash.slice(1) }) });
+  const response = await fetch("/enter", {
+    method: "POST",
+    body: JSON.stringify({ code: location.hash.slice(1) }),
+  });
   if (response.ok) localStorage.setItem("key", (await response.json()).key);
   history.replaceState(null, "", "/");
 }
@@ -139,8 +142,7 @@ export function toast(text, tone = "ok") {
   set({ toasts: [...state.toasts, { id, text, tone }] });
   setTimeout(() => dismissToast(id), tone === "bad" ? 12_000 : 5000);
 }
-export const dismissToast = (id) =>
-  set({ toasts: state.toasts.filter((entry) => entry.id !== id) });
+export const dismissToast = (id) => set({ toasts: state.toasts.filter((entry) => entry.id !== id) });
 
 /** Follows the server's event stream, reconnecting whenever it drops. */
 export async function connect() {
@@ -168,7 +170,12 @@ export async function connect() {
 
 /** Runs after every reconnect too, so nothing missed stays missing. */
 async function load() {
-  Object.assign(state, await api("state"), { ready: true, connected: true, views: {}, world: state.world + 1 });
+  Object.assign(state, await api("state"), {
+    ready: true,
+    connected: true,
+    views: {},
+    world: state.world + 1,
+  });
   if (!state.tasks.some((task) => task.id === state.taskId)) state.taskId = null;
   changed();
   if (state.taskId) openTask(state.taskId, state.laneKey);
@@ -190,7 +197,10 @@ function announce() {
 
 /** Says once what changed: to screen readers, and as a notification if you are elsewhere. */
 function tell(task) {
-  const news = { waiting: "needs an answer from you", idle: task.yourTurn ? "is waiting for your decision" : "has finished" }[task.status];
+  const news = {
+    waiting: "needs an answer from you",
+    idle: task.yourTurn ? "is waiting for your decision" : "has finished",
+  }[task.status];
   if (!news) return;
   state.said = `${task.title}: ${news}.`;
   if (!state.settings.notify || document.hasFocus()) return;
@@ -206,9 +216,7 @@ const HANDLERS = {
     const before = state.tasks.find((other) => other.id === task.id);
     if (before && before.status !== task.status) tell(task);
     const others = state.tasks.filter((other) => other.id !== task.id);
-    state.tasks = task.archived
-      ? others
-      : [task, ...others].sort((a, b) => b.updatedAt - a.updatedAt);
+    state.tasks = task.archived ? others : [task, ...others].sort((a, b) => b.updatedAt - a.updatedAt);
   },
   event({ taskId, ...event }) {
     const view = state.views[taskId];
@@ -222,7 +230,8 @@ const HANDLERS = {
   },
   patch({ patch }) {
     // Tools report after every use. If each time a long conversation were drawn again, it would stutter.
-    if (WORLD.some((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(state[key]))) state.world++;
+    if (WORLD.some((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(state[key])))
+      state.world++;
     Object.assign(state, patch);
   },
   activity({ entry }) {
@@ -323,8 +332,10 @@ function apply(view, event) {
       const known = lane.turns.some((t) => t.id === `${params.runId}-end`);
       view.runs[params.runId] = { ...view.runs[params.runId], ...params };
       // The request and its result sit around the turns it caused.
-      if (method === "run/started") lane.turns.push({ id: params.runId, kind: "run", runId: params.runId, items: [] });
-      if (method === "run/finished" && !known) lane.turns.push({ id: `${params.runId}-end`, kind: "end", runId: params.runId, items: [] });
+      if (method === "run/started")
+        lane.turns.push({ id: params.runId, kind: "run", runId: params.runId, items: [] });
+      if (method === "run/finished" && !known)
+        lane.turns.push({ id: `${params.runId}-end`, kind: "end", runId: params.runId, items: [] });
       break;
     }
     default: {

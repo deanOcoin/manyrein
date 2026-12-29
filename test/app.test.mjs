@@ -6,7 +6,10 @@ import test from "node:test";
 import { ENGINE, call, mockHost, say, testApp, think, until } from "./helpers.mjs";
 
 const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
-const answers = (...list) => (_body, n) => list[Math.min(n, list.length) - 1];
+const answers =
+  (...list) =>
+  (_body, n) =>
+    list[Math.min(n, list.length) - 1];
 
 test("a full turn on a chat-only host: thinking, a command, a patch, a receipt", live, async (t) => {
   const patch = "*** Begin Patch\n*** Add File: hello.txt\n+hi\n*** End Patch";
@@ -42,12 +45,17 @@ test("a full turn on a chat-only host: thinking, a command, a patch, a receipt",
   // 600 fresh + 400 cached input at $1, 100 output at $10, three times.
   assert.ok(Math.abs(receipt.cost - 0.006) < 1e-9, String(receipt.cost));
   const [finished] = events(task.id, "run/finished");
-  assert.deepEqual(finished.files.map(({ at, ...file }) => (assert.ok(at), file)), [{ path: "hello.txt", added: 1, removed: 0 }]);
+  assert.deepEqual(
+    finished.files.map(({ at, ...file }) => (assert.ok(at), file)),
+    [{ path: "hello.txt", added: 1, removed: 0 }],
+  );
 });
 
 test("a budget cap limits the next answer and then stops the task", live, async (t) => {
   // Each answer costs $0.0016 (600 fresh, 400 cached, 100 out).
-  const host = await mockHost((_body, n) => call("exec_command", { cmd: `echo ${n}` }), { price: { in: 1, out: 10 } });
+  const host = await mockHost((_body, n) => call("exec_command", { cmd: `echo ${n}` }), {
+    price: { in: 1, out: 10 },
+  });
   const { start, events, api, app, idle } = await testApp(t, { one: host });
   const task = await start({ prompt: "Never stop", cap: 0.05 }); // of which the last answer must be able to cost $0.04
   await api.answer({ key: app.tasks.pending()[0].key, decision: "decline" });
@@ -68,7 +76,11 @@ test("secrets are masked for the host but still work in commands", live, async (
     if (n === 1) return call("exec_command", { cmd: "cat .env" });
     if (n === 2) {
       placeholder = JSON.stringify(body.messages).match(/\[\[masked-github-token-[0-9a-f]+\]\]/)?.[0];
-      return call("exec_command", { cmd: `printf %s '${placeholder}' > copy.txt` }, "functions.exec_command:0");
+      return call(
+        "exec_command",
+        { cmd: `printf %s '${placeholder}' > copy.txt` },
+        "functions.exec_command:0",
+      );
     }
     return say("Copied.");
   });
@@ -104,12 +116,18 @@ test("host errors reach the user in plain words, without retries", live, async (
   const host = await mockHost(() => ({ status: 401, body: { error: { message: "invalid key" } } }));
   const { start, events } = await testApp(t, { one: host }, { failover: false });
   const task = await start({ prompt: "Hi" });
-  assert.match(events(task.id, "turn/completed")[0].turn.error.message, /did not accept your API key.*invalid key/);
+  assert.match(
+    events(task.id, "turn/completed")[0].turn.error.message,
+    /did not accept your API key.*invalid key/,
+  );
   assert.equal(host.requests.length, 1);
 });
 
 test("an empty answer is retried, and missing usage is estimated", live, async (t) => {
-  const host = await mockHost((_body, n) => (n === 1 ? [{ choices: [{ delta: {}, finish_reason: "stop" }] }] : say("Second try.")), { usage: null });
+  const host = await mockHost(
+    (_body, n) => (n === 1 ? [{ choices: [{ delta: {}, finish_reason: "stop" }] }] : say("Second try.")),
+    { usage: null },
+  );
   const { start, send, app, events } = await testApp(t, { one: host });
   const task = await start({ prompt: "Hi" });
   assert.equal(events(task.id, "turn/completed")[0].turn.status, "completed");
@@ -119,21 +137,31 @@ test("an empty answer is retried, and missing usage is estimated", live, async (
 
   app.snapshots.take = async () => assert.fail("git is not installed");
   await send(task.id, "Again");
-  assert.equal(events(task.id, "run/finished")[1].status, "done", "no checkpoint, no undo, but the work goes on");
+  assert.equal(
+    events(task.id, "run/finished")[1].status,
+    "done",
+    "no checkpoint, no undo, but the work goes on",
+  );
   assert.ok(events(task.id, "run/step").some(({ noUndo }) => noUndo === "git is not installed"));
 });
 
 test("a summary keeps the tools in place and replaces the old conversation", live, async (t) => {
   const host = await mockHost((body, n) => {
     if (n === 1) return call("exec_command", { cmd: "echo old-output" });
-    return say(String(body.messages.at(-1).content).includes("handoff summary") ? "SUMMARY: echoed once." : "Fine.");
+    return say(
+      String(body.messages.at(-1).content).includes("handoff summary") ? "SUMMARY: echoed once." : "Fine.",
+    );
   });
   const { start, send, api } = await testApp(t, { one: host });
   const task = await start({ prompt: "Go" });
   await api.compact({ taskId: task.id });
   const [before, summary] = host.requests.slice(-2).map(({ body }) => body);
   assert.deepEqual(summary.tools, before.tools);
-  assert.deepEqual(summary.messages.slice(0, before.messages.length), before.messages, "the cached start is unchanged");
+  assert.deepEqual(
+    summary.messages.slice(0, before.messages.length),
+    before.messages,
+    "the cached start is unchanged",
+  );
   await send(task.id, "Next");
   const later = JSON.stringify(host.requests.at(-1).body.messages);
   assert.match(later, /This is your own summary[\s\S]*SUMMARY: echoed once/);
@@ -141,7 +169,9 @@ test("a summary keeps the tools in place and replaces the old conversation", liv
 });
 
 test("full access has no sandbox, so every command waits for the user", live, async (t) => {
-  const host = await mockHost((_body, n) => (n <= 2 ? call("exec_command", { cmd: `echo ${n} >> ../outside.txt` }) : say("Done.")));
+  const host = await mockHost((_body, n) =>
+    n <= 2 ? call("exec_command", { cmd: `echo ${n} >> ../outside.txt` }) : say("Done."),
+  );
   const { start, api, app, idle, root } = await testApp(t, { one: host });
   const outside = path.join(root, "outside.txt");
   const task = await start({ prompt: "Write outside", access: "full" });
@@ -157,7 +187,9 @@ test("full access has no sandbox, so every command waits for the user", live, as
 
 test("allowed for this task means the script as you saw it", live, async (t) => {
   const steps = ["sh go.sh", "sh go.sh", "echo 'echo changed >> log.txt' > go.sh", "sh go.sh"];
-  const host = await mockHost((_body, n) => (n <= 4 ? call("exec_command", { cmd: steps[n - 1] }, `c:${n}`) : say("Done.")));
+  const host = await mockHost((_body, n) =>
+    n <= 4 ? call("exec_command", { cmd: steps[n - 1] }, `c:${n}`) : say("Done."),
+  );
   const { start, api, app, idle, cwd } = await testApp(t, { one: host });
   fs.writeFileSync(path.join(cwd, "go.sh"), "echo ran >> log.txt\n");
   const task = await start({ prompt: "Go", access: "full" });
@@ -169,19 +201,30 @@ test("allowed for this task means the script as you saw it", live, async (t) => 
     await new Promise((resolve) => setTimeout(resolve, 200));
     await idle(task.id);
   }
-  assert.deepEqual(asked, ["run", "write", "run"], "not asked for the second run, but again once the script changed");
+  assert.deepEqual(
+    asked,
+    ["run", "write", "run"],
+    "not asked for the second run, but again once the script changed",
+  );
   assert.equal(fs.readFileSync(path.join(cwd, "log.txt"), "utf8"), "ran\nran\n");
 });
 
 test("pictures reach the model, and a message can steer a running task", live, async (t) => {
-  const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const pixel =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const host = await mockHost(async (_body, n) => {
     if (n > 1) return say("Understood.");
     await new Promise((resolve) => setTimeout(resolve, 900));
     return call("exec_command", { cmd: "echo one" });
   });
   const { api, app, cwd, idle, events } = await testApp(t, { one: host });
-  const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Look", images: [pixel] });
+  const task = await api.newTask({
+    cwd,
+    mode: "solo",
+    models: { main: "one/mock-1" },
+    prompt: "Look",
+    images: [pixel],
+  });
   await new Promise((resolve) => setTimeout(resolve, 500));
   await api.send({ taskId: task.id, text: "Use French, please" });
   await idle(task.id);
@@ -200,7 +243,8 @@ test("a task survives closing the app in the middle and picks up where it was", 
   });
   const { api, cwd, events, restart, send } = await testApp(t, { one: host });
   const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Begin" });
-  for (let i = 0; i < 300 && host.requests.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  for (let i = 0; i < 300 && host.requests.length < 2; i++)
+    await new Promise((resolve) => setTimeout(resolve, 50));
   await restart(); // while the second answer is on its way
   const [stopped] = events(task.id, "run/finished");
   assert.equal(stopped.status, "stopped");
@@ -223,7 +267,13 @@ test("after a crash the engine comes back by itself, however often it crashed", 
   }
   assert.ok(!app.engine.running, "after four crashes in a minute it waits for you");
   await send(task.id, "Still there?");
-  assert.deepEqual(events(task.id, "run/finished").map((run) => [run.status, Boolean(run.after)]), [["done", true], ["done", true]]);
+  assert.deepEqual(
+    events(task.id, "run/finished").map((run) => [run.status, Boolean(run.after)]),
+    [
+      ["done", true],
+      ["done", true],
+    ],
+  );
 
   const { diff } = app.snapshots;
   app.snapshots.diff = (...args) => {
@@ -234,7 +284,14 @@ test("after a crash the engine comes back by itself, however often it crashed", 
     return result;
   };
   await send(task.id, "And now?");
-  assert.deepEqual(events(task.id, "run/finished").map((run) => [run.status, run.files?.length]), [["done", 0], ["done", 0], ["done", 0]]);
+  assert.deepEqual(
+    events(task.id, "run/finished").map((run) => [run.status, run.files?.length]),
+    [
+      ["done", 0],
+      ["done", 0],
+      ["done", 0],
+    ],
+  );
 });
 
 test("a host that never hangs up does not block the turn", live, async (t) => {
@@ -253,7 +310,10 @@ test("an extra tool asks first, works on chat hosts, and is off in engagements",
     return isNew && offered(body) ? call(offered(body).name, { name: "Ada" }) : say("Done.");
   });
   const { start, api, app, idle } = await testApp(t, { one: host });
-  await api.saveServer({ name: "hello", target: `node ${path.join(import.meta.dirname, "tool-server.mjs")}` });
+  await api.saveServer({
+    name: "hello",
+    target: `node ${path.join(import.meta.dirname, "tool-server.mjs")}`,
+  });
   const [status] = await api.serverStatus();
   assert.deepEqual([status.name, status.tools], ["hello", ["greet"]]);
 
@@ -264,9 +324,19 @@ test("an extra tool asks first, works on chat hosts, and is off in engagements",
   await api.answer({ key: request.key, decision: "accept" });
   await idle(task.id);
   assert.match(JSON.stringify(host.requests.at(-1).body.messages), /Hello, Ada!/);
-  assert.deepEqual(offered(host.requests[0].body).parameters, { type: "object", properties: { name: { type: "string" } } }, "only keywords every host accepts");
+  assert.deepEqual(
+    offered(host.requests[0].body).parameters,
+    { type: "object", properties: { name: { type: "string" } } },
+    "only keywords every host accepts",
+  );
 
-  const engagement = await api.saveEngagement({ name: "Lab", kind: "lab", authorization: "Mine", scope: ["example.com"], confirmed: true });
+  const engagement = await api.saveEngagement({
+    name: "Lab",
+    kind: "lab",
+    authorization: "Mine",
+    scope: ["example.com"],
+    confirmed: true,
+  });
   await start({ prompt: "Again", engagementId: engagement.id });
   assert.equal(offered(host.requests.at(-1).body), undefined);
 
@@ -275,36 +345,45 @@ test("an extra tool asks first, works on chat hosts, and is off in engagements",
   assert.equal(offered(host.requests.at(-1).body), undefined);
 });
 
-test("a command left running is shown and can be ended, and messages can wait their turn", live, async (t) => {
-  const last = (body) => body.messages.filter((m) => m.role === "user").at(-1).content;
-  const host = await mockHost(async (body) => {
-    if (last(body) !== "Serve") return say(`Heard: ${last(body)}`);
-    if (body.messages.at(-1).role === "tool") return say("It is running.");
-    return call("exec_command", { cmd: "while true; do date >> beat.txt; sleep 0.2; done", yield_time_ms: 600 });
-  });
-  const { start, api, app, cwd, events, idle } = await testApp(t, { one: host });
-  const size = () => fs.statSync(path.join(cwd, "beat.txt")).size;
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Serve" });
-  await api.queue({ taskId: task.id, text: "First" });
-  await api.queue({ taskId: task.id, text: "Second" });
-  await api.unqueue({ taskId: task.id, id: app.tasks.get(task.id).queue[0].id });
-  let seen = false; // a page that is opened now must show the command that is running
-  for (let i = 0; i < 200 && events(task.id, "run/finished").length < 2; i++) {
-    seen ||= (await api.history({ taskId: task.id })).some(({ method, params }) => method === "item/started" && params.item.command?.includes("beat.txt"));
-    await wait(100);
-  }
-  assert.ok(seen);
-  await idle(task.id);
-  assert.match(JSON.stringify(events(task.id, "item/completed").at(-1)), /Heard: Second/);
-  assert.deepEqual(app.tasks.get(task.id).queue, []);
+test(
+  "a command left running is shown and can be ended, and messages can wait their turn",
+  live,
+  async (t) => {
+    const last = (body) => body.messages.filter((m) => m.role === "user").at(-1).content;
+    const host = await mockHost(async (body) => {
+      if (last(body) !== "Serve") return say(`Heard: ${last(body)}`);
+      if (body.messages.at(-1).role === "tool") return say("It is running.");
+      return call("exec_command", {
+        cmd: "while true; do date >> beat.txt; sleep 0.2; done",
+        yield_time_ms: 600,
+      });
+    });
+    const { start, api, app, cwd, events, idle } = await testApp(t, { one: host });
+    const size = () => fs.statSync(path.join(cwd, "beat.txt")).size;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Serve" });
+    await api.queue({ taskId: task.id, text: "First" });
+    await api.queue({ taskId: task.id, text: "Second" });
+    await api.unqueue({ taskId: task.id, id: app.tasks.get(task.id).queue[0].id });
+    let seen = false; // a page that is opened now must show the command that is running
+    for (let i = 0; i < 200 && events(task.id, "run/finished").length < 2; i++) {
+      seen ||= (await api.history({ taskId: task.id })).some(
+        ({ method, params }) => method === "item/started" && params.item.command?.includes("beat.txt"),
+      );
+      await wait(100);
+    }
+    assert.ok(seen);
+    await idle(task.id);
+    assert.match(JSON.stringify(events(task.id, "item/completed").at(-1)), /Heard: Second/);
+    assert.deepEqual(app.tasks.get(task.id).queue, []);
 
-  await wait(300);
-  const [left] = app.tasks.get(task.id).background;
-  assert.match(left.command, /^while true; do date/);
-  await api.endBackground({ taskId: task.id, processId: left.processId });
-  assert.deepEqual(app.tasks.get(task.id).background, []);
-  const before = size();
-  await wait(700);
-  assert.equal(size(), before, "it really ended");
-});
+    await wait(300);
+    const [left] = app.tasks.get(task.id).background;
+    assert.match(left.command, /^while true; do date/);
+    await api.endBackground({ taskId: task.id, processId: left.processId });
+    assert.deepEqual(app.tasks.get(task.id).background, []);
+    const before = size();
+    await wait(700);
+    assert.equal(size(), before, "it really ended");
+  },
+);

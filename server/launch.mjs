@@ -15,7 +15,12 @@ export async function runningCopy() {
     const { url } = JSON.parse(fs.readFileSync(lock, "utf8"));
     const { origin, hash } = new URL(url);
     const headers = { "content-type": "application/json", authorization: `Bearer ${hash.slice(1)}` };
-    const answer = await fetch(`${origin}/api/ping`, { method: "POST", headers, body: "{}", signal: AbortSignal.timeout(3000) });
+    const answer = await fetch(`${origin}/api/ping`, {
+      method: "POST",
+      headers,
+      body: "{}",
+      signal: AbortSignal.timeout(3000),
+    });
     return answer.ok ? url : undefined;
   } catch {
     return undefined; // never started, or gone
@@ -56,7 +61,10 @@ function surviveStrays({ store, emit }) {
       if (recent.length > 20) process.exit(1);
       try {
         store.append("errors.jsonl", { at: Date.now(), kind, message, stack });
-        emit("toast", { tone: "warn", text: `Something in the app went wrong, and it goes on: ${message.slice(0, 200)}` });
+        emit("toast", {
+          tone: "warn",
+          text: `Something in the app went wrong, and it goes on: ${message.slice(0, 200)}`,
+        });
       } catch {
         // Such as a full disk. There is nobody left to tell.
       }

@@ -3,22 +3,15 @@
 // host keeps working: the same history always produces the same bytes.
 import { createHmac } from "node:crypto";
 
-const isCall = (item) =>
-  item.type === "function_call" || item.type === "custom_tool_call";
-const isOutput = (item) =>
-  item.type === "function_call_output" ||
-  item.type === "custom_tool_call_output";
+const isCall = (item) => item.type === "function_call" || item.type === "custom_tool_call";
+const isOutput = (item) => item.type === "function_call_output" || item.type === "custom_tool_call_output";
 
 /** Applies `edit` to every string in a history item that a model would read. */
 function mapText(item, edit) {
   const parts = (content) =>
     typeof content === "string"
       ? edit(content)
-      : content?.map((part) =>
-          typeof part.text === "string"
-            ? { ...part, text: edit(part.text) }
-            : part,
-        );
+      : content?.map((part) => (typeof part.text === "string" ? { ...part, text: edit(part.text) } : part));
   switch (item.type) {
     case "message":
     case "agent_message":
@@ -58,17 +51,20 @@ const SECRET_PATTERNS = [
     /(-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]{0,20000}?-----END [A-Z ]{0,40}PRIVATE KEY-----)/g,
   ],
   ["aws-key", /\b((?:AKIA|ASIA)[0-9A-Z]{16})\b/g],
-  [
-    "github-token",
-    /\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})\b/g,
-  ],
+  ["github-token", /\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})\b/g],
   ["api-key", /\b(sk[-_][A-Za-z0-9_-]{20,})\b/g],
   ["slack-token", /\b(xox[abprs]-[A-Za-z0-9-]{10,})\b/g],
   ["google-key", /\b(AIza[0-9A-Za-z_-]{35})\b/g],
   ["password", /\b[a-z][a-z\d+.-]{0,20}:\/\/[^\s:@\/"']{0,200}:(?!\[\[)([^\s@\/"']{8,500})@/gi], // in an address: postgres://user:password@host
   ["jwt", /\b(eyJ[\w-]{10,3000}\.eyJ[\w-]{10,3000}\.[\w-]{10,})\b/g],
-  ["password", /(?:passw(?:or)?d|secret|api[_-]?key|token)[\w-]{0,40}\\?["']?\s{0,20}[:=]\s{0,20}\\?["'](?!\[\[)(?=[^\s"']{0,200}\d)(?=[^\s"']{0,200}[A-Za-z])([^\s"'\\]{12,})/gi], // in quotes, whatever is in it
-  ["password", /^(?:export )?[A-Z_\d]{0,60}(?:PASSW(?:OR)?D|SECRET|API_?KEY|TOKEN)[A-Z_\d]{0,60}=(?!\[\[)(?=\S{0,200}\d)(?=\S{0,200}[A-Za-z])([^\s"']{12,})$/gm], // .env files
+  [
+    "password",
+    /(?:passw(?:or)?d|secret|api[_-]?key|token)[\w-]{0,40}\\?["']?\s{0,20}[:=]\s{0,20}\\?["'](?!\[\[)(?=[^\s"']{0,200}\d)(?=[^\s"']{0,200}[A-Za-z])([^\s"'\\]{12,})/gi,
+  ], // in quotes, whatever is in it
+  [
+    "password",
+    /^(?:export )?[A-Z_\d]{0,60}(?:PASSW(?:OR)?D|SECRET|API_?KEY|TOKEN)[A-Z_\d]{0,60}=(?!\[\[)(?=\S{0,200}\d)(?=\S{0,200}[A-Za-z])([^\s"']{12,})$/gm,
+  ], // .env files
   [
     "password",
     /(?:passw(?:or)?d|secret|api[_-]?key|token)[\w-]{0,40}["']?\s{0,20}[:=]\s{0,20}["']?((?=[^\s"']{0,200}\d)(?=[^\s"']{0,200}[A-Za-z])[\w+/!@#$%^&*~=-]{12,2000})(?![\w(.])/gi,
@@ -106,7 +102,7 @@ export class SecretShield {
   #keys = new Set(); // your own keys, which are never forgotten
 
   protect(kind, value) {
-    if (value?.length >= 8) this.#known.set(value, kind), this.#keys.add(value);
+    if (value?.length >= 8) (this.#known.set(value, kind), this.#keys.add(value));
   }
 
   /** A text full of made-up keys must not slow down every step after it, so only the latest ones are looked for everywhere. */
@@ -127,9 +123,7 @@ export class SecretShield {
       return placeholder;
     };
     for (const [kind, pattern] of SECRET_PATTERNS) {
-      text = text.replace(pattern, (match, secret) =>
-        match.replace(secret, () => hide(kind, secret)),
-      );
+      text = text.replace(pattern, (match, secret) => match.replace(secret, () => hide(kind, secret)));
     }
     // Last, because a value found once can stand alone elsewhere, for example in a command.
     for (const [value, kind] of [...this.#known]) {
@@ -157,8 +151,7 @@ export class SecretShield {
 }
 
 export const countMasked = (input) =>
-  new Set(JSON.stringify(input).match(/\[\[masked-[a-z-]+-[0-9a-f]{8}\]\]/g))
-    .size;
+  new Set(JSON.stringify(input).match(/\[\[masked-[a-z-]+-[0-9a-f]{8}\]\]/g)).size;
 
 // -------------------------------------------------------- prompt injection
 
@@ -211,19 +204,16 @@ export const LOOP_STOP = 8;
 export function repeatCount(history, window = 14) {
   const spoke = history.findLastIndex((item) => item.type === "message" && item.role === "user");
   const input = history.slice(spoke + 1);
-  const results = new Map(
-    input.filter(isOutput).map((item) => [item.call_id, item.output]),
-  );
+  const results = new Map(input.filter(isOutput).map((item) => [item.call_id, item.output]));
   const seen = input
     // Polling a running process legitimately repeats itself.
     .filter((item) => isCall(item) && item.name !== "write_stdin")
     .slice(-window)
     .map((call) =>
-      JSON.stringify([
-        call.name,
-        call.arguments ?? call.input,
-        results.get(call.call_id),
-      ]).replace(/(?:Chunk ID|Wall time): [^\\"]*/g, ""),
+      JSON.stringify([call.name, call.arguments ?? call.input, results.get(call.call_id)]).replace(
+        /(?:Chunk ID|Wall time): [^\\"]*/g,
+        "",
+      ),
     );
   return seen.filter((signature) => signature === seen.at(-1)).length;
 }
@@ -252,7 +242,8 @@ function callLabel(item) {
   }
 }
 
-const isReply = (item) => ["reasoning", "function_call", "custom_tool_call"].includes(item?.type) || item?.role === "assistant";
+const isReply = (item) =>
+  ["reasoning", "function_call", "custom_tool_call"].includes(item?.type) || item?.role === "assistant";
 /** Whether a new model answer begins at this item. */
 export const startsStep = (item, i, input) => isReply(item) && !isReply(input[i - 1]);
 
@@ -265,7 +256,8 @@ export function roughTokens(text) {
 
 /** Rough tokens per kind of content, plus the biggest single items. */
 export function xray(body) {
-  const tokens = (value) => Math.ceil(roughTokens(typeof value === "string" ? value : JSON.stringify(value ?? "")));
+  const tokens = (value) =>
+    Math.ceil(roughTokens(typeof value === "string" ? value : JSON.stringify(value ?? "")));
   const parts = {
     instructions: tokens(body.instructions ?? ""),
     tools: body.tools?.length ? tokens(body.tools) : 0,
@@ -303,9 +295,7 @@ export function xray(body) {
       kind = "results";
       label = `Result: ${names.get(item.call_id) ?? "a tool call"}`;
     } else continue;
-    const images = (item.content ?? item.output)?.filter?.(
-      (part) => part.type === "input_image",
-    );
+    const images = (item.content ?? item.output)?.filter?.((part) => part.type === "input_image");
     if (images?.length) parts.images += images.length * 1200;
     const size = tokens({
       ...item,
@@ -317,5 +307,8 @@ export function xray(body) {
   }
   items.sort((a, b) => b.tokens - a.tokens);
   // Every answer since an item was added has read that item once more.
-  return { parts, largest: items.slice(0, 8).map(({ step: since, ...item }) => ({ ...item, sent: step - since + 1 })) };
+  return {
+    parts,
+    largest: items.slice(0, 8).map(({ step: since, ...item }) => ({ ...item, sent: step - since + 1 })),
+  };
 }

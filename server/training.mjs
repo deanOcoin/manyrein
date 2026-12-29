@@ -24,7 +24,11 @@ export class Training {
   terms(slug) {
     const known = this.#app.store.read(TERMS, {})[slug];
     if (known && Date.now() - known.at < WEEK) return known;
-    if (!this.#asking.has(slug)) this.#asking.set(slug, this.#look(slug).finally(() => this.#asking.delete(slug)));
+    if (!this.#asking.has(slug))
+      this.#asking.set(
+        slug,
+        this.#look(slug).finally(() => this.#asking.delete(slug)),
+      );
     return this.#asking.get(slug);
   }
 
@@ -32,15 +36,26 @@ export class Training {
     const { hosts, store } = this.#app;
     const model = hosts.model(slug);
     const host = hosts.host(model?.host);
-    const found = await this.#ask(model, host).catch(() => ({ allowed: false, why: `${host?.name ?? "The host"} could not be asked about its terms.`, isPassing: true }));
+    const found = await this.#ask(model, host).catch(() => ({
+      allowed: false,
+      why: `${host?.name ?? "The host"} could not be asked about its terms.`,
+      isPassing: true,
+    }));
     const { isPassing, ...terms } = { ...found, at: Date.now() };
     if (!isPassing) store.write(TERMS, { ...store.read(TERMS, {}), [slug]: terms });
     return terms;
   }
 
   async #ask(model, host) {
-    if (host?.id !== "nanogpt") return { allowed: false, why: `${host?.name ?? "This host"} does not publish whether its answers may train other models.` };
-    const response = await fetch(`https://api.nano-gpt.com/api/models/${encodeURIComponent(model.id)}/providers`, { signal: AbortSignal.timeout(15_000) });
+    if (host?.id !== "nanogpt")
+      return {
+        allowed: false,
+        why: `${host?.name ?? "This host"} does not publish whether its answers may train other models.`,
+      };
+    const response = await fetch(
+      `https://api.nano-gpt.com/api/models/${encodeURIComponent(model.id)}/providers`,
+      { signal: AbortSignal.timeout(15_000) },
+    );
     if (!response.ok) throw new Error(`answered ${response.status}`);
     const { providers = [] } = await response.json();
     // Any of them may get the next request, so all of them have to agree.
@@ -62,31 +77,57 @@ export class Training {
     const summary = input.find((item) => item.type === "compaction")?.encrypted_content;
     const part = summary ? createHash("sha256").update(summary).digest("hex").slice(0, 8) : "start";
     const { request } = toChat({ ...withoutPictures({ input: seen, tools }), model });
-    store.write(`${DIR}/${task.id}-${tasks.laneFor(threadId).key}-${part}.json`, { at: Date.now(), task: task.id, model, messages: request.messages, tools: request.tools ?? [] });
+    store.write(`${DIR}/${task.id}-${tasks.laneFor(threadId).key}-${part}.json`, {
+      at: Date.now(),
+      task: task.id,
+      model,
+      messages: request.messages,
+      tools: request.tools ?? [],
+    });
   }
 
   #examples() {
-    return this.#app.store.names(DIR).filter((name) => name.endsWith(".json") && name !== "terms.json").map((name) => this.#app.store.read(`${DIR}/${name}`));
+    return this.#app.store
+      .names(DIR)
+      .filter((name) => name.endsWith(".json") && name !== "terms.json")
+      .map((name) => this.#app.store.read(`${DIR}/${name}`));
   }
 
   /** Only work that ended well and that you did not call bad. */
   #isGood() {
-    const bad = new Set(this.#app.store.lines("ratings.jsonl").filter(({ good }) => !good).map(({ taskId, model }) => `${taskId} ${model}`));
+    const bad = new Set(
+      this.#app.store
+        .lines("ratings.jsonl")
+        .filter(({ good }) => !good)
+        .map(({ taskId, model }) => `${taskId} ${model}`),
+    );
     const runs = Map.groupBy(this.#app.modes.history(true), (run) => run.taskId);
-    return ({ task, model }) => !bad.has(`${task} ${model}`) && !(runs.get(task) ?? []).some((run) => run.undone || ["failed", "stopped"].includes(run.status));
+    return ({ task, model }) =>
+      !bad.has(`${task} ${model}`) &&
+      !(runs.get(task) ?? []).some((run) => run.undone || ["failed", "stopped"].includes(run.status));
   }
 
   view() {
     const isGood = this.#isGood();
     const all = this.#examples();
-    return { total: all.length, good: all.filter(isGood).length, models: [...new Set(all.map(({ model }) => model))], terms: this.#app.store.read(TERMS, {}) };
+    return {
+      total: all.length,
+      good: all.filter(isGood).length,
+      models: [...new Set(all.map(({ model }) => model))],
+      terms: this.#app.store.read(TERMS, {}),
+    };
   }
 
   /** -> one example per line. `thinking`: with the model's thinking, which some trainers want and others refuse. */
   text({ thinking = false, all = false } = {}) {
     const isGood = this.#isGood();
-    const plain = ({ reasoning_content: thought, reasoning_details: _signed, ...message }) => ({ ...message, ...(thinking && thought && { reasoning_content: thought }) });
-    const lines = this.#examples().filter((example) => all || isGood(example)).map(({ messages, tools }) => JSON.stringify({ messages: messages.map(plain), tools }));
+    const plain = ({ reasoning_content: thought, reasoning_details: _signed, ...message }) => ({
+      ...message,
+      ...(thinking && thought && { reasoning_content: thought }),
+    });
+    const lines = this.#examples()
+      .filter((example) => all || isGood(example))
+      .map(({ messages, tools }) => JSON.stringify({ messages: messages.map(plain), tools }));
     return lines.length ? `${lines.join("\n")}\n` : "";
   }
 

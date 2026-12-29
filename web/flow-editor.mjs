@@ -2,13 +2,43 @@
 // something fails. Drag from a step's right edge to go on from it.
 import { Arguments } from "./forms.mjs";
 import { GRID, WIDTH, boundsOf, heightOf, outPort, snap, tidy } from "./flow-layout.mjs";
-import { FILES, KINDS, LIMITS, OVER, PICKS, TALK, VARIABLES, after, answersOf, closesLoop, filesOf, from as waysFrom, outsOf, problemsOf, talkOf } from "./flow-rules.mjs";
+import {
+  FILES,
+  KINDS,
+  LIMITS,
+  OVER,
+  PICKS,
+  TALK,
+  VARIABLES,
+  after,
+  answersOf,
+  closesLoop,
+  filesOf,
+  from as waysFrom,
+  outsOf,
+  problemsOf,
+  talkOf,
+} from "./flow-rules.mjs";
 import { Stage, wheelMoves } from "./flow-stage.mjs";
 import { Card } from "./flow-view.mjs";
 import { toolOf } from "./results.mjs";
 import { SetupButtons } from "./setups.mjs";
 import { api, set, state, toast } from "./store.mjs";
-import { Icon, IconButton, TextField, customTip, html, isMoved, tip, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "./ui.mjs";
+import {
+  Icon,
+  IconButton,
+  TextField,
+  customTip,
+  html,
+  isMoved,
+  tip,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "./ui.mjs";
 
 const HISTORY = 200;
 const newId = () => Math.random().toString(36).slice(2, 9);
@@ -21,15 +51,29 @@ let opened = 0;
 /** Opens a flow in the editor. Without one: an empty flow. */
 export const openFlow = (id) => set({ page: "flows", flowId: id ?? "new", flowKey: ++opened, taskId: null });
 
-const EMPTY = { name: "My flow", about: "", nodes: [{ id: "start", kind: "start", name: "Your request", x: 0, y: 0 }, { id: "first", kind: "model", name: "Work", x: WIDTH + 76, y: 0 }], edges: [{ from: "start", out: "done", to: "first" }] };
+const EMPTY = {
+  name: "My flow",
+  about: "",
+  nodes: [
+    { id: "start", kind: "start", name: "Your request", x: 0, y: 0 },
+    { id: "first", kind: "model", name: "Work", x: WIDTH + 76, y: 0 },
+  ],
+  edges: [{ from: "start", out: "done", to: "first" }],
+};
 
 /** A name nobody else has: "Check", "Check 2", … */
 function freeName(flow, name) {
   const taken = new Set(flow.nodes.map((node) => node.name.trim().toLowerCase()));
-  for (let n = 1; ; n++) if (!taken.has(n === 1 ? name.toLowerCase() : `${name.toLowerCase()} ${n}`)) return n === 1 ? name : `${name} ${n}`;
+  for (let n = 1; ; n++)
+    if (!taken.has(n === 1 ? name.toLowerCase() : `${name.toLowerCase()} ${n}`))
+      return n === 1 ? name : `${name} ${n}`;
 }
 
-const overlaps = (a, b) => a.x < b.x + WIDTH + 12 && a.x + WIDTH + 12 > b.x && a.y < b.y + heightOf(b) + 12 && a.y + heightOf(a) + 12 > b.y;
+const overlaps = (a, b) =>
+  a.x < b.x + WIDTH + 12 &&
+  a.x + WIDTH + 12 > b.x &&
+  a.y < b.y + heightOf(b) + 12 &&
+  a.y + heightOf(a) + 12 > b.y;
 /** The next place downwards that is not taken. */
 function freePlace(flow, node) {
   const at = { ...node, x: snap(node.x), y: snap(node.y) };
@@ -64,7 +108,16 @@ function useFlow(saved) {
     put({ ...from.current.at(-1), id: now.current.id }); // it may have been saved under an id meanwhile
     from.current = from.current.slice(0, -1);
   };
-  return { flow, now, change, put, undo: () => step(past, future), redo: () => step(future, past), canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
+  return {
+    flow,
+    now,
+    change,
+    put,
+    undo: () => step(past, future),
+    redo: () => step(future, past),
+    canUndo: past.current.length > 0,
+    canRedo: future.current.length > 0,
+  };
 }
 
 export function FlowEditor({ saved }) {
@@ -85,7 +138,9 @@ export function FlowEditor({ saved }) {
   const glideNext = useRef(false);
 
   const problems = useMemo(() => problemsOf(flow, world), [flow, state.world]);
-  const problemOf = (id) => problems.find((problem) => problem.id === id && problem.stops) ?? problems.find((problem) => problem.id === id);
+  const problemOf = (id) =>
+    problems.find((problem) => problem.id === id && problem.stops) ??
+    problems.find((problem) => problem.id === id);
   const attach = useMemo(() => (id, element) => stage.current?.attach(id, element), []);
 
   // ------------------------------------------------------------- saving
@@ -101,11 +156,25 @@ export function FlowEditor({ saved }) {
         while (kept.done !== now.current) {
           const sent = now.current;
           // The flows that come with the app stay as they are; what you change becomes your own.
-          const result = await api("saveFlow", kept.mine ? sent : { ...sent, id: undefined, name: sent.name === saved?.name ? `${saved.name}, my version` : sent.name }, { keepalive: true });
+          const result = await api(
+            "saveFlow",
+            kept.mine
+              ? sent
+              : {
+                  ...sent,
+                  id: undefined,
+                  name: sent.name === saved?.name ? `${saved.name}, my version` : sent.name,
+                },
+            { keepalive: true },
+          );
           kept.done = sent;
           if (kept.mine) continue;
           // Only what the server decided comes from its answer. You may have gone on writing.
-          const next = { ...now.current, id: result.id, ...(now.current.name === sent.name && { name: result.name }) };
+          const next = {
+            ...now.current,
+            id: result.id,
+            ...(now.current.name === sent.name && { name: result.name }),
+          };
           if (now.current === sent) kept.done = next;
           kept.mine = true;
           put(next);
@@ -152,7 +221,8 @@ export function FlowEditor({ saved }) {
       },
     });
     stage.current = now;
-    for (const element of root.current.querySelectorAll("[data-node]")) now.attach(element.dataset.node, element);
+    for (const element of root.current.querySelectorAll("[data-node]"))
+      now.attach(element.dataset.node, element);
     now.setFlow(flow);
     const stop = wheelMoves(root.current, now);
     root.current.focus({ preventScroll: true });
@@ -177,23 +247,47 @@ export function FlowEditor({ saved }) {
       const changed = nodes.find((node) => node.id === id);
       const old = before.nodes.find((node) => node.id === id);
       const outs = outsOf(changed);
-      const edges = before.edges.map((edge) => (edge.from === id && edge.out === renamed?.from ? { ...edge, out: renamed.to } : edge)).filter((edge) => edge.from !== id || outs.includes(edge.out));
+      const edges = before.edges
+        .map((edge) => (edge.from === id && edge.out === renamed?.from ? { ...edge, out: renamed.to } : edge))
+        .filter((edge) => edge.from !== id || outs.includes(edge.out));
       // Texts name other steps, so a new name has to reach them.
       if (values.name === undefined || !old.name.trim() || !values.name.trim()) return { ...next, edges };
-      const place = new RegExp(`\\{\\{\\s*${old.name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\}\\}`, "gi");
-      const rename = (value) => (typeof value === "string" ? value.replace(place, () => `{{${values.name.trim()}}}`) : value);
-      return { ...next, edges, nodes: nodes.map((node) => ({ ...node, ...(node.prompt && { prompt: rename(node.prompt) }), ...(node.args && { args: Object.fromEntries(Object.entries(node.args).map(([key, value]) => [key, rename(value)])) }) })) };
+      const place = new RegExp(
+        `\\{\\{\\s*${old.name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\}\\}`,
+        "gi",
+      );
+      const rename = (value) =>
+        typeof value === "string" ? value.replace(place, () => `{{${values.name.trim()}}}`) : value;
+      return {
+        ...next,
+        edges,
+        nodes: nodes.map((node) => ({
+          ...node,
+          ...(node.prompt && { prompt: rename(node.prompt) }),
+          ...(node.args && {
+            args: Object.fromEntries(Object.entries(node.args).map(([key, value]) => [key, rename(value)])),
+          }),
+        })),
+      };
     }, `${id} ${merge}`);
   /** Whether so many more steps still fit. Beyond the limit, nothing could be saved any more. */
-  const hasRoom = (more) => now.current.nodes.length + more <= LIMITS.nodes || void toast(`A flow can have at most ${LIMITS.nodes} steps.`, "warn");
+  const hasRoom = (more) =>
+    now.current.nodes.length + more <= LIMITS.nodes ||
+    void toast(`A flow can have at most ${LIMITS.nodes} steps.`, "warn");
   const connect = (from, out, to) => {
     const goal = now.current.nodes.find((node) => node.id === to);
-    if (!goal || ["start", "note"].includes(goal.kind)) return toast(goal?.kind === "note" ? "Notes do nothing, so nothing can lead to them." : "Nothing can lead back to your request. Connect to the step after it.", "warn");
+    if (!goal || ["start", "note"].includes(goal.kind))
+      return toast(
+        goal?.kind === "note"
+          ? "Notes do nothing, so nothing can lead to them."
+          : "Nothing can lead back to your request. Connect to the step after it.",
+        "warn",
+      );
     const edge = { from, out, to };
     if (now.current.edges.some((other) => keyOf(other) === keyOf(edge))) return setLine(keyOf(edge));
     const isLoop = closesLoop({ ...now.current, edges: [...now.current.edges, edge] }, edge);
     change((before) => ({ ...before, edges: [...before.edges, isLoop ? { ...edge, max: 3 } : edge] }));
-    if (isLoop) setChosen(new Set()), setLine(keyOf(edge));
+    if (isLoop) (setChosen(new Set()), setLine(keyOf(edge)));
   };
   const add = (kind, { from, out, at, tool, split } = {}) => {
     const { x, y } = at ?? stage.current.toFlow(center());
@@ -201,10 +295,25 @@ export function FlowEditor({ saved }) {
     const id = newId();
     const source = now.current.nodes.find((node) => node.id === from);
     const port = source && outPort(source, out);
-    const node = freePlace(now.current, { id, kind, name: freeName(now.current, tool ? toolOf(tool).name : KINDS[kind].name), ...(tool && { tool }), x: at || !port ? x - (port ? 0 : WIDTH / 2) : port.x + 76, y: at || !port ? y - 31 : port.y - 31 });
+    const node = freePlace(now.current, {
+      id,
+      kind,
+      name: freeName(now.current, tool ? toolOf(tool).name : KINDS[kind].name),
+      ...(tool && { tool }),
+      x: at || !port ? x - (port ? 0 : WIDTH / 2) : port.x + 76,
+      y: at || !port ? y - 31 : port.y - 31,
+    });
     change((before) => {
       let { edges } = before;
-      if (split && outsOf(node).length) edges = edges.flatMap((edge) => (keyOf(edge) === split ? [{ ...edge, to: id }, { from: id, out: outsOf(node)[0], to: edge.to }] : [edge]));
+      if (split && outsOf(node).length)
+        edges = edges.flatMap((edge) =>
+          keyOf(edge) === split
+            ? [
+                { ...edge, to: id },
+                { from: id, out: outsOf(node)[0], to: edge.to },
+              ]
+            : [edge],
+        );
       else if (from && kind !== "note") edges = [...edges, { from, out, to: id }];
       return { ...before, nodes: [...before.nodes, node], edges };
     });
@@ -213,16 +322,38 @@ export function FlowEditor({ saved }) {
     requestAnimationFrame(() => stage.current.reveal(node));
   };
   const remove = () => {
-    if (line) return change((before) => ({ ...before, edges: before.edges.filter((edge) => keyOf(edge) !== line) })), setLine();
-    const gone = new Set([...chosenNow.current].filter((id) => now.current.nodes.find((node) => node.id === id)?.kind !== "start"));
+    if (line)
+      return (
+        change((before) => ({ ...before, edges: before.edges.filter((edge) => keyOf(edge) !== line) })),
+        setLine()
+      );
+    const gone = new Set(
+      [...chosenNow.current].filter(
+        (id) => now.current.nodes.find((node) => node.id === id)?.kind !== "start",
+      ),
+    );
     if (!gone.size) return;
     change((before) => {
       const kept = before.edges.filter((edge) => !gone.has(edge.from) && !gone.has(edge.to));
       // One step taken out of a row leaves the row whole.
       const [only] = gone.size === 1 ? gone : [];
-      const [ins, outs] = [before.edges.filter((edge) => edge.to === only && !edge.max), before.edges.filter((edge) => edge.from === only && !edge.max)];
-      const healed = only && ins.length === 1 && outs.length === 1 && ins[0].from !== outs[0].to && !kept.some((edge) => edge.from === ins[0].from && edge.out === ins[0].out && edge.to === outs[0].to) ? [{ ...ins[0], to: outs[0].to }] : [];
-      return { ...before, nodes: before.nodes.filter((node) => !gone.has(node.id)), edges: [...kept, ...healed] };
+      const [ins, outs] = [
+        before.edges.filter((edge) => edge.to === only && !edge.max),
+        before.edges.filter((edge) => edge.from === only && !edge.max),
+      ];
+      const healed =
+        only &&
+        ins.length === 1 &&
+        outs.length === 1 &&
+        ins[0].from !== outs[0].to &&
+        !kept.some((edge) => edge.from === ins[0].from && edge.out === ins[0].out && edge.to === outs[0].to)
+          ? [{ ...ins[0], to: outs[0].to }]
+          : [];
+      return {
+        ...before,
+        nodes: before.nodes.filter((node) => !gone.has(node.id)),
+        edges: [...kept, ...healed],
+      };
     });
     choose([]);
   };
@@ -232,12 +363,38 @@ export function FlowEditor({ saved }) {
     const ids = new Map(nodes.map((node) => [node.id, newId()]));
     change((before) => {
       let next = before;
-      for (const node of nodes.filter(({ kind }) => kind !== "start" && KINDS[kind])) next = { ...next, nodes: [...next.nodes, { ...node, id: ids.get(node.id), name: freeName(next, node.name.replace(/ \d+$/, "")), x: node.x + by, y: node.y + by }] };
-      return { ...next, edges: [...next.edges, ...edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to)).map((edge) => ({ ...edge, from: ids.get(edge.from), to: ids.get(edge.to) }))] };
+      for (const node of nodes.filter(({ kind }) => kind !== "start" && KINDS[kind]))
+        next = {
+          ...next,
+          nodes: [
+            ...next.nodes,
+            {
+              ...node,
+              id: ids.get(node.id),
+              name: freeName(next, node.name.replace(/ \d+$/, "")),
+              x: node.x + by,
+              y: node.y + by,
+            },
+          ],
+        };
+      return {
+        ...next,
+        edges: [
+          ...next.edges,
+          ...edges
+            .filter((edge) => ids.has(edge.from) && ids.has(edge.to))
+            .map((edge) => ({ ...edge, from: ids.get(edge.from), to: ids.get(edge.to) })),
+        ],
+      };
     });
     choose(ids.values());
   };
-  const picked = () => ({ nodes: now.current.nodes.filter((node) => chosenNow.current.has(node.id) && node.kind !== "start"), edges: now.current.edges.filter((edge) => chosenNow.current.has(edge.from) && chosenNow.current.has(edge.to)) });
+  const picked = () => ({
+    nodes: now.current.nodes.filter((node) => chosenNow.current.has(node.id) && node.kind !== "start"),
+    edges: now.current.edges.filter(
+      (edge) => chosenNow.current.has(edge.from) && chosenNow.current.has(edge.to),
+    ),
+  });
   const arrange = () => {
     glideNext.current = true;
     change((before) => tidy(before));
@@ -270,7 +427,7 @@ export function FlowEditor({ saved }) {
       let goal;
       onMove = (at) => {
         const under = document.elementFromPoint(at.clientX, at.clientY)?.closest?.("[data-node]");
-        if (under !== goal) goal?.classList.remove("goal"), under?.classList.add("goal"), (goal = under);
+        if (under !== goal) (goal?.classList.remove("goal"), under?.classList.add("goal"), (goal = under));
         now_.loose = { from: id, out, ...now_.toFlow(at) };
         now_.draw();
       };
@@ -299,15 +456,25 @@ export function FlowEditor({ saved }) {
         const wish = { x: x + (at.clientX - start.x) / k, y: y + (at.clientY - start.y) / k };
         const { place: to, guides } = align(own, wish, others, 7 / k, at.altKey);
         now_.guides = guides;
-        now_.move(new Map([...from].map(([one, was]) => [one, { x: was.x + to.x - x, y: was.y + to.y - y }])));
+        now_.move(
+          new Map([...from].map(([one, was]) => [one, { x: was.x + to.x - x, y: was.y + to.y - y }])),
+        );
       };
       onUp = () => {
         now_.guides = [];
         now_.lift(ids, false);
         now_.draw();
-        if (!moved) return before.has(id) && many ? choose([...before].filter((other) => other !== id)) : before.has(id) && before.size > 1 && choose([id]);
+        if (!moved)
+          return before.has(id) && many
+            ? choose([...before].filter((other) => other !== id))
+            : before.has(id) && before.size > 1 && choose([id]);
         const places = new Map([...ids].map((one) => [one, now_.places.get(one)]));
-        change((flowNow) => ({ ...flowNow, nodes: flowNow.nodes.map((node) => (places.has(node.id) ? { ...node, ...places.get(node.id) } : node)) }));
+        change((flowNow) => ({
+          ...flowNow,
+          nodes: flowNow.nodes.map((node) =>
+            places.has(node.id) ? { ...node, ...places.get(node.id) } : node,
+          ),
+        }));
       };
     } else if (isPan) {
       const hit = event.button === 0 && now_.lineAt(now_.toFlow(event));
@@ -317,7 +484,7 @@ export function FlowEditor({ saved }) {
       onMove = (at) => {
         const [dx, dy, dt] = [at.clientX - last.x, at.clientY - last.y, Math.max(1, at.timeStamp - last.at)];
         now_.pan(dx, dy);
-        speed = { x: speed.x * 0.6 + ((dx / dt) * 16) * 0.4, y: speed.y * 0.6 + ((dy / dt) * 16) * 0.4 };
+        speed = { x: speed.x * 0.6 + (dx / dt) * 16 * 0.4, y: speed.y * 0.6 + (dy / dt) * 16 * 0.4 };
         last = { x: at.clientX, y: at.clientY, at: at.timeStamp };
       };
       onUp = (at) => {
@@ -331,12 +498,29 @@ export function FlowEditor({ saved }) {
       const before = new Set(chosenNow.current);
       onMove = (at) => {
         const to = now_.toFlow(at);
-        const [left, top, right, bottom] = [Math.min(from.x, to.x), Math.min(from.y, to.y), Math.max(from.x, to.x), Math.max(from.y, to.y)];
+        const [left, top, right, bottom] = [
+          Math.min(from.x, to.x),
+          Math.min(from.y, to.y),
+          Math.max(from.x, to.x),
+          Math.max(from.y, to.y),
+        ];
         const a = now_.toScreen({ x: left, y: top });
-        Object.assign(lasso.current.style, { display: "block", left: `${a.x}px`, top: `${a.y}px`, width: `${(right - left) * now_.view.k}px`, height: `${(bottom - top) * now_.view.k}px` });
-        const inside = now_.flow.nodes.filter((node) => node.x < right && node.x + WIDTH > left && node.y < bottom && node.y + heightOf(node) > top).map((node) => node.id);
+        Object.assign(lasso.current.style, {
+          display: "block",
+          left: `${a.x}px`,
+          top: `${a.y}px`,
+          width: `${(right - left) * now_.view.k}px`,
+          height: `${(bottom - top) * now_.view.k}px`,
+        });
+        const inside = now_.flow.nodes
+          .filter(
+            (node) =>
+              node.x < right && node.x + WIDTH > left && node.y < bottom && node.y + heightOf(node) > top,
+          )
+          .map((node) => node.id);
         const next = new Set([...before, ...inside]);
-        if (next.size !== chosenNow.current.size || [...next].some((one) => !chosenNow.current.has(one))) choose(next);
+        if (next.size !== chosenNow.current.size || [...next].some((one) => !chosenNow.current.has(one)))
+          choose(next);
       };
       onUp = () => (lasso.current.style.display = "none");
     }
@@ -346,7 +530,12 @@ export function FlowEditor({ saved }) {
     const follow = () => {
       edge = 0;
       const box = root.current.getBoundingClientRect();
-      const push = (at, low, high) => (at < low + 34 ? Math.min(14, (low + 34 - at) / 2.4) : at > high - 34 ? -Math.min(14, (at - high + 34) / 2.4) : 0);
+      const push = (at, low, high) =>
+        at < low + 34
+          ? Math.min(14, (low + 34 - at) / 2.4)
+          : at > high - 34
+            ? -Math.min(14, (at - high + 34) / 2.4)
+            : 0;
       const [dx, dy] = [push(latest.clientX, box.left, box.right), push(latest.clientY, box.top, box.bottom)];
       if (!dx && !dy) return;
       start.x += dx;
@@ -366,16 +555,29 @@ export function FlowEditor({ saved }) {
     const end = (at) => {
       if (at.pointerId !== event.pointerId) return;
       cancelAnimationFrame(edge);
-      for (const [name, listener] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) removeEventListener(name, listener);
+      for (const [name, listener] of [
+        ["pointermove", move],
+        ["pointerup", end],
+        ["pointercancel", end],
+      ])
+        removeEventListener(name, listener);
       onUp(at);
     };
-    for (const [name, listener] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) addEventListener(name, listener);
+    for (const [name, listener] of [
+      ["pointermove", move],
+      ["pointerup", end],
+      ["pointercancel", end],
+    ])
+      addEventListener(name, listener);
     event.preventDefault();
   };
   /** Where on the page a small menu belongs, within the editor. */
   const place = ({ clientX, clientY }) => {
     const box = root.current.getBoundingClientRect();
-    return { left: Math.min(Math.max(12, clientX - box.left + 10), box.width - 332), top: Math.min(Math.max(12, clientY - box.top - 30), Math.max(12, box.height - 420)) };
+    return {
+      left: Math.min(Math.max(12, clientX - box.left + 10), box.width - 332),
+      top: Math.min(Math.max(12, clientY - box.top - 30), Math.max(12, box.height - 420)),
+    };
   };
   const hovering = useRef(0);
   const onPointerMove = (event) => {
@@ -383,7 +585,10 @@ export function FlowEditor({ saved }) {
     hovering.current = requestAnimationFrame(() => {
       hovering.current = 0;
       if (!stage.current) return;
-      const isFree = event.target === root.current || event.target.tagName === "CANVAS" || event.target.classList.contains("flow-world");
+      const isFree =
+        event.target === root.current ||
+        event.target.tagName === "CANVAS" ||
+        event.target.classList.contains("flow-world");
       const hover = isFree ? stage.current.lineAt(stage.current.toFlow(event)) : undefined;
       if (hover === stage.current.hoverLine) return;
       stage.current.hoverLine = hover;
@@ -408,7 +613,11 @@ export function FlowEditor({ saved }) {
       backspace: remove,
       delete: remove,
       escape: () => (adding ? setAdding() : choose([])),
-      enter: () => (focused ? (choose([focused]), requestAnimationFrame(() => document.querySelector(".flow-side input")?.select())) : false), // on a button, Enter presses it
+      enter: () =>
+        focused
+          ? (choose([focused]),
+            requestAnimationFrame(() => document.querySelector(".flow-side input")?.select()))
+          : false, // on a button, Enter presses it
       n: () => !mod && setAdding(place(center())),
       z: () => mod && (event.shiftKey ? redo() : undo()),
       y: () => mod && redo(),
@@ -422,7 +631,15 @@ export function FlowEditor({ saved }) {
     }[key];
     if (arrow && chosen.size) {
       const by = event.shiftKey ? GRID * 4 : GRID;
-      change((before) => ({ ...before, nodes: before.nodes.map((node) => (chosen.has(node.id) ? { ...node, x: node.x + arrow[0] * by, y: node.y + arrow[1] * by } : node)) }), "arrows");
+      change(
+        (before) => ({
+          ...before,
+          nodes: before.nodes.map((node) =>
+            chosen.has(node.id) ? { ...node, x: node.x + arrow[0] * by, y: node.y + arrow[1] * by } : node,
+          ),
+        }),
+        "arrows",
+      );
     } else if (arrow) stage.current.pan(-arrow[0] * 60, -arrow[1] * 60);
     else if (!act || act() === false) return;
     event.preventDefault();
@@ -438,7 +655,8 @@ export function FlowEditor({ saved }) {
     if (event.target.closest("input, textarea")) return;
     try {
       const given = JSON.parse(event.clipboardData.getData("text/plain"));
-      if (given?.manyrein === STEPS && Array.isArray(given.nodes)) paste({ nodes: given.nodes, edges: given.edges ?? [] });
+      if (given?.manyrein === STEPS && Array.isArray(given.nodes))
+        paste({ nodes: given.nodes, edges: given.edges ?? [] });
     } catch {
       // Something else is on the clipboard, which is fine.
     }
@@ -446,14 +664,23 @@ export function FlowEditor({ saved }) {
 
   const use = async () => {
     const stops = problems.find((problem) => problem.stops);
-    if (stops) return toast(stops.text, "warn"), stops.id && (choose([stops.id]), stage.current.reveal(flow.nodes.find((node) => node.id === stops.id)));
+    if (stops)
+      return (
+        toast(stops.text, "warn"),
+        stops.id &&
+          (choose([stops.id]), stage.current.reveal(flow.nodes.find((node) => node.id === stops.id)))
+      );
     const kept = keeper.current;
     if (!kept.mine && !saved) kept.done = undefined; // a new flow that nobody changed is not on the server yet
     await save();
     if (kept.done !== now.current) return; // the reason was said
     const { id } = kept.mine ? now.current : saved;
     // The basics are ways of working already, which do a little more than their graph can say.
-    set({ page: "task", taskId: null, draft: { mode: state.modes.some((mode) => mode.id === id) ? id : `flow:${id}` } });
+    set({
+      page: "task",
+      taskId: null,
+      draft: { mode: state.modes.some((mode) => mode.id === id) ? id : `flow:${id}` },
+    });
   };
   const only = chosen.size === 1 && flow.nodes.find((node) => chosen.has(node.id));
   const edge = line && flow.edges.find((entry) => keyOf(entry) === line);
@@ -495,19 +722,38 @@ export function FlowEditor({ saved }) {
   `;
 }
 
-const clean = (node) => Object.fromEntries(Object.entries(node).filter(([key, value]) => value !== undefined && (key === "name" || value !== "")));
+const clean = (node) =>
+  Object.fromEntries(
+    Object.entries(node).filter(([key, value]) => value !== undefined && (key === "name" || value !== "")),
+  );
 
 /** Lines a step up with others that are close, or else with the grid. -> { place, guides } */
 function align(own, wish, others, near, isFree) {
   if (isFree) return { place: wish, guides: [] };
   const place = { x: snap(wish.x), y: snap(wish.y) };
   const guides = [];
-  const closest = (key) => others.map((other) => [Math.abs(other[key] - wish[key]), other]).filter(([distance]) => distance < near).sort((a, b) => a[0] - b[0] || Math.hypot(a[1].x - wish.x, a[1].y - wish.y) - Math.hypot(b[1].x - wish.x, b[1].y - wish.y))[0]?.[1];
+  const closest = (key) =>
+    others
+      .map((other) => [Math.abs(other[key] - wish[key]), other])
+      .filter(([distance]) => distance < near)
+      .sort(
+        (a, b) =>
+          a[0] - b[0] ||
+          Math.hypot(a[1].x - wish.x, a[1].y - wish.y) - Math.hypot(b[1].x - wish.x, b[1].y - wish.y),
+      )[0]?.[1];
   const [left, top] = [closest("x"), closest("y")];
   if (left) place.x = left.x;
   if (top) place.y = top.y;
-  if (left) guides.push([{ x: left.x, y: Math.min(left.y, place.y) - 16 }, { x: left.x, y: Math.max(left.y + heightOf(left), place.y + heightOf(own)) + 16 }]);
-  if (top) guides.push([{ x: Math.min(top.x, place.x) - 16, y: top.y + 31 }, { x: Math.max(top.x, place.x) + WIDTH + 16, y: top.y + 31 }]);
+  if (left)
+    guides.push([
+      { x: left.x, y: Math.min(left.y, place.y) - 16 },
+      { x: left.x, y: Math.max(left.y + heightOf(left), place.y + heightOf(own)) + 16 },
+    ]);
+  if (top)
+    guides.push([
+      { x: Math.min(top.x, place.x) - 16, y: top.y + 31 },
+      { x: Math.max(top.x, place.x) + WIDTH + 16, y: top.y + 31 },
+    ]);
   return { place, guides };
 }
 
@@ -523,9 +769,11 @@ function SmallMap({ stage, canvas }) {
 
 const LineTools = ({ edge, isLoop, change, insert, remove }) => html`
   <div class="line-tools">
-    ${isLoop || edge.max
-      ? html`<span class="small" ...${tip("loopLimit")}>At most</span><${IconButton} icon="minus" tipKey="loopLimit" disabled=${edge.max <= 1} onClick=${() => change(Math.max(1, (edge.max ?? 2) - 1))} /><b class="num">${edge.max ?? "∞"}</b><${IconButton} icon="plus" tipKey="loopLimit" disabled=${edge.max >= LIMITS.rounds} onClick=${() => change(Math.min(LIMITS.rounds, (edge.max ?? 0) + 1))} /><span class="small muted">times</span>`
-      : html`<button type="button" class="quiet" onClick=${() => change(3)} ...${tip("loopLimit")}>Set a limit</button>`}
+    ${
+      isLoop || edge.max
+        ? html`<span class="small" ...${tip("loopLimit")}>At most</span><${IconButton} icon="minus" tipKey="loopLimit" disabled=${edge.max <= 1} onClick=${() => change(Math.max(1, (edge.max ?? 2) - 1))} /><b class="num">${edge.max ?? "∞"}</b><${IconButton} icon="plus" tipKey="loopLimit" disabled=${edge.max >= LIMITS.rounds} onClick=${() => change(Math.min(LIMITS.rounds, (edge.max ?? 0) + 1))} /><span class="small muted">times</span>`
+        : html`<button type="button" class="quiet" onClick=${() => change(3)} ...${tip("loopLimit")}>Set a limit</button>`
+    }
     <${IconButton} icon="bolt" tipKey="insertStep" onClick=${insert} />
     <${IconButton} icon="trash" tipKey="removeLine" onClick=${remove} />
   </div>
@@ -540,11 +788,39 @@ function QuickAdd({ style, onPick, close, isBetween }) {
   const list = useRef();
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const fits = (text) => words.every((word) => text.toLowerCase().includes(word));
-  const kinds = Object.entries(KINDS).filter(([id, kind]) => id !== "start" && !(isBetween && !outsOf({ kind: id }).length) && fits(`${kind.name} ${kind.about}`)).map(([id, kind]) => ({ id, icon: kind.icon, name: kind.name, about: kind.about, pick: () => onPick(id) }));
-  const tools = words.length ? state.packs.flatMap((pack) => pack.tools.filter((tool) => !tool.talk && fits(`${tool.name} ${tool.about} ${pack.name}`)).map((tool) => ({ id: tool.id, icon: pack.icon, name: tool.name, about: tool.about, pick: () => onPick("tool", tool.id) }))).slice(0, 30) : [];
+  const kinds = Object.entries(KINDS)
+    .filter(
+      ([id, kind]) =>
+        id !== "start" && !(isBetween && !outsOf({ kind: id }).length) && fits(`${kind.name} ${kind.about}`),
+    )
+    .map(([id, kind]) => ({
+      id,
+      icon: kind.icon,
+      name: kind.name,
+      about: kind.about,
+      pick: () => onPick(id),
+    }));
+  const tools = words.length
+    ? state.packs
+        .flatMap((pack) =>
+          pack.tools
+            .filter((tool) => !tool.talk && fits(`${tool.name} ${tool.about} ${pack.name}`))
+            .map((tool) => ({
+              id: tool.id,
+              icon: pack.icon,
+              name: tool.name,
+              about: tool.about,
+              pick: () => onPick("tool", tool.id),
+            })),
+        )
+        .slice(0, 30)
+    : [];
   const all = [...kinds, ...tools];
   const chosen = Math.min(at, all.length - 1);
-  useEffect(() => list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }), [chosen]);
+  useEffect(
+    () => list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }),
+    [chosen],
+  );
   const onKeyDown = (event) => {
     event.stopPropagation();
     const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -598,8 +874,16 @@ const ManyChosen = ({ count, remove, copy }) => html`
 const LABELS = { model: "Model", helper: "Cheaper helper", partner: "Takes turns with", judge: "Judge" };
 
 function ModelField({ name, node, patch }) {
-  const pick = () => set({ picking: { title: `${node.name}: ${LABELS[name].toLowerCase()}`, current: node[name], optional: true, onPick: (slug) => patch({ [name]: slug }) } });
-  return html`<div class="field" ...${tip(`flow_${name}`)}><span>${LABELS[name]}</span><button type="button" class="menu-button field" onClick=${pick}><${Icon} name="layers" /><span class="clip" style=${{ flex: 1, textAlign: "left" }}>${node[name] ? modelName(node[name]) : { model: "The task's main model", judge: "The task's main model" }[name] ?? "Nobody"}</span><${Icon} name="down" size=${13} /></button></div>`;
+  const pick = () =>
+    set({
+      picking: {
+        title: `${node.name}: ${LABELS[name].toLowerCase()}`,
+        current: node[name],
+        optional: true,
+        onPick: (slug) => patch({ [name]: slug }),
+      },
+    });
+  return html`<div class="field" ...${tip(`flow_${name}`)}><span>${LABELS[name]}</span><button type="button" class="menu-button field" onClick=${pick}><${Icon} name="layers" /><span class="clip" style=${{ flex: 1, textAlign: "left" }}>${node[name] ? modelName(node[name]) : ({ model: "The task's main model", judge: "The task's main model" }[name] ?? "Nobody")}</span><${Icon} name="down" size=${13} /></button></div>`;
 }
 
 const Choices = ({ name, table, value, onPick, title }) => html`
@@ -614,15 +898,25 @@ function PromptField({ node, flow, patch, label, placeholder, rows = 7 }) {
   const box = useRef();
   const [all, setAll] = useState(false);
   // Only what has run by then has a result, and what is close by is what people look for.
-  const earlier = flow.nodes.filter((other) => other.id !== node.id && !["start", "note", "end"].includes(other.kind) && after(flow, other.id).has(node.id));
+  const earlier = flow.nodes.filter(
+    (other) =>
+      other.id !== node.id &&
+      !["start", "note", "end"].includes(other.kind) &&
+      after(flow, other.id).has(node.id),
+  );
   const near = (other) => Math.hypot(other.x - node.x, other.y - node.y);
   const steps = earlier.toSorted((a, b) => near(a) - near(b)).map((other) => other.name);
-  const names = [...Object.keys(VARIABLES).filter((name) => name !== "item" || node.kind === "each"), ...(all ? steps : steps.slice(0, 6))];
+  const names = [
+    ...Object.keys(VARIABLES).filter((name) => name !== "item" || node.kind === "each"),
+    ...(all ? steps : steps.slice(0, 6)),
+  ];
   const insert = (name) => {
     const { selectionStart: from, selectionEnd: to, value } = box.current;
     const text = `{{${name}}}`;
     patch({ prompt: value.slice(0, from) + text + value.slice(to) });
-    requestAnimationFrame(() => (box.current.focus(), box.current.setSelectionRange(from + text.length, from + text.length)));
+    requestAnimationFrame(
+      () => (box.current.focus(), box.current.setSelectionRange(from + text.length, from + text.length)),
+    );
   };
   return html`
     <div class="field"><label class="field" ...${tip("flow_prompt")}><span>${label}</span><textarea ref=${box} rows=${rows} placeholder=${placeholder} value=${node.prompt ?? ""} onInput=${(event) => patch({ prompt: event.target.value })}></textarea></label>
@@ -641,10 +935,16 @@ const PROMPTS = {
   note: ["Your note", "Why this flow is built like this…"],
 };
 const SWITCHES = {
-  clean: ["Start over from a clean folder", "Takes back what this request has changed so far, and forgets the conversation about it."],
+  clean: [
+    "Start over from a clean folder",
+    "Takes back what this request has changed so far, and forgets the conversation about it.",
+  ],
   lock: ["Lock the files it writes", "Later steps can read them but not change them. Good for tests."],
   optional: ["Go on if it fails", "Adds a second way out for when this step fails."],
-  expectFail: ["It should fail", "A failing command is then shown as expected, for example a test that proves a bug. The way out for it is still \"failed\"."],
+  expectFail: [
+    "It should fail",
+    'A failing command is then shown as expected, for example a test that proves a bug. The way out for it is still "failed".',
+  ],
   retest: ["Attack fixed findings again", "Checks confirmed findings after a fix, instead of new ones."],
 };
 
@@ -668,7 +968,9 @@ function Inspector({ node, flow, patch, connect, cut, remove, copy, problems }) 
   const kind = KINDS[node.kind];
   const has = (name) => kind.fields.includes(name);
   const tool = node.kind === "tool" ? toolOf(node.tool) : undefined;
-  const switches = Object.keys(SWITCHES).filter((name) => has(name) && !(name === "clean" && talkOf(node) !== "main"));
+  const switches = Object.keys(SWITCHES).filter(
+    (name) => has(name) && !(name === "clean" && talkOf(node) !== "main"),
+  );
   return html`
     <div class="row"><span class="ficon"><${Icon} name=${tool?.pack.icon ?? kind.icon} /></span><div><h2>${kind.name}</h2><p class="muted small">${kind.about}</p></div></div>
     ${problems.map((problem) => html`<p key=${problem.text} class=${`problem ${problem.stops ? "bad" : ""}`}><${Icon} name="alert" size=${14} /><span>${problem.text}</span></p>`)}
@@ -707,7 +1009,14 @@ function ToolField({ node, patch }) {
 
 function RacersField({ node, patch }) {
   const models = node.models ?? [];
-  const pick = (n) => set({ picking: { title: `Racer ${n + 1}`, current: models[n], onPick: (slug) => patch({ models: n < models.length ? models.with(n, slug) : [...models, slug] }) } });
+  const pick = (n) =>
+    set({
+      picking: {
+        title: `Racer ${n + 1}`,
+        current: models[n],
+        onPick: (slug) => patch({ models: n < models.length ? models.with(n, slug) : [...models, slug] }),
+      },
+    });
   return html`<div class="field" ...${tip("flow_models")}><span>Racers</span>
     ${models.map((slug, n) => html`<div key=${n} class="row"><button type="button" class="menu-button field" style=${{ flex: 1 }} onClick=${() => pick(n)}><${Icon} name="flag" /><span class="clip" style=${{ flex: 1, textAlign: "left" }}>${modelName(slug)}</span></button><${IconButton} icon="close" tipKey="removeRacer" onClick=${() => patch({ models: models.filter((_, i) => i !== n) })} /></div>`)}
     ${models.length < 5 && html`<button type="button" class="button" onClick=${() => pick(models.length)}><${Icon} name="plus" />Add a racer</button>`}
@@ -722,8 +1031,14 @@ function AnswersField({ node, patch }) {
   };
   const rename = (n, text) => {
     if (text === answers[n]) return;
-    if (text && !answers.includes(text)) return patch({ answers: answers.with(n, text) }, "answers", { from: answers[n], to: text });
-    toast(text ? "There is this answer already. Each needs its own words." : "An answer cannot be empty. Remove it with the cross.", "warn");
+    if (text && !answers.includes(text))
+      return patch({ answers: answers.with(n, text) }, "answers", { from: answers[n], to: text });
+    toast(
+      text
+        ? "There is this answer already. Each needs its own words."
+        : "An answer cannot be empty. Remove it with the cross.",
+      "warn",
+    );
     return false;
   };
   return html`<div class="field" ...${tip("flow_answers")}><span>Answers, each with its own way out</span>

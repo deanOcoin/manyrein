@@ -3,10 +3,24 @@ import { load, suggestions, worth } from "./choices.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
 import { ToolChip, checkTools } from "./tools.mjs";
 import { hostName } from "./transcript.mjs";
-import { Dialog, Icon, IconButton, ago, count, customTip, html, money, tip, useEffect, useMemo, useState } from "./ui.mjs";
+import {
+  Dialog,
+  Icon,
+  IconButton,
+  ago,
+  count,
+  customTip,
+  html,
+  money,
+  tip,
+  useEffect,
+  useMemo,
+  useState,
+} from "./ui.mjs";
 
 const SHOWN = 120;
-const perMillion = (value) => (value == null ? "" : value === 0 ? "free" : `$${value < 0.1 ? value.toFixed(3) : value.toFixed(2)}`);
+const perMillion = (value) =>
+  value == null ? "" : value === 0 ? "free" : `$${value < 0.1 ? value.toFixed(3) : value.toFixed(2)}`;
 const isUsable = (model) => model.plan || state.hosts.find((host) => host.id === model.host)?.usable;
 const SORTS = {
   best: ["Suggested", (a, b, on) => worth(b, on) - worth(a, on) || (b.created ?? 0) - (a.created ?? 0)],
@@ -33,10 +47,26 @@ export function ModelTable({ onPick, current, startReady, security }) {
     return state.models
       .filter((model) => model.tools !== false || model.slug === current)
       .filter((model) => FILTERS.every(([id, , , test]) => !on[id] || test(model)))
-      .filter((model) => words.every((word) => `${model.name} ${model.id} ${hostName(model.host)} ${model.basis ?? ""}`.toLowerCase().includes(word)))
-      .sort((a, b) => favorites.includes(b.slug) - favorites.includes(a.slug) || SORTS[sort][1](a, b, on) || a.name.localeCompare(b.name));
+      .filter((model) =>
+        words.every((word) =>
+          `${model.name} ${model.id} ${hostName(model.host)} ${model.basis ?? ""}`
+            .toLowerCase()
+            .includes(word),
+        ),
+      )
+      .sort(
+        (a, b) =>
+          favorites.includes(b.slug) - favorites.includes(a.slug) ||
+          SORTS[sort][1](a, b, on) ||
+          a.name.localeCompare(b.name),
+      );
   }, [query, on, sort, state.models, state.hosts, favorites]);
-  const star = (slug) => attempt("saveSettings", { favorites: favorites.includes(slug) ? favorites.filter((other) => other !== slug) : [...favorites, slug] });
+  const star = (slug) =>
+    attempt("saveSettings", {
+      favorites: favorites.includes(slug)
+        ? favorites.filter((other) => other !== slug)
+        : [...favorites, slug],
+    });
 
   return html`
     <div class="stack">
@@ -86,7 +116,12 @@ function trackRecord(slug) {
   return { total: runs.length, kept: runs.filter((run) => run.kept).length, each: paid / runs.length };
 }
 
-const PRIVACY_NAMES = { sealed: "Sealed", private: "Private", "no training": "No training", "on this computer": "On this computer" };
+const PRIVACY_NAMES = {
+  sealed: "Sealed",
+  private: "Private",
+  "no training": "No training",
+  "on this computer": "On this computer",
+};
 
 function ModelRow({ model, starred, star, onPick, current }) {
   const usable = isUsable(model);
@@ -115,11 +150,14 @@ function ModelRow({ model, starred, star, onPick, current }) {
       <td class="num">${model.scores?.coding ?? ""}</td>
       <td class="num">${model.scores?.cyber ?? ""}</td>
       <td class="num">
-        ${!usable
-          ? html`<button type="button" class="button" onClick=${() => set({ keyFor: model.host })} ...${tip("hostKey")}>Add key</button>`
-          : onPick
-            ? html`<button type="button" class=${`button ${current ? "" : "primary"}`} onClick=${() => onPick(model.slug)} ...${tip("chooseModel")}>${current ? "Chosen" : "Choose"}</button>`
-            : !model.plan && html`<button type="button" class="button" disabled=${testing} onClick=${() => checkTools(model.slug)} ...${tip("testModel")}>${testing ? "Checking…" : "Check tools"}</button>`}
+        ${
+          !usable
+            ? html`<button type="button" class="button" onClick=${() => set({ keyFor: model.host })} ...${tip("hostKey")}>Add key</button>`
+            : onPick
+              ? html`<button type="button" class=${`button ${current ? "" : "primary"}`} onClick=${() => onPick(model.slug)} ...${tip("chooseModel")}>${current ? "Chosen" : "Choose"}</button>`
+              : !model.plan &&
+                html`<button type="button" class="button" disabled=${testing} onClick=${() => checkTools(model.slug)} ...${tip("testModel")}>${testing ? "Checking…" : "Check tools"}</button>`
+        }
       </td>
     </tr>
   `;
@@ -149,7 +187,12 @@ export function KeyDialog() {
     try {
       const saved = await api("saveKey", { host: host.id, key });
       // Any key may pass at a host that never looks at it, so only the known ones are said to accept it.
-      toast(saved.error ? `The key is saved, but could not be checked: ${saved.error}.` : `${host.custom ? `The key for ${host.name} is saved` : `${host.name} accepted the key`}. ${saved.count} models are ready.`, saved.error ? "warn" : "ok");
+      toast(
+        saved.error
+          ? `The key is saved, but could not be checked: ${saved.error}.`
+          : `${host.custom ? `The key for ${host.name} is saved` : `${host.name} accepted the key`}. ${saved.count} models are ready.`,
+        saved.error ? "warn" : "ok",
+      );
       if (isOpen()) close();
     } catch (error) {
       if (!isOpen()) return toast(error.message, "bad");
@@ -171,14 +214,17 @@ export function KeyDialog() {
   `;
 }
 
-const keyInUse = ({ keyEnd, keyFrom, env }) => `the key ${keyEnd ? `ending in ${keyEnd}` : "you entered"}${keyFrom === "app" ? "" : `, from ${env} in your shell`}`;
+const keyInUse = ({ keyEnd, keyFrom, env }) =>
+  `the key ${keyEnd ? `ending in ${keyEnd}` : "you entered"}${keyFrom === "app" ? "" : `, from ${env} in your shell`}`;
 
 export function ModelsPage() {
   const [custom, setCustom] = useState(false);
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const ready = state.hosts.filter((host) => host.usable);
-  const rest = state.hosts.filter((host) => !host.usable && (!host.local || host.custom)).sort((a, b) => Boolean(b.custom) - Boolean(a.custom)); // NanoGPT comes first in the server's list
+  const rest = state.hosts
+    .filter((host) => !host.usable && (!host.local || host.custom))
+    .sort((a, b) => Boolean(b.custom) - Boolean(a.custom)); // NanoGPT comes first in the server's list
   const refresh = async () => (setBusy(true), await attempt("refreshModels"), setBusy(false));
   useEffect(() => void api("balances").catch(() => {}), []);
   return html`
@@ -221,7 +267,10 @@ const HostCard = ({ host }) => html`
 
 function CustomHost({ close }) {
   const [form, setForm] = useState({ name: "", base: "", key: "", wire: "chat" });
-  const field = (key) => ({ value: form[key], onInput: (event) => setForm({ ...form, [key]: event.target.value }) });
+  const field = (key) => ({
+    value: form[key],
+    onInput: (event) => setForm({ ...form, [key]: event.target.value }),
+  });
   const save = async (event) => {
     event.preventDefault();
     if (await attempt("saveHost", form)) close();

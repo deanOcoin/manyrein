@@ -1,7 +1,14 @@
 // When models get a pack of tools: always, when they look for it, or never.
 import { customTip, html } from "./ui.mjs";
 
-export const SETTINGS = { always: ["Always", "In front of the model in every step."], needed: ["When needed", "The model looks it up by itself when it needs it. That keeps every step small and cheap."], off: ["Off", "Models cannot use it."] };
+export const SETTINGS = {
+  always: ["Always", "In front of the model in every step."],
+  needed: [
+    "When needed",
+    "The model looks it up by itself when it needs it. That keeps every step small and cheap.",
+  ],
+  off: ["Off", "Models cannot use it."],
+};
 
 /** Three choices next to each other. `usual` is what holds while you have chosen nothing. */
 export function Segments({ value, usual, onPick, label }) {

@@ -27,7 +27,14 @@ for (const c of [0, 9, 10, 12, 13, 32]) SPACE[c] = 1;
 for (const c of "()<>[]{}/%") DELIMITER[c.charCodeAt(0)] = 1;
 const isPlain = (byte) => byte !== undefined && !SPACE[byte] && !DELIMITER[byte];
 const isDigit = (byte) => byte >= 48 && byte < 58;
-const hexValue = (byte) => (byte >= 48 && byte < 58 ? byte - 48 : byte >= 65 && byte < 71 ? byte - 55 : byte >= 97 && byte < 103 ? byte - 87 : -1);
+const hexValue = (byte) =>
+  byte >= 48 && byte < 58
+    ? byte - 48
+    : byte >= 65 && byte < 71
+      ? byte - 55
+      : byte >= 97 && byte < 103
+        ? byte - 87
+        : -1;
 
 /** An operator of a page, or a word that means nothing. */
 export class Word {
@@ -46,7 +53,8 @@ export class Ref {
 }
 const END = new Word(">>");
 const CLOSE = new Word("]");
-const endsObject = (value) => value === END || (value instanceof Word && (value.text === "endobj" || value.text === "stream"));
+const endsObject = (value) =>
+  value === END || (value instanceof Word && (value.text === "endobj" || value.text === "stream"));
 const EMPTY = Buffer.alloc(0);
 
 /** Reads one value after the other. Names are strings with "/" in front, texts are buffers. */
@@ -61,7 +69,8 @@ export class Reader {
     const { bytes, end } = this;
     while (this.at < end) {
       if (SPACE[bytes[this.at]]) this.at++;
-      else if (bytes[this.at] === 37) while (this.at < end && bytes[this.at] !== 10 && bytes[this.at] !== 13) this.at++; // %
+      else if (bytes[this.at] === 37)
+        while (this.at < end && bytes[this.at] !== 10 && bytes[this.at] !== 13) this.at++; // %
       else return;
     }
   }
@@ -88,7 +97,8 @@ export class Reader {
     const word = bytes.toString("latin1", start, Math.min(this.at, start + 200));
     if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(word)) return this.#reference(Number(word));
     const number = /^[+-]*\d*\.?\d*/.exec(word)[0];
-    if (/\d/.test(number) && number.length > word.length / 2) return Number(number.replace(/^[+-]*(?=[+-])/, "")) || 0; // "--5" or "12.3.4"
+    if (/\d/.test(number) && number.length > word.length / 2)
+      return Number(number.replace(/^[+-]*(?=[+-])/, "")) || 0; // "--5" or "12.3.4"
     return word === "true" ? true : word === "false" ? false : word === "null" ? null : new Word(word);
   }
 
@@ -112,7 +122,9 @@ export class Reader {
     const start = this.at++;
     while (isPlain(bytes[this.at])) this.at++;
     const name = bytes.toString("latin1", start, Math.min(this.at, start + 300));
-    return name.includes("#") ? name.replace(/#([0-9a-f]{2})/gi, (_, code) => String.fromCharCode(parseInt(code, 16))) : name;
+    return name.includes("#")
+      ? name.replace(/#([0-9a-f]{2})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
+      : name;
   }
 
   #text() {
@@ -128,7 +140,8 @@ export class Reader {
         if (plain) out.push(plain);
         else if (next >= 48 && next < 56) {
           let value = next - 48;
-          for (let i = 0; i < 2 && bytes[this.at] >= 48 && bytes[this.at] < 56; i++) value = value * 8 + bytes[this.at++] - 48;
+          for (let i = 0; i < 2 && bytes[this.at] >= 48 && bytes[this.at] < 56; i++)
+            value = value * 8 + bytes[this.at++] - 48;
           out.push(value & 255);
         } else if (next === 13) {
           if (bytes[this.at] === 10) this.at++;
@@ -186,7 +199,13 @@ export class Reader {
   }
 }
 
-export const isDictionary = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !Buffer.isBuffer(value) && !(value instanceof Ref) && !(value instanceof Word);
+export const isDictionary = (value) =>
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value) &&
+  !Buffer.isBuffer(value) &&
+  !(value instanceof Ref) &&
+  !(value instanceof Word);
 
 /** A text of the document, not of a page. `most`: characters that are enough. */
 export function plainText(text, most = Infinity) {
@@ -209,7 +228,8 @@ function fromAscii85(bytes) {
   };
   for (const c of bytes) {
     if (c === 126 || size >= STREAM) break; // ~
-    if (c === 122 && !digits) size += 4; // z stands for four zeros
+    if (c === 122 && !digits)
+      size += 4; // z stands for four zeros
     else if (c >= 33 && c <= 117) {
       value = value * 85 + c - 33;
       if (++digits === 5) flush(0);
@@ -242,7 +262,8 @@ function fromLzw(bytes, early = 1) {
     if (lastSize && next < 4096) [starts[next], sizes[next++]] = [lastStart, lastSize + 1];
     const start = size;
     if (code < 256) out[size++] = code;
-    else if (code < next) for (let i = 0; i < sizes[code] && size < out.length; i++) out[size++] = out[starts[code] + i];
+    else if (code < next)
+      for (let i = 0; i < sizes[code] && size < out.length; i++) out[size++] = out[starts[code] + i];
     else break;
     if (size >= out.length) break;
     [lastStart, lastSize] = [start, size - start];
@@ -254,7 +275,7 @@ function fromLzw(bytes, early = 1) {
 function fromRunLength(bytes) {
   const out = Buffer.alloc(Math.min(STREAM, bytes.length * 64) + 128);
   let size = 0;
-  for (let at = 0; at < bytes.length && bytes[at] !== 128 && size < STREAM; ) {
+  for (let at = 0; at < bytes.length && bytes[at] !== 128 && size < STREAM;) {
     const n = bytes[at++];
     if (n < 128) size += bytes.copy(out, size, at, at + n + 1);
     else out.fill(bytes[at] ?? 0, size, (size += 257 - n));
@@ -267,7 +288,12 @@ function fromRunLength(bytes) {
 function undoPredictor(bytes, { Predictor = 1, Columns = 1, Colors = 1, BitsPerComponent = 8 } = {}) {
   const width = Math.ceil((Columns * Colors * BitsPerComponent) / 8);
   if (!(Predictor > 1 && width > 0 && width < 1 << 24)) return bytes;
-  return undoDifferences(bytes, width, Math.max(1, Math.ceil((Colors * BitsPerComponent) / 8) || 1), Predictor >= 10 ? undefined : 1);
+  return undoDifferences(
+    bytes,
+    width,
+    Math.max(1, Math.ceil((Colors * BitsPerComponent) / 8) || 1),
+    Predictor >= 10 ? undefined : 1,
+  );
 }
 
 const FILTERS = {
@@ -278,7 +304,14 @@ const FILTERS = {
   "/ASCIIHexDecode": (bytes) => new Reader(Buffer.concat([Buffer.from("<"), bytes, Buffer.from(">")])).next(),
   "/RunLengthDecode": fromRunLength,
 };
-const SHORT = { __proto__: null, "/Fl": "/FlateDecode", "/LZW": "/LZWDecode", "/A85": "/ASCII85Decode", "/AHx": "/ASCIIHexDecode", "/RL": "/RunLengthDecode" };
+const SHORT = {
+  __proto__: null,
+  "/Fl": "/FlateDecode",
+  "/LZW": "/LZWDecode",
+  "/A85": "/ASCII85Decode",
+  "/AHx": "/ASCIIHexDecode",
+  "/RL": "/RunLengthDecode",
+};
 
 async function inflate(bytes) {
   const { bytes: out, broken } = await unpack("zlib", bytes, STREAM);
@@ -319,9 +352,15 @@ function aes(key, bytes) {
 function slowHash(salt) {
   let key = createHash("sha256").update(salt).digest();
   for (let round = 1; round < 2000; round++) {
-    const job = createCipheriv("aes-128-cbc", key.subarray(0, 16), key.subarray(16, 32)).setAutoPadding(false);
+    const job = createCipheriv("aes-128-cbc", key.subarray(0, 16), key.subarray(16, 32)).setAutoPadding(
+      false,
+    );
     const out = job.update(Buffer.concat(Array(64).fill(key)));
-    key = createHash(["sha256", "sha384", "sha512"][out.subarray(0, 16).reduce((sum, byte) => sum + byte, 0) % 3]).update(out).digest();
+    key = createHash(
+      ["sha256", "sha384", "sha512"][out.subarray(0, 16).reduce((sum, byte) => sum + byte, 0) % 3],
+    )
+      .update(out)
+      .digest();
     if (round >= 64 && out.at(-1) <= round - 32) break;
   }
   return key.subarray(0, 32);
@@ -337,23 +376,40 @@ function openLock(encrypt, id) {
   const method = V >= 4 ? (CF?.[String(StmF).slice(1)]?.CFM ?? "/Identity") : "/V2";
   if (R >= 5) {
     const hash = (salt) => (R === 5 ? createHash("sha256").update(salt).digest() : slowHash(salt));
-    if (!hash(U.subarray(32, 40)).equals(U.subarray(0, 32)) || !Buffer.isBuffer(UE) || UE.length < 32) return undefined;
-    const job = createDecipheriv("aes-256-cbc", hash(U.subarray(40, 48)), Buffer.alloc(16)).setAutoPadding(false);
+    if (!hash(U.subarray(32, 40)).equals(U.subarray(0, 32)) || !Buffer.isBuffer(UE) || UE.length < 32)
+      return undefined;
+    const job = createDecipheriv("aes-256-cbc", hash(U.subarray(40, 48)), Buffer.alloc(16)).setAutoPadding(
+      false,
+    );
     const key = job.update(UE.subarray(0, 32));
     return (bytes) => (method === "/Identity" ? bytes : aes(key, bytes));
   }
   const rights = Buffer.alloc(4);
   rights.writeInt32LE(P | 0);
   const size = V === 1 ? 5 : V >= 4 ? 16 : Math.min(16, Math.max(5, Length >> 3));
-  let key = md5(PADDING, O.subarray(0, 32), rights, id, ...(R >= 4 && EncryptMetadata === false ? [Buffer.alloc(4, 255)] : []));
+  let key = md5(
+    PADDING,
+    O.subarray(0, 32),
+    rights,
+    id,
+    ...(R >= 4 && EncryptMetadata === false ? [Buffer.alloc(4, 255)] : []),
+  );
   if (R >= 3) for (let i = 0; i < 50; i++) key = md5(key.subarray(0, size));
   key = key.subarray(0, size);
   let check = R === 2 ? PADDING : md5(PADDING, id);
-  for (let i = 0; i < (R === 2 ? 1 : 20); i++) check = rc4(key.map((byte) => byte ^ i), check);
+  for (let i = 0; i < (R === 2 ? 1 : 20); i++)
+    check = rc4(
+      key.map((byte) => byte ^ i),
+      check,
+    );
   if (!check.subarray(0, 16).equals(U.subarray(0, 16))) return undefined;
   return (bytes, number, generation) => {
     if (method === "/Identity" || !bytes.length) return bytes;
-    const own = md5(key, Buffer.from([number, number >> 8, number >> 16, generation, generation >> 8]), ...(method === "/AESV2" ? [Buffer.from("sAlT")] : [])).subarray(0, Math.min(16, size + 5));
+    const own = md5(
+      key,
+      Buffer.from([number, number >> 8, number >> 16, generation, generation >> 8]),
+      ...(method === "/AESV2" ? [Buffer.from("sAlT")] : []),
+    ).subarray(0, Math.min(16, size + 5));
     return method === "/AESV2" ? aes(own, bytes) : rc4(own, bytes);
   };
 }
@@ -399,8 +455,12 @@ export class PdfFile {
     const generationStart = back(generationEnd);
     const numberEnd = blank(generationStart);
     const numberStart = back(numberEnd);
-    if (generationStart === generationEnd || numberEnd === generationStart || numberStart === numberEnd) return undefined;
-    return [Number(bytes.toString("latin1", numberStart, numberEnd)), Number(bytes.toString("latin1", generationStart, generationEnd))];
+    if (generationStart === generationEnd || numberEnd === generationStart || numberStart === numberEnd)
+      return undefined;
+    return [
+      Number(bytes.toString("latin1", numberStart, numberEnd)),
+      Number(bytes.toString("latin1", generationStart, generationEnd)),
+    ];
   }
 
   /** Counts work. -> false when there was too much of it */
@@ -440,7 +500,8 @@ export class PdfFile {
         if (value.Type === "/XRef" && value.Root) this.#learn(value);
       }
       this.#places.set(number, place);
-      if (this.#places.size > MOST_OBJECTS) throw new No("This PDF consists of more than 2 million objects. That is too much to read here.");
+      if (this.#places.size > MOST_OBJECTS)
+        throw new No("This PDF consists of more than 2 million objects. That is too much to read here.");
       at = Math.max(at, reader.at);
     }
     for (let at = bytes.indexOf("trailer"); at >= 0; at = bytes.indexOf("trailer", at)) {
@@ -451,7 +512,12 @@ export class PdfFile {
       await pause();
     }
     this.revisions = 0;
-    for (let at = bytes.indexOf("%%EOF"); at >= 0 && this.revisions < 10_000; at = bytes.indexOf("%%EOF", at + 5)) this.revisions++;
+    for (
+      let at = bytes.indexOf("%%EOF");
+      at >= 0 && this.revisions < 10_000;
+      at = bytes.indexOf("%%EOF", at + 5)
+    )
+      this.revisions++;
     const encrypt = this.get(this.trailer.Encrypt);
     if (isDictionary(encrypt)) {
       const [id] = [this.get(this.trailer.ID)].flat();
@@ -463,7 +529,9 @@ export class PdfFile {
       this.#values.clear();
     }
     if (packed.length > MOST_PACKED) this.isCut = true;
-    if (!this.isLocked) for (const [number, place] of packed.slice(0, MOST_PACKED)) await this.#unpackObjects(number, place, pause);
+    if (!this.isLocked)
+      for (const [number, place] of packed.slice(0, MOST_PACKED))
+        await this.#unpackObjects(number, place, pause);
   }
 
   /** Whether a stream really ends where it says. */
@@ -484,15 +552,23 @@ export class PdfFile {
       const [own, offset] = [reader.next(), reader.next()];
       if (!Number.isInteger(own) || !Number.isInteger(offset)) return;
       const before = this.#places.get(own);
-      if (!before || (before.after ?? before.at) < place.at) this.#places.set(own, { inside: bytes, at: (this.get(dictionary.First) || 0) + offset, after: place.at });
+      if (!before || (before.after ?? before.at) < place.at)
+        this.#places.set(own, {
+          inside: bytes,
+          at: (this.get(dictionary.First) || 0) + offset,
+          after: place.at,
+        });
     }
   }
 
   #decrypt(value, number, generation, depth = 0) {
-    if (Buffer.isBuffer(value)) return this.#may("parsed", 256, PARSED) ? this.#open(value, number, generation) : value;
+    if (Buffer.isBuffer(value))
+      return this.#may("parsed", 256, PARSED) ? this.#open(value, number, generation) : value;
     if (depth > DEEPEST) return value;
     if (Array.isArray(value)) return value.map((one) => this.#decrypt(one, number, generation, depth + 1));
-    if (isDictionary(value)) for (const key of Object.keys(value)) value[key] = this.#decrypt(value[key], number, generation, depth + 1);
+    if (isDictionary(value))
+      for (const key of Object.keys(value))
+        value[key] = this.#decrypt(value[key], number, generation, depth + 1);
     return value;
   }
 
@@ -503,7 +579,9 @@ export class PdfFile {
     const value = reader.next();
     this.#work.held += reader.at - place.at;
     this.#may("parsed", reader.at - place.at, PARSED);
-    return this.#open && !place.inside && value !== undefined ? this.#decrypt(value, number, place.generation) : value;
+    return this.#open && !place.inside && value !== undefined
+      ? this.#decrypt(value, number, place.generation)
+      : value;
   }
 
   /** What a value stands for: references are followed. */
@@ -547,12 +625,18 @@ export class PdfFile {
     if (!this.#may("filtered", bytes.length, TOGETHER)) return nothing;
     if (this.#open && dictionary.Type !== "/XRef") bytes = this.#open(bytes, ref.number, place.generation);
     const filters = this.list(dictionary.Filter ?? dictionary.F).map((filter) => this.get(filter));
-    const options = this.list(dictionary.DecodeParms ?? dictionary.DP).map((option) => this.dictionary(option));
+    const options = this.list(dictionary.DecodeParms ?? dictionary.DP).map((option) =>
+      this.dictionary(option),
+    );
     for (const [i, filter] of filters.slice(0, 8).entries()) {
       const undo = FILTERS[SHORT[filter] ?? filter];
       if (!undo) return { dictionary, bytes, left: String(filter) };
       if (undo !== FILTERS["/FlateDecode"]) bytes = bytes.subarray(0, STREAM); // the others do not let anything else run meanwhile
-      const plain = Object.fromEntries(Object.entries(options[i] ?? {}).slice(0, 20).map(([key, value]) => [key, this.get(value)]));
+      const plain = Object.fromEntries(
+        Object.entries(options[i] ?? {})
+          .slice(0, 20)
+          .map(([key, value]) => [key, this.get(value)]),
+      );
       bytes = (await undo(bytes, plain)) ?? EMPTY;
       if (!this.#may("filtered", bytes.length, TOGETHER)) return nothing;
     }

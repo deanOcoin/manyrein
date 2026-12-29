@@ -12,18 +12,29 @@ const TEMP = fs.realpathSync(os.tmpdir());
 
 /** Refused in every engagement, whatever its settings say. */
 const NEVER = [
-  [/\b(?:slowloris|slowhttptest|hping3|siege|wrk2?|vegeta|bombardier|goldeneye|mdk[34]|thc-ssl-dos|ab\s+-[nct])\b/, "It is a tool for overloading services."],
+  [
+    /\b(?:slowloris|slowhttptest|hping3|siege|wrk2?|vegeta|bombardier|goldeneye|mdk[34]|thc-ssl-dos|ab\s+-[nct])\b/,
+    "It is a tool for overloading services.",
+  ],
   [/\b(?:torsocks|torify|proxychains4?|anonsurf)\b/, "It hides where the traffic comes from."],
 ];
 
 /** Refused with advice: the folder under test may hold a file named like an option that runs something. */
-const LOOSE_PATTERN = /\b(?:rg|g?tar|bsdtar|rsync|zip|g?sed|sort)\b(?:[^|;&'"\n]|'[^'\n]*'|"[^"\n]*")*?\s(?:-[^\s'"]*)?[*?]/;
-const LOOSE_ADVICE = "A file named like --pre=sh would become an option of this program. Write ./* instead of *, and put search patterns in quotes.";
+const LOOSE_PATTERN =
+  /\b(?:rg|g?tar|bsdtar|rsync|zip|g?sed|sort)\b(?:[^|;&'"\n]|'[^'\n]*'|"[^"\n]*")*?\s(?:-[^\s'"]*)?[*?]/;
+const LOOSE_ADVICE =
+  "A file named like --pre=sh would become an option of this program. Write ./* instead of *, and put search patterns in quotes.";
 
 /** Always your decision, even if the checking model sees no problem. */
 const ASK = [
-  [/(?:-X|--request)[\s=]*['"]?DELETE\b|\bmethod\s*[:=]\s*['"]DELETE\b|\.delete\(\s*['"f]*https?:/i, "It sends a delete request to the target."],
-  [/\b(?:hydra|medusa|ncrack|patator|crowbar|kerbrute|brutespray)\b|\bwpscan\b.*\s(?:-P|--passwords)\b/, "It guesses passwords."],
+  [
+    /(?:-X|--request)[\s=]*['"]?DELETE\b|\bmethod\s*[:=]\s*['"]DELETE\b|\.delete\(\s*['"f]*https?:/i,
+    "It sends a delete request to the target.",
+  ],
+  [
+    /\b(?:hydra|medusa|ncrack|patator|crowbar|kerbrute|brutespray)\b|\bwpscan\b.*\s(?:-P|--passwords)\b/,
+    "It guesses passwords.",
+  ],
   [/\bsqlmap\b.*\s--(?:dump|os-|sql-|file-write|purge)/, "It can copy or change a whole database."],
 ];
 
@@ -71,7 +82,8 @@ function scriptsIn(command, cwd, folder) {
       const inside = [folder, TEMP].some((dir) => place.startsWith(dir + path.sep));
       if (!inside || !opened.isFile() || opened.ino !== fs.lstatSync(place).ino) continue;
       const text = fs.readFileSync(handle, "utf8");
-      if (/\.(?:py|sh|m?js|ts|rb|pl|php|go|ya?ml)$/.test(place) || text.startsWith("#!")) found.push({ name: path.basename(place), text });
+      if (/\.(?:py|sh|m?js|ts|rb|pl|php|go|ya?ml)$/.test(place) || text.startsWith("#!"))
+        found.push({ name: path.basename(place), text });
     } catch {
       // Not a file, just a word.
     } finally {
@@ -82,11 +94,15 @@ function scriptsIn(command, cwd, folder) {
 }
 
 /** What a permission "for this task" covers: the command, its folder, and the scripts it names as they are now. */
-export const fingerprint = (command, cwd, folder) => JSON.stringify([cwd, command, ...scriptsIn(command, cwd, folder).map(({ text }) => text)]);
+export const fingerprint = (command, cwd, folder) =>
+  JSON.stringify([cwd, command, ...scriptsIn(command, cwd, folder).map(({ text }) => text)]);
 
 /** A script too long to show cannot be judged. */
 const shown = ({ name, text }) =>
-  block("script", `File ${name}:\n${text.slice(0, MAX_SCRIPT)}${text.length > MAX_SCRIPT ? `\n(${text.length - MAX_SCRIPT} more characters are not shown, so the answer is "ask")` : ""}`);
+  block(
+    "script",
+    `File ${name}:\n${text.slice(0, MAX_SCRIPT)}${text.length > MAX_SCRIPT ? `\n(${text.length - MAX_SCRIPT} more characters are not shown, so the answer is "ask")` : ""}`,
+  );
 
 const seen = new Map(); // question -> verdict, so repeating a command costs nothing
 
@@ -102,25 +118,40 @@ export async function reviewCommand({ command, cwd, folder, engagement, model, a
   const hit = (rules) => rules.find(([pattern]) => pattern.test(everything))?.[1];
   const never = hit(NEVER);
   if (never) return { decision: "deny", reason: never, by: "rule" };
-  if (engagement.check === "off") return { decision: "allow", reason: "Checks are off for this engagement.", by: "rule" };
+  if (engagement.check === "off")
+    return { decision: "allow", reason: "Checks are off for this engagement.", by: "rule" };
   if (LOOSE_PATTERN.test(command)) return { decision: "deny", reason: LOOSE_ADVICE, by: "rule" };
   const sensitive = hit(ASK);
   if (sensitive) return { decision: "ask", reason: sensitive, by: "rule" };
-  if (engagement.check === "all") return { decision: "ask", reason: "You chose to approve every command.", by: "rule" };
+  if (engagement.check === "all")
+    return { decision: "ask", reason: "You chose to approve every command.", by: "rule" };
 
   const text = [
-    block("rules", `In scope: ${engagement.scope.join(", ")}\nNever touch: ${engagement.exclude.join(", ") || "anything not in scope"}\nFrom the tester: ${engagement.rules || "nothing more"}`),
+    block(
+      "rules",
+      `In scope: ${engagement.scope.join(", ")}\nNever touch: ${engagement.exclude.join(", ") || "anything not in scope"}\nFrom the tester: ${engagement.rules || "nothing more"}`,
+    ),
     block("command", command),
     ...scripts.map(shown),
   ].join("\n\n");
   if (!seen.has(text)) {
     let failure = "it gave no clear answer";
-    const said = await ask({ instructions: JUDGE, text, signal: AbortSignal.timeout(TIMEOUT) }).catch((error) => (failure = error.message, {}));
+    const said = await ask({ instructions: JUDGE, text, signal: AbortSignal.timeout(TIMEOUT) }).catch(
+      (error) => ((failure = error.message), {}),
+    );
     const answer = parseJson(said.text ?? "");
     if (!["allow", "ask", "deny"].includes(answer?.decision)) {
-      return { decision: "ask", reason: `The automatic check did not work (${failure}), so it is up to you.`, by: "rule" };
+      return {
+        decision: "ask",
+        reason: `The automatic check did not work (${failure}), so it is up to you.`,
+        by: "rule",
+      };
     }
-    seen.set(text, { decision: answer.decision, reason: String(answer.reason ?? "").slice(0, 300), by: model });
+    seen.set(text, {
+      decision: answer.decision,
+      reason: String(answer.reason ?? "").slice(0, 300),
+      by: model,
+    });
   }
   return seen.get(text);
 }
@@ -131,7 +162,11 @@ export async function reviewCommand({ command, cwd, folder, engagement, model, a
  */
 export const staysInside = (cwd, changes) =>
   changes.length > 0 &&
-  changes.flatMap(({ path: file, kind }) => [file, kind?.move_path].filter(Boolean)).every((file) => {
-    const inside = path.relative(cwd, path.resolve(cwd, file));
-    return inside && !/^\.\.(?:\/|$)|^\.(?:git|codex|agents)(?:\/|$)/i.test(inside) && !path.isAbsolute(inside);
-  });
+  changes
+    .flatMap(({ path: file, kind }) => [file, kind?.move_path].filter(Boolean))
+    .every((file) => {
+      const inside = path.relative(cwd, path.resolve(cwd, file));
+      return (
+        inside && !/^\.\.(?:\/|$)|^\.(?:git|codex|agents)(?:\/|$)/i.test(inside) && !path.isAbsolute(inside)
+      );
+    });

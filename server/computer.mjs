@@ -20,33 +20,178 @@ const OUTLINE = 12_000; // characters
 const HANDS_OFF = 1200; // milliseconds without you moving the mouse
 
 /** Programs that hold your passwords or ask for them, and this app itself: it could press "Allow" on its own questions. */
-const NEVER = /1password|bitwarden|lastpass|dashlane|keepass|enpass|nordpass|proton\.?pass|com\.apple\.(?:keychainaccess|passwords|securityagent|localauthentication|coreauth|loginwindow)|manyrein/i;
+const NEVER =
+  /1password|bitwarden|lastpass|dashlane|keepass|enpass|nordpass|proton\.?pass|com\.apple\.(?:keychainaccess|passwords|securityagent|localauthentication|coreauth|loginwindow)|manyrein/i;
 /** In the version for the browser, this app is a page in it, where its own questions could be answered. */
 const isOwnPage = (title) => /^(?:\(\d+\) )?Manyrein(?: [-\u2013\u2014] .*)?$/.test(title ?? "");
 /** What is typed here runs with all your rights, or changes how the computer protects itself. */
-const CAREFUL = /terminal|iterm|warp|kitty|alacritty|ghostty|wezterm|hyper|scripteditor|automator|shortcuts|systempreferences|systemsettings|activitymonitor|diskutility|consol/i;
+const CAREFUL =
+  /terminal|iterm|warp|kitty|alacritty|ghostty|wezterm|hyper|scripteditor|automator|shortcuts|systempreferences|systemsettings|activitymonitor|diskutility|consol/i;
 
-const FLAGS = { cmd: 0x100000, command: 0x100000, super: 0x100000, meta: 0x100000, shift: 0x20000, ctrl: 0x40000, control: 0x40000, alt: 0x80000, option: 0x80000, fn: 0x800000 };
+const FLAGS = {
+  cmd: 0x100000,
+  command: 0x100000,
+  super: 0x100000,
+  meta: 0x100000,
+  shift: 0x20000,
+  ctrl: 0x40000,
+  control: 0x40000,
+  alt: 0x80000,
+  option: 0x80000,
+  fn: 0x800000,
+};
 const KEYS = {
-  a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9, b: 11, q: 12, w: 13, e: 14, r: 15, y: 16, t: 17, 1: 18, 2: 19, 3: 20, 4: 21, 6: 22, 5: 23, "=": 24, 9: 25, 7: 26, "-": 27, 8: 28, 0: 29, "]": 30, o: 31, u: 32, "[": 33, i: 34, p: 35, return: 36, enter: 36, l: 37, j: 38, "'": 39, k: 40, ";": 41, "\\": 42, ",": 43, "/": 44, n: 45, m: 46, ".": 47, tab: 48, space: 49, "`": 50, backspace: 51, delete: 51, escape: 53, esc: 53, f1: 122, f2: 120, f3: 99, f4: 118, f5: 96, f6: 97, f7: 98, f8: 100, f9: 101, f10: 109, f11: 103, f12: 111, home: 115, pageup: 116, forwarddelete: 117, end: 119, pagedown: 121, left: 123, right: 124, down: 125, up: 126, arrowleft: 123, arrowright: 124, arrowdown: 125, arrowup: 126,
+  a: 0,
+  s: 1,
+  d: 2,
+  f: 3,
+  h: 4,
+  g: 5,
+  z: 6,
+  x: 7,
+  c: 8,
+  v: 9,
+  b: 11,
+  q: 12,
+  w: 13,
+  e: 14,
+  r: 15,
+  y: 16,
+  t: 17,
+  1: 18,
+  2: 19,
+  3: 20,
+  4: 21,
+  6: 22,
+  5: 23,
+  "=": 24,
+  9: 25,
+  7: 26,
+  "-": 27,
+  8: 28,
+  0: 29,
+  "]": 30,
+  o: 31,
+  u: 32,
+  "[": 33,
+  i: 34,
+  p: 35,
+  return: 36,
+  enter: 36,
+  l: 37,
+  j: 38,
+  "'": 39,
+  k: 40,
+  ";": 41,
+  "\\": 42,
+  ",": 43,
+  "/": 44,
+  n: 45,
+  m: 46,
+  ".": 47,
+  tab: 48,
+  space: 49,
+  "`": 50,
+  backspace: 51,
+  delete: 51,
+  escape: 53,
+  esc: 53,
+  f1: 122,
+  f2: 120,
+  f3: 99,
+  f4: 118,
+  f5: 96,
+  f6: 97,
+  f7: 98,
+  f8: 100,
+  f9: 101,
+  f10: 109,
+  f11: 103,
+  f12: 111,
+  home: 115,
+  pageup: 116,
+  forwarddelete: 117,
+  end: 119,
+  pagedown: 121,
+  left: 123,
+  right: 124,
+  down: 125,
+  up: 126,
+  arrowleft: 123,
+  arrowright: 124,
+  arrowdown: 125,
+  arrowup: 126,
 };
 
 /** "cmd+shift+s" -> { code, flags } */
 export function readKeys(text) {
-  const parts = String(text).toLowerCase().split("+").map((part) => part.trim());
+  const parts = String(text)
+    .toLowerCase()
+    .split("+")
+    .map((part) => part.trim());
   if (String(text).endsWith("+")) parts.splice(-2, 2, "="); // "cmd++"
   const name = parts.pop();
   const flags = parts.reduce((sum, part) => {
     if (!(part in FLAGS)) throw new No(`"${part}" is not a key to hold. Use cmd, shift, ctrl, alt or fn.`);
     return sum | FLAGS[part];
   }, 0);
-  if (!(name in KEYS)) throw new No(`"${name}" is not a key. Use letters, digits, return, tab, escape, delete, space, arrows, home, end, pageup, pagedown or f1 to f12.`);
+  if (!(name in KEYS))
+    throw new No(
+      `"${name}" is not a key. Use letters, digits, return, tab, escape, delete, space, arrows, home, end, pageup, pagedown or f1 to f12.`,
+    );
   return { code: KEYS[name], flags };
 }
 
-const ROLES = { AXButton: "button", AXTextField: "field", AXSecureTextField: "password field", AXTextArea: "text area", AXCheckBox: "checkbox", AXRadioButton: "radio", AXPopUpButton: "menu button", AXMenuButton: "menu button", AXComboBox: "combo box", AXLink: "link", AXSlider: "slider", AXIncrementor: "stepper", AXDisclosureTriangle: "triangle", AXMenuItem: "menu item", AXMenuBarItem: "menu", AXRow: "row", AXCell: "cell", AXColorWell: "color", AXTabGroup: "tabs", AXHeading: "heading", AXImage: "picture", AXStaticText: "text", AXSearchField: "search field", AXSwitch: "switch", AXDateTimeArea: "date" };
-const USABLE = new Set(["AXButton", "AXTextField", "AXSecureTextField", "AXTextArea", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXComboBox", "AXLink", "AXSlider", "AXIncrementor", "AXDisclosureTriangle", "AXMenuItem", "AXMenuBarItem", "AXRow", "AXColorWell"]);
-const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+const ROLES = {
+  AXButton: "button",
+  AXTextField: "field",
+  AXSecureTextField: "password field",
+  AXTextArea: "text area",
+  AXCheckBox: "checkbox",
+  AXRadioButton: "radio",
+  AXPopUpButton: "menu button",
+  AXMenuButton: "menu button",
+  AXComboBox: "combo box",
+  AXLink: "link",
+  AXSlider: "slider",
+  AXIncrementor: "stepper",
+  AXDisclosureTriangle: "triangle",
+  AXMenuItem: "menu item",
+  AXMenuBarItem: "menu",
+  AXRow: "row",
+  AXCell: "cell",
+  AXColorWell: "color",
+  AXTabGroup: "tabs",
+  AXHeading: "heading",
+  AXImage: "picture",
+  AXStaticText: "text",
+  AXSearchField: "search field",
+  AXSwitch: "switch",
+  AXDateTimeArea: "date",
+};
+const USABLE = new Set([
+  "AXButton",
+  "AXTextField",
+  "AXSecureTextField",
+  "AXTextArea",
+  "AXCheckBox",
+  "AXRadioButton",
+  "AXPopUpButton",
+  "AXMenuButton",
+  "AXComboBox",
+  "AXLink",
+  "AXSlider",
+  "AXIncrementor",
+  "AXDisclosureTriangle",
+  "AXMenuItem",
+  "AXMenuBarItem",
+  "AXRow",
+  "AXColorWell",
+]);
+const oneLine = (text) =>
+  String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
 const short = (text, limit) => (text.length > limit ? `${text.slice(0, limit)}…` : text);
 
 /** What a driver saw, as lines: a [number] before everything that can be used, and plain text in between. */
@@ -57,7 +202,8 @@ export function outlineOf(list) {
     for (let i = n + 1; i < list.length && list[i].depth > list[n].depth; i++) out.push(i);
     return out;
   };
-  const nameOf = (entry) => oneLine(entry.title) || oneLine(entry.description) || oneLine(entry.placeholder) || oneLine(entry.help);
+  const nameOf = (entry) =>
+    oneLine(entry.title) || oneLine(entry.description) || oneLine(entry.placeholder) || oneLine(entry.help);
   const told = new Set(); // elements whose words are part of a line above them
   list.forEach((entry, n) => {
     if (told.has(n)) return;
@@ -69,12 +215,15 @@ export function outlineOf(list) {
       if (text) lines.push([n, `${role === "AXHeading" ? "# " : ""}${short(text, 400)}`]);
       return;
     }
-    if (role === "AXImage" && nameOf(entry)) return void lines.push([n, `(picture: ${short(nameOf(entry), 100)})`]);
+    if (role === "AXImage" && nameOf(entry))
+      return void lines.push([n, `(picture: ${short(nameOf(entry), 100)})`]);
     if (!USABLE.has(role)) return;
     let name = nameOf(entry);
     if (!name || role === "AXRow") {
       const inside = kids(n).filter((i) => ["AXStaticText", "AXTextField", "AXImage"].includes(list[i].role));
-      const words = inside.map((i) => (told.add(i), oneLine(list[i].value) || nameOf(list[i]))).filter(Boolean);
+      const words = inside
+        .map((i) => (told.add(i), oneLine(list[i].value) || nameOf(list[i])))
+        .filter(Boolean);
       name = [name, ...words].filter(Boolean).join(" | ");
     }
     if (role === "AXRow" && !name) return;
@@ -82,8 +231,17 @@ export function outlineOf(list) {
     const isSecret = role === "AXSecureTextField";
     const value = oneLine(entry.value);
     const isOn = ["AXCheckBox", "AXRadioButton"].includes(role) || entry.subrole === "AXSwitch";
-    const states = [!entry.enabled && "disabled", entry.focused && "focused", entry.selected && "selected", isOn && (value === "1" ? "on" : "off"), entry.expanded === true && "open"].filter(Boolean);
-    lines.push([n, `[${entry.number}] ${entry.subrole === "AXTabButton" ? "tab" : entry.subrole === "AXSwitch" ? "switch" : (ROLES[role] ?? role)} ${JSON.stringify(short(name, 160))}${value && !isOn && value !== name ? ` = ${isSecret ? "(hidden)" : JSON.stringify(short(value, 300))}` : ""}${states.length ? ` (${states.join(", ")})` : ""}`]);
+    const states = [
+      !entry.enabled && "disabled",
+      entry.focused && "focused",
+      entry.selected && "selected",
+      isOn && (value === "1" ? "on" : "off"),
+      entry.expanded === true && "open",
+    ].filter(Boolean);
+    lines.push([
+      n,
+      `[${entry.number}] ${entry.subrole === "AXTabButton" ? "tab" : entry.subrole === "AXSwitch" ? "switch" : (ROLES[role] ?? role)} ${JSON.stringify(short(name, 160))}${value && !isOn && value !== name ? ` = ${isSecret ? "(hidden)" : JSON.stringify(short(value, 300))}` : ""}${states.length ? ` (${states.join(", ")})` : ""}`,
+    ]);
   });
   return lines.map(([, line]) => line);
 }
@@ -91,7 +249,14 @@ export function outlineOf(list) {
 /** Where a program is installed. The usual folders come first: other places can hold something with the same name. */
 function findProgram(name) {
   const wanted = `${name.toLowerCase().replace(/\.app$/, "")}.app`;
-  for (const dir of ["/Applications", "/System/Applications", "/Applications/Utilities", "/System/Applications/Utilities", path.join(os.homedir(), "Applications"), "/System/Library/CoreServices"]) {
+  for (const dir of [
+    "/Applications",
+    "/System/Applications",
+    "/Applications/Utilities",
+    "/System/Applications/Utilities",
+    path.join(os.homedir(), "Applications"),
+    "/System/Library/CoreServices",
+  ]) {
     const found = fs.existsSync(dir) && fs.readdirSync(dir).find((entry) => entry.toLowerCase() === wanted);
     if (found) return path.join(dir, found);
   }
@@ -120,25 +285,37 @@ export class Computer {
   #drive(name, args = {}) {
     if (!this.isSupported) throw new No("Using the computer works on Macs only so far.");
     if (!this.#child) {
-      const child = spawn("/usr/bin/osascript", ["-l", "JavaScript", path.join(import.meta.dirname, "drivers/mac.js")], { stdio: ["pipe", "pipe", "ignore"], env: cleanEnv(process.env) });
+      const child = spawn(
+        "/usr/bin/osascript",
+        ["-l", "JavaScript", path.join(import.meta.dirname, "drivers/mac.js")],
+        { stdio: ["pipe", "pipe", "ignore"], env: cleanEnv(process.env) },
+      );
       this.#child = child;
       createInterface({ input: child.stdout }).on("line", (line) => {
         const { id, result, error } = JSON.parse(line);
         const waiting = this.#open.get(id);
         this.#open.delete(id);
         clearTimeout(waiting?.timer);
-        error === undefined ? waiting?.resolve(result) : waiting?.reject(error === "gone" ? new No("That is not there any more. Look again.") : new No(error));
+        error === undefined
+          ? waiting?.resolve(result)
+          : waiting?.reject(
+              error === "gone" ? new No("That is not there any more. Look again.") : new No(error),
+            );
       });
       child.stdin.on("error", () => {});
       child.on("exit", () => {
         if (this.#child === child) this.#child = undefined;
-        for (const { reject, timer } of this.#open.values()) clearTimeout(timer), reject(new Error("The connection to the screen was lost. Try again."));
+        for (const { reject, timer } of this.#open.values())
+          (clearTimeout(timer), reject(new Error("The connection to the screen was lost. Try again.")));
         this.#open.clear();
       });
     }
     return new Promise((resolve, reject) => {
       const id = this.#next++;
-      const timer = setTimeout(() => (this.#child?.kill("SIGKILL"), reject(new Error("The program did not answer in time."))), ANSWER_LIMIT);
+      const timer = setTimeout(
+        () => (this.#child?.kill("SIGKILL"), reject(new Error("The program did not answer in time."))),
+        ANSWER_LIMIT,
+      );
       this.#open.set(id, { resolve, reject, timer });
       this.#child.stdin.write(`${JSON.stringify({ id, name, args })}\n`);
     });
@@ -153,7 +330,11 @@ export class Computer {
     const { control, screen } = await this.status();
     if (what === "screen" ? screen : control) return;
     this.#app.shell?.call("permissions", what).catch(() => {});
-    throw new No(what === "screen" ? "macOS does not let this app see the screen yet. The user has to allow it under System Settings, Privacy & Security, Screen & System Audio Recording, and then restart the app." : "macOS does not let this app use other programs yet. The user has to allow it under System Settings, Privacy & Security, Accessibility.");
+    throw new No(
+      what === "screen"
+        ? "macOS does not let this app see the screen yet. The user has to allow it under System Settings, Privacy & Security, Screen & System Audio Recording, and then restart the app."
+        : "macOS does not let this app use other programs yet. The user has to allow it under System Settings, Privacy & Security, Accessibility.",
+    );
   }
 
   // ------------------------------------------------------------ permission
@@ -165,12 +346,29 @@ export class Computer {
    */
   async #ask({ leave }, program, what, text) {
     const name = `${program.name} ${program.id}`;
-    if (NEVER.test(name) || program.pid === process.pid || program.pid === process.ppid || isOwnPage(program.window)) throw new No(`${isOwnPage(program.window) ? "That window" : program.name} is off limits: it holds passwords, or belongs to this app.`);
+    if (
+      NEVER.test(name) ||
+      program.pid === process.pid ||
+      program.pid === process.ppid ||
+      isOwnPage(program.window)
+    )
+      throw new No(
+        `${isOwnPage(program.window) ? "That window" : program.name} is off limits: it holds passwords, or belongs to this app.`,
+      );
     const isCareful = CAREFUL.test(name.replace(/\s/g, ""));
     const question = isCareful
-      ? { title: `May I ${what}?`, detail: `${program.name} can change anything on this computer, so you are asked every time.${text === undefined ? "" : `\n\nThis would be typed:\n${assertReadable(text, "The text")}`}`, once: true }
-      : { key: `computer ${program.id || program.name}`, title: `May I use ${program.name}?`, detail: `See its windows, click and type there. Now: ${what}${text === undefined ? "" : `: ${short(oneLine(text), 200)}`}.` };
-    if (!(await leave(question))) throw new No("The user did not allow that. Do not look for another way to do it.");
+      ? {
+          title: `May I ${what}?`,
+          detail: `${program.name} can change anything on this computer, so you are asked every time.${text === undefined ? "" : `\n\nThis would be typed:\n${assertReadable(text, "The text")}`}`,
+          once: true,
+        }
+      : {
+          key: `computer ${program.id || program.name}`,
+          title: `May I use ${program.name}?`,
+          detail: `See its windows, click and type there. Now: ${what}${text === undefined ? "" : `: ${short(oneLine(text), 200)}`}.`,
+        };
+    if (!(await leave(question)))
+      throw new No("The user did not allow that. Do not look for another way to do it.");
   }
 
   /**
@@ -257,8 +455,13 @@ export class Computer {
   }
 
   #show({ app, windows, cut }, lines, find) {
-    const words = String(find ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-    const chosen = words.length ? lines.filter((line) => words.some((word) => line.toLowerCase().includes(word))) : lines;
+    const words = String(find ?? "")
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+    const chosen = words.length
+      ? lines.filter((line) => words.some((word) => line.toLowerCase().includes(word)))
+      : lines;
     let size = 0;
     const end = chosen.findIndex((line) => (size += line.length + 1) > OUTLINE);
     const shown = end < 0 ? chosen : chosen.slice(0, end);
@@ -275,14 +478,20 @@ export class Computer {
     const seen = this.#lookOf(context);
     const entry = seen.list.find((other) => other.number === Number(number));
     if (!entry) throw new No(`There is nothing with the number ${number}. Look again.`);
-    return { seen, entry, name: `${ROLES[entry.role] ?? "part"} "${short(oneLine(entry.title) || oneLine(entry.description) || oneLine(entry.value) || oneLine(entry.placeholder), 80)}"` };
+    return {
+      seen,
+      entry,
+      name: `${ROLES[entry.role] ?? "part"} "${short(oneLine(entry.title) || oneLine(entry.description) || oneLine(entry.value) || oneLine(entry.placeholder), 80)}"`,
+    };
   }
 
   /** After an action: what is different in the same window. */
   async #changes(context, did) {
     const before = this.#looks.get(context.task.id);
     await sleep(350, undefined, { signal: context.signal });
-    const seen = await this.#drive("look", { app: before?.app.id || before?.app.name, menu: false }).catch(() => undefined);
+    const seen = await this.#drive("look", { app: before?.app.id || before?.app.name, menu: false }).catch(
+      () => undefined,
+    );
     if (!seen) return `${did}\nThe program closed.`;
     const lines = outlineOf(seen.list);
     this.#looks.set(context.task.id, { ...seen, lines });
@@ -305,7 +514,12 @@ export class Computer {
         if (!last) throw new No("Take a picture first, and then say which part of it.");
         const from = this.#toScreen(context, { x, y });
         const [left, top] = [Math.max(last.left, from.x), Math.max(last.top, from.y)];
-        area = [left, top, Math.min(last.left + last.wide, from.x + width * last.scale) - left, Math.min(last.top + last.high, from.y + (height ?? width) * last.scale) - top];
+        area = [
+          left,
+          top,
+          Math.min(last.left + last.wide, from.x + width * last.scale) - left,
+          Math.min(last.top + last.high, from.y + (height ?? width) * last.scale) - top,
+        ];
         if (area[2] < 4 || area[3] < 4) throw new No("That part lies outside of the last picture.");
       } else if (whole) source = undefined;
       else {
@@ -316,9 +530,17 @@ export class Computer {
       if (source) {
         await this.#ask(context, source.app, "take a picture of its window");
         const now = await this.#drive("window", { app: source.app.id || source.app.name });
-        if (now.id !== source.id || String(now.frame) !== String(source.frame) || isOwnPage(now.app.window)) throw new No("That window changed meanwhile. Take a new picture of it.");
+        if (now.id !== source.id || String(now.frame) !== String(source.frame) || isOwnPage(now.app.window))
+          throw new No("That window changed meanwhile. Take a new picture of it.");
       } else {
-        if (!(await context.leave({ key: "computer the whole screen", title: "May I see the whole screen?", detail: "Everything that is visible now goes to the model's host." }))) throw new No("The user did not allow that.");
+        if (
+          !(await context.leave({
+            key: "computer the whole screen",
+            title: "May I see the whole screen?",
+            detail: "Everything that is visible now goes to the model's host.",
+          }))
+        )
+          throw new No("The user did not allow that.");
         const [[, , width, height]] = (await this.status()).screens;
         area ??= [0, 0, width, height];
       }
@@ -330,12 +552,32 @@ export class Computer {
           await run("/usr/sbin/screencapture", ["-x", "-o", "-t", "jpg", "-l", String(source.id), file]);
           const { stdout } = await run("/usr/bin/sips", ["-g", "pixelWidth", file]);
           const dense = Number(stdout.match(/pixelWidth: (\d+)/)?.[1]) / source.frame[2]; // pixels for each point of the screen
-          if (wide < source.frame[2] || high < source.frame[3]) await run("/usr/bin/sips", ["-c", ...[high, wide].map((size) => String(Math.round(size * dense))), "--cropOffset", ...[top - source.frame[1], left - source.frame[0]].map((from) => String(Math.round(from * dense))), file]);
-        } else await run("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-R", `${left},${top},${wide},${high}`, file]);
+          if (wide < source.frame[2] || high < source.frame[3])
+            await run("/usr/bin/sips", [
+              "-c",
+              ...[high, wide].map((size) => String(Math.round(size * dense))),
+              "--cropOffset",
+              ...[top - source.frame[1], left - source.frame[0]].map((from) =>
+                String(Math.round(from * dense)),
+              ),
+              file,
+            ]);
+        } else
+          await run("/usr/sbin/screencapture", [
+            "-x",
+            "-t",
+            "jpg",
+            "-R",
+            `${left},${top},${wide},${high}`,
+            file,
+          ]);
         const pixels = Math.min(WIDEST, wide * 2);
         await run("/usr/bin/sips", ["--resampleWidth", String(pixels), "-s", "formatOptions", "70", file]);
         this.#pictures.set(context.task.id, { left, top, wide, high, scale: wide / pixels, source });
-        return { text: `${wide} x ${high} points of the screen, shown as ${pixels} x ${Math.round((high * pixels) / wide)} pixels. Places are counted in these pixels.`, images: [`data:image/jpeg;base64,${fs.readFileSync(file).toString("base64")}`] };
+        return {
+          text: `${wide} x ${high} points of the screen, shown as ${pixels} x ${Math.round((high * pixels) / wide)} pixels. Places are counted in these pixels.`,
+          images: [`data:image/jpeg;base64,${fs.readFileSync(file).toString("base64")}`],
+        };
       } finally {
         fs.rmSync(file, { force: true });
       }
@@ -353,12 +595,19 @@ export class Computer {
   /** The place to use, and permission for the program that is really there. */
   async #aim(context, { element, x, y }, what, text) {
     await this.#assertAllowed("control");
-    if (element == null && (x == null || y == null)) throw new No("Say what: the number of an element, or x and y in the last picture.");
+    if (element == null && (x == null || y == null))
+      throw new No("Say what: the number of an element, or x and y in the last picture.");
     if (element != null) {
       const { seen, entry, name } = this.#entry(context, element);
       await this.#ask(context, seen.app, `${what} ${name}`, text);
       const [left, top, width, height] = entry.frame ?? [0, 0, 0, 0];
-      return { seen, entry, name, program: seen.app, at: { x: Math.round(left + width / 2), y: Math.round(top + height / 2) } };
+      return {
+        seen,
+        entry,
+        name,
+        program: seen.app,
+        at: { x: Math.round(left + width / 2), y: Math.round(top + height / 2) },
+      };
     }
     const at = this.#toScreen(context, { x, y });
     const program = await this.#drive("under", at);
@@ -370,15 +619,30 @@ export class Computer {
     return this.#act(context, async () => {
       const { entry, at, name, program } = await this.#aim(context, { element, x, y }, "click");
       if (entry && !entry.enabled) throw new No(`${name} is disabled.`);
-      const flags = hold ? hold.split("+").reduce((sum, key) => sum | (FLAGS[key.trim().toLowerCase()] ?? 0), 0) : 0;
+      const flags = hold
+        ? hold.split("+").reduce((sum, key) => sum | (FLAGS[key.trim().toLowerCase()] ?? 0), 0)
+        : 0;
       // Pressing works without moving your mouse. Rows and fields only react to a real click.
-      const canPress = entry && button === "left" && count === 1 && !flags && !mouse && !["AXRow", "AXTextField", "AXTextArea", "AXSecureTextField", "AXCell"].includes(entry.role);
-      if (canPress && (await this.#drive("press", { number: Number(element) })).done) return this.#changes(context, `Pressed ${name}.`);
+      const canPress =
+        entry &&
+        button === "left" &&
+        count === 1 &&
+        !flags &&
+        !mouse &&
+        !["AXRow", "AXTextField", "AXTextArea", "AXSecureTextField", "AXCell"].includes(entry.role);
+      if (canPress && (await this.#drive("press", { number: Number(element) })).done)
+        return this.#changes(context, `Pressed ${name}.`);
       await this.#whenFree(context.signal);
       if (entry) await this.#bring(program, context.signal);
       await this.#assertThere(at, program, context.signal);
       await this.#drive("mouse", { kind: "move", ...at });
-      await this.#drive("mouse", { kind: "click", ...at, button, count: Math.min(3, Math.max(1, count)), flags });
+      await this.#drive("mouse", {
+        kind: "click",
+        ...at,
+        button,
+        count: Math.min(3, Math.max(1, count)),
+        flags,
+      });
       this.#cursor = at;
       return this.#changes(context, `Clicked ${name}.`);
     });
@@ -389,8 +653,17 @@ export class Computer {
       await this.#assertAllowed("control");
       if (element != null) {
         const { entry, seen, name } = await this.#aim(context, { element }, "type into", text);
-        if (entry.role === "AXSecureTextField" && !(await context.leave({ title: `May I type a password into ${seen.app.name}?`, detail: name, once: true }))) throw new No("The user did not allow that.");
-        if (!keep && (await this.#drive("fill", { number: Number(element), text })).done) return this.#changes(context, `Filled in ${name}.`);
+        if (
+          entry.role === "AXSecureTextField" &&
+          !(await context.leave({
+            title: `May I type a password into ${seen.app.name}?`,
+            detail: name,
+            once: true,
+          }))
+        )
+          throw new No("The user did not allow that.");
+        if (!keep && (await this.#drive("fill", { number: Number(element), text })).done)
+          return this.#changes(context, `Filled in ${name}.`);
         await this.#whenFree(context.signal);
         await this.#bring(seen.app, context.signal);
         await this.#drive("focus", { number: Number(element) });
@@ -400,7 +673,8 @@ export class Computer {
         await this.#ask(context, front, "type there", text);
         await this.#whenFree(context.signal);
         await this.#bring(front, context.signal);
-        if (!this.#looks.has(context.task.id)) this.#looks.set(context.task.id, { app: front, list: [], lines: [], menu: true });
+        if (!this.#looks.has(context.task.id))
+          this.#looks.set(context.task.id, { app: front, list: [], lines: [], menu: true });
       }
       await this.#paste(text);
       return this.#changes(context, `Typed ${text.length} characters.`);
@@ -426,7 +700,8 @@ export class Computer {
       await this.#ask(context, front, `press ${keys}`);
       await this.#whenFree(context.signal);
       await this.#bring(front, context.signal);
-      if (!this.#looks.has(context.task.id)) this.#looks.set(context.task.id, { app: front, list: [], lines: [], menu: true });
+      if (!this.#looks.has(context.task.id))
+        this.#looks.set(context.task.id, { app: front, list: [], lines: [], menu: true });
       await this.#drive("key", { ...wanted, times: Math.min(100, Math.max(1, Number(times) || 1)) });
       return this.#changes(context, `Pressed ${keys}${times > 1 ? ` ${times} times` : ""}.`);
     });
@@ -436,7 +711,11 @@ export class Computer {
     const by = { up: { dy: 1 }, down: { dy: -1 }, left: { dx: 1 }, right: { dx: -1 } }[direction];
     if (!by) throw new No("Scroll up, down, left or right.");
     return this.#act(context, async () => {
-      const { at, program } = await this.#aim(context, { element: element ?? (x == null ? this.#lookOf(context).list[0]?.number : undefined), x, y }, "scroll");
+      const { at, program } = await this.#aim(
+        context,
+        { element: element ?? (x == null ? this.#lookOf(context).list[0]?.number : undefined), x, y },
+        "scroll",
+      );
       await this.#whenFree(context.signal);
       await this.#assertThere(at, program, context.signal);
       const steps = Math.min(50, Math.max(1, Number(amount) || 5));
@@ -455,7 +734,12 @@ export class Computer {
       await this.#assertThere(at, program, context.signal);
       await this.#drive("mouse", { kind: "move", ...at });
       await this.#drive("mouse", { kind: "down", ...at });
-      for (let step = 1; step <= 12; step++) await this.#drive("mouse", { kind: "drag", x: Math.round(at.x + ((to.x - at.x) * step) / 12), y: Math.round(at.y + ((to.y - at.y) * step) / 12) });
+      for (let step = 1; step <= 12; step++)
+        await this.#drive("mouse", {
+          kind: "drag",
+          x: Math.round(at.x + ((to.x - at.x) * step) / 12),
+          y: Math.round(at.y + ((to.y - at.y) * step) / 12),
+        });
       await this.#drive("mouse", { kind: "up", ...to });
       this.#cursor = to;
       return this.#changes(context, `Dragged from ${name} to ${to_x}, ${to_y}.`);
@@ -469,21 +753,47 @@ export class Computer {
       const { app: chosen } = await this.#drive("window", { app });
       const seen = await this.#drive("look", { app: chosen.id || chosen.name, menu: true });
       await this.#ask(context, seen.app, `choose ${words} in its menu`);
-      const wanted = String(words).split(">").map((word) => word.trim().toLowerCase().replace(/(?:\.\.\.|…)$/, ""));
-      const same = (entry, word) => oneLine(entry.title).toLowerCase().replace(/(?:\.\.\.|…)$/, "") === word;
+      const wanted = String(words)
+        .split(">")
+        .map((word) =>
+          word
+            .trim()
+            .toLowerCase()
+            .replace(/(?:\.\.\.|…)$/, ""),
+        );
+      const same = (entry, word) =>
+        oneLine(entry.title)
+          .toLowerCase()
+          .replace(/(?:\.\.\.|…)$/, "") === word;
       let [from, to] = [0, seen.list.length];
       let hit = -1;
       for (const word of wanted) {
-        hit = seen.list.findIndex((entry, n) => n >= from && n < to && ["AXMenuBarItem", "AXMenuItem"].includes(entry.role) && same(entry, word));
+        hit = seen.list.findIndex(
+          (entry, n) =>
+            n >= from && n < to && ["AXMenuBarItem", "AXMenuItem"].includes(entry.role) && same(entry, word),
+        );
         if (hit < 0) {
-          const depth = Math.min(...seen.list.slice(from, to).filter((entry) => ["AXMenuBarItem", "AXMenuItem"].includes(entry.role)).map((entry) => entry.depth));
-          throw new No(`There is no "${word}" here. There are: ${seen.list.slice(from, to).filter((entry) => entry.depth === depth && oneLine(entry.title)).map((entry) => entry.title).slice(0, 50).join(", ")}`);
+          const depth = Math.min(
+            ...seen.list
+              .slice(from, to)
+              .filter((entry) => ["AXMenuBarItem", "AXMenuItem"].includes(entry.role))
+              .map((entry) => entry.depth),
+          );
+          throw new No(
+            `There is no "${word}" here. There are: ${seen.list
+              .slice(from, to)
+              .filter((entry) => entry.depth === depth && oneLine(entry.title))
+              .map((entry) => entry.title)
+              .slice(0, 50)
+              .join(", ")}`,
+          );
         }
         const next = seen.list.findIndex((entry, n) => n > hit && entry.depth <= seen.list[hit].depth);
         [from, to] = [hit + 1, next < 0 ? seen.list.length : next];
       }
       if (!seen.list[hit].enabled) throw new No(`"${words}" is disabled right now.`);
-      if (!(await this.#drive("press", { number: seen.list[hit].number })).done) throw new Error("The menu did not react.");
+      if (!(await this.#drive("press", { number: seen.list[hit].number })).done)
+        throw new Error("The menu did not react.");
       this.#looks.set(context.task.id, { ...seen, list: [], lines: [], menu: true });
       return this.#changes(context, `Chose ${words}.`);
     });
@@ -497,13 +807,28 @@ export class Computer {
     if (isPlace && !fs.existsSync(place)) throw new No(`There is no "${what}".`);
     return this.#act(context, async () => {
       if (isAddress || isPlace) {
-        if (!(await context.leave({ key: isAddress ? `open ${new URL(what).host}` : undefined, once: isPlace, title: `May I open ${short(what, 80)}?`, detail: isPlace ? "It opens in the program that belongs to it. A script or program would run." : "It opens in your usual browser." }))) throw new No("The user did not allow that.");
-        await run("/usr/bin/open", [isPlace ? place : what]).catch((error) => Promise.reject(new No(error.stderr.trim())));
+        if (
+          !(await context.leave({
+            key: isAddress ? `open ${new URL(what).host}` : undefined,
+            once: isPlace,
+            title: `May I open ${short(what, 80)}?`,
+            detail: isPlace
+              ? "It opens in the program that belongs to it. A script or program would run."
+              : "It opens in your usual browser.",
+          }))
+        )
+          throw new No("The user did not allow that.");
+        await run("/usr/bin/open", [isPlace ? place : what]).catch((error) =>
+          Promise.reject(new No(error.stderr.trim())),
+        );
         await sleep(900, undefined, { signal: context.signal });
         return `Opened. In front now: ${(await this.status()).front.name}.`;
       }
       const program = findProgram(what);
-      if (!program) throw new No(`There is no program "${what}" in the usual folders. find_on_computer can look elsewhere.`);
+      if (!program)
+        throw new No(
+          `There is no program "${what}" in the usual folders. find_on_computer can look elsewhere.`,
+        );
       const { id, name } = await this.#drive("bundle", { place: program });
       await this.#ask(context, { id, name }, "open it");
       await run("/usr/bin/open", [program]).catch((error) => Promise.reject(new No(error.stderr.trim())));
@@ -522,7 +847,14 @@ export class Computer {
 
   async clipboard(context, { text }) {
     const isWriting = text !== undefined;
-    if (!(await context.leave({ key: `clipboard ${isWriting ? "write" : "read"}`, title: isWriting ? "May I put text on your clipboard?" : "May I read your clipboard?", detail: isWriting ? short(text, 200) : "Whatever you copied last goes to the model's host." }))) throw new No("The user did not allow that.");
+    if (
+      !(await context.leave({
+        key: `clipboard ${isWriting ? "write" : "read"}`,
+        title: isWriting ? "May I put text on your clipboard?" : "May I read your clipboard?",
+        detail: isWriting ? short(text, 200) : "Whatever you copied last goes to the model's host.",
+      }))
+    )
+      throw new No("The user did not allow that.");
     const { text: before } = await this.#drive("clipboard", { text });
     return isWriting ? "It is on the clipboard." : before || "(There is no text on the clipboard.)";
   }

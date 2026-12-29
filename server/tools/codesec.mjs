@@ -4,7 +4,26 @@
 import { randomUUID } from "node:crypto";
 import { scoreVector, severityOf } from "../cvss.mjs";
 import { No, breather } from "../reach.mjs";
-import { Source, count, cutRows, familyOf, headsAround, hide, isProgram, isWhole, languageName, languageOf, leftOut, linesAround, markAt, marksOf, oneLine, partnersOf, placeOf, sourcesIn } from "./code.mjs";
+import {
+  Source,
+  count,
+  cutRows,
+  familyOf,
+  headsAround,
+  hide,
+  isProgram,
+  isWhole,
+  languageName,
+  languageOf,
+  leftOut,
+  linesAround,
+  markAt,
+  marksOf,
+  oneLine,
+  partnersOf,
+  placeOf,
+  sourcesIn,
+} from "./code.mjs";
 import { CONFIG_RULES, KINDS, RULES } from "./codesec-rules.mjs";
 import { NAMED, NOT_SECRET_NAME, PLACEHOLDER, SECRETS, WEAK_WORD } from "./codesec-secrets.mjs";
 import { compareVersions, purlOf, readPackages } from "./lockfiles.mjs";
@@ -30,24 +49,58 @@ const INPUT = {
 INPUT.kt = INPUT.java;
 INPUT.scala = INPUT.java;
 INPUT.groovy = INPUT.java;
-const TYPED = { js: /\bprocess\.argv\b|\bargv\._?\b/, py: /\bsys\.argv\b|(?<![\w.])input\(/, php: /\$argv\b/, java: /\bargs\[\d/, go: /\bos\.Args\b|\bflag\.Arg\(/, rb: /\bARGV\b/, rs: /\benv::args\(/ };
+const TYPED = {
+  js: /\bprocess\.argv\b|\bargv\._?\b/,
+  py: /\bsys\.argv\b|(?<![\w.])input\(/,
+  php: /\$argv\b/,
+  java: /\bargs\[\d/,
+  go: /\bos\.Args\b|\bflag\.Arg\(/,
+  rb: /\bARGV\b/,
+  rs: /\benv::args\(/,
+};
 /** Parameters that a framework fills with input: [what the head of the function has to look like, the names in it]. */
 const PARAMETERS = {
-  java: [[, /@(?:RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue|ModelAttribute|QueryParam|PathParam|FormParam|HeaderParam)\b(?:\([^)]{0,200}\))?\s{1,20}(?:@\w{1,40}(?:\([^)]{0,100}\))?\s{1,9}|final\s{1,9}){0,4}(?!(?:int|long|Integer|Long|UUID|boolean|Boolean|double|Double|LocalDate)\b)[\w<>[\],.?]{1,80}\s{1,9}(\w{1,60})/g]],
-  kt: [[, /@(?:RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue|ModelAttribute)\b(?:\([^)]{0,200}\))?\s{1,20}(\w{1,60})\s{0,3}:\s{0,3}(?!\s|Int\b|Long\b|UUID\b|Boolean\b)/g]],
+  java: [
+    [
+      ,
+      /@(?:RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue|ModelAttribute|QueryParam|PathParam|FormParam|HeaderParam)\b(?:\([^)]{0,200}\))?\s{1,20}(?:@\w{1,40}(?:\([^)]{0,100}\))?\s{1,9}|final\s{1,9}){0,4}(?!(?:int|long|Integer|Long|UUID|boolean|Boolean|double|Double|LocalDate)\b)[\w<>[\],.?]{1,80}\s{1,9}(\w{1,60})/g,
+    ],
+  ],
+  kt: [
+    [
+      ,
+      /@(?:RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue|ModelAttribute)\b(?:\([^)]{0,200}\))?\s{1,20}(\w{1,60})\s{0,3}:\s{0,3}(?!\s|Int\b|Long\b|UUID\b|Boolean\b)/g,
+    ],
+  ],
   cs: [
-    [, /\[From(?:Query|Body|Route|Form|Header)[^\]\n]{0,100}\]\s{0,9}(?!(?:int|long|Guid|bool|DateTime)\b)[\w<>[\]?.]{1,80}\s{1,9}(\w{1,60})/g],
-    [/\b(?:IActionResult|ActionResult|JsonResult|ViewResult|PartialViewResult|ContentResult|IHttpActionResult|HttpResponseMessage)\b[<>\w, ]{0,80}\s\w{1,60}\s{0,3}\(|\.Map(?:Get|Post|Put|Patch|Delete)\(/, /\b(?:string\??|IFormFile|\w{1,40}(?:Model|Request|Dto|DTO|Input|Command))\s{1,5}(\w{1,60})(?=\s{0,3}[,)=])/g],
+    [
+      ,
+      /\[From(?:Query|Body|Route|Form|Header)[^\]\n]{0,100}\]\s{0,9}(?!(?:int|long|Guid|bool|DateTime)\b)[\w<>[\]?.]{1,80}\s{1,9}(\w{1,60})/g,
+    ],
+    [
+      /\b(?:IActionResult|ActionResult|JsonResult|ViewResult|PartialViewResult|ContentResult|IHttpActionResult|HttpResponseMessage)\b[<>\w, ]{0,80}\s\w{1,60}\s{0,3}\(|\.Map(?:Get|Post|Put|Patch|Delete)\(/,
+      /\b(?:string\??|IFormFile|\w{1,40}(?:Model|Request|Dto|DTO|Input|Command))\s{1,5}(\w{1,60})(?=\s{0,3}[,)=])/g,
+    ],
   ],
   js: [
-    [, /@(?:Query|Param|Body|Headers)\([^)\n]{0,100}\)\s{0,9}(\w{1,60})(?!\s{0,3}\??:\s{0,3}(?:number|boolean)\b)/g],
-    [/\(\s{0,9}\{(?:[^{}]|\{[^{}]{0,100}\}){1,200}\}[^,()]{0,80},\s{0,9}(?:res|response|reply)\b/, /(?<=[{,]\s{0,9})(?:query|params|body|headers|cookies|url)(?:\s{0,3}:\s{0,3}(\w{1,60}|\{[^{}]{1,100}\}))?(?=\s{0,9}[,}])/g],
-    [, /\b(?:\w{0,20}[sS]ocket|ws|client|conn|connection|req|request)\.on\(\s{0,9}["'`](?!error|close|open|connect|disconnect|end\b|finish|exit|abort|response|socket|timeout|information|continue|upgrade)[\w:. -]{1,60}["'`]\s{0,3},\s{0,9}(?:async\s{1,3})?(?:function\s{0,3}\w{0,40}\s{0,3})?\(?\s{0,3}(\{[^{}]{1,200}\}|\w{1,60})/g],
+    [
+      ,
+      /@(?:Query|Param|Body|Headers)\([^)\n]{0,100}\)\s{0,9}(\w{1,60})(?!\s{0,3}\??:\s{0,3}(?:number|boolean)\b)/g,
+    ],
+    [
+      /\(\s{0,9}\{(?:[^{}]|\{[^{}]{0,100}\}){1,200}\}[^,()]{0,80},\s{0,9}(?:res|response|reply)\b/,
+      /(?<=[{,]\s{0,9})(?:query|params|body|headers|cookies|url)(?:\s{0,3}:\s{0,3}(\w{1,60}|\{[^{}]{1,100}\}))?(?=\s{0,9}[,}])/g,
+    ],
+    [
+      ,
+      /\b(?:\w{0,20}[sS]ocket|ws|client|conn|connection|req|request)\.on\(\s{0,9}["'`](?!error|close|open|connect|disconnect|end\b|finish|exit|abort|response|socket|timeout|information|continue|upgrade)[\w:. -]{1,60}["'`]\s{0,3},\s{0,9}(?:async\s{1,3})?(?:function\s{0,3}\w{0,40}\s{0,3})?\(?\s{0,3}(\{[^{}]{1,200}\}|\w{1,60})/g,
+    ],
     [/\.(?:tool|registerTool|addTool)\(/, /\(\s{0,9}(\{[^{}]{1,300}\})[^()]{0,100}\)\s{0,3}=>\s{0,3}$/g],
   ],
 };
 /** Calls in Go that write what was sent into a variable: Decode(&user) */
-const FILLS = /\.(?:Decode|Unmarshal\w{0,6}|ReadJSON|(?:Should|Must)?Bind\w{0,12}|BodyParser|QueryParser|ParamsParser)\((?:[^()\n]{0,100},)?\s{0,9}&?([A-Za-z_]\w{0,60})\s{0,9}\)/;
+const FILLS =
+  /\.(?:Decode|Unmarshal\w{0,6}|ReadJSON|(?:Should|Must)?Bind\w{0,12}|BodyParser|QueryParser|ParamsParser)\((?:[^()\n]{0,100},)?\s{0,9}&?([A-Za-z_]\w{0,60})\s{0,9}\)/;
 
 /** Functions in Python that answer requests, or the calls of a model. */
 const ANSWERS = /@[\w.]{1,60}\.(?:route|get|post|put|patch|delete|api_route|websocket|tool)\b/;
@@ -56,21 +109,31 @@ const ANSWERS = /@[\w.]{1,60}\.(?:route|get|post|put|patch|delete|api_route|webs
 const CLEANING = {
   all: /(?<![\w$])(?:parseInt|parseFloat|Number|BigInt|Boolean|z\.number|z\.coerce\.number|int|float|bool|len|UUID|uuid\.UUID|Decimal|intval|floatval|boolval|count|sizeof|Integer|(?:Integer|Long|Double|UUID|Boolean)\.(?:parse\w{0,10}|valueOf|fromString)|strconv\.(?:Atoi|Parse\w{2,8})|uuid\.(?:Parse|validate)|(?:int|long|Guid|double|decimal)\.(?:Parse|TryParse)|Convert\.ToInt\d{2}|crypto\.\w{5,20}|createHash|etag|hashlib\.\w{3,10}|md5|sha1|hash|password_hash|bcrypt\.\w{4,20})\(/g,
   xss: /(?<![\w$])(?:escapeHtml|escapeHTML|escape_html|html\.escape|htmlspecialchars|htmlentities|DOMPurify\.sanitize|sanitizeHtml|sanitize\w{0,12}|encodeURIComponent|strip_tags|esc_html|esc_attr|esc_url|urlencode|Encode\.for\w{3,20}|HtmlUtils\.htmlEscape|StringEscapeUtils\.escape\w{3,12}|template\.HTMLEscapeString|html\.EscapeString|h|CGI\.escapeHTML|ERB::Util\.html_escape|markupsafe\.escape|escape|conditional_escape|bleach\.clean|JSON\.stringify|json_encode|json\.dumps|jsonify|HttpUtility\.HtmlEncode|WebUtility\.HtmlEncode)\(/g,
-  command: /(?<![\w$])(?:shlex\.quote|pipes\.quote|escapeshellarg|escapeshellcmd|Shellwords\.escape|Shellwords\.shellescape|shellescape|shellQuote|shell_quote|quote)\(/g,
+  command:
+    /(?<![\w$])(?:shlex\.quote|pipes\.quote|escapeshellarg|escapeshellcmd|Shellwords\.escape|Shellwords\.shellescape|shellescape|shellQuote|shell_quote|quote)\(/g,
   path: /(?<![\w$])(?:path\.basename|basename|os\.path\.basename|secure_filename|filepath\.Base|path\.Base|File\.basename|Path\.GetFileName|FilenameUtils\.getName|safe_join|sanitizeFilename|sanitize_file_name)\(/g,
   sql: /(?<![\w$])(?:mysqli_real_escape_string|\$\w{1,20}->(?:real_escape_string|quote|escape)|pg_escape_\w{4,10}|addslashes|esc_sql|(?:connection|mysql|pool|db)\.escape(?:Id)?|pgp\.as\.\w{3,8}|quote_ident|quote_literal|sanitize_sql\w{0,12}|(?:ActiveRecord::Base\.)?connection\.quote)\(/g,
   ssrf: /(?<![\w$])(?:encodeURIComponent|quote|quote_plus|urllib\.parse\.quote(?:_plus)?|urlencode|url\.QueryEscape|url\.PathEscape|URLEncoder\.encode|CGI\.escape)\(/g,
-  redirect: /(?<![\w$])(?:encodeURIComponent|url_for|\w{1,60}_(?:path|url)|reverse|urllib\.parse\.quote(?:_plus)?|urlencode|url\.QueryEscape|route|safeRedirect|getSafeRedirect)\(/g,
-  redos: /(?<![\w$])(?:re\.escape|escapeRegExp|escapeRegex|_\.escapeRegExp|Regexp\.escape|preg_quote|Pattern\.quote|regexp\.QuoteMeta)\(/g,
+  redirect:
+    /(?<![\w$])(?:encodeURIComponent|url_for|\w{1,60}_(?:path|url)|reverse|urllib\.parse\.quote(?:_plus)?|urlencode|url\.QueryEscape|route|safeRedirect|getSafeRedirect)\(/g,
+  redos:
+    /(?<![\w$])(?:re\.escape|escapeRegExp|escapeRegex|_\.escapeRegExp|Regexp\.escape|preg_quote|Pattern\.quote|regexp\.QuoteMeta)\(/g,
   ldap: /(?<![\w$])(?:escape_filter_chars|ldap_escape|escapeLDAPSearchFilter|ldap\.EscapeFilter|LdapEncoder\.filterEncode)\(/g,
 };
-const TO_NUMBER = /^\s{0,9}\(\s{0,3}(?:int|integer|float|double|bool|boolean|long)\s{0,3}\)|\.(?:to_i|to_f|toInt\(\)|toLong\(\)|toIntOrNull\(\)|toDouble\(\))\s{0,3}$/;
+const TO_NUMBER =
+  /^\s{0,9}\(\s{0,3}(?:int|integer|float|double|bool|boolean|long)\s{0,3}\)|\.(?:to_i|to_f|toInt\(\)|toLong\(\)|toIntOrNull\(\)|toDouble\(\))\s{0,3}$/;
 /** Calls after which the answer is no longer what somebody sent. Query builders hand their values over separately. */
-const OTHER_VALUE = /(?:\b|\.)(?:where|filter_by|filter|having|values|order_by|returning|scalars?|query|execute|exec\w{0,8}|find\w{0,20}|fetch\w{0,12}|select\w{0,8}|first|one|count\w{0,8}|exists\w{0,8}|save|create\w{0,12}|update\w{0,12}|delete\w{0,12}|insert\w{0,12}|authenticate\w{0,10}|login|verify\w{0,12}|compare\w{0,10}|check\w{0,12}|validate\w{0,12}|includes|has|test|startsWith|endsWith|indexOf|in_array|isset|empty|is_\w{2,12}|send|write|log|info|warn|error|debug|print\w{0,3}|echo|status|setHeader)\(/g;
-const CHECKS_VALUE = /\b(?:includes|has|test|match(?:es)?|starts[Ww]ith|ends[Ww]ith|is_relative_to|relative_to|commonpath|commonprefix|indexOf|in_array|preg_match|isValid\w{0,20}|validate\w{0,20}|is_valid\w{0,20}|allowed\w{0,20}|ALLOW\w{0,20}|whitelist\w{0,10}|fullmatch|contains(?:Key)?|HasPrefix|IsLocal|array_key_exists|ctype_\w{4,8}|filter_var|not in|in [A-Z_]{3,}|starts_with|url_has_allowed_host_and_scheme|include\?|key\?)/;
+const OTHER_VALUE =
+  /(?:\b|\.)(?:where|filter_by|filter|having|values|order_by|returning|scalars?|query|execute|exec\w{0,8}|find\w{0,20}|fetch\w{0,12}|select\w{0,8}|first|one|count\w{0,8}|exists\w{0,8}|save|create\w{0,12}|update\w{0,12}|delete\w{0,12}|insert\w{0,12}|authenticate\w{0,10}|login|verify\w{0,12}|compare\w{0,10}|check\w{0,12}|validate\w{0,12}|includes|has|test|startsWith|endsWith|indexOf|in_array|isset|empty|is_\w{2,12}|send|write|log|info|warn|error|debug|print\w{0,3}|echo|status|setHeader)\(/g;
+const CHECKS_VALUE =
+  /\b(?:includes|has|test|match(?:es)?|starts[Ww]ith|ends[Ww]ith|is_relative_to|relative_to|commonpath|commonprefix|indexOf|in_array|preg_match|isValid\w{0,20}|validate\w{0,20}|is_valid\w{0,20}|allowed\w{0,20}|ALLOW\w{0,20}|whitelist\w{0,10}|fullmatch|contains(?:Key)?|HasPrefix|IsLocal|array_key_exists|ctype_\w{4,8}|filter_var|not in|in [A-Z_]{3,}|starts_with|url_has_allowed_host_and_scheme|include\?|key\?)/;
 
-const all = (shapes) => Object.fromEntries(Object.entries(shapes).map(([family, shape]) => [family, new RegExp(shape, "g")]));
-const INPUTS = [[all(INPUT), false], [all(TYPED), true]];
+const all = (shapes) =>
+  Object.fromEntries(Object.entries(shapes).map(([family, shape]) => [family, new RegExp(shape, "g")]));
+const INPUTS = [
+  [all(INPUT), false],
+  [all(TYPED), true],
+];
 
 const INSIDE = {
   js: /\$\{(?:[^{}]|\{[^{}]{0,300}\}){0,800}\}/g,
@@ -97,7 +160,8 @@ function* codeInside(source, [start, end]) {
   if (["rb", "php", "ex", "groovy"].includes(family) && quote === "'") return;
   if (family === "scala" && !/[sf]$/.test(before)) return;
   if (!INSIDE[family]) return;
-  for (const { index, 0: code } of source.text.slice(start, end).matchAll(INSIDE[family])) yield [start + index, start + index + code.length];
+  for (const { index, 0: code } of source.text.slice(start, end).matchAll(INSIDE[family]))
+    yield [start + index, start + index + code.length];
 }
 
 const lives = new WeakMap(); // source -> its text with only the code: strings are blank, but not ${…} in them
@@ -108,7 +172,9 @@ function liveOf(source) {
   for (const mark of source.marks) {
     if (mark[2]) continue;
     for (const [start, end] of codeInside(source, mark)) {
-      const code = source.text.slice(start, end).replace(familyOf(source.language) === "php" ? /(?!)/ : /^[$#](?=[\w{])/, " "); // "$name" stands for name, and #{ is no comment
+      const code = source.text
+        .slice(start, end)
+        .replace(familyOf(source.language) === "php" ? /(?!)/ : /^[$#](?=[\w{])/, " "); // "$name" stands for name, and #{ is no comment
       parts.push(source.bare.slice(at, start), hide(code, marksOf(code, source.language), true));
       at = end;
     }
@@ -119,8 +185,23 @@ function liveOf(source) {
 }
 
 const BY_LINE = new Set(["js", "py", "go", "rb", "kt", "swift", "scala", "groovy", "ex", "lua", "sh"]);
-const HAS_BRACES = new Set(["js", "java", "kt", "cs", "go", "php", "c", "rs", "swift", "scala", "groovy", "dart", "sol"]);
-const BLOCK_HEAD = /^\s{0,200}(?:\}\s{0,20})?(?:if|else|for|foreach|while|do|switch|select|match|try|catch|finally|func|fn|function|class|struct|interface|enum|impl|trait|loop|unsafe|pub|export|public|private|protected|static|async|abstract|declare|namespace|module|when|with|using|lock|synchronized|return\s{1,5}(?:async\s{1,5})?function|return\s{1,5}func)\b/;
+const HAS_BRACES = new Set([
+  "js",
+  "java",
+  "kt",
+  "cs",
+  "go",
+  "php",
+  "c",
+  "rs",
+  "swift",
+  "scala",
+  "groovy",
+  "dart",
+  "sol",
+]);
+const BLOCK_HEAD =
+  /^\s{0,200}(?:\}\s{0,20})?(?:if|else|for|foreach|while|do|switch|select|match|try|catch|finally|func|fn|function|class|struct|interface|enum|impl|trait|loop|unsafe|pub|export|public|private|protected|static|async|abstract|declare|namespace|module|when|with|using|lock|synchronized|return\s{1,5}(?:async\s{1,5})?function|return\s{1,5}func)\b/;
 // What stands before a { that belongs to a value. In these languages every other { opens a block.
 const BEFORE_VALUE = {
   java: /[=,([\]]$/,
@@ -137,11 +218,25 @@ function opensBlock(bare, start, i, family, depth) {
   const before = bare.slice(Math.max(start, i - 300), i).trimEnd();
   if (!before) return true;
   if (BEFORE_VALUE[family]) return !BEFORE_VALUE[family].test(before);
-  if (family === "go") return (depth === 0 && BLOCK_HEAD.test(bare.slice(Math.max(0, i - 300), i).split("\n").at(-1))) || /^func\b(?:[^{}]|\{\s{0,3}\}){0,300}$/.test(before.slice(Math.max(0, before.lastIndexOf("func")))) || /\b(?:struct|interface)$|[;{}]$/.test(before);
+  if (family === "go")
+    return (
+      (depth === 0 &&
+        BLOCK_HEAD.test(
+          bare
+            .slice(Math.max(0, i - 300), i)
+            .split("\n")
+            .at(-1),
+        )) ||
+      /^func\b(?:[^{}]|\{\s{0,3}\}){0,300}$/.test(before.slice(Math.max(0, before.lastIndexOf("func")))) ||
+      /\b(?:struct|interface)$|[;{}]$/.test(before)
+    );
   if (/[)>]$/.test(before) || /^\s{0,200}(?:case\b[^;{}]{1,200}|default\s{0,3}):$/.test(before)) return true;
   if (/[(,:=[?&|!+]$|\b(?:return|default|in|of|yield|await)$/.test(before)) return false;
   if (/\)\s{0,3}:\s{0,3}[\w$.<>[\]|&"' ,]{1,200}$/.test(before)) return true; // a method and the type it gives back
-  return BLOCK_HEAD.test(bare.slice(start, i)) || /\b(?:else|do|try|finally|async|then|object|static|unsafe|loop)$|[;{}]$/.test(before);
+  return (
+    BLOCK_HEAD.test(bare.slice(start, i)) ||
+    /\b(?:else|do|try|finally|async|then|object|static|unsafe|loop)$|[;{}]$/.test(before)
+  );
 }
 
 /** Whether a statement is over at this line break. */
@@ -160,7 +255,8 @@ function* statementsOf({ bare, language }, from, to) {
   let [depth, start] = [0, from];
   for (let i = from; i < to; i++) {
     const c = bare[i];
-    if (c === "(" || c === "[" || (c === "{" && (!braces || !opensBlock(bare, start, i, family, depth)))) depth++;
+    if (c === "(" || c === "[" || (c === "{" && (!braces || !opensBlock(bare, start, i, family, depth))))
+      depth++;
     else if (c === "{") {
       yield ["open", start, i];
       if (blocks.push(depth) > 300) return; // made to be deep
@@ -170,7 +266,10 @@ function* statementsOf({ bare, language }, from, to) {
       yield ["close", i, i + 1];
       [depth, start] = [blocks.pop(), i + 1];
     } else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
-    else if (depth === 0 && (c === ";" || (c === "\n" && BY_LINE.has(family) && endsAt(bare, start, i, family)))) {
+    else if (
+      depth === 0 &&
+      (c === ";" || (c === "\n" && BY_LINE.has(family) && endsAt(bare, start, i, family)))
+    ) {
       yield ["statement", start, i];
       start = i + 1;
     }
@@ -196,11 +295,19 @@ const EACH = {
 };
 EACH.kt = EACH.java;
 EACH.cs = /\bforeach\s{0,3}\(\s{0,3}[\w.<>[\],?]{1,80}\s{1,3}(\w{1,60})\s{1,3}in\s{1,3}([\s\S]{1,300})/;
-const ADDS = /^\s{0,200}([$@]?[\w$.>-]{1,80}?)(?:\.|->)(?:push|append|add|concat|unshift|extend|update|put|set|insert|WriteString|Append|<<)\(/;
+const ADDS =
+  /^\s{0,200}([$@]?[\w$.>-]{1,80}?)(?:\.|->)(?:push|append|add|concat|unshift|extend|update|put|set|insert|WriteString|Append|<<)\(/;
 const NAME = /[$@]{0,2}[A-Za-z_][\w$]{0,80}(?:(?:\??\.|->)[A-Za-z_][\w$]{0,80}){0,6}/g;
 
 /** The names that an assignment gives a value: "{ a, b: c, ...d }" -> a, c, d */
-const namesIn = (target) => (/^[{[(]|,/.test(target) || target.startsWith("list(") ? target.replace(/^list\(/, "").replace(/[\w$'"]{1,60}\s{0,3}:(?!:)/g, "").replace(/=[^,}\]]{0,200}/g, "").match(/[$@]{0,2}[A-Za-z_][\w$]{0,60}/g) ?? [] : [target.replace(/\[[^\]]{0,80}\]$/, "").replace(/(?:\??\.|->)/g, ".")]);
+const namesIn = (target) =>
+  /^[{[(]|,/.test(target) || target.startsWith("list(")
+    ? (target
+        .replace(/^list\(/, "")
+        .replace(/[\w$'"]{1,60}\s{0,3}:(?!:)/g, "")
+        .replace(/=[^,}\]]{0,200}/g, "")
+        .match(/[$@]{0,2}[A-Za-z_][\w$]{0,60}/g) ?? [])
+    : [target.replace(/\[[^\]]{0,80}\]$/, "").replace(/(?:\??\.|->)/g, ".")];
 
 /**
  * Follows what somebody sent through the names of a program: which names hold it
@@ -230,14 +337,22 @@ class Trail {
 
   get hasInput() {
     const family = this.#family;
-    const shapes = [INPUT[family], TYPED[family], ...(PARAMETERS[family] ?? []).map(([head, name]) => head ?? name), family === "py" && ANSWERS];
+    const shapes = [
+      INPUT[family],
+      TYPED[family],
+      ...(PARAMETERS[family] ?? []).map(([head, name]) => head ?? name),
+      family === "py" && ANSWERS,
+    ];
     return shapes.some((shape) => shape && this.#source.code.search(shape) >= 0);
   }
 
   /** Python and Ruby have one scope per function; the others are walked as a whole, block by block. */
   #regions() {
     if (HAS_BRACES.has(this.#family)) return [[0, this.#live.length, false]];
-    const functions = this.#source.definitions.filter((item) => item.kind === "function").slice(0, 20_000).map((item) => [item.start, item.end, true]);
+    const functions = this.#source.definitions
+      .filter((item) => item.kind === "function")
+      .slice(0, 20_000)
+      .map((item) => [item.start, item.end, true]);
     const regions = [];
     let at = 0; // what stands outside of all functions, piece by piece
     for (const [start, end] of functions) {
@@ -277,11 +392,23 @@ class Trail {
         for (const [name, before] of scopes.pop()?.own ?? []) this.#change(name, start, before);
         continue;
       }
-      const given = kind === "statement" && text.includes("=>") ? this.#given(text, start).map(([name, value]) => [name, value, this.#now(name, start)]) : [];
+      const given =
+        kind === "statement" && text.includes("=>")
+          ? this.#given(text, start).map(([name, value]) => [name, value, this.#now(name, start)])
+          : [];
       for (const [name, value] of given) this.#change(name, start, value);
       if (kind === "open") scopes.push({ own: this.#enter(text, start, end), end: this.#partner[end] });
       const scope = scopes.findLast(({ own }) => own)?.own;
-      this.#assign(text, code.slice(start, start + text.length), start, start + text.length, scope, isFunction || (family === "php" && scope), kind === "open" ? scopes.at(-2) : scopes.at(-1), to);
+      this.#assign(
+        text,
+        code.slice(start, start + text.length),
+        start,
+        start + text.length,
+        scope,
+        isFunction || (family === "php" && scope),
+        kind === "open" ? scopes.at(-2) : scopes.at(-1),
+        to,
+      );
       for (const [name, , before] of given) this.#change(name, end, before);
     }
     for (const [name, before] of region) this.#change(name, to, before);
@@ -291,11 +418,20 @@ class Trail {
   #enter(text, start, end) {
     const family = this.#family;
     const own = new Map();
-    const list = text.match(/\(([^()]{0,1500}(?:\([^()]{0,300}\)[^()]{0,500}){0,12})\)[^()]{0,200}$|([\w$]{1,60})\s{0,3}=>\s{0,3}$/);
-    const isFunction = list && !/^\s{0,200}(?:\}\s{0,20})?(?:else\s{1,5})?(?:if|for|foreach|while|switch|match|using|lock|with|synchronized)\b/.test(text);
+    const list = text.match(
+      /\(([^()]{0,1500}(?:\([^()]{0,300}\)[^()]{0,500}){0,12})\)[^()]{0,200}$|([\w$]{1,60})\s{0,3}=>\s{0,3}$/,
+    );
+    const isFunction =
+      list &&
+      !/^\s{0,200}(?:\}\s{0,20})?(?:else\s{1,5})?(?:if|for|foreach|while|switch|match|using|lock|with|synchronized)\b/.test(
+        text,
+      );
     if (!isFunction) return family === "php" ? undefined : own;
     const hidden = new Set((list[1] ?? list[2]).match(/[$@]?[A-Za-z_][\w$]{0,60}/g) ?? []);
-    if (family === "php") for (const name of this.#changes.keys()) if (this.#now(name, end) && !new RegExp(`use\\s{0,3}\\([^)]{0,300}\\${name}\\b`).test(text)) hidden.add(name);
+    if (family === "php")
+      for (const name of this.#changes.keys())
+        if (this.#now(name, end) && !new RegExp(`use\\s{0,3}\\([^)]{0,300}\\${name}\\b`).test(text))
+          hidden.add(name);
     for (const name of hidden) {
       own.set(name, this.#now(name, start));
       this.#change(name, end, undefined);
@@ -307,7 +443,13 @@ class Trail {
   /** Parameters that a framework fills in, such as @RequestParam String name. */
   #given(text, start) {
     const code = this.#source.code.slice(start, start + text.length);
-    return (PARAMETERS[this.#family] ?? []).filter(([head]) => !head || head.test(code)).flatMap(([, shape]) => [...code.matchAll(shape)].flatMap(({ index, 0: whole, 1: name = whole }) => namesIn(name).map((own) => [own, this.#first(start + index)])));
+    return (PARAMETERS[this.#family] ?? [])
+      .filter(([head]) => !head || head.test(code))
+      .flatMap(([, shape]) =>
+        [...code.matchAll(shape)].flatMap(({ index, 0: whole, 1: name = whole }) =>
+          namesIn(name).map((own) => [own, this.#first(start + index)]),
+        ),
+      );
   }
 
   /** The arguments of a Python function that answers requests. */
@@ -316,12 +458,28 @@ class Trail {
     const { code, lines } = this.#source;
     const line = lines.at(from);
     let above = "";
-    for (let at = line - 1; at > 0 && line - at < 12 && /^\s{0,40}(?:@|\)|["'\w].{0,200}[,(]$)/.test(lines.text(at)); at--) above = `${lines.text(at)}\n${above}`;
+    for (
+      let at = line - 1;
+      at > 0 && line - at < 12 && /^\s{0,40}(?:@|\)|["'\w].{0,200}[,(]$)/.test(lines.text(at));
+      at--
+    )
+      above = `${lines.text(at)}\n${above}`;
     if (!ANSWERS.test(above)) return [];
-    const head = code.slice(from, from + 2000).match(/^\s{0,200}(?:async\s{1,3})?def\s{1,3}\w{1,80}\(([\s\S]{0,1500}?)\)\s{0,5}(?:->[^:\n]{0,100})?:/)?.[1] ?? "";
+    const head =
+      code
+        .slice(from, from + 2000)
+        .match(
+          /^\s{0,200}(?:async\s{1,3})?def\s{1,3}\w{1,80}\(([\s\S]{0,1500}?)\)\s{0,5}(?:->[^:\n]{0,100})?:/,
+        )?.[1] ?? "";
     return head.split(",").flatMap((part) => {
       const [, name, type = ""] = part.match(/^\s{0,60}(\w{1,60})\s{0,3}(?::\s{0,3}([^=\n]{1,80}))?/) ?? [];
-      if (!name || name === "self" || /Depends|Request\b|Session|Response|BackgroundTasks|\b(?:int|float|bool|UUID)\b/.test(type + part) || new RegExp(`<(?:int|float|uuid):${name}>`).test(above)) return [];
+      if (
+        !name ||
+        name === "self" ||
+        /Depends|Request\b|Session|Response|BackgroundTasks|\b(?:int|float|bool|UUID)\b/.test(type + part) ||
+        new RegExp(`<(?:int|float|uuid):${name}>`).test(above)
+      )
+        return [];
       return [[name, this.#first(from)]];
     });
   }
@@ -336,9 +494,19 @@ class Trail {
     const family = this.#family;
     const each = live.match(EACH[family] ?? /(?!)/);
     if (each) {
-      const [target, value] = each[3] ? [each[4], each[3]] : family === "php" ? [each[2], each[1]] : [each[1], each[2]];
-      const taint = this.reads(start + live.indexOf(value, each.index), start + live.indexOf(value, each.index) + value.length, undefined, true);
-      for (const name of target.replace(/=>/g, ",").match(/[$@]?[A-Za-z_][\w$]{0,60}/g) ?? []) this.#set(name, taint, end, own, true);
+      const [target, value] = each[3]
+        ? [each[4], each[3]]
+        : family === "php"
+          ? [each[2], each[1]]
+          : [each[1], each[2]];
+      const taint = this.reads(
+        start + live.indexOf(value, each.index),
+        start + live.indexOf(value, each.index) + value.length,
+        undefined,
+        true,
+      );
+      for (const name of target.replace(/=>/g, ",").match(/[$@]?[A-Za-z_][\w$]{0,60}/g) ?? [])
+        this.#set(name, taint, end, own, true);
       return;
     }
     const filled = family === "go" && live.match(FILLS)?.[1];
@@ -346,7 +514,9 @@ class Trail {
       const taint = this.reads(start, end);
       if (taint) this.#set(filled, taint, end, own, true);
     }
-    const head = live.match(/^\s{0,200}(?:\}\s{0,20})?(?:else\s{1,5}if|elsif|elif|if|while|switch|unless|guard|assert|case)\b\s{0,3}\(?/)?.[0];
+    const head = live.match(
+      /^\s{0,200}(?:\}\s{0,20})?(?:else\s{1,5}if|elsif|elif|if|while|switch|unless|guard|assert|case)\b\s{0,3}\(?/,
+    )?.[0];
     if (head && CHECKS_VALUE.test(code)) this.#checked(start, end);
     const set = live.slice(head?.length ?? 0).match(SET[family] ?? /(?!)/);
     if (!set) {
@@ -365,13 +535,18 @@ class Trail {
     for (const name of namesIn(target)) {
       const before = this.#now(name, start);
       if (!taint && (keeps || !before)) continue;
-      const isCleaner = before && (!taint || taint.clean.size > before.clean.size || (taint.typed && !before.typed));
+      const isCleaner =
+        before && (!taint || taint.clean.size > before.clean.size || (taint.typed && !before.typed));
       const isMaybe = isCleaner && (head || (family === "rb" && /\s(?:if|unless)\s/.test(live)));
       // What replaces it in one branch does not count for the others: quote(name) is some protection there, "x" only a default.
-      const elsewhere = isCleaner && this.#live.slice(from, end).includes(name) ? { ...before, checked: before.checked ?? this.#source.lineAt(end - 1) } : before;
+      const elsewhere =
+        isCleaner && this.#live.slice(from, end).includes(name)
+          ? { ...before, checked: before.checked ?? this.#source.lineAt(end - 1) }
+          : before;
       this.#set(name, isMaybe ? elsewhere : taint, end, own, isNew);
       if (!isCleaner || isMaybe) continue;
-      const until = block?.end === undefined ? this.#dedent(start) : block.own?.has(name) ? undefined : block.end;
+      const until =
+        block?.end === undefined ? this.#dedent(start) : block.own?.has(name) ? undefined : block.end;
       if (until > end && until < to) this.#change(name, until, elsewhere);
     }
   }
@@ -382,7 +557,8 @@ class Trail {
     if (HAS_BRACES.has(this.#family)) return undefined;
     const line = lines.at(start + this.#live.slice(start, start + 400).search(/\S/));
     const depth = lines.text(line).search(/\S/);
-    for (let next = line + 1; next <= Math.min(lines.count, line + 400); next++) if (/\S/.test(lines.text(next)) && lines.text(next).search(/\S/) < depth) return lines.start(next);
+    for (let next = line + 1; next <= Math.min(lines.count, line + 400); next++)
+      if (/\S/.test(lines.text(next)) && lines.text(next).search(/\S/) < depth) return lines.start(next);
     return undefined;
   }
 
@@ -391,7 +567,8 @@ class Trail {
     const line = this.#source.lineAt(at - 1);
     this.#change(name, at, taint && { ...taint, steps: [...taint.steps, line].slice(-6) });
     // A field that holds input makes the whole object suspicious.
-    const parent = name.includes(".") && !/^(?:this|self|@)/.test(name) ? name.slice(0, name.lastIndexOf(".")) : undefined;
+    const parent =
+      name.includes(".") && !/^(?:this|self|@)/.test(name) ? name.slice(0, name.lastIndexOf(".")) : undefined;
     if (taint && parent) this.#change(parent, at, { ...taint, steps: [...taint.steps, line].slice(-6) });
   }
 
@@ -417,9 +594,13 @@ class Trail {
     const found = [];
     const inside = (open) => this.#partner[open] > open && found.push([open, this.#partner[open]]);
     for (const { index } of live.matchAll(/[\w$)\]]\[/g)) inside(from + index + 1);
-    for (const { index, 0: call } of live.matchAll(/(?<![\w$.:])(?!(?:HTTPS?|HTTPX|REST|API|URLS?|URI|CURL|NET|AXIOS|CLIENT|SESSION)\.)[A-Z][A-Z0-9_]{2,60}\.(?:get|fetch|at)\(/g)) inside(from + index + call.length - 1);
+    for (const { index, 0: call } of live.matchAll(
+      /(?<![\w$.:])(?!(?:HTTPS?|HTTPX|REST|API|URLS?|URI|CURL|NET|AXIOS|CLIENT|SESSION)\.)[A-Z][A-Z0-9_]{2,60}\.(?:get|fetch|at)\(/g,
+    ))
+      inside(from + index + call.length - 1);
     if (this.#family === "py") {
-      for (const { index, 0: part } of live.matchAll(/\bif\b[^\n]{1,300}?\belse\b/g)) found.push([from + index, from + index + part.length]);
+      for (const { index, 0: part } of live.matchAll(/\bif\b[^\n]{1,300}?\belse\b/g))
+        found.push([from + index, from + index + part.length]);
       return found;
     }
     for (const { index } of live.matchAll(/(?<!\?)\?(?![.?:])/g)) {
@@ -429,7 +610,13 @@ class Trail {
         const sign = live[at];
         if (")]}".includes(sign)) depth++;
         else if ("([{".includes(sign) && depth-- === 0) break;
-        else if (depth === 0 && (",;".includes(sign) || (sign === "=" && !"=!<>".includes(live[at - 1]) && !"=>".includes(live[at + 1])) || (sign === ">" && live[at - 1] === "="))) break;
+        else if (
+          depth === 0 &&
+          (",;".includes(sign) ||
+            (sign === "=" && !"=!<>".includes(live[at - 1]) && !"=>".includes(live[at + 1])) ||
+            (sign === ">" && live[at - 1] === "="))
+        )
+          break;
       }
       found.push([from + at, from + index]);
     }
@@ -438,7 +625,11 @@ class Trail {
 
   /** Only how many there are, not what is in them: list.length, list.map((_, i) => …), for _ in list. */
   #isCounted(live, index, name) {
-    return /^[\w$.?[\]]{1,200}?(?:\.length\b|\.map\(\s{0,3}(?:\(\s{0,3}\)|\(?\s{0,3}_\w{0,10}\s{0,3}[,)=]))/.test(live.slice(index, index + name.length + 60)) || /\bfor\s{1,3}_\w{0,10}\s{1,3}in\s{1,3}$/.test(live.slice(Math.max(0, index - 30), index));
+    return (
+      /^[\w$.?[\]]{1,200}?(?:\.length\b|\.map\(\s{0,3}(?:\(\s{0,3}\)|\(?\s{0,3}_\w{0,10}\s{0,3}[,)=]))/.test(
+        live.slice(index, index + name.length + 60),
+      ) || /\bfor\s{1,3}_\w{0,10}\s{1,3}in\s{1,3}$/.test(live.slice(Math.max(0, index - 30), index))
+    );
   }
 
   /** Parts of a range whose value is harmless: the inside of calls such as parseInt(…). */
@@ -463,25 +654,41 @@ class Trail {
     if (to <= from || !this.#partner) return undefined; // nothing is sent to this file
     const live = this.#live.slice(from, to);
     if (TO_NUMBER.test(live)) return undefined;
-    const skipped = this.#without(from, to, [CLEANING.all, ...(CLEANING[group] ? [CLEANING[group]] : []), ...(isAssignment ? [OTHER_VALUE] : [])]);
+    const skipped = this.#without(from, to, [
+      CLEANING.all,
+      ...(CLEANING[group] ? [CLEANING[group]] : []),
+      ...(isAssignment ? [OTHER_VALUE] : []),
+    ]);
     const isFree = (at) => !skipped.some(([start, end]) => at > start && at < end);
     let byHand; // typed by who runs the program: counts only if nothing else is there
     for (const [{ [this.#family]: shape }, typed] of INPUTS) {
       if (!shape || live.search(shape) < 0) continue;
-      const hit = [...live.matchAll(shape)].find(({ index, 0: name }) => isFree(from + index) && !this.#isCounted(live, index, name));
-      const found = hit && { ...this.#first(from + hit.index, typed), direct: true, clean: this.#cleaned(from, to) };
+      const hit = [...live.matchAll(shape)].find(
+        ({ index, 0: name }) => isFree(from + index) && !this.#isCounted(live, index, name),
+      );
+      const found = hit && {
+        ...this.#first(from + hit.index, typed),
+        direct: true,
+        clean: this.#cleaned(from, to),
+      };
       if (found && !typed) return found;
       byHand ??= found;
     }
     if (!this.#changes.size) return byHand;
     for (const { 0: name, index } of live.matchAll(NAME)) {
-      if (!isFree(from + index) || this.#isKey(live, index, name) || this.#isCounted(live, index, name)) continue;
+      if (!isFree(from + index) || this.#isKey(live, index, name) || this.#isCounted(live, index, name))
+        continue;
       const parts = name.replace(/\??\.|->/g, ".").split(".");
       for (let n = parts.length; n > 0; n--) {
         const own = parts.slice(0, n).join(".");
         const value = this.#now(own, from);
         if (!value) continue;
-        const found = !value.clean.has(group) && { ...value, direct: false, name: own, clean: new Set([...value.clean, ...this.#cleaned(from, to)]) };
+        const found = !value.clean.has(group) && {
+          ...value,
+          direct: false,
+          name: own,
+          clean: new Set([...value.clean, ...this.#cleaned(from, to)]),
+        };
         if (found && !value.typed) return found;
         byHand ??= found || undefined;
         break;
@@ -493,7 +700,9 @@ class Trail {
   /** The kinds of harm that a cleaning call in this range takes away. */
   #cleaned(from, to) {
     const live = this.#live.slice(from, to);
-    return new Set(Object.keys(CLEANING).filter((group) => group !== "all" && live.search(CLEANING[group]) >= 0));
+    return new Set(
+      Object.keys(CLEANING).filter((group) => group !== "all" && live.search(CLEANING[group]) >= 0),
+    );
   }
 
   /** { id: 5 } and f(id=5) name something of their own. */
@@ -520,7 +729,7 @@ function argumentsAt({ bare, partner }, paren) {
   let start = paren + 1;
   for (let i = paren + 1; i < last; i++) {
     if ("([{".includes(bare[i]) && partner[i] > i) i = partner[i];
-    else if (bare[i] === ",") found.push([start, i]), (start = i + 1);
+    else if (bare[i] === ",") (found.push([start, i]), (start = i + 1));
   }
   return bare.slice(start, last).trim() || found.length ? [...found, [start, last]] : found;
 }
@@ -532,7 +741,11 @@ function endOfStatement({ bare, partner, language }, from, isPart = false) {
     const c = bare[i];
     if ("([{".includes(c) && partner[i] > i) i = partner[i];
     else if (c === ";" || c === ")" || c === "]" || c === "}" || (isPart && c === ",")) return i;
-    else if (c === "\n" && (byLine ? isWhole(bare, from, i) : /^\s{0,20}(?:\n|$)/.test(bare.slice(i + 1, i + 22)))) return i;
+    else if (
+      c === "\n" &&
+      (byLine ? isWhole(bare, from, i) : /^\s{0,20}(?:\n|$)/.test(bare.slice(i + 1, i + 22)))
+    )
+      return i;
   }
   return Math.min(bare.length, from + 4000);
 }
@@ -544,18 +757,29 @@ const parenOf = ({ bare }, { index, 0: text }) => {
 };
 
 // Names that do not make a value unknown: words of the language, and helpers that only move text around.
-const PLAIN = new Set("true false null undefined None True False nil NULL nullptr new const let var final String str bytes r b f u rb R L u8 raw __dirname __filename __file__ __DIR__ __FILE__ format string char int as in and or not is typeof sizeof function return async await vec String.raw path.join path.resolve path.dirname os.path.join os.path.dirname import.meta.dirname import.meta.url import.meta.filename textwrap.dedent fileURLToPath".split(" "));
+const PLAIN = new Set(
+  "true false null undefined None True False nil NULL nullptr new const let var final String str bytes r b f u rb R L u8 raw __dirname __filename __file__ __DIR__ __FILE__ format string char int as in and or not is typeof sizeof function return async await vec String.raw path.join path.resolve path.dirname os.path.join os.path.dirname import.meta.dirname import.meta.url import.meta.filename textwrap.dedent fileURLToPath".split(
+    " ",
+  ),
+);
 const isPlain = (name) => PLAIN.has(name) || /^[A-Z][A-Z\d_]+$/.test(name.split(/\??\.|->|::/).at(-1));
-const FORMATTED = /(?:\b(?:Sprintf|sprintf|snprintf|asprintf|vsprintf|String\.format|string\.Format|string\.format|Printf|format|format!|formatdoc!|write!|concat!|str::format)|\bformat!)\s{0,3}\(\s{0,40}(?:[\w&.]{1,60}\s{0,3},\s{0,9}){0,2}$/;
+const FORMATTED =
+  /(?:\b(?:Sprintf|sprintf|snprintf|asprintf|vsprintf|String\.format|string\.Format|string\.format|Printf|format|format!|formatdoc!|write!|concat!|str::format)|\bformat!)\s{0,3}\(\s{0,40}(?:[\w&.]{1,60}\s{0,3},\s{0,9}){0,2}$/;
 
-const NUMBER_TYPE = "(?:u?int(?:8|16|32|64)?|[iu](?:8|16|32|64|size)|long|short|byte|float(?:32|64)?|f(?:32|64)|double|decimal|number|bool(?:ean)?|Int(?:eger)?|Long|Short|Double|Float|Boolean|BigDecimal|BigInteger|UUID|Guid|DateTime|LocalDate|Duration)";
+const NUMBER_TYPE =
+  "(?:u?int(?:8|16|32|64)?|[iu](?:8|16|32|64|size)|long|short|byte|float(?:32|64)?|f(?:32|64)|double|decimal|number|bool(?:ean)?|Int(?:eger)?|Long|Short|Double|Float|Boolean|BigDecimal|BigInteger|UUID|Guid|DateTime|LocalDate|Duration)";
 // What stands before and after a name that becomes a number, and after one that becomes anything.
 const TYPE_NOTE = "(?::(?:[^=\\n,()<>[\\]]|<[^=\\n()<>]{0,60}>|\\[[^=\\n()[\\]]{0,60}\\]){1,60})?";
 const TYPE_BEFORE = new RegExp(`(?<![\\w$.])${NUMBER_TYPE}\\??\\s{1,3}$`);
-const NUMBER_AFTER = new RegExp(`^(?:(?:\\s{0,3}\\??:\\s{0,3}|\\s)${NUMBER_TYPE}(?!\\s{0,3}[|<[(.]|[\\w$])|(?:\\s{0,3},\\s{0,3}\\w{1,40}){0,2}\\s{0,3}${TYPE_NOTE}:?=\\s{0,9}(?:await\\s{1,3})?(?:\\(\\s{0,3}(?:int|integer|float|double|bool|long)\\s{0,3}\\)|-?\\d[\\w.]{0,30}\\s{0,3}(?:[;,)\\n]|$)|${CLEANING.all.source}|[^\\n;]{1,150}\\.to_[if]\\s{0,3}(?:[\\n;]|$)))`);
+const NUMBER_AFTER = new RegExp(
+  `^(?:(?:\\s{0,3}\\??:\\s{0,3}|\\s)${NUMBER_TYPE}(?!\\s{0,3}[|<[(.]|[\\w$])|(?:\\s{0,3},\\s{0,3}\\w{1,40}){0,2}\\s{0,3}${TYPE_NOTE}:?=\\s{0,9}(?:await\\s{1,3})?(?:\\(\\s{0,3}(?:int|integer|float|double|bool|long)\\s{0,3}\\)|-?\\d[\\w.]{0,30}\\s{0,3}(?:[;,)\\n]|$)|${CLEANING.all.source}|[^\\n;]{1,150}\\.to_[if]\\s{0,3}(?:[\\n;]|$)))`,
+);
 const LOOP_AFTER = /^(?:\s{0,3},\s{0,3}\w{1,40})?\s{1,3}in\s{1,3}(?:range|enumerate)\(/;
-const SET_AFTER = new RegExp(`^(?:\\s{0,3}${TYPE_NOTE}(?:\\+|\\.|\\|\\||\\?\\?|:)?=(?![=>])|\\s{0,3}<<|(?:\\.|->)(?:push|append|add|unshift|extend|insert|put|set|concat)\\()`);
-const DECLARED = /(?:^|[^\w$.])(?!(?:return|case|in|of|and|or|not|else|await|yield|throw|new|typeof)\s)[\w$.<>[\]?]{1,60}\s{1,3}$/;
+const SET_AFTER = new RegExp(
+  `^(?:\\s{0,3}${TYPE_NOTE}(?:\\+|\\.|\\|\\||\\?\\?|:)?=(?![=>])|\\s{0,3}<<|(?:\\.|->)(?:push|append|add|unshift|extend|insert|put|set|concat)\\()`,
+);
+const DECLARED =
+  /(?:^|[^\w$.])(?!(?:return|case|in|of|and|or|not|else|await|yield|throw|new|typeof)\s)[\w$.<>[\]?]{1,60}\s{1,3}$/;
 
 /** Whether a name holds a number or the like here, judged by its type and by where it comes from. The nearest place counts. */
 function isNumber(source, name, at) {
@@ -565,8 +789,18 @@ function isNumber(source, name, at) {
     if (/[\w$.]/.test(bare[i - 1] ?? "") || /[\w$]/.test(bare[i + name.length] ?? "")) continue;
     const before = bare.slice(Math.max(0, i - 70), i);
     const after = bare.slice(i + name.length, i + name.length + 250);
-    const isOne = TYPE_BEFORE.test(before) || NUMBER_AFTER.test(after) || (/\bfor\s{1,3}$/.test(before) && LOOP_AFTER.test(after));
-    if ((isOne || SET_AFTER.test(after) || /^\s{0,3}\??:\s{0,3}[A-Za-z]/.test(after) || (/^\s{0,3}[,);]/.test(after) && DECLARED.test(before))) && reaches(source, i, at)) return isOne;
+    const isOne =
+      TYPE_BEFORE.test(before) ||
+      NUMBER_AFTER.test(after) ||
+      (/\bfor\s{1,3}$/.test(before) && LOOP_AFTER.test(after));
+    if (
+      (isOne ||
+        SET_AFTER.test(after) ||
+        /^\s{0,3}\??:\s{0,3}[A-Za-z]/.test(after) ||
+        (/^\s{0,3}[,);]/.test(after) && DECLARED.test(before))) &&
+      reaches(source, i, at)
+    )
+      return isOne;
   }
   return false;
 }
@@ -590,7 +824,12 @@ function isDynamic(source, [start, end], depth = 0) {
   const live = liveOf(source).slice(start, end);
   for (const { 0: name, index } of live.matchAll(NAME)) {
     if (isPlain(name) || live[index - 1] === ".") continue; // "a".trim() stays as fixed as "a"
-    if (depth < 3 && /^[\w$]+$/.test(name) && (isConstant(source, name, start + index, depth) || isNumber(source, name, start + index))) continue;
+    if (
+      depth < 3 &&
+      /^[\w$]+$/.test(name) &&
+      (isConstant(source, name, start + index, depth) || isNumber(source, name, start + index))
+    )
+      continue;
     return true;
   }
   return false;
@@ -604,7 +843,12 @@ function isConstant(source, name, at, depth) {
   if (!known.has(name)) {
     known.set(name, [0, 0]); // until it is worked out, and for names that explain themselves
     const [first, second] = setsOf(source.bare, name);
-    if (first?.isPlain && !second && !isDynamic(source, [first.value, endOfStatement(source, first.value)], depth + 1)) known.set(name, scopeAt(source, first.at));
+    if (
+      first?.isPlain &&
+      !second &&
+      !isDynamic(source, [first.value, endOfStatement(source, first.value)], depth + 1)
+    )
+      known.set(name, scopeAt(source, first.at));
   }
   const [from, to] = known.get(name);
   return at >= from && at < to;
@@ -662,7 +906,13 @@ function builtText(source, at) {
   if (!mark || mark[2]) return undefined;
   const family = familyOf(source.language);
   const before = text.slice(Math.max(0, mark[0] - 80), mark[0]);
-  if (family === "js" && text[mark[0]] === "`" && /[\w$)\]>]$/.test(before) && !/\b(?:return|case|in|of|typeof|await|yield)$/.test(before)) return undefined; // sql`…` binds its values
+  if (
+    family === "js" &&
+    text[mark[0]] === "`" &&
+    /[\w$)\]>]$/.test(before) &&
+    !/\b(?:return|case|in|of|typeof|await|yield)$/.test(before)
+  )
+    return undefined; // sql`…` binds its values
   if ([...codeInside(source, mark)].length) return [mark[0], endOfStatement(source, mark[1], true)];
   const inner = text.slice(mark[0], mark[1]);
   if (FORMATTED.test(before) && /%(?:\d{1,2}\$)?[-+\d.]{0,6}[svq@]|\{[\w:?#]{0,40}\}/.test(inner)) {
@@ -672,10 +922,20 @@ function builtText(source, at) {
   // What follows the text: + name, . $name, .. name, <> name, % (…), .format(…)
   let end = mark[1];
   for (let n = 0; n < 60; n++) {
-    const next = bare.slice(end, end + 200).match(/^\s{0,160}(?:\+|\.\.|<>|&(?!&)|\|\||\.(?=\s{0,9}[$"'])|%(?=\s{0,3}[\w({])|\.(?:format|formatted|concat)(?=\())\s{0,30}/)?.[0];
-    if (next === undefined || (next.trim() === "%" && !/%(?:\(\w{1,60}\))?[-+\d.]{0,6}[sra]/.test(inner))) return undefined; // %d takes no text
+    const next = bare
+      .slice(end, end + 200)
+      .match(
+        /^\s{0,160}(?:\+|\.\.|<>|&(?!&)|\|\||\.(?=\s{0,9}[$"'])|%(?=\s{0,3}[\w({])|\.(?:format|formatted|concat)(?=\())\s{0,30}/,
+      )?.[0];
+    if (next === undefined || (next.trim() === "%" && !/%(?:\(\w{1,60}\))?[-+\d.]{0,6}[sra]/.test(inner)))
+      return undefined; // %d takes no text
     const following = markAt(source.marks, end + next.length);
-    if (following && !following[2] && following[0] === end + next.length && ![...codeInside(source, following)].length) {
+    if (
+      following &&
+      !following[2] &&
+      following[0] === end + next.length &&
+      ![...codeInside(source, following)].length
+    ) {
       end = following[1];
       continue;
     }
@@ -686,15 +946,24 @@ function builtText(source, at) {
 }
 
 /** Names of columns, tables and marks are written by programmers more often than by visitors. */
-const OWN_NAMES = /^[\w$.]*(?:table|column|cols?|field|placeholder|marks?|clause|where|order|sort|schema|index|limit|offset|join|set|condition|filter|quer|sql|select|prefix|suffix|types?|count|length|map|keys|fill|repeat|values|direction|asc|desc|cte|view|database|db)[\w$]*$/i;
-const REVIEWED = /\b(?:nosec|nosemgrep|NOSONAR|NOLINT|noqa:\s?S\d|lgtm\b|codeql\[|brakeman:ignore|bearer:disable|snyk:ignore|checkov:skip|tfsec:ignore|trivy:ignore|hadolint ignore|zizmor:\s?ignore|phpcs:ignore|eslint-disable[\w-]{0,12}\s[^\n]{0,200}(?:security|no-eval|no-unsafe|no-implied-eval|danger))/i;
-const PATTERN_CALL = /(?:\bre\.\w{1,12}|Pattern\.(?:compile|matches)|RegExp|Regex|\bpreg_\w{1,20}|\bregexp?\.\w{1,20}|\.(?:matches|replaceAll|match|gsub|sub|scan)|@Pattern)\(\s{0,20}(?:regexp?\s{0,3}=\s{0,3})?[rbu@]{0,2}$/;
+const OWN_NAMES =
+  /^[\w$.]*(?:table|column|cols?|field|placeholder|marks?|clause|where|order|sort|schema|index|limit|offset|join|set|condition|filter|quer|sql|select|prefix|suffix|types?|count|length|map|keys|fill|repeat|values|direction|asc|desc|cte|view|database|db)[\w$]*$/i;
+const REVIEWED =
+  /\b(?:nosec|nosemgrep|NOSONAR|NOLINT|noqa:\s?S\d|lgtm\b|codeql\[|brakeman:ignore|bearer:disable|snyk:ignore|checkov:skip|tfsec:ignore|trivy:ignore|hadolint ignore|zizmor:\s?ignore|phpcs:ignore|eslint-disable[\w-]{0,12}\s[^\n]{0,200}(?:security|no-eval|no-unsafe|no-implied-eval|danger))/i;
+const PATTERN_CALL =
+  /(?:\bre\.\w{1,12}|Pattern\.(?:compile|matches)|RegExp|Regex|\bpreg_\w{1,20}|\bregexp?\.\w{1,20}|\.(?:matches|replaceAll|match|gsub|sub|scan)|@Pattern)\(\s{0,20}(?:regexp?\s{0,3}=\s{0,3})?[rbu@]{0,2}$/;
 
 const rulesFor = new Map(); // language -> its rules
 export function rulesOf(language) {
   if (!rulesFor.has(language)) {
     const family = familyOf(language);
-    rulesFor.set(language, RULES.filter(([, , languages]) => languages === "*" || languages.split(" ").some((one) => one === language || one === family)));
+    rulesFor.set(
+      language,
+      RULES.filter(
+        ([, , languages]) =>
+          languages === "*" || languages.split(" ").some((one) => one === language || one === family),
+      ),
+    );
   }
   return rulesFor.get(language);
 }
@@ -704,38 +973,64 @@ function windowOf(source, hit, paren, { lines, back, block, chain, function: who
   const { partner, bare } = source;
   const line = source.lineAt(hit.index);
   const brace = block ? bare.indexOf("{", hit.index) : -1;
-  let end = brace >= 0 && partner[brace] > brace ? partner[brace] + 1 : paren >= 0 && partner[paren] > paren && !chain ? partner[paren] + 1 : endOfStatement(source, hit.index + hit[0].length);
+  let end =
+    brace >= 0 && partner[brace] > brace
+      ? partner[brace] + 1
+      : paren >= 0 && partner[paren] > paren && !chain
+        ? partner[paren] + 1
+        : endOfStatement(source, hit.index + hit[0].length);
   if (whole) end = source.functionAt(hit.index)?.end ?? end;
   if (lines !== undefined) end = Math.max(end, source.lines.start(line + lines + 1));
-  const start = back !== undefined ? source.lines.start(Math.max(1, line - back)) : whole ? (source.functionAt(hit.index)?.start ?? hit.index) : hit.index;
+  const start =
+    back !== undefined
+      ? source.lines.start(Math.max(1, line - back))
+      : whole
+        ? (source.functionAt(hit.index)?.start ?? hit.index)
+        : hit.index;
   return source.code.slice(start, Math.min(Math.max(end, hit.index + hit[0].length), start + 6000));
 }
 
 // A first argument that says where, not what: the context of Go, the connection of PHP.
-const PASSED_ALONG = { go: /^\s{0,99}(?:\w{0,20}[cC]tx|[\w.]{0,60}(?:Context|Background|TODO)\(\))\s{0,99}$/, php: /^\s{0,99}\$(?:this->)?\w{0,20}(?:conn?|connection|link|dbh?|mysqli)\s{0,99}$/i };
+const PASSED_ALONG = {
+  go: /^\s{0,99}(?:\w{0,20}[cC]tx|[\w.]{0,60}(?:Context|Background|TODO)\(\))\s{0,99}$/,
+  php: /^\s{0,99}\$(?:this->)?\w{0,20}(?:conn?|connection|link|dbh?|mysqli)\s{0,99}$/i,
+};
 
 /** The range into which user input must not get, for one hit of a rule. */
 function targetOf(source, hit, paren, flow) {
   if (flow === "text") return builtText(source, hit.index);
   // After "x.href =" only the new value counts, but the hit of "echo $_GET" holds the value itself.
-  if (flow === "line" || paren < 0) return [/[=(:,]\s{0,60}$/.test(hit[0]) ? hit.index + hit[0].length : hit.index, endOfStatement(source, hit.index + hit[0].length, /[:,]\s{0,60}$/.test(hit[0]))];
+  if (flow === "line" || paren < 0)
+    return [
+      /[=(:,]\s{0,60}$/.test(hit[0]) ? hit.index + hit[0].length : hit.index,
+      endOfStatement(source, hit.index + hit[0].length, /[:,]\s{0,60}$/.test(hit[0])),
+    ];
   const list = argumentsAt(source, paren);
   if (list.length > 1 && PASSED_ALONG[source.language]?.test(source.bare.slice(...list[0]))) list.shift();
   if (flow === 0) return [paren + 1, Math.max(paren + 1, source.partner[paren])];
   const chosen = list.at(flow < 0 ? flow : flow - 1);
-  const wrapped = chosen && source.bare.slice(...chosen).match(/^\s{0,99}new\s{1,3}(?:\w{1,20}\.)?Request\(/)?.[0]; // of new Request(address, options), only the address matters
+  const wrapped =
+    chosen && source.bare.slice(...chosen).match(/^\s{0,99}new\s{1,3}(?:\w{1,20}\.)?Request\(/)?.[0]; // of new Request(address, options), only the address matters
   return wrapped ? argumentsAt(source, chosen[0] + wrapped.length - 1)[0] : chosen;
 }
 
 /** function exec(command) { … } gives a name to something, it does not call it. */
-const definesHere = ({ bare, partner, language }, at, paren, isLoose) => /\b(?:def|function|func|fn|fun|sub)\s{1,5}$/.test(bare.slice(Math.max(0, at - 20), at)) || (isLoose && ["js", "java", "cs", "php", "c"].includes(familyOf(language)) && partner[paren] > paren && /^\s{0,5}(?::\s{0,3}[\w<>[\]|. ]{1,60})?\s{0,5}\{/.test(bare.slice(partner[paren] + 1, partner[paren] + 80)) && /(?:^|[\n;{}])\s{0,200}(?:[\w<>[\], ]{1,80}\s)?$/.test(bare.slice(Math.max(0, at - 300), at)));
+const definesHere = ({ bare, partner, language }, at, paren, isLoose) =>
+  /\b(?:def|function|func|fn|fun|sub)\s{1,5}$/.test(bare.slice(Math.max(0, at - 20), at)) ||
+  (isLoose &&
+    ["js", "java", "cs", "php", "c"].includes(familyOf(language)) &&
+    partner[paren] > paren &&
+    /^\s{0,5}(?::\s{0,3}[\w<>[\]|. ]{1,60})?\s{0,5}\{/.test(
+      bare.slice(partner[paren] + 1, partner[paren] + 80),
+    ) &&
+    /(?:^|[\n;{}])\s{0,200}(?:[\w<>[\], ]{1,80}\s)?$/.test(bare.slice(Math.max(0, at - 300), at)));
 
 const PIECE = 60_000; // characters that a pattern gets at once, so that the slowest text cannot hold up the app
 const OVERLAP = 4000;
 
 /** A text in pieces that end with a line where they can: [start, end, the piece and a bit of the next one]. */
 function* piecesOf(text) {
-  for (let from = 0; from < text.length; ) {
+  for (let from = 0; from < text.length;) {
     const line = text.indexOf("\n", from + PIECE);
     const to = line < 0 || line > from + PIECE + OVERLAP ? Math.min(text.length, from + PIECE) : line + 1;
     yield [from, to, text.slice(from, to + OVERLAP)];
@@ -775,7 +1070,12 @@ export async function lookInto(source, rules, breathe) {
     const [, group, , severity, , shape, , , more = {}] = rule;
     if (more.file && !more.file.test(source.name)) continue;
     await breathe();
-    if ((more.hint && !more.hint.test(source.text)) || (!isBig && source.text.search(shape) < 0) || (more.near && !more.near.test(source.text))) continue;
+    if (
+      (more.hint && !more.hint.test(source.text)) ||
+      (!isBig && source.text.search(shape) < 0) ||
+      (more.near && !more.near.test(source.text))
+    )
+      continue;
     let left = 5000; // places of one rule in one file; more of them were made to keep this busy
     for (const hit of await findAll(source.code, shape, breathe)) {
       await breathe();
@@ -785,17 +1085,34 @@ export async function lookInto(source, rules, breathe) {
       const mark = markAt(source.marks, at);
       const isPattern = mark && !mark[2] && source.text[mark[0]] === "/";
       if (mark?.[2] || (mark && at > mark[0] && !more.pattern && (!more.text || isPattern))) continue;
-      if (more.pattern && !(mark && (source.text[mark[0]] === "/" || PATTERN_CALL.test(source.text.slice(Math.max(0, mark[0] - 60), mark[0]))))) continue;
+      if (
+        more.pattern &&
+        !(
+          mark &&
+          (source.text[mark[0]] === "/" ||
+            PATTERN_CALL.test(source.text.slice(Math.max(0, mark[0] - 60), mark[0])))
+        )
+      )
+        continue;
       const paren = parenOf(source, hit);
-      if (paren >= 0 && !more.method && definesHere(source, at, paren, more.arg !== undefined || more.input)) continue;
+      if (paren >= 0 && !more.method && definesHere(source, at, paren, more.arg !== undefined || more.input))
+        continue;
       let level = LEVELS.indexOf(severity);
       let isOwn = false;
       if (more.built) {
         const range = builtText(source, at);
         if (!range) continue;
-        const names = [...liveOf(source).slice(...range).replace(/\b\w{0,40}(?:quot|escap|ident)\w{0,20}\([^()]{0,200}\)/gi, "").matchAll(NAME)].map(([name]) => name).filter((name) => !/^[\w$]+$/.test(name) || !isNumber(source, name, at));
+        const names = [
+          ...liveOf(source)
+            .slice(...range)
+            .replace(/\b\w{0,40}(?:quot|escap|ident)\w{0,20}\([^()]{0,200}\)/gi, "")
+            .matchAll(NAME),
+        ]
+          .map(([name]) => name)
+          .filter((name) => !/^[\w$]+$/.test(name) || !isNumber(source, name, at));
         if (!names.length) continue;
-        isOwn = group === "sql" && names.every((name) => OWN_NAMES.test(name.split(".").at(-1)) || isPlain(name));
+        isOwn =
+          group === "sql" && names.every((name) => OWN_NAMES.test(name.split(".").at(-1)) || isPlain(name));
       }
       if (more.arg !== undefined) {
         const range = targetOf(source, hit, paren, more.arg);
@@ -803,13 +1120,31 @@ export async function lookInto(source, rules, breathe) {
       }
       if (more.with || more.without || more.also) {
         const window = windowOf(source, hit, paren, more);
-        if ((more.with && !more.with.test(window)) || (more.also && !more.also.test(window)) || more.without?.test(window)) continue;
+        if (
+          (more.with && !more.with.test(window)) ||
+          (more.also && !more.also.test(window)) ||
+          more.without?.test(window)
+        )
+          continue;
       }
       if (more.names) {
         const range = targetOf(source, hit, paren, 0);
-        if (![...liveOf(source).slice(...range).matchAll(NAME)].some(([name]) => more.names.test(name))) continue;
+        if (
+          ![
+            ...liveOf(source)
+              .slice(...range)
+              .matchAll(NAME),
+          ].some(([name]) => more.names.test(name))
+        )
+          continue;
       }
-      if (more.later && !new RegExp(more.later.replace("NAME", () => `${hit[1].replace(/[$.]/g, "\\$&")}(?![\\w$])`)).test(source.code.slice(hit.index + hit[0].length, hit.index + hit[0].length + 300))) continue;
+      if (
+        more.later &&
+        !new RegExp(more.later.replace("NAME", () => `${hit[1].replace(/[$.]/g, "\\$&")}(?![\\w$])`)).test(
+          source.code.slice(hit.index + hit[0].length, hit.index + hit[0].length + 300),
+        )
+      )
+        continue;
       let input;
       if (more.input || more.flow !== undefined) {
         const range = targetOf(source, hit, paren, more.flow ?? more.arg ?? "line");
@@ -821,13 +1156,34 @@ export async function lookInto(source, rules, breathe) {
       const line = source.lineAt(at);
       const place = source.placeAt(at);
       if (place) level -= place === "test" || place === "example" ? 2 : 1;
-      found.push({ rule, at, text: hit[0], line, level: Math.min(LEVELS.length - 1, Math.max(0, level)), input, place, silenced: REVIEWED.test(source.lines.text(line)) || REVIEWED.test(source.lines.text(line - 1)) });
+      found.push({
+        rule,
+        at,
+        text: hit[0],
+        line,
+        level: Math.min(LEVELS.length - 1, Math.max(0, level)),
+        input,
+        place,
+        silenced: REVIEWED.test(source.lines.text(line)) || REVIEWED.test(source.lines.text(line - 1)),
+      });
     }
   }
   return onePerLine(found);
 }
 
-const ALONE = new Set(["sql", "command", "code", "template", "xss", "path", "ssrf", "redirect", "deserialize", "header", "random"]);
+const ALONE = new Set([
+  "sql",
+  "command",
+  "code",
+  "template",
+  "xss",
+  "path",
+  "ssrf",
+  "redirect",
+  "deserialize",
+  "header",
+  "random",
+]);
 /** Several rules can see the same mistake; the one that knows most is kept. */
 function onePerLine(found) {
   const best = new Map();
@@ -849,24 +1205,82 @@ function lineOf(source, line, hit) {
   let text = oneLine(source.lines.text(line), hit ? 1000 : 150);
   if (!hit) return text;
   const quoted = [...hit.matchAll(/(["'`])([^"'`\n]{5,1000})(?:\1|$)/g)].map(([, , value]) => value);
-  const last = hit.trim().match(/[^\s"'`:=]{5,1000}["'`]?$/)?.[0].replace(/["'`]$/, "");
-  for (const value of new Set([...quoted, last].filter(Boolean))) text = text.replaceAll(value, `${value.slice(0, 4)}… (${value.length} characters)`);
+  const last = hit
+    .trim()
+    .match(/[^\s"'`:=]{5,1000}["'`]?$/)?.[0]
+    .replace(/["'`]$/, "");
+  for (const value of new Set([...quoted, last].filter(Boolean)))
+    text = text.replaceAll(value, `${value.slice(0, 4)}… (${value.length} characters)`);
   return oneLine(text, 150);
 }
 const HIDES = new Set(["jwt-fixed-key", "fixed-app-key"]);
 
 /** The words of `only` as rules and languages: "injection, python, js-eval". */
 function chosenRules(only) {
-  const words = [only ?? []].flat().flatMap((text) => String(text).toLowerCase().split(/[\s,]+/)).filter(Boolean);
+  const words = [only ?? []]
+    .flat()
+    .flatMap((text) =>
+      String(text)
+        .toLowerCase()
+        .split(/[\s,]+/),
+    )
+    .filter(Boolean);
   if (!words.length) return { rules: new Set(RULES), languages: undefined };
-  const groups = { injection: ["sql", "nosql", "ldap", "xpath", "command", "code", "template"], secrets: ["leak"], web: ["xss", "csrf", "cookie", "cors", "redirect", "header"], ...Object.fromEntries(RULES.map(([, group]) => [group, [group]])) };
-  const languages = new Set(words.map((word) => languageOf(`x.${word}`) ?? RULES_LANGUAGES.get(word)).filter(Boolean));
-  const rules = RULES.filter(([id, group]) => words.some((word) => word === id || groups[word]?.includes(group)));
-  const unknown = words.filter((word) => !groups[word] && !RULES.some(([id]) => id === word) && !languageOf(`x.${word}`) && !RULES_LANGUAGES.has(word));
-  if (unknown.length) throw new No(`"${unknown[0]}" is neither a language nor a group of rules. Groups: ${Object.keys(groups).join(", ")}.`);
+  const groups = {
+    injection: ["sql", "nosql", "ldap", "xpath", "command", "code", "template"],
+    secrets: ["leak"],
+    web: ["xss", "csrf", "cookie", "cors", "redirect", "header"],
+    ...Object.fromEntries(RULES.map(([, group]) => [group, [group]])),
+  };
+  const languages = new Set(
+    words.map((word) => languageOf(`x.${word}`) ?? RULES_LANGUAGES.get(word)).filter(Boolean),
+  );
+  const rules = RULES.filter(([id, group]) =>
+    words.some((word) => word === id || groups[word]?.includes(group)),
+  );
+  const unknown = words.filter(
+    (word) =>
+      !groups[word] &&
+      !RULES.some(([id]) => id === word) &&
+      !languageOf(`x.${word}`) &&
+      !RULES_LANGUAGES.has(word),
+  );
+  if (unknown.length)
+    throw new No(
+      `"${unknown[0]}" is neither a language nor a group of rules. Groups: ${Object.keys(groups).join(", ")}.`,
+    );
   return { rules: new Set(rules.length ? rules : RULES), languages: languages.size ? languages : undefined };
 }
-const RULES_LANGUAGES = new Map(["js", "ts", "py", "go", "rs", "java", "kt", "cs", "c", "cpp", "rb", "php", "swift", "scala", "sh", "sql", "sol", "ex", "lua", "dart", "html", "xml", "json"].flatMap((id) => [[id, id], [languageName(id).toLowerCase(), id]]));
+const RULES_LANGUAGES = new Map(
+  [
+    "js",
+    "ts",
+    "py",
+    "go",
+    "rs",
+    "java",
+    "kt",
+    "cs",
+    "c",
+    "cpp",
+    "rb",
+    "php",
+    "swift",
+    "scala",
+    "sh",
+    "sql",
+    "sol",
+    "ex",
+    "lua",
+    "dart",
+    "html",
+    "xml",
+    "json",
+  ].flatMap((id) => [
+    [id, id],
+    [languageName(id).toLowerCase(), id],
+  ]),
+);
 
 const minimum = (severity) => {
   if (!severity) return 0;
@@ -883,35 +1297,69 @@ async function scanCode(ctx, { path = ".", only, severity }) {
   const looked = new Map(); // language -> files
   const hits = [];
   let [silenced, minified] = [0, 0];
-  const wants = (language, name) => (languages ? languages.has(language) || languages.has(familyOf(language)) : isProgram(language) || language === "xml" || /manifest[\w.]{0,20}\.json$/.test(name));
+  const wants = (language, name) =>
+    languages
+      ? languages.has(language) || languages.has(familyOf(language))
+      : isProgram(language) || language === "xml" || /manifest[\w.]{0,20}\.json$/.test(name);
   for await (const source of sourcesIn(ctx, path, { seen, wants })) {
     if (isMinified(source.text)) {
       minified++;
       continue;
     }
     looked.set(source.language, (looked.get(source.language) ?? 0) + 1);
-    for (const hit of await lookInto(source, rulesOf(source.language).filter((rule) => rules.has(rule)), breathe)) {
+    for (const hit of await lookInto(
+      source,
+      rulesOf(source.language).filter((rule) => rules.has(rule)),
+      breathe,
+    )) {
       if (hit.silenced) silenced++;
-      else if (hit.level >= least && hits.length < 20_000) hits.push({ ...hit, file: source.name, text: lineOf(source, hit.line, HIDES.has(hit.rule[0]) && hit.text) });
+      else if (hit.level >= least && hits.length < 20_000)
+        hits.push({
+          ...hit,
+          file: source.name,
+          text: lineOf(source, hit.line, HIDES.has(hit.rule[0]) && hit.text),
+        });
     }
   }
   const files = [...looked.values()].reduce((sum, one) => sum + one, 0);
   if (!files) return ["There is no source code here that these rules know.", ...leftOut(seen)].join("\n");
-  const langs = [...looked].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([language, one]) => `${languageName(language)} ${one}`).join(", ");
-  const notes = [silenced && `${count(silenced, "place")} marked as reviewed (nosec and the like) left out.`, minified && `${count(minified, "minified file")} skipped.`, ...leftOut(seen)].filter(Boolean);
-  if (!hits.length) return [`Looked at ${count(files, "file")} (${langs}) with ${rules.size} rules: nothing fits${least ? ` at ${severity} or above` : ""}. That does not mean the code is safe: patterns miss logic errors and missing checks.`, ...notes].join("\n");
-  return [`Looked at ${count(files, "file")} (${langs}) with ${rules.size} rules: ${count(hits.length, "place")} fit${hits.length === 1 ? "s" : ""}. ${LEAD}`, "", ...showHits(hits), "", ...notes, "Tests, examples and foreign code rank lower. find_risky_flows shows the paths from input to harm."].join("\n");
+  const langs = [...looked]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([language, one]) => `${languageName(language)} ${one}`)
+    .join(", ");
+  const notes = [
+    silenced && `${count(silenced, "place")} marked as reviewed (nosec and the like) left out.`,
+    minified && `${count(minified, "minified file")} skipped.`,
+    ...leftOut(seen),
+  ].filter(Boolean);
+  if (!hits.length)
+    return [
+      `Looked at ${count(files, "file")} (${langs}) with ${rules.size} rules: nothing fits${least ? ` at ${severity} or above` : ""}. That does not mean the code is safe: patterns miss logic errors and missing checks.`,
+      ...notes,
+    ].join("\n");
+  return [
+    `Looked at ${count(files, "file")} (${langs}) with ${rules.size} rules: ${count(hits.length, "place")} fit${hits.length === 1 ? "s" : ""}. ${LEAD}`,
+    "",
+    ...showHits(hits),
+    "",
+    ...notes,
+    "Tests, examples and foreign code rank lower. find_risky_flows shows the paths from input to harm.",
+  ].join("\n");
 }
 
 /** Judged after the longest lines were cut, so a file of one line is never larger than such a line. */
-const isMinified = (text) => text.length > 1500 && text.length / (text.match(/\n/g)?.length || 1) > (text.length < 5000 ? 500 : 300);
+const isMinified = (text) =>
+  text.length > 1500 && text.length / (text.match(/\n/g)?.length || 1) > (text.length < 5000 ? 500 : 300);
 
 /** Places grouped by rule, the most dangerous first, and the rest as numbers. */
 function showHits(hits) {
   const groups = new Map();
   for (const hit of hits) groups.set(hit.rule, [...(groups.get(hit.rule) ?? []), hit]);
   const weigh = (hit) => hit.level * 10 + (hit.input ? (hit.input.direct ? 4 : 3) : 0) - (hit.place ? 2 : 0);
-  const sorted = [...groups.values()].map((list) => list.sort((a, b) => weigh(b) - weigh(a))).sort((a, b) => weigh(b[0]) - weigh(a[0]) || a.length - b.length);
+  const sorted = [...groups.values()]
+    .map((list) => list.sort((a, b) => weigh(b) - weigh(a)))
+    .sort((a, b) => weigh(b[0]) - weigh(a[0]) || a.length - b.length);
   const rows = [];
   const rest = [];
   let left = PLACES_SHOWN;
@@ -925,28 +1373,46 @@ function showHits(hits) {
     }
     left -= shown.length;
     rows.push(`[${level}] ${id} (CWE-${cwe}): ${why}. ${fix}.`);
-    for (const { file, line, text, input, place, level: own } of shown) rows.push(`  ${LEVELS[own] === level ? "" : `(${LEVELS[own]}) `}${file}:${line}  ${text}${input ? `  <- ${inputNote(input, line)}` : ""}${place ? `  [${place}]` : ""}`);
-    if (list.length > shown.length) rows.push(`  and ${list.length - shown.length} more: ${[...new Set(list.slice(shown.length).map(({ file, line }) => `${file}:${line}`))].slice(0, 4).join(", ")}${list.length - shown.length > 4 ? ", …" : ""}`);
+    for (const { file, line, text, input, place, level: own } of shown)
+      rows.push(
+        `  ${LEVELS[own] === level ? "" : `(${LEVELS[own]}) `}${file}:${line}  ${text}${input ? `  <- ${inputNote(input, line)}` : ""}${place ? `  [${place}]` : ""}`,
+      );
+    if (list.length > shown.length)
+      rows.push(
+        `  and ${list.length - shown.length} more: ${[...new Set(list.slice(shown.length).map(({ file, line }) => `${file}:${line}`))].slice(0, 4).join(", ")}${list.length - shown.length > 4 ? ", …" : ""}`,
+      );
   }
-  if (rest.length) rows.push(`Not shown, by rule: ${rest.join(", ")}. Ask for a subfolder${rest.some((one) => RULES.some(([id]) => one.startsWith(`${id} `))) ? ', or name a rule in "only",' : ""} to see them.`);
+  if (rest.length)
+    rows.push(
+      `Not shown, by rule: ${rest.join(", ")}. Ask for a subfolder${rest.some((one) => RULES.some(([id]) => one.startsWith(`${id} `))) ? ', or name a rule in "only",' : ""} to see them.`,
+    );
   return rows;
 }
 
-const inputNote = ({ direct, name, line, typed, checked }, at) => `${typed ? "typed by who runs it" : "user input"}${direct ? "" : ` in ${oneLine(name, 40)}`}${line === at ? "" : ` from line ${line}`}${checked ? `, looked at in line ${checked}` : ""}`;
+const inputNote = ({ direct, name, line, typed, checked }, at) =>
+  `${typed ? "typed by who runs it" : "user input"}${direct ? "" : ` in ${oneLine(name, 40)}`}${line === at ? "" : ` from line ${line}`}${checked ? `, looked at in line ${checked}` : ""}`;
 
 // --------------------------------------------------------------- flows
 
 const FLOW_RULES = RULES.filter(([, , , , , , , , more]) => more?.flow !== undefined);
 const FLOW_LANGUAGES = new Set(["js", "py", "php", "java", "kt", "go", "rb", "cs"]);
-const FLOW_LIMITS = "Only names inside one file are followed, through simple statements. Paths through other functions and files are missed, and whether a check in between is good enough is for you to judge.";
+const FLOW_LIMITS =
+  "Only names inside one file are followed, through simple statements. Paths through other functions and files are missed, and whether a check in between is good enough is for you to judge.";
 
 /** A statement that is built in one line and run in another is one path: the first tells what is wrong, the second where it ends. */
 function joinSteps(hits) {
   const joined = [];
   for (const hit of hits.toSorted((a, b) => a.line - b.line)) {
-    const first = joined.find((one) => one.rule[1] === hit.rule[1] && one.input.line === hit.input.line && one.built < hit.line && hit.input.steps.includes(one.built));
+    const first = joined.find(
+      (one) =>
+        one.rule[1] === hit.rule[1] &&
+        one.input.line === hit.input.line &&
+        one.built < hit.line &&
+        hit.input.steps.includes(one.built),
+    );
     if (!first) joined.push({ ...hit, built: hit.line });
-    else if (first.line === first.built) Object.assign(first, { line: hit.line, input: hit.input, level: Math.max(first.level, hit.level) });
+    else if (first.line === first.built)
+      Object.assign(first, { line: hit.line, input: hit.input, level: Math.max(first.level, hit.level) });
   }
   return joined;
 }
@@ -957,38 +1423,128 @@ async function findFlows(ctx, { path = "." }) {
   const flows = [];
   let typed = 0;
   let files = 0;
-  for await (const source of sourcesIn(ctx, path, { seen, wants: (language) => FLOW_LANGUAGES.has(familyOf(language)) })) {
+  for await (const source of sourcesIn(ctx, path, {
+    seen,
+    wants: (language) => FLOW_LANGUAGES.has(familyOf(language)),
+  })) {
     if (isMinified(source.text)) continue;
     files++;
     if (!(await trailOf(source, breathe)).hasInput) continue;
-    const hits = (await lookInto(source, rulesOf(source.language).filter((rule) => FLOW_RULES.includes(rule)), breathe)).filter(({ input, silenced }) => input && !silenced);
+    const hits = (
+      await lookInto(
+        source,
+        rulesOf(source.language).filter((rule) => FLOW_RULES.includes(rule)),
+        breathe,
+      )
+    ).filter(({ input, silenced }) => input && !silenced);
     const sent = hits.filter(({ input }) => !input.typed);
     typed += hits.length - sent.length;
-    flows.push(...joinSteps(sent).map((hit) => ({ ...hit, file: source.name, steps: [...new Set([...hit.input.steps, hit.line])].map((line) => [line, lineOf(source, line)]) })));
+    flows.push(
+      ...joinSteps(sent).map((hit) => ({
+        ...hit,
+        file: source.name,
+        steps: [...new Set([...hit.input.steps, hit.line])].map((line) => [line, lineOf(source, line)]),
+      })),
+    );
   }
-  if (!files) return ["There is no JavaScript, TypeScript, Python, PHP, Java, Kotlin, Go, Ruby or C# here.", ...leftOut(seen)].join("\n");
-  const byHand = typed ? `${count(typed, "more path")} start${typed === 1 ? "s" : ""} at the command line, where the person who types is the one who would be harmed.` : undefined;
-  if (!flows.length) return [`No path from user input to a dangerous call found in ${count(files, "file")}.`, FLOW_LIMITS, byHand, ...leftOut(seen)].filter(Boolean).join("\n");
-  flows.sort((a, b) => b.level - a.level || Boolean(a.place) - Boolean(b.place) || Boolean(a.input.checked) - Boolean(b.input.checked) || (a.file < b.file ? -1 : 1));
+  if (!files)
+    return [
+      "There is no JavaScript, TypeScript, Python, PHP, Java, Kotlin, Go, Ruby or C# here.",
+      ...leftOut(seen),
+    ].join("\n");
+  const byHand = typed
+    ? `${count(typed, "more path")} start${typed === 1 ? "s" : ""} at the command line, where the person who types is the one who would be harmed.`
+    : undefined;
+  if (!flows.length)
+    return [
+      `No path from user input to a dangerous call found in ${count(files, "file")}.`,
+      FLOW_LIMITS,
+      byHand,
+      ...leftOut(seen),
+    ]
+      .filter(Boolean)
+      .join("\n");
+  flows.sort(
+    (a, b) =>
+      b.level - a.level ||
+      Boolean(a.place) - Boolean(b.place) ||
+      Boolean(a.input.checked) - Boolean(b.input.checked) ||
+      (a.file < b.file ? -1 : 1),
+  );
   const shown = flows.slice(0, 30);
   const rows = shown.flatMap(({ rule: [id, , , , cwe], file, level, steps, input, place, line }, n) => [
     `${n + 1}. [${LEVELS[level]}] ${id} (CWE-${cwe}) ${file}:${line}${place ? ` [${place}]` : ""}`,
-    ...steps.map(([at, text], i) => `   ${String(at).padStart(5)}  ${text}${at === line ? "  <- danger" : i === 0 ? "  <- input" : ""}`),
-    ...(input.checked && input.checked !== line ? [`   Line ${input.checked} looks at the value first. Is that check complete?`] : []),
+    ...steps.map(
+      ([at, text], i) =>
+        `   ${String(at).padStart(5)}  ${text}${at === line ? "  <- danger" : i === 0 ? "  <- input" : ""}`,
+    ),
+    ...(input.checked && input.checked !== line
+      ? [`   Line ${input.checked} looks at the value first. Is that check complete?`]
+      : []),
   ]);
-  const reasons = [...new Set(shown.map(({ rule }) => rule))].map(([id, , , , , , why, fix]) => `${id}: ${why}. ${fix}.`);
-  return [`${count(flows.length, "path")} from user input to a dangerous call in ${count(new Set(flows.map(({ file }) => file)).size, "file")}. Worth reading first. ${LEAD}`, "", cutRows(rows, 9000), ...(flows.length > 30 ? [`… and ${flows.length - 30} more. Ask for a subfolder.`] : []), "", ...reasons, "", FLOW_LIMITS, byHand, ...leftOut(seen)].filter((row) => row !== undefined).join("\n");
+  const reasons = [...new Set(shown.map(({ rule }) => rule))].map(
+    ([id, , , , , , why, fix]) => `${id}: ${why}. ${fix}.`,
+  );
+  return [
+    `${count(flows.length, "path")} from user input to a dangerous call in ${count(new Set(flows.map(({ file }) => file)).size, "file")}. Worth reading first. ${LEAD}`,
+    "",
+    cutRows(rows, 9000),
+    ...(flows.length > 30 ? [`… and ${flows.length - 30} more. Ask for a subfolder.`] : []),
+    "",
+    ...reasons,
+    "",
+    FLOW_LIMITS,
+    byHand,
+    ...leftOut(seen),
+  ]
+    .filter((row) => row !== undefined)
+    .join("\n");
 }
 
 // ------------------------------------------------------------ settings
 
-const SETTINGS_FILES = /\.(?:ya?ml|json|tf|tfvars|hcl|conf|cnf|ini|toml|rules|sql|properties|plist|entitlements|template|nginx)$|(?:^|\/)(?:(?:Docker|Container|Caddy)file[\w.-]{0,60}|[\w.-]{1,60}\.dockerfile|\.env[\w.-]{0,40}|\.htaccess|\.npmrc|\.yarnrc|sshd_config|sudoers|nginx[\w.-]{0,60}|[\w.-]{0,60}requirements[\w.-]{0,60}\.txt|(?:next|vite|webpack|vue|forge)\.config\.[mc]?[jt]s|electron-builder[\w.-]{0,30}\.[jt]s)$|(?:^|\/)sites-(?:available|enabled)\//;
-const KIND_NAMES = { gha: "GitHub Actions", gitlab: "GitLab CI", docker: "Dockerfile", compose: "Compose", helm: "Helm values", k8s: "Kubernetes", tf: "Terraform", sls: "serverless.yml", cfn: "CloudFormation", iam: "IAM policy", ansible: "Ansible", nginx: "nginx", apache: "Apache", caddy: "Caddy", phpini: "php.ini", firebase: "Firebase rules", firebasejson: "Firebase rules", supabase: "Supabase", supabasesql: "SQL", sql: "SQL", spring: "Spring", env: ".env", server: "server settings", dockerd: "Docker daemon", npmrc: ".npmrc", pip: "pip", package: "package.json", next: "Next.js", vite: "build settings", electronbuilder: "Electron builder", plist: "property list" };
+const SETTINGS_FILES =
+  /\.(?:ya?ml|json|tf|tfvars|hcl|conf|cnf|ini|toml|rules|sql|properties|plist|entitlements|template|nginx)$|(?:^|\/)(?:(?:Docker|Container|Caddy)file[\w.-]{0,60}|[\w.-]{1,60}\.dockerfile|\.env[\w.-]{0,40}|\.htaccess|\.npmrc|\.yarnrc|sshd_config|sudoers|nginx[\w.-]{0,60}|[\w.-]{0,60}requirements[\w.-]{0,60}\.txt|(?:next|vite|webpack|vue|forge)\.config\.[mc]?[jt]s|electron-builder[\w.-]{0,30}\.[jt]s)$|(?:^|\/)sites-(?:available|enabled)\//;
+const KIND_NAMES = {
+  gha: "GitHub Actions",
+  gitlab: "GitLab CI",
+  docker: "Dockerfile",
+  compose: "Compose",
+  helm: "Helm values",
+  k8s: "Kubernetes",
+  tf: "Terraform",
+  sls: "serverless.yml",
+  cfn: "CloudFormation",
+  iam: "IAM policy",
+  ansible: "Ansible",
+  nginx: "nginx",
+  apache: "Apache",
+  caddy: "Caddy",
+  phpini: "php.ini",
+  firebase: "Firebase rules",
+  firebasejson: "Firebase rules",
+  supabase: "Supabase",
+  supabasesql: "SQL",
+  sql: "SQL",
+  spring: "Spring",
+  env: ".env",
+  server: "server settings",
+  dockerd: "Docker daemon",
+  npmrc: ".npmrc",
+  pip: "pip",
+  package: "package.json",
+  next: "Next.js",
+  vite: "build settings",
+  electronbuilder: "Electron builder",
+  plist: "property list",
+};
 
 /** Whether a line of a workflow belongs to a script, not to env: or with:. */
 function inScript(source, at) {
   if (/^\s{0,100}-?\s{0,3}(?:run|script)\s{0,3}:/.test(source.lines.text(source.lineAt(at)))) return true;
-  const key = linesAround(source, at).find(({ head }) => /^(?:-\s{1,3})?[\w-]{1,60}:\s{0,3}(?:[|>][+-]?\d?)?$/.test(head));
+  const key = linesAround(source, at).find(({ head }) =>
+    /^(?:-\s{1,3})?[\w-]{1,60}:\s{0,3}(?:[|>][+-]?\d?)?$/.test(head),
+  );
   return Boolean(key && /^(?:-\s{1,3})?(?:run|script):/.test(key.head));
 }
 
@@ -996,16 +1552,25 @@ function inScript(source, at) {
 function blockAround(source, at) {
   const heads = source.language === "yaml" ? linesAround(source, at) : headsAround(source, at);
   const [first] = heads;
-  if (first?.open !== undefined) return { heads, text: source.code.slice(first.open, Math.min(first.end, first.open + 6000)) };
+  if (first?.open !== undefined)
+    return { heads, text: source.code.slice(first.open, Math.min(first.end, first.open + 6000)) };
   const line = source.lineAt(at);
-  return { heads, text: source.code.slice(source.lines.start(Math.max(1, line - 6)), source.lines.start(line + 7)) };
+  return {
+    heads,
+    text: source.code.slice(source.lines.start(Math.max(1, line - 6)), source.lines.start(line + 7)),
+  };
 }
 
 /** One entry of a YAML list: its line and the deeper ones below it. */
 function itemAt({ lines, code }, line) {
   const depth = lines.text(line).search(/\S/);
   let last = line;
-  while (last < lines.count && last - line < 60 && (!lines.text(last + 1).trim() || lines.text(last + 1).search(/\S/) > depth)) last++;
+  while (
+    last < lines.count &&
+    last - line < 60 &&
+    (!lines.text(last + 1).trim() || lines.text(last + 1).search(/\S/) > depth)
+  )
+    last++;
   return code.slice(lines.start(line), lines.start(last + 1));
 }
 
@@ -1019,21 +1584,58 @@ export async function lookIntoSettings(source, rule, breathe) {
     hits = more.last ? hits.slice(-1) : hits.slice(0, 1);
     if (!hits.length || more.absent.test(more.last ? code.slice(hits[0].index) : code)) return [];
   }
-  const stages = more.stage ? new Set([...code.matchAll(/^FROM\s[^\n]{1,300}\sAS\s{1,9}([\w.-]{1,100})/gim)].map(([, name]) => name.toLowerCase())) : undefined;
+  const stages = more.stage
+    ? new Set(
+        [...code.matchAll(/^FROM\s[^\n]{1,300}\sAS\s{1,9}([\w.-]{1,100})/gim)].map(([, name]) =>
+          name.toLowerCase(),
+        ),
+      )
+    : undefined;
   return hits.flatMap((hit) => {
     const at = hit.index + hit[0].search(/\S/);
     if (markAt(source.marks, at)?.[2] || (more.run && !inScript(source, at))) return [];
-    if (stages?.has(hit[0].replace(/^FROM\s{1,9}(?:--platform=\S{1,60}\s{1,9})?/i, "").trim().toLowerCase())) return [];
+    if (
+      stages?.has(
+        hit[0]
+          .replace(/^FROM\s{1,9}(?:--platform=\S{1,60}\s{1,9})?/i, "")
+          .trim()
+          .toLowerCase(),
+      )
+    )
+      return [];
     const line = source.lineAt(at);
     if (more.with || more.without || more.inside || more.outside) {
       const { heads, text } = more.around || more.inside || more.outside ? blockAround(source, at) : {};
-      const window = more.around ? text : more.item ? itemAt(source, line) : source.code.slice(source.lines.start(Math.max(1, line - (more.back ?? 0))), Math.max(hit.index + hit[0].length, source.lines.start(line + (more.lines ?? 0) + 1)));
+      const window = more.around
+        ? text
+        : more.item
+          ? itemAt(source, line)
+          : source.code.slice(
+              source.lines.start(Math.max(1, line - (more.back ?? 0))),
+              Math.max(hit.index + hit[0].length, source.lines.start(line + (more.lines ?? 0) + 1)),
+            );
       const names = heads?.map(({ head }) => head).join("\n");
-      if ((more.with && !more.with.test(window)) || more.without?.test(window) || (more.inside && !more.inside.test(names)) || (more.outside && (more.outside.test(names) || /\btype\s{0,20}=\s{0,3}"egress"/.test(text)))) return [];
+      if (
+        (more.with && !more.with.test(window)) ||
+        more.without?.test(window) ||
+        (more.inside && !more.inside.test(names)) ||
+        (more.outside && (more.outside.test(names) || /\btype\s{0,20}=\s{0,3}"egress"/.test(text)))
+      )
+        return [];
     }
     const place = source.place;
-    const level = LEVELS.indexOf(severity) - (place === "test" || place === "example" || place === "vendored" ? 2 : 0);
-    return [{ rule, line, level: Math.max(0, level), place, text: lineOf(source, line, more.hides && hit[0]), silenced: REVIEWED.test(source.lines.text(line)) || REVIEWED.test(source.lines.text(line - 1)) }];
+    const level =
+      LEVELS.indexOf(severity) - (place === "test" || place === "example" || place === "vendored" ? 2 : 0);
+    return [
+      {
+        rule,
+        line,
+        level: Math.max(0, level),
+        place,
+        text: lineOf(source, line, more.hides && hit[0]),
+        silenced: REVIEWED.test(source.lines.text(line)) || REVIEWED.test(source.lines.text(line - 1)),
+      },
+    ];
   });
 }
 
@@ -1043,7 +1645,11 @@ async function checkConfig(ctx, { path = "." }) {
   const kinds = new Map(); // kind -> files
   const hits = [];
   let silenced = 0;
-  for await (const file of sourcesIn(ctx, path, { seen, wants: (_, name) => SETTINGS_FILES.test(name), max: 600_000 })) {
+  for await (const file of sourcesIn(ctx, path, {
+    seen,
+    wants: (_, name) => SETTINGS_FILES.test(name),
+    max: 600_000,
+  })) {
     const own = KINDS.filter(([, , is]) => is(file.name, file.text));
     for (const [kind] of own) kinds.set(KIND_NAMES[kind], (kinds.get(KIND_NAMES[kind]) ?? 0) + 1);
     const read = new Map(); // language -> the file read with its comments
@@ -1051,23 +1657,48 @@ async function checkConfig(ctx, { path = "." }) {
       const kind = own.find(([name]) => rule[2].split(" ").includes(name));
       if (!kind || file.text.search(rule[5]) < 0) continue;
       if (!read.has(kind[1])) read.set(kind[1], new Source(file.name, file.text, kind[1]));
-      for (const hit of await lookIntoSettings(read.get(kind[1]), rule, breathe)) hit.silenced ? silenced++ : hits.push({ ...hit, file: file.name });
+      for (const hit of await lookIntoSettings(read.get(kind[1]), rule, breathe))
+        hit.silenced ? silenced++ : hits.push({ ...hit, file: file.name });
     }
     await breathe();
   }
-  if (!kinds.size) return ["There are no settings files here that these rules know.", ...leftOut(seen)].join("\n");
-  const what = [...kinds].sort((a, b) => b[1] - a[1]).map(([kind, files]) => `${kind} ${files}`).join(", ");
-  const notes = [silenced && `${count(silenced, "place")} marked as reviewed left out.`, ...leftOut(seen)].filter(Boolean);
-  if (!hits.length) return [`Looked at settings files (${what}) with ${CONFIG_RULES.length} rules: nothing fits.`, ...notes].join("\n");
-  return [`Looked at settings files (${what}) with ${CONFIG_RULES.length} rules: ${count(hits.length, "place")} fit${hits.length === 1 ? "s" : ""}. Check each against how it is really used.`, "", ...showHits(hits), "", ...notes].join("\n").trimEnd();
+  if (!kinds.size)
+    return ["There are no settings files here that these rules know.", ...leftOut(seen)].join("\n");
+  const what = [...kinds]
+    .sort((a, b) => b[1] - a[1])
+    .map(([kind, files]) => `${kind} ${files}`)
+    .join(", ");
+  const notes = [
+    silenced && `${count(silenced, "place")} marked as reviewed left out.`,
+    ...leftOut(seen),
+  ].filter(Boolean);
+  if (!hits.length)
+    return [
+      `Looked at settings files (${what}) with ${CONFIG_RULES.length} rules: nothing fits.`,
+      ...notes,
+    ].join("\n");
+  return [
+    `Looked at settings files (${what}) with ${CONFIG_RULES.length} rules: ${count(hits.length, "place")} fit${hits.length === 1 ? "s" : ""}. Check each against how it is really used.`,
+    "",
+    ...showHits(hits),
+    "",
+    ...notes,
+  ]
+    .join("\n")
+    .trimEnd();
 }
 
 // ------------------------------------------------------------- secrets
 
 const MARKS = [...new Set(SECRETS.flatMap(([, , marks]) => marks))].sort((a, b) => b.length - a.length);
-const SECRET_MARKS = new RegExp(MARKS.map((mark) => mark.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")).join("|"), "g");
-const SECRET_NAMES = /passw|passphrase|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|credential/i;
-const IS_LOCK = /(?:^|\/)(?:[\w.-]{0,60}[.-]lock(?:\.\w{1,5})?|package-lock\.json|npm-shrinkwrap\.json|go\.sum|[\w.-]{0,60}\.sum)$/;
+const SECRET_MARKS = new RegExp(
+  MARKS.map((mark) => mark.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")).join("|"),
+  "g",
+);
+const SECRET_NAMES =
+  /passw|passphrase|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|credential/i;
+const IS_LOCK =
+  /(?:^|\/)(?:[\w.-]{0,60}[.-]lock(?:\.\w{1,5})?|package-lock\.json|npm-shrinkwrap\.json|go\.sum|[\w.-]{0,60}\.sum)$/;
 const SETTINGS = new Set(["ini", "yaml", "toml", "docker", "tf", "make", ""]);
 
 /** How many bits one character of a text carries: about 1 for "aaaa", 4 for hex, 5 to 6 for random letters. */
@@ -1081,21 +1712,46 @@ const RISING = /0123456|1234567|abcdefg|bcdefgh|ABCDEFG|qwerty|(.)\1{5}|(..)\2{4
 const isMadeUp = (given) => {
   const value = given.replace(/^A{20,}/, ""); // tokens of Twitter begin so
   const body = value.replace(/^[A-Za-z-]{2,12}[_.-]/, "").slice(0, 300);
-  return /example|xxxx|your[_-]?|placeholder|\.{3}|\*{3}|fake|dummy|sample|changeme|redacted|notreal|not_real/i.test(value) || RISING.test(value) || randomness(body) < Math.min(3.1, Math.log2(body.length) * 0.72);
+  return (
+    /example|xxxx|your[_-]?|placeholder|\.{3}|\*{3}|fake|dummy|sample|changeme|redacted|notreal|not_real/i.test(
+      value,
+    ) ||
+    RISING.test(value) ||
+    randomness(body) < Math.min(3.1, Math.log2(body.length) * 0.72)
+  );
 };
 
 const kindsIn = (value) => [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((kind) => kind.test(value)).length;
 /** Something that stands where a secret will go. "MyPassword2024!" is a bad password, and still a real one. */
-const isPlaceholder = (value) => PLACEHOLDER.test(value) || (WEAK_WORD.test(value) && (kindsIn(value) < 3 || value.length > 40));
+const isPlaceholder = (value) =>
+  PLACEHOLDER.test(value) || (WEAK_WORD.test(value) && (kindsIn(value) < 3 || value.length > 40));
 
 /** Whether a value after a name such as "password" is a real one. */
 function isRealValue(name, value) {
-  if (NOT_SECRET_NAME.test(name) || isPlaceholder(value) || RISING.test(value) || /hash|digest|checksum|etag|\bsha/i.test(name)) return false;
-  if (/^(?:https?:|file:|data:|\/|\.{1,2}\/|~\/|\w:\\|@|#|--?[a-z])|\.(?:json|pem|key|txt|ya?ml|js|ts|py|env|html|png)$/i.test(value)) return false;
-  if (/^[a-z]{1,30}(?:[-_./: ][a-z]{1,30}){0,8}$/i.test(value) || /^[a-z]{1,30}(?:[A-Z][a-z]{1,30}){0,6}$/.test(value) || /^[\w$]{1,60}(?:\.[\w$]{1,60}){1,6}(?:\(.{0,100}\))?$/.test(value)) return false; // words, not a secret
+  if (
+    NOT_SECRET_NAME.test(name) ||
+    isPlaceholder(value) ||
+    RISING.test(value) ||
+    /hash|digest|checksum|etag|\bsha/i.test(name)
+  )
+    return false;
+  if (
+    /^(?:https?:|file:|data:|\/|\.{1,2}\/|~\/|\w:\\|@|#|--?[a-z])|\.(?:json|pem|key|txt|ya?ml|js|ts|py|env|html|png)$/i.test(
+      value,
+    )
+  )
+    return false;
+  if (
+    /^[a-z]{1,30}(?:[-_./: ][a-z]{1,30}){0,8}$/i.test(value) ||
+    /^[a-z]{1,30}(?:[A-Z][a-z]{1,30}){0,6}$/.test(value) ||
+    /^[\w$]{1,60}(?:\.[\w$]{1,60}){1,6}(?:\(.{0,100}\))?$/.test(value)
+  )
+    return false; // words, not a secret
   const kinds = kindsIn(value);
   if (/passw|pwd|passphrase/i.test(name)) return kinds >= 2 && randomness(value) > 2.5;
-  return value.length >= 12 && kinds >= 2 && /\d/.test(value) && randomness(value) > (value.length < 20 ? 3 : 3.4);
+  return (
+    value.length >= 12 && kinds >= 2 && /\d/.test(value) && randomness(value) > (value.length < 20 ? 3 : 3.4)
+  );
 }
 
 /** Secrets in a text: [{ kind, severity, value, at, note }], and where the made-up ones are. */
@@ -1103,7 +1759,8 @@ export function secretsIn(text, { language = "", name = "" } = {}) {
   const found = [];
   const madeUp = [];
   const judged = []; // [start, end] of what a pattern has dealt with
-  const isNew = (at, length) => !judged.some(([start, end]) => at < end && start < at + length) && judged.push([at, at + length]);
+  const isNew = (at, length) =>
+    !judged.some(([start, end]) => at < end && start < at + length) && judged.push([at, at + length]);
   const present = [...new Set(text.match(SECRET_MARKS))];
   for (const [kind, severity, marks, shape] of SECRETS) {
     if (marks.length && !marks.some((mark) => present.some((one) => one.includes(mark)))) continue;
@@ -1113,15 +1770,29 @@ export function secretsIn(text, { language = "", name = "" } = {}) {
       if (!value || !isNew(at, value.length)) continue;
       const isKey = value.startsWith("-----BEGIN");
       const isLogin = /^(?:Login|Password|Netrc|Ansible|Package)/.test(kind);
-      if (!isKey && (isLogin ? isPlaceholder(value) || /^(?:[a-z]{1,40}|[A-Z]{1,40}|[A-Z]?[a-z]{1,40}(?:[A-Z][a-z]{2,40}){0,6})$/.test(value) || /@(?:example|host|localhost|127\.)/.test(hit[0]) && value.length < 12 : isMadeUp(value))) {
+      if (
+        !isKey &&
+        (isLogin
+          ? isPlaceholder(value) ||
+            /^(?:[a-z]{1,40}|[A-Z]{1,40}|[A-Z]?[a-z]{1,40}(?:[A-Z][a-z]{2,40}){0,6})$/.test(value) ||
+            (/@(?:example|host|localhost|127\.)/.test(hit[0]) && value.length < 12)
+          : isMadeUp(value))
+      ) {
         madeUp.push(at);
         continue;
       }
-      if (kind === "JSON Web Token" && /John Doe|"sub":"1234567890"/.test(Buffer.from(value.split(".")[1], "base64url").toString("latin1"))) {
+      if (
+        kind === "JSON Web Token" &&
+        /John Doe|"sub":"1234567890"/.test(Buffer.from(value.split(".")[1], "base64url").toString("latin1"))
+      ) {
         madeUp.push(at); // the token of every tutorial
         continue;
       }
-      if (kind === "AWS secret key" && (/^[a-f0-9]{40}$/.test(value) || !/[A-Z]/.test(value) || !/\d/.test(value))) continue;
+      if (
+        kind === "AWS secret key" &&
+        (/^[a-f0-9]{40}$/.test(value) || !/[A-Z]/.test(value) || !/\d/.test(value))
+      )
+        continue;
       found.push({ kind, severity, value, at, note: kind === "JSON Web Token" ? tokenNote(value) : "" });
       if (found.length > 500) return { found, madeUp };
     }
@@ -1132,12 +1803,19 @@ export function secretsIn(text, { language = "", name = "" } = {}) {
     const at = index + whole.lastIndexOf(value);
     const [before] = text.slice(Math.max(0, index - 40), index).match(/[\w./-]{0,40}$/);
     const label = before + whole.match(/^[\w-]{1,40}/)[0];
-    if (label.includes("/") || (bare !== undefined && !SETTINGS.has(language)) || !isNew(at, value.length)) continue;
+    if (label.includes("/") || (bare !== undefined && !SETTINGS.has(language)) || !isNew(at, value.length))
+      continue;
     if (!isRealValue(label, value)) {
       if (isPlaceholder(value)) madeUp.push(at);
       continue;
     }
-    found.push({ kind: `Value of ${oneLine(label, 40)}`, severity: /passw|pwd|secret|private/i.test(label) ? "high" : "medium", value, at, note: "" });
+    found.push({
+      kind: `Value of ${oneLine(label, 40)}`,
+      severity: /passw|pwd|secret|private/i.test(label) ? "high" : "medium",
+      value,
+      at,
+      note: "",
+    });
     if (found.length > 500) break;
   }
   return { found, madeUp };
@@ -1147,7 +1825,16 @@ export function secretsIn(text, { language = "", name = "" } = {}) {
 function tokenNote(value) {
   try {
     const { exp, iss } = JSON.parse(Buffer.from(value.split(".")[1], "base64url").toString("utf8"));
-    return [Number.isFinite(exp) ? (exp * 1000 < Date.now() ? `expired ${new Date(exp * 1000).toISOString().slice(0, 10)}` : `valid until ${new Date(Math.min(exp * 1000, 8e15)).toISOString().slice(0, 10)}`) : "never expires", iss && `from ${oneLine(String(iss), 40)}`].filter(Boolean).join(", ");
+    return [
+      Number.isFinite(exp)
+        ? exp * 1000 < Date.now()
+          ? `expired ${new Date(exp * 1000).toISOString().slice(0, 10)}`
+          : `valid until ${new Date(Math.min(exp * 1000, 8e15)).toISOString().slice(0, 10)}`
+        : "never expires",
+      iss && `from ${oneLine(String(iss), 40)}`,
+    ]
+      .filter(Boolean)
+      .join(", ");
   } catch {
     return "";
   }
@@ -1157,21 +1844,33 @@ function tokenNote(value) {
 async function gitStates(ctx, names) {
   const states = new Map();
   // Only names that mean nothing to a shell or to git are ever put into the command.
-  const plain = [...new Set(names)].filter((name) => /^[\w.][\w./@+=-]{0,250}$/.test(name) && !name.includes("..")).slice(0, 60);
+  const plain = [...new Set(names)]
+    .filter((name) => /^[\w.][\w./@+=-]{0,250}$/.test(name) && !name.includes(".."))
+    .slice(0, 60);
   if (!plain.length) return states;
   const list = plain.map((name) => `'${name}'`).join(" ");
-  const answer = await ctx.run(`git -c core.fsmonitor=false ls-files -- ${list} && echo :: && git -c core.fsmonitor=false check-ignore -- ${list}`, { timeoutMs: 20_000 }).catch(() => undefined);
+  const answer = await ctx
+    .run(
+      `git -c core.fsmonitor=false ls-files -- ${list} && echo :: && git -c core.fsmonitor=false check-ignore -- ${list}`,
+      { timeoutMs: 20_000 },
+    )
+    .catch(() => undefined);
   const [tracked, ignored] = (answer?.stdout ?? "").split(/^::$/m).map((part) => new Set(part.split("\n")));
   if (!ignored) return states; // no git here, or no way to ask
-  for (const name of plain) states.set(name, tracked.has(name) ? "in git" : ignored.has(name) ? "ignored by git" : "not in git yet");
+  for (const name of plain)
+    states.set(name, tracked.has(name) ? "in git" : ignored.has(name) ? "ignored by git" : "not in git yet");
   return states;
 }
 
 const HISTORY = 400; // commits
 /** Short marks say little alone, so there has to be a token behind them. */
 const token = (mark) => `${mark}[A-Za-z0-9_-]${"[A-Za-z0-9_.-]".repeat(11)}`;
-const SHORT_MARKS = MARKS.filter((mark) => mark.length <= 3 && /^[\w:.-]+$/.test(mark) && !["eyJ", "00D"].includes(mark)).map((mark) => token(mark.replace(".", "[.]")));
-const HISTORY_MARKS = MARKS.filter((mark) => mark.length > 3 && !/["'\\]|^(?:Basic|Bearer|bearer|secret|Secret|SECRET)/.test(mark)).map((mark) => mark.replace(/[.$*+?()[\]{}|]/g, "[$&]").replaceAll("/", "\\/"));
+const SHORT_MARKS = MARKS.filter(
+  (mark) => mark.length <= 3 && /^[\w:.-]+$/.test(mark) && !["eyJ", "00D"].includes(mark),
+).map((mark) => token(mark.replace(".", "[.]")));
+const HISTORY_MARKS = MARKS.filter(
+  (mark) => mark.length > 3 && !/["'\\]|^(?:Basic|Bearer|bearer|secret|Secret|SECRET)/.test(mark),
+).map((mark) => mark.replace(/[.$*+?()[\]{}|]/g, "[$&]").replaceAll("/", "\\/"));
 /**
  * The newest changes of all branches, reduced by awk to lines that may hold a
  * secret, because the engine returns at most a megabyte. The command is fixed.
@@ -1183,22 +1882,36 @@ const HISTORY_COMMAND = `env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none git --n
 /** Secrets that were written into earlier commits. */
 async function historySecrets(ctx, current) {
   const { exitCode, stdout, stderr } = await ctx.run(HISTORY_COMMAND, { timeoutMs: 100_000 });
-  if (!stdout && exitCode) throw new No(`The git history cannot be read here: ${oneLine(stderr || `git ended with ${exitCode}`, 200)}`);
+  if (!stdout && exitCode)
+    throw new No(
+      `The git history cannot be read here: ${oneLine(stderr || `git ended with ${exitCode}`, 200)}`,
+    );
   const known = new Set(current.map(({ value }) => value));
   const found = new Map(); // value -> where it was first seen, which is the newest commit
   const breathe = pauser(ctx.signal);
   let lines = 0;
   for (const row of stdout.split("\n")) {
-    const [commit, name, text] = [row.slice(0, row.indexOf("\t")), ...row.slice(row.indexOf("\t") + 1).split("\t", 1), row.split("\t").slice(2).join("\t")];
+    const [commit, name, text] = [
+      row.slice(0, row.indexOf("\t")),
+      ...row.slice(row.indexOf("\t") + 1).split("\t", 1),
+      row.split("\t").slice(2).join("\t"),
+    ];
     if (!text) continue;
     lines++;
-    for (const secret of secretsIn(text, { language: languageOf(name) ?? "", name }).found) if (!known.has(secret.value) && !found.has(secret.value)) found.set(secret.value, { ...secret, commit, file: name, place: placeOf(name) });
+    for (const secret of secretsIn(text, { language: languageOf(name) ?? "", name }).found)
+      if (!known.has(secret.value) && !found.has(secret.value))
+        found.set(secret.value, { ...secret, commit, file: name, place: placeOf(name) });
     await breathe();
   }
-  return { found: [...found.values()], isCut: stdout.length >= 899_000 || /^fatal:/m.test(stderr ?? ""), lines };
+  return {
+    found: [...found.values()],
+    isCut: stdout.length >= 899_000 || /^fatal:/m.test(stderr ?? ""),
+    lines,
+  };
 }
 
-const secretRow = ({ kind, value, file, line, commit, note, state, place, also }) => `  ${file}${line ? `:${line}` : ""}  ${kind}${value.startsWith("-----") ? "" : `, ${value.slice(0, 4)}… (${value.length} characters)`}${note ? `, ${note}` : ""}${commit ? `, commit ${commit}` : state ? `, ${state}` : ""}${place ? `  [${place}]` : ""}${also?.length ? `, also ${also.slice(0, 2).join(", ")}${also.length > 2 ? ` and ${also.length - 2} more places` : ""}` : ""}`;
+const secretRow = ({ kind, value, file, line, commit, note, state, place, also }) =>
+  `  ${file}${line ? `:${line}` : ""}  ${kind}${value.startsWith("-----") ? "" : `, ${value.slice(0, 4)}… (${value.length} characters)`}${note ? `, ${note}` : ""}${commit ? `, commit ${commit}` : state ? `, ${state}` : ""}${place ? `  [${place}]` : ""}${also?.length ? `, also ${also.slice(0, 2).join(", ")}${also.length > 2 ? ` and ${also.length - 2} more places` : ""}` : ""}`;
 
 /** The same secret in several places is one secret. */
 function onceEach(secrets) {
@@ -1207,7 +1920,8 @@ function onceEach(secrets) {
     const key = secret.value.startsWith("-----") ? `${secret.file}:${secret.line}` : secret.value;
     const first = known.get(key);
     if (!first) known.set(key, { ...secret, also: [] });
-    else if (first.file !== secret.file || first.line !== secret.line) first.also.push(`${secret.file}:${secret.line}`);
+    else if (first.file !== secret.file || first.line !== secret.line)
+      first.also.push(`${secret.file}:${secret.line}`);
   }
   return [...known.values()];
 }
@@ -1221,38 +1935,79 @@ async function scanSecrets(ctx, { path = ".", history = false }) {
     for (const [from, to, piece] of piecesOf(source.text)) {
       const { found, madeUp: more } = secretsIn(piece, source);
       for (const at of more) if (from + at < to) madeUp.push(`${source.name}:${source.lineAt(from + at)}`);
-      for (const secret of found) if (from + secret.at < to) secrets.push({ ...secret, file: source.name, line: source.lineAt(from + secret.at), place: source.placeAt(from + secret.at) });
+      for (const secret of found)
+        if (from + secret.at < to)
+          secrets.push({
+            ...secret,
+            file: source.name,
+            line: source.lineAt(from + secret.at),
+            place: source.placeAt(from + secret.at),
+          });
       await breathe();
     }
     if (secrets.length > 5000) break;
   }
-  const states = await gitStates(ctx, secrets.map(({ file }) => file));
-  const all = onceEach(secrets.sort((a, b) => Boolean(a.place) - Boolean(b.place))).map((secret) => ({ ...secret, state: states.get(secret.file), level: LEVELS.indexOf(secret.severity) - (secret.place && secret.place !== "generated" ? 2 : 0) }));
+  const states = await gitStates(
+    ctx,
+    secrets.map(({ file }) => file),
+  );
+  const all = onceEach(secrets.sort((a, b) => Boolean(a.place) - Boolean(b.place))).map((secret) => ({
+    ...secret,
+    state: states.get(secret.file),
+    level: LEVELS.indexOf(secret.severity) - (secret.place && secret.place !== "generated" ? 2 : 0),
+  }));
   const rows = [];
   const show = (list, most) => {
-    const sorted = list.sort((a, b) => b.level - a.level || (a.state === "in git" ? 0 : 1) - (b.state === "in git" ? 0 : 1) || (a.file < b.file ? -1 : 1));
+    const sorted = list.sort(
+      (a, b) =>
+        b.level - a.level ||
+        (a.state === "in git" ? 0 : 1) - (b.state === "in git" ? 0 : 1) ||
+        (a.file < b.file ? -1 : 1),
+    );
     const minor = sorted.filter((secret) => secret.place && secret.level < 2); // made for tests, most of them
-    const shown = sorted.filter((secret) => !minor.includes(secret) || minor.indexOf(secret) < 10).slice(0, most);
+    const shown = sorted
+      .filter((secret) => !minor.includes(secret) || minor.indexOf(secret) < 10)
+      .slice(0, most);
     for (const level of [4, 3, 2, 1, 0]) {
       const part = shown.filter((secret) => Math.max(0, secret.level) === level);
       if (part.length) rows.push(`[${LEVELS[level]}]`, ...part.map(secretRow));
     }
-    if (sorted.length > shown.length) rows.push(`… and ${sorted.length - shown.length} more of lower rank. Ask for a subfolder to see them.`);
+    if (sorted.length > shown.length)
+      rows.push(`… and ${sorted.length - shown.length} more of lower rank. Ask for a subfolder to see them.`);
   };
   if (all.length) {
-    rows.push(`${count(all.length, "possible secret")} in ${count(new Set(all.map(({ file }) => file)).size, "file")} of ${seen.read}. Only the beginning is shown.`, "");
+    rows.push(
+      `${count(all.length, "possible secret")} in ${count(new Set(all.map(({ file }) => file)).size, "file")} of ${seen.read}. Only the beginning is shown.`,
+      "",
+    );
     show(all, 40);
   } else rows.push(`No secret found in ${count(seen.read ?? 0, "file")}.`);
   if (history) {
     const { found, isCut, lines } = await historySecrets(ctx, secrets);
-    rows.push("", found.length ? `${count(found.length, "more secret")} only in the git history (newest ${HISTORY} commits of all branches). Who can clone it can read them:` : `Nothing more in the newest ${HISTORY} commits of the git history (${lines} suspicious lines).`);
-    show(found.map((secret) => ({ ...secret, level: LEVELS.indexOf(secret.severity) - (secret.place ? 2 : 0) })), 25);
-    if (isCut) rows.push("Not all of it could be read: it is very large, or this is a partial clone without its older files. Older commits may hold more.");
+    rows.push(
+      "",
+      found.length
+        ? `${count(found.length, "more secret")} only in the git history (newest ${HISTORY} commits of all branches). Who can clone it can read them:`
+        : `Nothing more in the newest ${HISTORY} commits of the git history (${lines} suspicious lines).`,
+    );
+    show(
+      found.map((secret) => ({ ...secret, level: LEVELS.indexOf(secret.severity) - (secret.place ? 2 : 0) })),
+      25,
+    );
+    if (isCut)
+      rows.push(
+        "Not all of it could be read: it is very large, or this is a partial clone without its older files. Older commits may hold more.",
+      );
   }
   // Where they are, because the guess can be wrong.
   const places = [...new Set(madeUp)];
-  if (places.length) rows.push("", `${count(places.length, "value")} left out that look${places.length === 1 ? "s" : ""} like a placeholder or test value: ${places.slice(0, 12).join(", ")}${places.length > 12 ? ` and ${places.length - 12} more` : ""}.`);
-  if (all.some(({ state }) => state === "in git") || history) rows.push("What was committed stays in the history: revoke the key first, then remove it.");
+  if (places.length)
+    rows.push(
+      "",
+      `${count(places.length, "value")} left out that look${places.length === 1 ? "s" : ""} like a placeholder or test value: ${places.slice(0, 12).join(", ")}${places.length > 12 ? ` and ${places.length - 12} more` : ""}.`,
+    );
+  if (all.some(({ state }) => state === "in git") || history)
+    rows.push("What was committed stays in the history: revoke the key first, then remove it.");
   return [...rows, ...leftOut(seen)].join("\n");
 }
 
@@ -1266,19 +2021,31 @@ const CACHED = 4000;
 
 /** The base score of a CVSS 3 vector, as the specification calculates it. */
 function scoreOld(vector) {
-  const has = Object.fromEntries(vector.split("/").slice(1).map((part) => part.split(":")));
+  const has = Object.fromEntries(
+    vector
+      .split("/")
+      .slice(1)
+      .map((part) => part.split(":")),
+  );
   const value = (metric, values) => values[has[metric]];
   const isWide = has.S === "C";
   const impacts = ["C", "I", "A"].map((metric) => value(metric, { H: 0.56, L: 0.22, N: 0 }));
   const base = 1 - impacts.reduce((left, impact) => left * (1 - impact), 1);
   const impact = isWide ? 7.52 * (base - 0.029) - 3.25 * (base - 0.02) ** 15 : 6.42 * base;
-  const ease = 8.22 * value("AV", { N: 0.85, A: 0.62, L: 0.55, P: 0.2 }) * value("AC", { L: 0.77, H: 0.44 }) * value("PR", isWide ? { N: 0.85, L: 0.68, H: 0.5 } : { N: 0.85, L: 0.62, H: 0.27 }) * value("UI", { N: 0.85, R: 0.62 });
+  const ease =
+    8.22 *
+    value("AV", { N: 0.85, A: 0.62, L: 0.55, P: 0.2 }) *
+    value("AC", { L: 0.77, H: 0.44 }) *
+    value("PR", isWide ? { N: 0.85, L: 0.68, H: 0.5 } : { N: 0.85, L: 0.62, H: 0.27 }) *
+    value("UI", { N: 0.85, R: 0.62 });
   const sum = impact <= 0 ? 0 : Math.min(10, isWide ? 1.08 * (impact + ease) : impact + ease);
   return Math.ceil(Math.round(sum * 100_000) / 10_000) / 10;
 }
 
 function severityIn({ database_specific: own, severity = [] }) {
-  const given = String(own?.severity ?? "").toLowerCase().replace("moderate", "medium");
+  const given = String(own?.severity ?? "")
+    .toLowerCase()
+    .replace("moderate", "medium");
   if (LEVELS.includes(given)) return given;
   for (const { type, score } of severity) {
     try {
@@ -1298,7 +2065,18 @@ const shortEntry = (entry) => ({
   gone: Boolean(entry.withdrawn),
   summary: oneLine(String(entry.summary ?? entry.details ?? ""), 140),
   severity: severityIn(entry),
-  affected: (entry.affected ?? []).slice(0, 60).map(({ package: own, ranges, database_specific: more }) => ({ name: own?.name, ecosystem: own?.ecosystem, note: more?.informational, ranges: (ranges ?? []).filter(({ type }) => type !== "GIT").flatMap(({ events = [] }) => events.map((event) => [event.introduced ?? "", event.fixed ?? "", event.last_affected ?? ""])) })),
+  affected: (entry.affected ?? [])
+    .slice(0, 60)
+    .map(({ package: own, ranges, database_specific: more }) => ({
+      name: own?.name,
+      ecosystem: own?.ecosystem,
+      note: more?.informational,
+      ranges: (ranges ?? [])
+        .filter(({ type }) => type !== "GIT")
+        .flatMap(({ events = [] }) =>
+          events.map((event) => [event.introduced ?? "", event.fixed ?? "", event.last_affected ?? ""]),
+        ),
+    })),
 });
 
 /** Which known weaknesses each package has. -> key -> [id], and id -> when it last changed */
@@ -1308,7 +2086,16 @@ async function askForPackages(ctx, packages) {
   for (let i = 0; i < packages.length; i += 1000) {
     let open = packages.slice(i, i + 1000).map((entry) => ({ entry }));
     for (let round = 0; open.length && round < 5; round++) {
-      const { results = [] } = (await ctx.lookUp(`${OSV}/querybatch`, { json: { queries: open.map(({ entry, page }) => ({ package: { ecosystem: entry.ecosystem, name: entry.name }, version: entry.version, ...(page && { page_token: page }) })) } })) ?? {};
+      const { results = [] } =
+        (await ctx.lookUp(`${OSV}/querybatch`, {
+          json: {
+            queries: open.map(({ entry, page }) => ({
+              package: { ecosystem: entry.ecosystem, name: entry.name },
+              version: entry.version,
+              ...(page && { page_token: page }),
+            })),
+          },
+        })) ?? {};
       const next = [];
       for (const [n, { entry }] of open.entries()) {
         for (const { id, modified } of results[n]?.vulns ?? []) {
@@ -1334,21 +2121,35 @@ async function entriesOf(ctx, changed) {
   }
   const entries = new Map();
   const missing = [];
-  for (const [id, modified] of changed) kept[id]?.modified === modified ? entries.set(id, kept[id]) : missing.push(id);
+  for (const [id, modified] of changed)
+    kept[id]?.modified === modified ? entries.set(id, kept[id]) : missing.push(id);
   const asked = missing.slice(0, MOST_DETAILS);
   for (let i = 0; i < asked.length; i += AT_ONCE) {
-    const answers = await Promise.all(asked.slice(i, i + AT_ONCE).map((id) => ctx.lookUp(`${OSV}/vulns/${encodeURIComponent(id)}`)));
+    const answers = await Promise.all(
+      asked.slice(i, i + AT_ONCE).map((id) => ctx.lookUp(`${OSV}/vulns/${encodeURIComponent(id)}`)),
+    );
     // The list and the entry do not always agree on the date. The one of the list is what gets compared next time.
-    for (const answer of answers) if (answer?.id) entries.set(answer.id, { ...shortEntry(answer), modified: changed.get(answer.id) });
+    for (const answer of answers)
+      if (answer?.id) entries.set(answer.id, { ...shortEntry(answer), modified: changed.get(answer.id) });
   }
-  if (asked.length) store.write(CACHE, Object.fromEntries([...Object.entries(kept).filter(([id]) => !entries.has(id)), ...entries].slice(-CACHED)));
+  if (asked.length)
+    store.write(
+      CACHE,
+      Object.fromEntries(
+        [...Object.entries(kept).filter(([id]) => !entries.has(id)), ...entries].slice(-CACHED),
+      ),
+    );
   return { entries, skipped: missing.length - asked.length };
 }
 
 /** The first version after the installed one that repairs this weakness. */
 function fixFor(entry, { name, ecosystem, version }) {
-  const same = (other) => other?.toLowerCase().replace(/[-_.]{1,9}/g, "-") === name.toLowerCase().replace(/[-_.]{1,9}/g, "-");
-  const fixes = entry.affected.filter((one) => one.ecosystem?.startsWith(ecosystem) && same(one.name)).flatMap(({ ranges }) => ranges.map(([, fixed]) => fixed)).filter((fixed) => fixed && compareVersions(fixed, version) > 0);
+  const same = (other) =>
+    other?.toLowerCase().replace(/[-_.]{1,9}/g, "-") === name.toLowerCase().replace(/[-_.]{1,9}/g, "-");
+  const fixes = entry.affected
+    .filter((one) => one.ecosystem?.startsWith(ecosystem) && same(one.name))
+    .flatMap(({ ranges }) => ranges.map(([, fixed]) => fixed))
+    .filter((fixed) => fixed && compareVersions(fixed, version) > 0);
   return fixes.sort(compareVersions)[0];
 }
 
@@ -1357,28 +2158,57 @@ function joinSame(entries) {
   const groups = [];
   for (const entry of entries) {
     const same = groups.filter((group) => entry.names.some((name) => group.names.has(name)));
-    const joined = { entries: [entry, ...same.flatMap((group) => group.entries)], names: new Set([...entry.names, ...same.flatMap((group) => [...group.names])]) };
+    const joined = {
+      entries: [entry, ...same.flatMap((group) => group.entries)],
+      names: new Set([...entry.names, ...same.flatMap((group) => [...group.names])]),
+    };
     groups.splice(0, groups.length, ...groups.filter((group) => !same.includes(group)), joined);
   }
   return groups.map(({ entries: all, names }) => {
-    const best = all.toSorted((a, b) => LEVELS.indexOf(b.severity) - LEVELS.indexOf(a.severity) || b.summary.length - a.summary.length)[0];
+    const best = all.toSorted(
+      (a, b) =>
+        LEVELS.indexOf(b.severity) - LEVELS.indexOf(a.severity) || b.summary.length - a.summary.length,
+    )[0];
     const isMalware = [...names].some((name) => name.startsWith("MAL-"));
-    return { ...best, severity: isMalware ? "critical" : best.severity, title: isMalware ? `This version is malware. ${best.summary}` : best.summary, label: [...names].find((name) => name.startsWith("CVE-")) ?? best.id, all, note: all.flatMap(({ affected }) => affected.map(({ note }) => note)).find(Boolean) };
+    return {
+      ...best,
+      severity: isMalware ? "critical" : best.severity,
+      title: isMalware ? `This version is malware. ${best.summary}` : best.summary,
+      label: [...names].find((name) => name.startsWith("CVE-")) ?? best.id,
+      all,
+      note: all.flatMap(({ affected }) => affected.map(({ note }) => note)).find(Boolean),
+    };
   });
 }
 
-const pathOf = ({ direct, via }) => (direct ? "direct" : via.length ? `through ${via.slice(-3).join(" > ")}` : direct === false ? "indirect" : "");
+const pathOf = ({ direct, via }) =>
+  direct
+    ? "direct"
+    : via.length
+      ? `through ${via.slice(-3).join(" > ")}`
+      : direct === false
+        ? "indirect"
+        : "";
 
 /** What the lockfiles could not tell, for the end of an answer. */
 const gapsOf = ({ loose, failed, without, inTests }) =>
   [
     failed.length && `Could not read: ${failed.slice(0, 8).join("; ")}.`,
-    without.length && `No lockfile for ${without.slice(0, 8).join(", ")}${without.length > 8 ? ` and ${without.length - 8} more` : ""}, so its versions are unknown.`,
-    loose.length && `Without an exact version, so not covered: ${loose.slice(0, 10).join(", ")}${loose.length > 10 ? ` and ${loose.length - 10} more` : ""}.`,
-    inTests.length && `Left out in test and example folders: ${inTests.slice(0, 3).join(", ")}${inTests.length > 3 ? ` and ${inTests.length - 3} more` : ""}. Name one as path to include it.`,
+    without.length &&
+      `No lockfile for ${without.slice(0, 8).join(", ")}${without.length > 8 ? ` and ${without.length - 8} more` : ""}, so its versions are unknown.`,
+    loose.length &&
+      `Without an exact version, so not covered: ${loose.slice(0, 10).join(", ")}${loose.length > 10 ? ` and ${loose.length - 10} more` : ""}.`,
+    inTests.length &&
+      `Left out in test and example folders: ${inTests.slice(0, 3).join(", ")}${inTests.length > 3 ? ` and ${inTests.length - 3} more` : ""}. Name one as path to include it.`,
   ].filter(Boolean);
 
-const readLocks = (ctx, path) => readPackages(ctx.folder, { place: String(path || "."), breathe: pauser(ctx.signal), signal: ctx.signal, isTest: (name) => ["test", "example", "vendored"].includes(placeOf(name)) });
+const readLocks = (ctx, path) =>
+  readPackages(ctx.folder, {
+    place: String(path || "."),
+    breathe: pauser(ctx.signal),
+    signal: ctx.signal,
+    isTest: (name) => ["test", "example", "vendored"].includes(placeOf(name)),
+  });
 
 async function checkDependencies(ctx, { path = ".", include_dev: withDev = false }) {
   const read = await readLocks(ctx, path);
@@ -1398,39 +2228,125 @@ async function checkDependencies(ctx, { path = ".", include_dev: withDev = false
   const files = `${count(read.files.length, "file")} (${[...new Set(read.files.map(({ name }) => name))].slice(0, 6).join(", ")}${read.files.length > 6 ? ", …" : ""})`;
   const foreign = wanted.filter((entry) => entry.foreign).length;
   const dev = read.packages.length - wanted.length;
-  const notes = [dev && `${count(dev, "package")} that only development needs ${dev === 1 ? "was" : "were"} left out. include_dev checks them too.`, foreign && `${count(foreign, "package")} from git, a folder or an address cannot be looked up.`, ...gapsOf(read)].filter(Boolean);
-  if (!unique.size) return [read.files.length ? `${files} name no published packages to check.` : "There are no lockfiles or package lists here.", ...notes].join("\n");
+  const notes = [
+    dev &&
+      `${count(dev, "package")} that only development needs ${dev === 1 ? "was" : "were"} left out. include_dev checks them too.`,
+    foreign && `${count(foreign, "package")} from git, a folder or an address cannot be looked up.`,
+    ...gapsOf(read),
+  ].filter(Boolean);
+  if (!unique.size)
+    return [
+      read.files.length
+        ? `${files} name no published packages to check.`
+        : "There are no lockfiles or package lists here.",
+      ...notes,
+    ].join("\n");
 
   const { found, changed } = await askForPackages(ctx, [...unique.values()]);
   const { entries, skipped } = await entriesOf(ctx, changed);
   const [bad, notices] = [[], []];
   for (const [entry, ids] of found) {
     const issues = joinSame(ids.map((id) => entries.get(id)).filter((one) => one && !one.gone));
-    const real = issues.filter(({ note, severity }) => !note || severity).map((issue) => ({ ...issue, fix: issue.all.map((one) => fixFor(one, entry)).filter(Boolean).sort(compareVersions)[0] }));
-    if (real.length) bad.push({ ...entry, issues: real.sort((a, b) => LEVELS.indexOf(b.severity) - LEVELS.indexOf(a.severity)) });
-    for (const { note, label } of issues.filter((issue) => issue.note && !issue.severity)) notices.push(`${entry.name} ${entry.version} is ${note} (${label})`);
+    const real = issues
+      .filter(({ note, severity }) => !note || severity)
+      .map((issue) => ({
+        ...issue,
+        fix: issue.all
+          .map((one) => fixFor(one, entry))
+          .filter(Boolean)
+          .sort(compareVersions)[0],
+      }));
+    if (real.length)
+      bad.push({
+        ...entry,
+        issues: real.sort((a, b) => LEVELS.indexOf(b.severity) - LEVELS.indexOf(a.severity)),
+      });
+    for (const { note, label } of issues.filter((issue) => issue.note && !issue.severity))
+      notices.push(`${entry.name} ${entry.version} is ${note} (${label})`);
   }
   const worst = ({ issues }) => LEVELS.indexOf(issues[0].severity);
-  bad.sort((a, b) => worst(b) - worst(a) || Number(b.direct ?? 0) - Number(a.direct ?? 0) || b.issues.length - a.issues.length);
+  bad.sort(
+    (a, b) =>
+      worst(b) - worst(a) ||
+      Number(b.direct ?? 0) - Number(a.direct ?? 0) ||
+      b.issues.length - a.issues.length,
+  );
   const head = `Checked ${count(unique.size, "package")} from ${files} with OSV.`;
   if (!bad.length) return [`${head} No known weaknesses.`, ...notices.slice(0, 15), ...notes].join("\n");
-  const sums = LEVELS.toReversed().map((level) => [level, bad.filter((entry) => LEVELS[worst(entry)] === level).length]).filter(([, n]) => n).map(([level, n]) => `${n} ${level}`).join(", ");
-  const rows = bad.slice(0, 40).flatMap(({ name, version, ecosystem, issues, files: where, dev: isDev, ...entry }, n) => {
-    const fixes = issues.map(({ fix }) => fix);
-    const fix = fixes.every(Boolean) ? `${fixes.toSorted(compareVersions).at(-1)} repairs ${issues.length === 1 ? "it" : "all"}` : fixes.some(Boolean) ? "not all are repaired yet" : "no repaired version yet";
-    const head = `[${issues[0].severity ?? "unknown"}] ${name} ${version} (${[ecosystem, pathOf(entry), isDev && "only for development"].filter(Boolean).join(", ")}): ${fix}. ${where[0]}${where.length > 1 ? ` and ${where.length - 1} more` : ""}`;
-    if (n >= 12) return [`${head}. ${issues.slice(0, 3).map(({ label }) => label).join(", ")}${issues.length > 3 ? ` and ${issues.length - 3} more` : ""}`]; // the worst get their story, the rest a line
-    return [
-      head,
-      ...issues.slice(0, 3).map(({ severity, label, title, fix: own }) => `  ${severity ?? "unknown"} ${label}: ${title}${own && fixes.length > 1 ? ` (repaired in ${own})` : ""}`),
-      ...(issues.length > 3 ? [`  and ${issues.length - 3} more: ${issues.slice(3, 9).map(({ label }) => label).join(", ")}${issues.length > 9 ? ", …" : ""}`] : []),
-    ];
-  });
-  return [`${head} ${count(bad.length, "package has", "packages have")} known weaknesses${sums ? ` (worst of each: ${sums})` : ""}. Whether your code uses the weak part is not checked.`, "", cutRows(rows, 11_000), ...(bad.length > 40 ? [`… and ${bad.length - 40} more packages: ${bad.slice(40, 70).map(({ name, version }) => `${name} ${version}`).join(", ")}`] : []), ...(notices.length ? ["", `Also: ${notices.slice(0, 15).join("; ")}.`] : []), "", ...(skipped > 0 ? [`${count(skipped, "entry", "entries")} could not be asked for in one go. Run it again to see them.`] : []), ...notes].join("\n").trimEnd();
+  const sums = LEVELS.toReversed()
+    .map((level) => [level, bad.filter((entry) => LEVELS[worst(entry)] === level).length])
+    .filter(([, n]) => n)
+    .map(([level, n]) => `${n} ${level}`)
+    .join(", ");
+  const rows = bad
+    .slice(0, 40)
+    .flatMap(({ name, version, ecosystem, issues, files: where, dev: isDev, ...entry }, n) => {
+      const fixes = issues.map(({ fix }) => fix);
+      const fix = fixes.every(Boolean)
+        ? `${fixes.toSorted(compareVersions).at(-1)} repairs ${issues.length === 1 ? "it" : "all"}`
+        : fixes.some(Boolean)
+          ? "not all are repaired yet"
+          : "no repaired version yet";
+      const head = `[${issues[0].severity ?? "unknown"}] ${name} ${version} (${[ecosystem, pathOf(entry), isDev && "only for development"].filter(Boolean).join(", ")}): ${fix}. ${where[0]}${where.length > 1 ? ` and ${where.length - 1} more` : ""}`;
+      if (n >= 12)
+        return [
+          `${head}. ${issues
+            .slice(0, 3)
+            .map(({ label }) => label)
+            .join(", ")}${issues.length > 3 ? ` and ${issues.length - 3} more` : ""}`,
+        ]; // the worst get their story, the rest a line
+      return [
+        head,
+        ...issues
+          .slice(0, 3)
+          .map(
+            ({ severity, label, title, fix: own }) =>
+              `  ${severity ?? "unknown"} ${label}: ${title}${own && fixes.length > 1 ? ` (repaired in ${own})` : ""}`,
+          ),
+        ...(issues.length > 3
+          ? [
+              `  and ${issues.length - 3} more: ${issues
+                .slice(3, 9)
+                .map(({ label }) => label)
+                .join(", ")}${issues.length > 9 ? ", …" : ""}`,
+            ]
+          : []),
+      ];
+    });
+  return [
+    `${head} ${count(bad.length, "package has", "packages have")} known weaknesses${sums ? ` (worst of each: ${sums})` : ""}. Whether your code uses the weak part is not checked.`,
+    "",
+    cutRows(rows, 11_000),
+    ...(bad.length > 40
+      ? [
+          `… and ${bad.length - 40} more packages: ${bad
+            .slice(40, 70)
+            .map(({ name, version }) => `${name} ${version}`)
+            .join(", ")}`,
+        ]
+      : []),
+    ...(notices.length ? ["", `Also: ${notices.slice(0, 15).join("; ")}.`] : []),
+    "",
+    ...(skipped > 0
+      ? [`${count(skipped, "entry", "entries")} could not be asked for in one go. Run it again to see them.`]
+      : []),
+    ...notes,
+  ]
+    .join("\n")
+    .trimEnd();
 }
 
 const LARGEST_SBOM = 26_000; // characters that still fit into one answer
-const GENERATORS = { npm: "npm sbom --sbom-format cyclonedx", "crates.io": "cargo cyclonedx", PyPI: "cyclonedx-py environment", Go: "cyclonedx-gomod mod", Maven: "mvn org.cyclonedx:cyclonedx-maven-plugin:makeBom", NuGet: "dotnet CycloneDX", Packagist: "composer CycloneDX:make-sbom", RubyGems: "cyclonedx-ruby" };
+const GENERATORS = {
+  npm: "npm sbom --sbom-format cyclonedx",
+  "crates.io": "cargo cyclonedx",
+  PyPI: "cyclonedx-py environment",
+  Go: "cyclonedx-gomod mod",
+  Maven: "mvn org.cyclonedx:cyclonedx-maven-plugin:makeBom",
+  NuGet: "dotnet CycloneDX",
+  Packagist: "composer CycloneDX:make-sbom",
+  RubyGems: "cyclonedx-ruby",
+};
 
 async function makeSbom(ctx, { path = ".", format = "cyclonedx" }) {
   if (!["cyclonedx", "list"].includes(format)) throw new No('The format is "cyclonedx" or "list".');
@@ -1441,26 +2357,68 @@ async function makeSbom(ctx, { path = ".", format = "cyclonedx" }) {
     const first = parts.get(purl) ?? parts.set(purl, { ...entry, purl, needs: new Set() }).get(purl);
     first.dev &&= entry.dev;
     first.direct ||= entry.direct;
-    for (const need of entry.needs) first.needs.add(purlOf({ ecosystem: entry.ecosystem, name: need.slice(0, need.lastIndexOf("@")), version: need.slice(need.lastIndexOf("@") + 1) }));
+    for (const need of entry.needs)
+      first.needs.add(
+        purlOf({
+          ecosystem: entry.ecosystem,
+          name: need.slice(0, need.lastIndexOf("@")),
+          version: need.slice(need.lastIndexOf("@") + 1),
+        }),
+      );
   }
   const gaps = gapsOf(read);
   if (!parts.size) return ["There are no lockfiles or package lists here.", ...gaps].join("\n");
   const all = [...parts.values()].sort((a, b) => (a.purl < b.purl ? -1 : 1));
-  const sums = Object.entries(Object.groupBy(all, ({ ecosystem }) => ecosystem)).map(([ecosystem, list]) => `${ecosystem} ${list.length}`).join(", ");
-  if (format === "list") return [`${count(all.length, "package")} (${sums}) from ${read.files.map(({ name }) => name).join(", ")}`, cutRows(all.map(({ ecosystem, name, version, direct, dev }) => `${ecosystem} ${name} ${version}${direct ? " direct" : ""}${dev ? " dev" : ""}`), 24_000), ...gaps].join("\n");
+  const sums = Object.entries(Object.groupBy(all, ({ ecosystem }) => ecosystem))
+    .map(([ecosystem, list]) => `${ecosystem} ${list.length}`)
+    .join(", ");
+  if (format === "list")
+    return [
+      `${count(all.length, "package")} (${sums}) from ${read.files.map(({ name }) => name).join(", ")}`,
+      cutRows(
+        all.map(
+          ({ ecosystem, name, version, direct, dev }) =>
+            `${ecosystem} ${name} ${version}${direct ? " direct" : ""}${dev ? " dev" : ""}`,
+        ),
+        24_000,
+      ),
+      ...gaps,
+    ].join("\n");
   const bom = {
     bomFormat: "CycloneDX",
     specVersion: "1.6",
     serialNumber: `urn:uuid:${randomUUID()}`,
     version: 1,
-    metadata: { timestamp: new Date().toISOString(), tools: { components: [{ type: "application", name: "Manyrein" }] }, component: { type: "application", name: ctx.folder.root.split("/").pop(), "bom-ref": "root" } },
-    components: all.map(({ name, version, purl, dev }) => ({ type: "library", "bom-ref": purl, name, version, purl, ...(dev && { scope: "excluded" }) })), // the word of the standard for what only development needs
-    dependencies: [{ ref: "root", dependsOn: all.filter(({ direct }) => direct).map(({ purl }) => purl) }, ...all.filter(({ needs }) => needs.size).map(({ purl, needs }) => ({ ref: purl, dependsOn: [...needs].filter((need) => parts.has(need)) }))],
+    metadata: {
+      timestamp: new Date().toISOString(),
+      tools: { components: [{ type: "application", name: "Manyrein" }] },
+      component: { type: "application", name: ctx.folder.root.split("/").pop(), "bom-ref": "root" },
+    },
+    components: all.map(({ name, version, purl, dev }) => ({
+      type: "library",
+      "bom-ref": purl,
+      name,
+      version,
+      purl,
+      ...(dev && { scope: "excluded" }),
+    })), // the word of the standard for what only development needs
+    dependencies: [
+      { ref: "root", dependsOn: all.filter(({ direct }) => direct).map(({ purl }) => purl) },
+      ...all
+        .filter(({ needs }) => needs.size)
+        .map(({ purl, needs }) => ({ ref: purl, dependsOn: [...needs].filter((need) => parts.has(need)) })),
+    ],
   };
   const text = JSON.stringify(bom);
   if (text.length <= LARGEST_SBOM) return text;
   const commands = [...new Set(all.map(({ ecosystem }) => GENERATORS[ecosystem]).filter(Boolean))];
-  return [`${count(all.length, "package")} (${sums}). As CycloneDX that is ${Math.round(text.length / 1000)} kB, too much for one answer.`, `By file: ${read.files.map(({ name, count: own }) => `${name} ${own}`).join(", ")}.`, 'Ask for one small lockfile as path and save the answer as sbom.json, or use format "list" for names and versions.', `For the whole project a generator writes the file itself: ${commands.slice(0, 3).join("; ")}; or syft dir:. -o cyclonedx-json.`, ...gaps].join("\n");
+  return [
+    `${count(all.length, "package")} (${sums}). As CycloneDX that is ${Math.round(text.length / 1000)} kB, too much for one answer.`,
+    `By file: ${read.files.map(({ name, count: own }) => `${name} ${own}`).join(", ")}.`,
+    'Ask for one small lockfile as path and save the answer as sbom.json, or use format "list" for names and versions.',
+    `For the whole project a generator writes the file itself: ${commands.slice(0, 3).join("; ")}; or syft dir:. -o cyclonedx-json.`,
+    ...gaps,
+  ].join("\n");
 }
 
 // --------------------------------------------------------------- tools
@@ -1471,18 +2429,29 @@ export default {
   id: "codesec",
   name: "Check code for weaknesses",
   icon: "shield",
-  about: "Reads code, settings and package lists and points at places that look dangerous. Everything stays on this computer, except names and versions of packages when they are looked up.",
+  about:
+    "Reads code, settings and package lists and points at places that look dangerous. Everything stays on this computer, except names and versions of packages when they are looked up.",
   when: () => "needed",
   tools: [
     {
       id: "scan_code",
       name: "Scan code",
-      about: "Looks through the source code for dangerous patterns: commands and database queries built from text, weak encryption, switched-off checks and more.",
+      about:
+        "Looks through the source code for dangerous patterns: commands and database queries built from text, weak encryption, switched-off checks and more.",
       description: `Fast static scan with ${RULES.length} own rules for over 20 languages: injection, XSS, path traversal, SSRF, deserialization, crypto, TLS, sessions, C memory, Electron, mobile, smart contracts, LLM apps. Follows user input inside a file and ranks those places higher. Returns up to 40 places with file:line. They are leads to verify, not findings.`,
       input: {
         path: PLACE,
-        only: { type: "array", items: { type: "string" }, description: "Languages (python, ts), rule groups (injection, xss, path, ssrf, crypto, auth, llm, …) or rule ids" },
-        severity: { type: "string", enum: ["low", "medium", "high", "critical"], description: "Only this and above" },
+        only: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Languages (python, ts), rule groups (injection, xss, path, ssrf, crypto, auth, llm, …) or rule ids",
+        },
+        severity: {
+          type: "string",
+          enum: ["low", "medium", "high", "critical"],
+          description: "Only this and above",
+        },
       },
       reach: "folder",
       sample: {},
@@ -1492,9 +2461,13 @@ export default {
     {
       id: "scan_secrets",
       name: "Look for secrets",
-      about: "Finds keys, tokens and passwords that were left in files, and if you ask in older versions too. It shows only their first letters.",
+      about:
+        "Finds keys, tokens and passwords that were left in files, and if you ask in older versions too. It shows only their first letters.",
       description: `Find keys, tokens, passwords and private keys in files: ${SECRETS.length} known formats plus named values that look random. Shows file:line, kind, the first 4 characters and whether git has the file. With history it also looks through the newest ${HISTORY} commits. Placeholders and test values are left out.`,
-      input: { path: PLACE, history: { type: "boolean", description: "Also look through the git history. Slower" } },
+      input: {
+        path: PLACE,
+        history: { type: "boolean", description: "Also look through the git history. Slower" },
+      },
       reach: "folder",
       sample: {},
       expect: /1 possible secret[^]*db\.js:4/,
@@ -1503,9 +2476,14 @@ export default {
     {
       id: "check_dependencies",
       name: "Check packages for known holes",
-      about: "Reads which packages a project uses and asks the public OSV database which of these versions have known weaknesses.",
-      description: "Look up known vulnerabilities of the installed package versions in OSV. Reads npm, yarn, pnpm, bun, pip, Pipenv, Poetry, uv, PDM, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet, Mix, Pub and SwiftPM files. Per package: version, repaired version, severity, CVE, and whether it is direct or came in through another. Names files it could not read.",
-      input: { path: PLACE, include_dev: { type: "boolean", description: "Also packages that only development needs" } },
+      about:
+        "Reads which packages a project uses and asks the public OSV database which of these versions have known weaknesses.",
+      description:
+        "Look up known vulnerabilities of the installed package versions in OSV. Reads npm, yarn, pnpm, bun, pip, Pipenv, Poetry, uv, PDM, Cargo, Go, Bundler, Composer, Maven, Gradle, NuGet, Mix, Pub and SwiftPM files. Per package: version, repaired version, severity, CVE, and whether it is direct or came in through another. Names files it could not read.",
+      input: {
+        path: PLACE,
+        include_dev: { type: "boolean", description: "Also packages that only development needs" },
+      },
       reach: "lookup",
       asks: ["api.osv.dev"],
       sends: "Names and versions of your packages",
@@ -1516,9 +2494,14 @@ export default {
     {
       id: "make_sbom",
       name: "List all packages",
-      about: "Writes the bill of materials of a project: every package with its version, in the common CycloneDX form or as a plain list.",
-      description: "Bill of materials from the lockfiles, as CycloneDX 1.6 JSON or as a list. A small one comes back as text that you can save as sbom.json; for a large one it gives the numbers and says how to get the file. Works offline.",
-      input: { path: PLACE, format: { type: "string", enum: ["cyclonedx", "list"], description: "cyclonedx by default" } },
+      about:
+        "Writes the bill of materials of a project: every package with its version, in the common CycloneDX form or as a plain list.",
+      description:
+        "Bill of materials from the lockfiles, as CycloneDX 1.6 JSON or as a list. A small one comes back as text that you can save as sbom.json; for a large one it gives the numbers and says how to get the file. Works offline.",
+      input: {
+        path: PLACE,
+        format: { type: "string", enum: ["cyclonedx", "list"], description: "cyclonedx by default" },
+      },
       reach: "folder",
       rare: true,
       sample: { format: "list" },
@@ -1528,7 +2511,8 @@ export default {
     {
       id: "check_config",
       name: "Check settings files",
-      about: "Checks the settings of containers, clouds, build pipelines and web servers for holes: open doors, passwords, missing limits.",
+      about:
+        "Checks the settings of containers, clouds, build pipelines and web servers for holes: open doors, passwords, missing limits.",
       description: `Check settings files with ${CONFIG_RULES.length} rules: Dockerfile, Compose, Kubernetes, Helm, Terraform, CloudFormation, GitHub Actions and GitLab CI (script injection, untrusted checkout, unpinned actions), nginx, Apache, Caddy, Firebase and Supabase rules, serverless, Spring, .npmrc, Electron builder. Returns file:line, reason, fix and severity.`,
       input: { path: PLACE },
       reach: "folder",
@@ -1539,8 +2523,10 @@ export default {
     {
       id: "find_risky_flows",
       name: "Follow user input",
-      about: "Follows what a visitor sends through the code and shows where it reaches something dangerous, step by step.",
-      description: "Pairs user input (request fields, form data, headers, message events) with dangerous calls it reaches in the same file: SQL, commands, files, redirects, HTML, templates. Shows input line, steps and the dangerous line. For JS/TS, Python, PHP, Java, Kotlin, Go, Ruby, C#. The best leads to read first in a review. Misses paths through other functions and files.",
+      about:
+        "Follows what a visitor sends through the code and shows where it reaches something dangerous, step by step.",
+      description:
+        "Pairs user input (request fields, form data, headers, message events) with dangerous calls it reaches in the same file: SQL, commands, files, redirects, HTML, templates. Shows input line, steps and the dangerous line. For JS/TS, Python, PHP, Java, Kotlin, Go, Ruby, C#. The best leads to read first in a review. Misses paths through other functions and files.",
       input: { path: PLACE },
       reach: "folder",
       sample: {},

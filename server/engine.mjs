@@ -12,9 +12,7 @@ const SECRET_NAME =
 const ANSWER_LIMIT = 60_000;
 
 export const cleanEnv = (env) =>
-  Object.fromEntries(
-    Object.entries(env).filter(([name]) => !SECRET_NAME.test(name)),
-  );
+  Object.fromEntries(Object.entries(env).filter(([name]) => !SECRET_NAME.test(name)));
 
 /**
  * Emits "notification" ({method, params}), "request" ({id, method, params};
@@ -38,9 +36,7 @@ export class Engine extends EventEmitter {
     child.stderr.on("data", (chunk) => {
       this.#stderr = (this.#stderr + chunk).slice(-4000);
     });
-    createInterface({ input: child.stdout }).on("line", (line) =>
-      this.#receive(line, child),
-    );
+    createInterface({ input: child.stdout }).on("line", (line) => this.#receive(line, child));
     child.stdin.on("error", () => {}); // reported once, by "exit"
     const gone = (reason) => {
       if (this.#child !== child) return;
@@ -72,10 +68,19 @@ export class Engine extends EventEmitter {
     return new Promise((resolve, reject) => {
       if (!this.#child) return reject(new Error("The engine is not running."));
       const id = this.#nextId++;
-      const timer = !lasting && setTimeout(() => {
-        this.#pending.delete(id);
-        reject(new Error("The engine did not answer for a minute. Try again; if that does not help, close the app with Ctrl+C and start it again."));
-      }, ANSWER_LIMIT + (params.timeoutMs ?? 0)); // commands bring their own limit
+      const timer =
+        !lasting &&
+        setTimeout(
+          () => {
+            this.#pending.delete(id);
+            reject(
+              new Error(
+                "The engine did not answer for a minute. Try again; if that does not help, close the app with Ctrl+C and start it again.",
+              ),
+            );
+          },
+          ANSWER_LIMIT + (params.timeoutMs ?? 0),
+        ); // commands bring their own limit
       const settled = (finish) => (value) => (clearTimeout(timer), finish(value));
       this.#pending.set(id, { resolve: settled(resolve), reject: settled(reject) });
       this.#send({ id, method, params });

@@ -99,7 +99,9 @@ export const helperProfile = ({ cwd, dataDir, tight, read, write }) => ({
   filesystem: {
     ...(tight ? PROGRAMS : { ":root": "read" }), // the short list starts slower
     // Unless the project is one of them, which must stay writable.
-    ...Object.fromEntries(read.filter((place) => !`${place}/`.startsWith(`${cwd}/`)).map((place) => [place, "read"])),
+    ...Object.fromEntries(
+      read.filter((place) => !`${place}/`.startsWith(`${cwd}/`)).map((place) => [place, "read"]),
+    ),
     ...Object.fromEntries([...PRIVATE_PATHS, dataDir].map((place) => [place, "deny"])),
     ":workspace_roots": "write", // the folder itself; written out, a [ or * in its name would be a pattern
     ...Object.fromEntries(write.map((place) => [place, "write"])),
@@ -118,9 +120,7 @@ function expandCidr(text) {
   if (size > MAX_ADDRESSES) {
     throw new Error(`"${text}" covers ${size} addresses. The largest range is /20.`);
   }
-  const number = address
-    .split(".")
-    .reduce((total, octet) => total * 256 + Number(octet), 0);
+  const number = address.split(".").reduce((total, octet) => total * 256 + Number(octet), 0);
   const first = number - (number % size);
   return Array.from({ length: size }, (_, i) =>
     [24, 16, 8, 0].map((shift) => Math.floor((first + i) / 2 ** shift) % 256).join("."),
@@ -142,7 +142,9 @@ export function parseTarget(line) {
   text = place.slice(0, place.length - port.length).replace(/\.$|[[\]]/g, "");
   // Allowing more than what was written would be a hole in the scope.
   if (port || !["", "/"].includes(rest.join(""))) {
-    throw new Error(`"${line.trim()}" names one ${port ? "port" : "path"}, but the network lock works for a whole host. Write ${text} to cover all of it, and describe the narrower limit under "Extra rules".`);
+    throw new Error(
+      `"${line.trim()}" names one ${port ? "port" : "path"}, but the network lock works for a whole host. Write ${text} to cover all of it, and describe the narrower limit under "Extra rules".`,
+    );
   }
   if (isIP(text) || text === "localhost") return [text];
   const wildcard = text.match(/^\*{1,2}\./)?.[0] ?? "";
@@ -154,7 +156,9 @@ export function parseTarget(line) {
     );
   }
   if (wildcard && SHARED.test(host)) {
-    throw new Error(`"${line.trim()}" would include sites that belong to other people. List the exact names instead.`);
+    throw new Error(
+      `"${line.trim()}" would include sites that belong to other people. List the exact names instead.`,
+    );
   }
   return [wildcard + host];
 }
@@ -176,7 +180,9 @@ function rulesFor(domains, host) {
     if (pattern.startsWith("*.")) return name.endsWith(pattern.slice(1));
     return name === pattern;
   };
-  return Object.entries(domains).filter(([pattern]) => matches(pattern)).map(([, rule]) => rule);
+  return Object.entries(domains)
+    .filter(([pattern]) => matches(pattern))
+    .map(([, rule]) => rule);
 }
 export function inScope(domains, host) {
   const rules = rulesFor(domains, host);
@@ -200,7 +206,11 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
   // Settings and hooks in .git run later, outside the sandbox, when the user
   // uses git. Locked files need exact paths: the engine takes no patterns here, and
   // it reads a name like app/[slug] as one. Those are compared after the work instead.
-  const workspace = { ".": "write", ".git": "read", ...Object.fromEntries(locked.filter((file) => !/[*?[\]{}]/.test(file)).map((file) => [file, "read"])) };
+  const workspace = {
+    ".": "write",
+    ".git": "read",
+    ...Object.fromEntries(locked.filter((file) => !/[*?[\]{}]/.test(file)).map((file) => [file, "read"])),
+  };
   const offline = { enabled: false };
   const online = (domains, mode = "full") => ({
     enabled: true,
@@ -233,7 +243,10 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
     };
     const domains = parseScope(engagement.scope, engagement.exclude);
     permissions[name("scope")] = { filesystem, network: online(domains) };
-    permissions[name("read")] = { filesystem: { ...filesystem, ":workspace_roots": "read" }, network: offline };
+    permissions[name("read")] = {
+      filesystem: { ...filesystem, ":workspace_roots": "read" },
+      network: offline,
+    };
     permissions[name("passive")] = {
       filesystem,
       network: online(domains, "limited"),
@@ -252,7 +265,9 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
         // git gives up when it may not read the user's own settings.
         shell_environment_policy: { set: { GIT_CONFIG_GLOBAL: "/dev/null" } },
         // Tool servers run outside the sandbox, so they would escape the scope.
-        mcp_servers: Object.fromEntries(Object.entries(servers).map(([server, setup]) => [server, { ...setup, enabled: false }])),
+        mcp_servers: Object.fromEntries(
+          Object.entries(servers).map(([server, setup]) => [server, { ...setup, enabled: false }]),
+        ),
       }),
     },
   };
@@ -278,7 +293,17 @@ export function accessSettings({ access, readOnly, engagement, name, locked }) {
   return {
     permissions: name(ACCESS.includes(level) ? level : "look"),
     // An approved request may write anywhere, locked files included.
-    approvalPolicy: locked ? { granular: { sandbox_approval: false, rules: true, skill_approval: false, request_permissions: false, mcp_elicitations: true } } : "on-request",
+    approvalPolicy: locked
+      ? {
+          granular: {
+            sandbox_approval: false,
+            rules: true,
+            skill_approval: false,
+            request_permissions: false,
+            mcp_elicitations: true,
+          },
+        }
+      : "on-request",
     approvalsReviewer: "user",
   };
 }
@@ -286,9 +311,11 @@ export function accessSettings({ access, readOnly, engagement, name, locked }) {
 const LIMITS = {
   look: "You can read files but not change anything. There is no internet access.",
   edit: "You can change files in this folder and in temporary folders, but a git commit needs approval. There is no internet access.",
-  internet: "You can change files in this folder and in temporary folders, but a git commit needs approval. You can reach public internet sites. This computer's own services and private networks are blocked.",
+  internet:
+    "You can change files in this folder and in temporary folders, but a git commit needs approval. You can reach public internet sites. This computer's own services and private networks are blocked.",
   full: "There is no sandbox, and the user approves every command.",
-  bypass: "There is no sandbox and nobody is asked: what you do happens at once, on the user's real computer. Before you delete, overwrite, send, buy or publish anything that the request does not clearly ask for, ask with ask_you. Never touch passwords, keys or files that have nothing to do with the request.",
+  bypass:
+    "There is no sandbox and nobody is asked: what you do happens at once, on the user's real computer. Before you delete, overwrite, send, buy or publish anything that the request does not clearly ask for, ask with ask_you. Never touch passwords, keys or files that have nothing to do with the request.",
 };
 const ASK_FOR_MORE =
   'If the task truly needs a write outside these limits, run that one command with sandbox_permissions set to "require_escalated" and a one-sentence justification; the user decides. Folders that hold credentials stay blocked.';
@@ -296,7 +323,9 @@ const ASK_FOR_MORE =
 /** What the model is told about where it works. */
 export function describeLimits({ cwd, access, readOnly, engagement }) {
   let limits = ["full", "bypass"].includes(access) ? LIMITS[access] : `${LIMITS[access]} ${ASK_FOR_MORE}`;
-  if (engagement) limits = "You can change files in this folder and in temporary folders. The network reaches only the engagement's in-scope hosts. Nothing can be approved beyond that.";
+  if (engagement)
+    limits =
+      "You can change files in this folder and in temporary folders. The network reaches only the engagement's in-scope hosts. Nothing can be approved beyond that.";
   if (readOnly) limits = LIMITS.look;
   const today = new Date().toLocaleDateString("sv");
   return `Folder: ${cwd}\nShell: ${path.basename(process.env.SHELL ?? "sh")}\nToday: ${today}\n${limits}`;
@@ -310,5 +339,6 @@ export function checkWorkspace(cwd) {
       "Pick a project folder, not your whole home folder or disk. The model can change anything inside the folder you choose.",
     );
   }
-  if (cwd.includes('"')) throw new Error("The sandbox cannot handle a double quote in a folder's path. Rename the folder first.");
+  if (cwd.includes('"'))
+    throw new Error("The sandbox cannot handle a double quote in a folder's path. Rename the folder first.");
 }

@@ -7,11 +7,30 @@ import { Diff, Prose, markdown, parseDiff } from "./markdown.mjs";
 import { ToolCall, isLooking as isLookingTool, toolOf } from "./results.mjs";
 import { api, attempt, set, state, taskNow, toast } from "./store.mjs";
 import { TOOLS } from "./toolbox.mjs";
-import { Icon, IconButton, calm, count, customTip, duration, html, memo, money, tip, useEffect, useRef, useState } from "./ui.mjs";
+import {
+  Icon,
+  IconButton,
+  calm,
+  count,
+  customTip,
+  duration,
+  html,
+  memo,
+  money,
+  tip,
+  useEffect,
+  useRef,
+  useState,
+} from "./ui.mjs";
 
 export const modelOf = (slug) => state.models.find((model) => model.slug === slug);
-export const hostName = (id) => (id === "chatgpt" ? "ChatGPT plan" : (state.hosts.find((host) => host.id === id)?.name ?? id));
-export const modelName = (slug) => (slug === "mix" ? "Two models in turn" : undefined) ?? modelOf(slug)?.name ?? slug?.split("/").at(-1) ?? "No model";
+export const hostName = (id) =>
+  id === "chatgpt" ? "ChatGPT plan" : (state.hosts.find((host) => host.id === id)?.name ?? id);
+export const modelName = (slug) =>
+  (slug === "mix" ? "Two models in turn" : undefined) ??
+  modelOf(slug)?.name ??
+  slug?.split("/").at(-1) ??
+  "No model";
 
 const plainCommand = (command) => visible(unwrapped(command));
 
@@ -24,7 +43,9 @@ export function Transcript({ task }) {
   const lane = view?.lanes?.[state.laneKey];
   const isMain = state.laneKey === "main";
   const idle = task.status === "idle";
-  const { box, column, away, follow } = useFollowing(lane?.turns.filter((turn) => turn.kind === "run").length);
+  const { box, column, away, follow } = useFollowing(
+    lane?.turns.filter((turn) => turn.kind === "run").length,
+  );
   const newest = lane?.turns.findLast((turn) => !turn.kind);
   // The first part that is shown stays the first one. New parts come at the end, and nothing you read slides away.
   const total = lane?.turns.length ?? 0;
@@ -47,7 +68,8 @@ export function Transcript({ task }) {
         ${hidden > 0 && html`<button type="button" class="button" style=${{ justifySelf: "center" }} onClick=${showEarlier} ...${tip("earlier")}>Show earlier parts (${hidden})</button>`}
         ${lane?.turns.slice(hidden).map((turn) => {
           const { id, runId, undone } = turn;
-          if (turn.kind === "run") return html`<${RunStart} key=${id} ...${shared} run=${view.runs[runId]} undone=${undone} />`;
+          if (turn.kind === "run")
+            return html`<${RunStart} key=${id} ...${shared} run=${view.runs[runId]} undone=${undone} />`;
           if (undone) return null;
           if (turn.kind === "end") return html`<${RunEnd} key=${id} ...${shared} run=${view.runs[runId]} />`;
           return html`<${Turn} key=${id} ...${shared} turn=${turn} v=${turn.v} isMain=${isMain} isLast=${turn === newest} />`;
@@ -106,7 +128,8 @@ function useFollowing(requests) {
 }
 
 export async function askToNotify() {
-  if ((await Notification.requestPermission()) !== "granted") return toast("Your browser blocks notifications for this page. Allow them in its site settings.", "warn");
+  if ((await Notification.requestPermission()) !== "granted")
+    return toast("Your browser blocks notifications for this page. Allow them in its site settings.", "warn");
   await attempt("saveSettings", { notify: true });
   toast("You will be told when a task finishes or needs you.");
 }
@@ -129,15 +152,19 @@ function Working({ turn }) {
 
 // ------------------------------------------------------------------- runs
 
-const sameRun = (a, b) => a.run === b.run && a.undone === b.undone && a.idle === b.idle && a.world === b.world;
+const sameRun = (a, b) =>
+  a.run === b.run && a.undone === b.undone && a.idle === b.idle && a.world === b.world;
 
 const RunStart = memo(({ task, run, undone }) => {
   const mode = state.modes.find((entry) => entry.id === run.mode);
-  if (undone) return html`<p class="undone" ...${tip("undone")}><${Icon} name="back" size=${13} /><s>${run.text || mode?.name}</s></p>`;
+  if (undone)
+    return html`<p class="undone" ...${tip("undone")}><${Icon} name="back" size=${13} /><s>${run.text || mode?.name}</s></p>`;
   return html`
     <div class="turn">
-      ${(run.text || run.images?.length > 0) &&
-      html`<div class="from-you">${run.text}${run.images?.map((url) => html`<img src=${url} alt="Attached picture" />`)}</div>`}
+      ${
+        (run.text || run.images?.length > 0) &&
+        html`<div class="from-you">${run.text}${run.images?.map((url) => html`<img src=${url} alt="Attached picture" />`)}</div>`
+      }
       ${run.noUndo && !run.before && html`<${Notice} icon="back">Undo is not available for this request, because the folder could not be saved first: ${run.noUndo}<//>`}
       ${run.since && html`<p class="muted small" ...${tip("since")}>Changed since the last request: ${run.since.slice(0, 5).join(", ")}${run.since.length > 5 ? ` and ${run.since.length - 5} more` : ""}</p>`}
       ${run.mode !== "solo" && run.steps && html`<${Steps} run=${run} mode=${mode} />`}
@@ -164,8 +191,8 @@ const open = (step) => step.lane && set({ laneKey: step.lane });
 /** One line per step of a run: who, how long, how much, and how it went. */
 export function StepRows({ run, withOutput }) {
   return (run.steps ?? []).map((step, n) => {
-        const own = step.lane && step.lane !== "main"; // a conversation of its own to open
-        return html`
+    const own = step.lane && step.lane !== "main"; // a conversation of its own to open
+    return html`
           <${own ? "button" : "div"} key=${n} class="run-step" ...${own ? { type: "button", onClick: () => open(step), ...tip("runStep") } : {}}>
             ${{ running: html`<span class=${`dot ${run.status === "running" ? "running" : ""}`}></span>`, done: html`<${Icon} name="check" />`, failed: html`<${Icon} name="alert" />` }[step.status]}
             <span class="clip">${step.name}</span>
@@ -182,10 +209,12 @@ const RunEnd = memo(({ task, run }) => {
   const alreadyShown = state.views[task.id].lanes.main?.turns.some((turn) => turn.error?.message === error);
   return html`
     ${error && !alreadyShown && html`<${Notice} tone="bad">${error}<//>`}
-    ${message &&
-    (message.tone === "opinion"
-      ? html`<section class="card prose"><h3 class="row"><${Icon} name="eye" /> Second opinion from ${modelName(message.model)}</h3>${markdown(message.text)}</section>`
-      : html`<${Notice} tone=${message.tone} icon=${message.tone === "ok" ? "check" : "alert"}>${message.text}<//>`)}
+    ${
+      message &&
+      (message.tone === "opinion"
+        ? html`<section class="card prose"><h3 class="row"><${Icon} name="eye" /> Second opinion from ${modelName(message.model)}</h3>${markdown(message.text)}</section>`
+        : html`<${Notice} tone=${message.tone} icon=${message.tone === "ok" ? "check" : "alert"}>${message.text}<//>`)
+    }
     ${candidates && html`<${Candidates} task=${task} run=${run} />`}
     ${run.areas && html`<${HuntPlan} task=${task} run=${run} />`}
     ${run.tests && html`<${TestPlan} task=${task} run=${run} />`}
@@ -196,7 +225,8 @@ const RunEnd = memo(({ task, run }) => {
 }, sameRun);
 
 async function bringBack(task, checkpoint, only) {
-  if (await attempt("restoreFiles", { taskId: task.id, checkpoint, only })) toast("Those files are back in your folder.");
+  if (await attempt("restoreFiles", { taskId: task.id, checkpoint, only }))
+    toast("Those files are back in your folder.");
 }
 
 /** What the tests check, in plain words. Nothing is built until the user agrees. */
@@ -208,7 +238,8 @@ function TestPlan({ task, run }) {
     await attempt("startBuild", { taskId: task.id, runId: run.runId });
     setBusy(false);
   };
-  if (run.status !== "planning") return html`<p class="muted small">You approved these tests: ${files.join(", ")}.</p>`;
+  if (run.status !== "planning")
+    return html`<p class="muted small">You approved these tests: ${files.join(", ")}.</p>`;
   return html`
     <section class="card" aria-label="Tests to approve">
       <h3 class="row" ...${tip("testPlan")}><${Icon} name="lock" />Are these the right tests?</h3>
@@ -225,10 +256,15 @@ function HuntPlan({ task, run }) {
   const [extra, setExtra] = useState("");
   const [busy, setBusy] = useState(false);
   if (run.status !== "planning") {
-    const names = (skipped) => run.areas.filter((area) => Boolean(area.skipped) === skipped).map((area) => area.name).join(", ");
+    const names = (skipped) =>
+      run.areas
+        .filter((area) => Boolean(area.skipped) === skipped)
+        .map((area) => area.name)
+        .join(", ");
     return html`<p class="muted small">You approved: ${names(false)}.${names(true) && ` Left out: ${names(true)}.`}</p>`;
   }
-  const flip = (n) => setAreas(areas.map((area, i) => (i === n ? { ...area, skipped: !area.skipped } : area)));
+  const flip = (n) =>
+    setAreas(areas.map((area, i) => (i === n ? { ...area, skipped: !area.skipped } : area)));
   const add = (event) => {
     event.preventDefault();
     if (!extra.trim()) return;
@@ -281,7 +317,12 @@ export function Changed({ task, run, open = false }) {
 export function LazyDiff({ params }) {
   const [diff, setDiff] = useState();
   const box = useRef();
-  const load = () => diff ?? api("changes", params).then((result) => setDiff(parseDiff(result.diff)), (error) => setDiff(error));
+  const load = () =>
+    diff ??
+    api("changes", params).then(
+      (result) => setDiff(parseDiff(result.diff)),
+      (error) => setDiff(error),
+    );
   useEffect(() => {
     // Only when someone opens the section it sits in.
     const parent = box.current.closest("details");
@@ -291,15 +332,17 @@ export function LazyDiff({ params }) {
   return html`<div ref=${box} class="stack">
     ${!diff && html`<p class="muted">Loading…</p>`}
     ${diff instanceof Error && html`<p>${diff.message}</p>`}
-    ${Array.isArray(diff) &&
-    diff.map(
-      (file) => html`
+    ${
+      Array.isArray(diff) &&
+      diff.map(
+        (file) => html`
         <div key=${file.path}>
           <div class="row"><code class="clip">${file.path}</code>${file.kind && html`<span class="chip">${file.kind}</span>`}<${Counts} files=${[file]} /></div>
           <${Diff} lines=${file.lines} />
         </div>
       `,
-    )}
+      )
+    }
   </div>`;
 }
 
@@ -325,12 +368,14 @@ function Candidates({ task, run }) {
             </header>
             <p class="muted small">${candidate.stats.length} ${candidate.stats.length === 1 ? "file" : "files"} <${Counts} files=${candidate.stats} />${step?.cost ? ` · ${money(step.cost)}` : ""}</p>
             ${run.advice?.notes?.[candidate.letter] && html`<p>${run.advice.notes[candidate.letter]}</p>`}
-            ${!run.chosen &&
-            html`<details class="step"><summary><${Icon} name="edit" />See the changes</summary><div class="step-body"><${LazyDiff} params=${{ taskId: task.id, before: candidate.before, after: candidate.after, dir: candidate.dir }} /></div></details>
+            ${
+              !run.chosen &&
+              html`<details class="step"><summary><${Icon} name="edit" />See the changes</summary><div class="step-body"><${LazyDiff} params=${{ taskId: task.id, before: candidate.before, after: candidate.after, dir: candidate.dir }} /></div></details>
               <div class="row">
                 <button type="button" class="button primary" disabled=${busy} onClick=${() => choose(candidate.letter)} ...${tip("choose")}>Use ${candidate.letter}</button>
                 <button type="button" class="quiet" onClick=${() => set({ laneKey: candidate.lane })} ...${tip("runStep")}>Read the conversation</button>
-              </div>`}
+              </div>`
+            }
             ${run.chosen === candidate.letter && html`<span class="chip accent">In your folder now</span>`}
           </article>
         `;
@@ -341,22 +386,38 @@ function Candidates({ task, run }) {
 
 // ------------------------------------------------------------------ turns
 
-const Turn = memo(({ task, turn, isMain, isLast }) => {
-  return html`
+const Turn = memo(
+  ({ task, turn, isMain, isLast }) => {
+    return html`
     <div class="turn">
       ${turn.plan?.length > 0 && html`<${Plan} steps=${turn.plan} live=${turn.status === "running"} />`}
       ${grouped(turn.items).map((entry) =>
-        entry.group ? html`<${Looked} key=${entry.group[0].id} items=${entry.group} />` : html`<${Item} key=${entry.id} item=${entry} task=${task} isMain=${isMain} live=${turn.status === "running"} check=${turn.checks?.[entry.id]} />`,
+        entry.group
+          ? html`<${Looked} key=${entry.group[0].id} items=${entry.group} />`
+          : html`<${Item} key=${entry.id} item=${entry} task=${task} isMain=${isMain} live=${turn.status === "running"} check=${turn.checks?.[entry.id]} />`,
       )}
       ${turn.error && html`<${TurnError} error=${turn.error} task=${task} />`}
       ${turn.status === "interrupted" && html`<p class="muted small">Stopped.</p>`}
       ${turn.receipt && html`<${Receipt} turn=${turn} task=${task} isMain=${isMain} isLast=${isLast} />`}
     </div>
   `;
-}, (a, b) => a.turn === b.turn && a.v === b.v && a.idle === b.idle && a.world === b.world && a.isMain === b.isMain && a.isLast === b.isLast);
+  },
+  (a, b) =>
+    a.turn === b.turn &&
+    a.v === b.v &&
+    a.idle === b.idle &&
+    a.world === b.world &&
+    a.isMain === b.isMain &&
+    a.isLast === b.isLast,
+);
 
 const isLooking = (item) =>
-  isLookingTool(item) || (item.type === "commandExecution" && item.status === "completed" && item.exitCode === 0 && item.commandActions?.length > 0 && item.commandActions.every((action) => action.type !== "unknown"));
+  isLookingTool(item) ||
+  (item.type === "commandExecution" &&
+    item.status === "completed" &&
+    item.exitCode === 0 &&
+    item.commandActions?.length > 0 &&
+    item.commandActions.every((action) => action.type !== "unknown"));
 
 /** Folds runs of plain reading into one line, so real work stands out. */
 function grouped(items) {
@@ -370,10 +431,21 @@ function grouped(items) {
 }
 
 function Looked({ items }) {
-  const actions = items.flatMap((item) => item.commandActions ?? (item.tool === "read_files" ? [item.arguments?.files].flat().map(() => ({ type: "read" })) : [{ type: "look" }]));
+  const actions = items.flatMap(
+    (item) =>
+      item.commandActions ??
+      (item.tool === "read_files"
+        ? [item.arguments?.files].flat().map(() => ({ type: "read" }))
+        : [{ type: "look" }]),
+  );
   const read = actions.filter((action) => action.type === "read").length;
   const other = actions.length - read;
-  const words = [read && `read ${read} ${read === 1 ? "file" : "files"}`, other && `looked around ${other === 1 ? "once" : other === 2 ? "twice" : `${other} times`}`].filter(Boolean).join(", ");
+  const words = [
+    read && `read ${read} ${read === 1 ? "file" : "files"}`,
+    other && `looked around ${other === 1 ? "once" : other === 2 ? "twice" : `${other} times`}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
   return html`
     <details class="step">
       <summary ...${tip("command")}><${Icon} name="eye" /><span class="muted">${words[0].toUpperCase()}${words.slice(1)}</span></summary>
@@ -382,29 +454,30 @@ function Looked({ items }) {
   `;
 }
 
-const Item = memo(({ item, task, isMain, live, check }) => {
-  switch (item.type) {
-    case "userMessage": {
-      if (isMain) return null; // shown with the request itself
-      const text = item.content.map((part) => part.text ?? "").join("\n");
-      return html`<details class="step"><summary><${Icon} name="file" /><span class="muted">Instructions for this step</span></summary><div class="step-body prose">${markdown(text)}</div></details>`;
-    }
-    case "agentMessage":
-      if (!item.text) return null;
-      // Some steps answer in JSON for the app to read, not for people.
-      if (/^\s*(?:```(?:json)?\s*)?\{\s*"(?:ok|best|areas|result)"/.test(item.text)) {
-        return html`<details class="thinking"><summary>Answer for the app</summary><div class="mono">${item.text}</div></details>`;
+const Item = memo(
+  ({ item, task, isMain, live, check }) => {
+    switch (item.type) {
+      case "userMessage": {
+        if (isMain) return null; // shown with the request itself
+        const text = item.content.map((part) => part.text ?? "").join("\n");
+        return html`<details class="step"><summary><${Icon} name="file" /><span class="muted">Instructions for this step</span></summary><div class="step-body prose">${markdown(text)}</div></details>`;
       }
-      return html`<${Prose} text=${item.text} live=${live && !item.done} />`;
-    case "reasoning":
-      return item.thinking
-        ? html`<details class="thinking"><summary ...${tip("thinking")}>${item.done ? "Thought" : html`<span class="shine">Thinking…</span>`}</summary><div>${item.thinking}</div></details>`
-        : null;
-    case "commandExecution":
-      return html`<${Command} item=${item} check=${check} />`;
-    case "fileChange":
-      return item.changes.map(
-        (change) => html`
+      case "agentMessage":
+        if (!item.text) return null;
+        // Some steps answer in JSON for the app to read, not for people.
+        if (/^\s*(?:```(?:json)?\s*)?\{\s*"(?:ok|best|areas|result)"/.test(item.text)) {
+          return html`<details class="thinking"><summary>Answer for the app</summary><div class="mono">${item.text}</div></details>`;
+        }
+        return html`<${Prose} text=${item.text} live=${live && !item.done} />`;
+      case "reasoning":
+        return item.thinking
+          ? html`<details class="thinking"><summary ...${tip("thinking")}>${item.done ? "Thought" : html`<span class="shine">Thinking…</span>`}</summary><div>${item.thinking}</div></details>`
+          : null;
+      case "commandExecution":
+        return html`<${Command} item=${item} check=${check} />`;
+      case "fileChange":
+        return item.changes.map(
+          (change) => html`
           <details class="step" key=${change.path}>
             <summary ...${tip("edit")}>
               <${Icon} name="edit" /><code class="clip">${change.path.split("/").slice(-2).join("/")}</code>
@@ -415,26 +488,42 @@ const Item = memo(({ item, task, isMain, live, check }) => {
             <div class="step-body"><${Diff} lines=${diffLines(change)} /></div>
           </details>
         `,
-      );
-    case "dynamicToolCall":
-      return html`<${ToolCall} item=${item} />`;
-    case "mcpToolCall":
-      return html`
+        );
+      case "dynamicToolCall":
+        return html`<${ToolCall} item=${item} />`;
+      case "mcpToolCall":
+        return html`
         <details class="step">
           <summary ...${tip("servers")}><${Icon} name="gear" /><span class="clip">${item.server}: ${item.tool}</span>${item.status === "failed" && html`<span class="chip bad push">Failed</span>`}</summary>
           <div class="step-body"><pre class="output">${JSON.stringify(item.arguments, null, 2)}${"\n\n"}${item.error?.message ?? item.result?.content?.map((part) => part.text ?? `(${part.type})`).join("\n") ?? "Running…"}</pre></div>
         </details>
       `;
-    case "contextCompaction":
-      return html`<p class="muted small">Earlier parts of the conversation were summarized to make room.</p>`;
-    case "note":
-      return html`<${Note} note=${item} task=${task} />`;
-    default:
-      return null;
-  }
-}, (a, b) => a.item === b.item && a.check === b.check && a.live === b.live && a.isMain === b.isMain && a.item.type !== "note");
+      case "contextCompaction":
+        return html`<p class="muted small">Earlier parts of the conversation were summarized to make room.</p>`;
+      case "note":
+        return html`<${Note} note=${item} task=${task} />`;
+      default:
+        return null;
+    }
+  },
+  (a, b) =>
+    a.item === b.item &&
+    a.check === b.check &&
+    a.live === b.live &&
+    a.isMain === b.isMain &&
+    a.item.type !== "note",
+);
 
-const checkTip = (check) => check && customTip(check.by === "you" ? "Your decision" : check.by === "rule" ? "Safety rule" : `Checked by ${modelName(check.by)}`, check.reason);
+const checkTip = (check) =>
+  check &&
+  customTip(
+    check.by === "you"
+      ? "Your decision"
+      : check.by === "rule"
+        ? "Safety rule"
+        : `Checked by ${modelName(check.by)}`,
+    check.reason,
+  );
 
 function Command({ item, check }) {
   const running = item.status === "inProgress";
@@ -465,7 +554,8 @@ const Plan = ({ steps, live }) => html`
   </ul>
 `;
 
-export const Notice = ({ tone = "", icon = "alert", children }) => html`<div class=${`notice ${tone}`}><${Icon} name=${icon} /><div>${children}</div></div>`;
+export const Notice = ({ tone = "", icon = "alert", children }) =>
+  html`<div class=${`notice ${tone}`}><${Icon} name=${icon} /><div>${children}</div></div>`;
 
 function Note({ note, task }) {
   switch (note.method) {
@@ -474,8 +564,15 @@ function Note({ note, task }) {
     case "app/blocked": {
       const engagement = state.engagements.find((entry) => entry.id === note.engagementId);
       const add = () => {
-        if (!confirm(`Add ${note.host} to the scope of "${engagement.name}"? Only do this if your authorization covers it.`)) return;
-        attempt("saveEngagement", { ...engagement, scope: [...engagement.scope, note.host] }).then((saved) => saved && toast(`${note.host} is in scope from the next message on.`));
+        if (
+          !confirm(
+            `Add ${note.host} to the scope of "${engagement.name}"? Only do this if your authorization covers it.`,
+          )
+        )
+          return;
+        attempt("saveEngagement", { ...engagement, scope: [...engagement.scope, note.host] }).then(
+          (saved) => saved && toast(`${note.host} is in scope from the next message on.`),
+        );
       };
       return html`
         <${Notice} tone="warn" icon="lock">
@@ -502,7 +599,10 @@ function Note({ note, task }) {
 
 function TurnError({ error, task }) {
   const { message } = error;
-  const host = state.hosts.find(({ id, name }) => message.startsWith(`${name} did not accept`) || message.startsWith(`No key for the host of "${id}/`));
+  const host = state.hosts.find(
+    ({ id, name }) =>
+      message.startsWith(`${name} did not accept`) || message.startsWith(`No key for the host of "${id}/`),
+  );
   return html`
     <${Notice} tone="bad">
       <span>${message}</span>
@@ -526,16 +626,27 @@ function Receipt({ turn, task, isMain, isLast }) {
   const rate = (good) => (setRated(good), attempt("rate", { taskId: task.id, model: receipt.model, good }));
   const failures = Object.entries(receipt.tools ?? {}).filter(([, { failed }]) => failed);
   const failed = failures.reduce((sum, [, tool]) => sum + tool.failed, 0);
-  const other = () => set({ picking: { title: "Which model should do it instead?", current: task.models.main, security: true, onPick: (main) => attempt("updateTask", { taskId: task.id, patch: { models: { ...taskNow(task.id).models, main } } }) } });
+  const other = () =>
+    set({
+      picking: {
+        title: "Which model should do it instead?",
+        current: task.models.main,
+        security: true,
+        onPick: (main) =>
+          attempt("updateTask", { taskId: task.id, patch: { models: { ...taskNow(task.id).models, main } } }),
+      },
+    });
   return html`
     ${receipt.declined && html`<${Notice} tone="warn" icon="flag"><span ...${tip("declined")}><b>${modelName(receipt.model)} declined this.</b> That happens with authorized testing too. Nothing was sent to another model.</span>${isMain && html`<button type="button" class="button" onClick=${other} ...${tip("declined")}>Choose another model</button>`}<//>`}
-    ${receipt.claims?.length > 0 &&
-    html`<div class="row wrap">
+    ${
+      receipt.claims?.length > 0 &&
+      html`<div class="row wrap">
       ${receipt.claims.map(({ label, verdict, detail }) => {
         const [tone, icon, words] = CLAIMS[verdict];
         return html`<span key=${label} class=${`chip ${tone}`} ...${tip(words, detail)}><${Icon} name=${icon} size=${12} />${label}</span>`;
       })}
-    </div>`}
+    </div>`
+    }
     <div class="receipt">
       ${receipt.estimated && html`<span class="chip" ...${tip("estimated")}>Estimate</span>`}
       <span ...${tip("receipt")}>${receipt.requests ? `${receipt.cost == null ? "Price unknown" : money(receipt.cost)} · ${count(receipt.input + receipt.output)} tokens${receipt.cached ? `, ${Math.round((receipt.cached / receipt.input) * 100)}% cached` : ""} · ` : ""}${duration(receipt.ms)} · ${modelName(receipt.model)}</span>
@@ -543,9 +654,11 @@ function Receipt({ turn, task, isMain, isLast }) {
       <span class="row push">
         ${answer && html`<button type="button" class="quiet" onClick=${() => navigator.clipboard.writeText(answer).then(() => toast("Copied."))} ...${tip("copyAnswer")}>Copy</button>`}
         ${last && html`<button type="button" class="quiet" onClick=${() => set({ picking: { title: "Who should give a second opinion?", onPick: (slug) => attempt("secondOpinion", { taskId: task.id, model: slug }) } })} ...${tip("opinion")}>Second opinion</button>`}
-        ${rated === undefined
-          ? html`<button type="button" class="quiet" onClick=${() => rate(true)} ...${tip("good")}>Good</button><button type="button" class="quiet" onClick=${() => rate(false)} ...${tip("bad")}>Bad</button>`
-          : html`<span class="small">Rated ${rated ? "good" : "bad"}</span>`}
+        ${
+          rated === undefined
+            ? html`<button type="button" class="quiet" onClick=${() => rate(true)} ...${tip("good")}>Good</button><button type="button" class="quiet" onClick=${() => rate(false)} ...${tip("bad")}>Bad</button>`
+            : html`<span class="small">Rated ${rated ? "good" : "bad"}</span>`
+        }
       </span>
     </div>
   `;

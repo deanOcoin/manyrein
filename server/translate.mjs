@@ -53,8 +53,7 @@ function chatTool([name, { spec }]) {
     type: "function",
     function: {
       name,
-      description:
-        spec.name === "apply_patch" && custom ? PATCH_HELP : spec.description,
+      description: spec.name === "apply_patch" && custom ? PATCH_HELP : spec.description,
       parameters: custom
         ? {
             type: "object",
@@ -179,7 +178,8 @@ export function toChatMessages(input, model) {
         let text = textOf(item.output) || "(no output)";
         // Models trained elsewhere ask for tools like "read_file".
         if (/^unsupported (?:custom tool )?call: /.test(text)) {
-          text += "\nUse only the tools you were given. Read files with exec_command, for example: sed -n '1,200p' path";
+          text +=
+            "\nUse only the tools you were given. Read files with exec_command, for example: sed -n '1,200p' path";
         }
         const id = pending.get(item.call_id);
         if (!id) {
@@ -359,7 +359,7 @@ export class ChatStream {
     let call = this.#calls.get(key);
     const isOther = delta.id && call?.id ? delta.id !== call.id : isJson(call?.arguments);
     if (!call || (delta.function?.name && call.name && isOther)) {
-      if (call) this.#calls.set(newId("done"), call), this.#calls.delete(key);
+      if (call) (this.#calls.set(newId("done"), call), this.#calls.delete(key));
       this.#calls.set(key, (call = { name: "", arguments: "" }));
     }
     this.#lastCall = key;
@@ -376,7 +376,12 @@ export class ChatStream {
     this.#done(
       known?.spec.type === "custom"
         ? { type: "custom_tool_call", id: newId("ctc"), ...base, input: repairPatch(args) }
-        : { type: "function_call", id: newId("fc"), ...base, arguments: repairArguments(name, args, known?.spec.parameters) },
+        : {
+            type: "function_call",
+            id: newId("fc"),
+            ...base,
+            arguments: repairArguments(name, args, known?.spec.parameters),
+          },
     );
   }
 
@@ -408,7 +413,9 @@ export class ChatStream {
     const text = this.#pending;
     this.#pending = "";
     if (endsInCall(text, [...this.#tools.keys()], this.#history)) {
-      throw new Error("The host sent a tool call as plain text, so it was not run. If this keeps happening, turn on tool calling on that host.");
+      throw new Error(
+        "The host sent a tool call as plain text, so it was not run. If this keeps happening, turn on tool calling on that host.",
+      );
     }
     this.#write(this.#kind(), text);
   }
@@ -428,10 +435,7 @@ export class ChatStream {
     }
     this.#open.text += delta;
     this.#emit({
-      type:
-        kind === "message"
-          ? "response.output_text.delta"
-          : "response.reasoning_text.delta",
+      type: kind === "message" ? "response.output_text.delta" : "response.reasoning_text.delta",
       item_id: this.#open.id,
       content_index: 0,
       delta,

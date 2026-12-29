@@ -22,15 +22,23 @@ const quoted = (name) => `"${name.replaceAll('"', '""')}"`;
 /** Tables with their columns and how many rows they have. */
 function overview(db, most) {
   const until = Date.now() + COUNTING;
-  const objects = db.prepare("SELECT type, name, tbl_name AS parent, sql FROM sqlite_schema ORDER BY rowid LIMIT 5000").all();
+  const objects = db
+    .prepare("SELECT type, name, tbl_name AS parent, sql FROM sqlite_schema ORDER BY rowid LIMIT 5000")
+    .all();
   const tables = objects.filter(({ type, name }) => type === "table" && !/^sqlite_(?!sequence)/.test(name));
   const described = tables.slice(0, most).map(({ name }) => {
     const table = { name, columns: [], rows: undefined };
     try {
       const columns = db.prepare(`PRAGMA table_xinfo(${quoted(name)})`).all();
-      table.columns = columns.slice(0, COLUMNS).map((column) => `${cell(column.name)}${column.type ? ` ${cell(column.type)}` : ""}${column.pk ? " key" : ""}`);
+      table.columns = columns
+        .slice(0, COLUMNS)
+        .map(
+          (column) =>
+            `${cell(column.name)}${column.type ? ` ${cell(column.type)}` : ""}${column.pk ? " key" : ""}`,
+        );
       if (columns.length > COLUMNS) table.columns.push(`… ${columns.length - COLUMNS} more`);
-      if (Date.now() < until) table.rows = Number(db.prepare(`SELECT count(*) AS n FROM ${quoted(name)}`).get().n);
+      if (Date.now() < until)
+        table.rows = Number(db.prepare(`SELECT count(*) AS n FROM ${quoted(name)}`).get().n);
     } catch (error) {
       table.why = error.message;
     }
@@ -40,9 +48,16 @@ function overview(db, most) {
   return {
     tables: described,
     total: tables.length,
-    others: objects.filter(({ type }) => type === "view" || type === "trigger").slice(0, 60).map(({ type, name, sql }) => `${type} ${name}: ${cell((sql ?? "").replace(/\s+/g, " "))}`),
+    others: objects
+      .filter(({ type }) => type === "view" || type === "trigger")
+      .slice(0, 60)
+      .map(({ type, name, sql }) => `${type} ${name}: ${cell((sql ?? "").replace(/\s+/g, " "))}`),
     indexes: objects.filter(({ type }) => type === "index").length,
-    facts: Object.fromEntries(["user_version", "application_id", "freelist_count", "page_size", "page_count", "encoding"].map((name) => [name, String(single(name) ?? "")])),
+    facts: Object.fromEntries(
+      ["user_version", "application_id", "freelist_count", "page_size", "page_count", "encoding"].map(
+        (name) => [name, String(single(name) ?? "")],
+      ),
+    ),
   };
 }
 
@@ -54,7 +69,8 @@ function answer(db, sql, most) {
   const rows = [];
   let size = 0;
   for (const row of statement.iterate()) {
-    if (rows.length === most || size > ENOUGH) return { columns: columns ?? Object.keys(row).map(cell), rows, more: true };
+    if (rows.length === most || size > ENOUGH)
+      return { columns: columns ?? Object.keys(row).map(cell), rows, more: true };
     rows.push((Array.isArray(row) ? row : Object.values(row)).map(cell));
     size += rows.at(-1).reduce((sum, text) => sum + text.length, 0);
   }
@@ -64,8 +80,21 @@ function answer(db, sql, most) {
 process.once("message", ({ file, sql, most }) => {
   let result;
   try {
-    const db = new DatabaseSync(file, { readOnly: true, allowExtension: false, enableDoubleQuotedStringLiterals: false, defensive: true });
-    for (const rule of ["trusted_schema = OFF", "cell_size_check = ON", "mmap_size = 0", "query_only = ON", "temp_store = MEMORY", `hard_heap_limit = ${MEMORY}`]) db.exec(`PRAGMA ${rule}`);
+    const db = new DatabaseSync(file, {
+      readOnly: true,
+      allowExtension: false,
+      enableDoubleQuotedStringLiterals: false,
+      defensive: true,
+    });
+    for (const rule of [
+      "trusted_schema = OFF",
+      "cell_size_check = ON",
+      "mmap_size = 0",
+      "query_only = ON",
+      "temp_store = MEMORY",
+      `hard_heap_limit = ${MEMORY}`,
+    ])
+      db.exec(`PRAGMA ${rule}`);
     result = sql ? answer(db, sql, most) : overview(db, most);
   } catch (error) {
     result = { error: error.message };

@@ -9,14 +9,20 @@ const events = new EventEmitter().setMaxListeners(0); // what happens in the bro
 let running;
 
 const { call } = wire(
-  { on: (hear) => parentPort.on("message", ({ data }) => hear(data)), post: (message) => parentPort.postMessage(message) },
+  {
+    on: (hear) => parentPort.on("message", ({ data }) => hear(data)),
+    post: (message) => parentPort.postMessage(message),
+  },
   {
     /** `env`: what your shell sets. It arrives as a message, because other programs can read what a process is started with. */
     async start(env) {
       Object.assign(process.env, env);
       const already = await runningCopy();
       if (already) return { already };
-      running = await launch({ shell: { call, events }, tell: (text, share) => call("progress", text, share) });
+      running = await launch({
+        shell: { call, events },
+        tell: (text, share) => call("progress", text, share),
+      });
       return { url: running.url, urlOnce: running.urlOnce };
     },
     async event(name, data) {

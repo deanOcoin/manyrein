@@ -24,13 +24,21 @@ const STATUS = {
 /** The worst come first. What is fixed or turned out to be nothing comes last. */
 export const findingsOf = (engagementId) => {
   const isSettled = ({ status }) => ["rejected", "fixed"].includes(status);
-  return state.findings.filter((finding) => finding.engagementId === engagementId).sort((a, b) => isSettled(a) - isSettled(b) || b.score - a.score);
+  return state.findings
+    .filter((finding) => finding.engagementId === engagementId)
+    .sort((a, b) => isSettled(a) - isSettled(b) || b.score - a.score);
 };
 
 const CHECKS = {
-  auto: ["Check for me", "A model that sees only the command reads it first. Harmless ones run, risky ones wait for you."],
+  auto: [
+    "Check for me",
+    "A model that sees only the command reads it first. Harmless ones run, risky ones wait for you.",
+  ],
   all: ["Ask me", "You approve every command that does more than read files."],
-  off: ["Hands-off", "Nothing waits, and sweeps start without showing you the plan. Only for your own systems and labs."],
+  off: [
+    "Hands-off",
+    "Nothing waits, and sweeps start without showing you the plan. Only for your own systems and labs.",
+  ],
 };
 const OUTCOMES = {
   found: ["Issue found", "bad"],
@@ -53,7 +61,9 @@ export function SecurityPage() {
   const engagement = state.engagements.find((entry) => entry.id === chosen) ?? state.engagements[0];
   const practice = async () => {
     const started = await attempt("practice", {});
-    if (started) setChosen(started.engagementId), toast(`The practice target runs at ${started.url}. Only this computer can reach it.`);
+    if (started)
+      (setChosen(started.engagementId),
+        toast(`The practice target runs at ${started.url}. Only this computer can reach it.`));
   };
   return html`
     <div class="page"><div class="page-body">
@@ -66,9 +76,11 @@ export function SecurityPage() {
         <button type="button" class="button" onClick=${() => setEditing({})} ...${tip("engagement")}><${Icon} name="plus" />New engagement</button>
         <button type="button" class="button push" onClick=${practice} ...${tip("practice")}><${Icon} name="target" />${state.practice ? "Practice target is on" : "Practice target"}</button>
       </div>
-      ${engagement
-        ? html`<${EngagementView} key=${engagement.id} engagement=${engagement} edit=${() => setEditing(engagement)} />`
-        : html`<div class="empty"><${Icon} name="target" size=${28} /><p>No engagement yet. Create one to unlock the security modes, the findings board and reports.</p><p class="small">Want to look around first? The practice target is a small website with deliberate mistakes that runs only on this computer.</p><button type="button" class="button primary" onClick=${practice} ...${tip("practice")}>Start the practice target</button></div>`}
+      ${
+        engagement
+          ? html`<${EngagementView} key=${engagement.id} engagement=${engagement} edit=${() => setEditing(engagement)} />`
+          : html`<div class="empty"><${Icon} name="target" size=${28} /><p>No engagement yet. Create one to unlock the security modes, the findings board and reports.</p><p class="small">Want to look around first? The practice target is a small website with deliberate mistakes that runs only on this computer.</p><button type="button" class="button primary" onClick=${practice} ...${tip("practice")}>Start the practice target</button></div>`
+      }
     </div></div>
     ${editing && html`<${EngagementForm} engagement=${editing} close=${(id) => (setEditing(undefined), id && setChosen(id))} />`}
   `;
@@ -77,7 +89,8 @@ export function SecurityPage() {
 function EngagementView({ engagement, edit }) {
   const [tab, setTab] = useState("findings");
   const findings = findingsOf(engagement.id);
-  const start = (mode, extra) => set({ page: "task", taskId: null, draft: { engagementId: engagement.id, mode, ...extra } });
+  const start = (mode, extra) =>
+    set({ page: "task", taskId: null, draft: { engagementId: engagement.id, mode, ...extra } });
   return html`
     <section class="card">
       <div class="row wrap">
@@ -96,7 +109,19 @@ function EngagementView({ engagement, edit }) {
       <p class="row wrap"><span class="chip" ...${tip("checkMode", CHECKS[engagement.check ?? "auto"][1])}><${Icon} name="shield" size=${12} />${CHECKS[engagement.check ?? "auto"][0]}</span>${engagement.passive && html`<span class="chip" ...${tip("passive")}>Look only</span>`}${engagement.private && html`<span class="chip" ...${tip("engagementPrivate")}>Private hosts only</span>`}</p>
     </section>
     <div class="tabs" role="tablist" style=${{ padding: 0 }}>
-      ${[["findings", `Findings (${findings.length})`, "finding"], ["traffic", "Requests", "traffic"], ["map", "Site map", "siteMap"], ["coverage", "Coverage", "coverage"], ["checklist", "Checklist", "checklist"], ["evidence", "Evidence log", "evidence"], ["report", "Report", "report"], ["knowhow", "Know-how", "knowHow"]].map(([id, name, words]) => html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${() => setTab(id)} ...${tip(words)}>${name}</button>`)}
+      ${[
+        ["findings", `Findings (${findings.length})`, "finding"],
+        ["traffic", "Requests", "traffic"],
+        ["map", "Site map", "siteMap"],
+        ["coverage", "Coverage", "coverage"],
+        ["checklist", "Checklist", "checklist"],
+        ["evidence", "Evidence log", "evidence"],
+        ["report", "Report", "report"],
+        ["knowhow", "Know-how", "knowHow"],
+      ].map(
+        ([id, name, words]) =>
+          html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${() => setTab(id)} ...${tip(words)}>${name}</button>`,
+      )}
     </div>
     ${tab === "findings" && (findings.length ? html`<div class="stack">${findings.map((finding) => html`<${FindingCard} key=${finding.id} finding=${finding} start=${start} />`)}</div>` : html`<div class="empty">Nothing recorded yet. Start a sweep, or give any task this engagement and ask for a review.</div>`)}
     ${tab === "traffic" && html`<${Traffic} engagement=${engagement} />`}
@@ -117,7 +142,12 @@ export function FindingCard({ finding, start }) {
   const { proof } = finding;
   const verdict = proof?.result && VERDICTS[proof.result.verdict];
   const replay = async () => {
-    if (!confirm(`Run this on the target now?\n\n${proof.control.command}\n\nthen three times:\n\n${proof.command}`)) return;
+    if (
+      !confirm(
+        `Run this on the target now?\n\n${proof.control.command}\n\nthen three times:\n\n${proof.command}`,
+      )
+    )
+      return;
     setBusy(true);
     const result = await attempt("replay", { id: finding.id });
     setBusy(false);
@@ -131,8 +161,9 @@ export function FindingCard({ finding, start }) {
         ${verdict && html`<span class=${`chip ${verdict[1]}`} ...${tip("proof", proof.result.why)}>${verdict[0]}</span>`}
         <span class=${`chip ${tone}`} ...${tip(words)}>${label}</span>
       </button>
-      ${open &&
-      html`
+      ${
+        open &&
+        html`
         <div class="prose">
           <p class="row wrap"><code>${finding.target}</code> ${finding.cwe && html`<span class="chip" ...${tip("weakness", finding.weakness)}>${finding.cwe}${finding.owasp ? ` · ${finding.owasp}` : ""}</span>`}</p>
           ${markdown(finding.description)}
@@ -146,16 +177,19 @@ export function FindingCard({ finding, start }) {
           <ul>${finding.history.map((entry) => html`<li key=${entry.at}>${STATUS[entry.status][0]} by ${by(entry.by)}, ${ago(entry.at)}. ${entry.note}</li>`)}</ul>
           <p class="mono muted">${finding.vector}</p>
         </div>
-      `}
-      ${(open || start) &&
-      html`<div class="row wrap">
+      `
+      }
+      ${
+        (open || start) &&
+        html`<div class="row wrap">
         ${start && finding.status === "unverified" && html`<button type="button" class="button" onClick=${() => start("verify", { findingId: finding.id })} ...${tip("verifyFinding")}>Verify</button>`}
         ${proof && html`<button type="button" class="button" disabled=${busy} onClick=${replay} ...${tip("replay")}><${Icon} name="refresh" />${busy ? "Replaying…" : "Replay proof"}</button>`}
         ${start && finding.status === "confirmed" && html`<button type="button" class="button" onClick=${() => start("fix", { findingId: finding.id })} ...${tip("fixFinding")}>Fix and retest</button>`}
         <label class="row push" ...${tip("setStatus")}><span class="muted small">Status</span>
           <select style=${{ width: "auto", minHeight: "28px" }} value=${finding.status} onChange=${(event) => setStatus(event.target.value)}>${Object.entries(STATUS).map(([id, [name]]) => html`<option key=${id} value=${id}>${name}</option>`)}</select>
         </label>
-      </div>`}
+      </div>`
+      }
     </article>
   `;
 }
@@ -166,15 +200,17 @@ function Coverage({ id }) {
   if (!data) return html`<p class="muted">Loading…</p>`;
   const { areas, untouched } = data;
   return html`
-    ${areas.length
-      ? html`<div class="stack" style=${{ gap: "6px" }}>${areas.map((area) => {
-          const [name, tone] = OUTCOMES[area.outcome];
-          return html`<details key=${area.id} class="step">
+    ${
+      areas.length
+        ? html`<div class="stack" style=${{ gap: "6px" }}>${areas.map((area) => {
+            const [name, tone] = OUTCOMES[area.outcome];
+            return html`<details key=${area.id} class="step">
             <summary ...${tip("coverage")}><${Icon} name="target" /><b>${area.name}</b><code class="clip muted" style=${{ flex: 1 }}>${area.where}</code><span class="muted small num">${area.commands} ${area.commands === 1 ? "command" : "commands"}</span><span class=${`chip ${tone}`}>${name}</span></summary>
             <div class="step-body prose">${area.summary ? markdown(area.summary) : html`<p class="muted">No report from this step.</p>`}</div>
           </details>`;
-        })}</div>`
-      : html`<div class="empty">A sweep or a "Web app test" fills this in: what was tested, what was found clean, and what nobody looked at.</div>`}
+          })}</div>`
+        : html`<div class="empty">A sweep or a "Web app test" fills this in: what was tested, what was found clean, and what nobody looked at.</div>`
+    }
     ${untouched.length > 0 && html`<p ...${tip("untouched")}><span class="chip warn">Not looked at</span> No command has named ${untouched.map((host, n) => html`${n > 0 && ", "}<code key=${host}>${host}</code>`)} yet.</p>`}
     ${areas.length > 0 && html`<p class="muted small">"Nothing found" is about what was tested. It does not mean there is nothing there.</p>`}
   `;
@@ -190,20 +226,26 @@ function Evidence({ id }) {
   return html`
     <p class="row"><span class=${`chip ${log.broken < 0 ? "ok" : "bad"}`} ...${tip("evidence")}>${log.broken < 0 ? "Unchanged since it was written" : `Changed at entry ${log.broken + 1}`}</span><span class="muted small">${log.total} commands</span></p>
     <div class="stack" style=${{ gap: "6px" }}>
-      ${log.entries.toReversed().map((entry) => html`
+      ${log.entries.toReversed().map(
+        (entry) => html`
         <details key=${entry.hash} class="step">
           <summary><${Icon} name="terminal" /><code class="clip" style=${{ flex: 1 }}>${visible(entry.command)}</code>${entry.check && html`<span class=${`chip ${entry.check.decision === "deny" ? "bad" : ""}`} ...${customTip(`${CHECKED[entry.check.decision] ?? "Checked"} by ${entry.check.by === "rule" ? "a fixed rule" : by(entry.check.by)}`, entry.check.reason)}>${CHECKED[entry.check.decision] ?? "Checked"}</span>`}<span class="muted small num">${new Date(entry.at).toLocaleString()}</span></summary>
           <div class="step-body"><pre class="output">${entry.output || "(no output)"}</pre><p class="mono muted" style=${{ overflowWrap: "anywhere" }}>Entry hash ${entry.hash}</p></div>
-        </details>`)}
+        </details>`,
+      )}
     </div>
   `;
 }
 
 function Report({ engagement }) {
   const [text, setText] = useState();
-  useEffect(() => void attempt("report", { id: engagement.id }).then((result) => setText(result?.text)), [engagement, state.findings]);
+  useEffect(
+    () => void attempt("report", { id: engagement.id }).then((result) => setText(result?.text)),
+    [engagement, state.findings],
+  );
   const file = fileName(engagement.name);
-  const sarif = async () => saveFile(`${file}.sarif`, (await api("report", { id: engagement.id, format: "sarif" })).text);
+  const sarif = async () =>
+    saveFile(`${file}.sarif`, (await api("report", { id: engagement.id, format: "sarif" })).text);
   if (!text) return html`<p class="muted">Loading…</p>`;
   return html`
     <div class="row"><button type="button" class="button primary" onClick=${() => saveFile(`${file}.md`, text, "text/markdown")} ...${tip("report")}>Download report</button><button type="button" class="button" onClick=${sarif} ...${tip("sarif")}>Download SARIF</button></div>
@@ -213,10 +255,23 @@ function Report({ engagement }) {
 
 function EngagementForm({ engagement, close }) {
   const lines = (list) => (list ?? []).join("\n");
-  const [form, setForm] = useState({ kind: "own", ...engagement, scope: lines(engagement.scope), exclude: lines(engagement.exclude), confirmed: Boolean(engagement.confirmed) });
+  const [form, setForm] = useState({
+    kind: "own",
+    ...engagement,
+    scope: lines(engagement.scope),
+    exclude: lines(engagement.exclude),
+    confirmed: Boolean(engagement.confirmed),
+  });
   const [test, setTest] = useState();
-  const bind = (key) => ({ value: form[key] ?? "", onInput: (event) => (setForm({ ...form, [key]: event.target.value }), setTest(undefined)) });
-  const list = (text) => text.split(/[\n,]+/).map((line) => line.trim()).filter(Boolean);
+  const bind = (key) => ({
+    value: form[key] ?? "",
+    onInput: (event) => (setForm({ ...form, [key]: event.target.value }), setTest(undefined)),
+  });
+  const list = (text) =>
+    text
+      .split(/[\n,]+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
   const values = () => ({ ...form, scope: list(form.scope), exclude: list(form.exclude) });
   const check = async () => {
     setTest("running");
@@ -225,11 +280,19 @@ function EngagementForm({ engagement, close }) {
   const submit = async (event) => {
     event.preventDefault();
     const { check = "auto", kind } = form;
-    const saved = await attempt("saveEngagement", { ...values(), check: check === "off" && !["own", "lab"].includes(kind) ? "auto" : check });
+    const saved = await attempt("saveEngagement", {
+      ...values(),
+      check: check === "off" && !["own", "lab"].includes(kind) ? "auto" : check,
+    });
     if (saved) (toast(`"${saved.name}" is saved.`), close(saved.id));
   };
   const remove = async () => {
-    if (!confirm(`Remove "${engagement.name}"? Its running tasks are stopped. Findings and evidence stay in the data folder.`)) return;
+    if (
+      !confirm(
+        `Remove "${engagement.name}"? Its running tasks are stopped. Findings and evidence stay in the data folder.`,
+      )
+    )
+      return;
     await attempt("removeEngagement", { id: engagement.id });
     close();
   };

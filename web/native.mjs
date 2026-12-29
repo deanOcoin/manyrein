@@ -5,7 +5,8 @@ import { attempt, toast } from "./store.mjs";
 export const desktop = globalThis.desktop;
 export const isMac = /mac/i.test(desktop?.platform ?? navigator.platform);
 /** How a shortcut is written on this computer. */
-export const keys = (text) => (isMac ? text.replace("Mod+", "⌘").replace("Shift+", "⇧") : text.replace("Mod+", "Ctrl+"));
+export const keys = (text) =>
+  isMac ? text.replace("Mod+", "⌘").replace("Shift+", "⇧") : text.replace("Mod+", "Ctrl+");
 
 export async function pickFolder() {
   if (desktop) return (await desktop.pickFolder()).folder;
@@ -33,7 +34,7 @@ export function openFile(accept) {
     const input = Object.assign(document.createElement("input"), { type: "file", accept });
     input.addEventListener("change", async () => {
       const [file] = input.files;
-      if (file?.size > 1_000_000) return toast("That file is too large for a setup.", "bad"), resolve();
+      if (file?.size > 1_000_000) return (toast("That file is too large for a setup.", "bad"), resolve());
       resolve(file && { name: file.name, text: await file.text() });
     });
     input.addEventListener("cancel", () => resolve());
@@ -41,4 +42,9 @@ export function openFile(accept) {
   });
 }
 
-export const fileName = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 60) || "setup";
+export const fileName = (text) =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 60) || "setup";

@@ -24,7 +24,9 @@ export function refusal({ url, method = "GET" }, { domains, passive, local = [],
   const name = bare(parts.hostname);
   if (domains) {
     if (!inScope(domains, name)) return "It is not in the scope of the engagement.";
-    return passive && !READING.includes(method) ? `This engagement is look-only, so no ${method} is sent.` : undefined;
+    return passive && !READING.includes(method)
+      ? `This engagement is look-only, so no ${method} is sent.`
+      : undefined;
   }
   const place = `${name}:${portOf(parts)}`;
   if (local.includes(place)) return undefined;
@@ -32,9 +34,20 @@ export function refusal({ url, method = "GET" }, { domains, passive, local = [],
   return isInside || closed.includes(place) ? "It is on this computer or in your own network." : undefined;
 }
 
-const HOP = new Set(["connection", "keep-alive", "proxy-authorization", "proxy-connection", "proxy-authenticate", "te", "trailer", "transfer-encoding", "upgrade"]);
+const HOP = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authorization",
+  "proxy-connection",
+  "proxy-authenticate",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
 /** Headers as they came, without those that are only meant for the next stop. */
-const onward = (raw) => raw.flatMap((name, n) => (n % 2 || HOP.has(name.toLowerCase()) ? [] : [name, raw[n + 1]]));
+const onward = (raw) =>
+  raw.flatMap((name, n) => (n % 2 || HOP.has(name.toLowerCase()) ? [] : [name, raw[n + 1]]));
 
 /**
  * `addressesOf(host, port)` gives the addresses to use or throws the reason why not;
@@ -53,21 +66,38 @@ export async function openGate({ addressesOf, refused }) {
       refused(host, port, error.message);
     }
   };
-  const missed = (host, port, error) => refused(host, port, `Nothing answers there (${error.code ?? error.message}).`);
+  const missed = (host, port, error) =>
+    refused(host, port, `Nothing answers there (${error.code ?? error.message}).`);
 
   const server = http.createServer(async (request, response) => {
-    if (request.headers["proxy-authorization"] !== pass) return void response.writeHead(407, { "proxy-authenticate": 'Basic realm="Manyrein"' }).end();
+    if (request.headers["proxy-authorization"] !== pass)
+      return void response.writeHead(407, { "proxy-authenticate": 'Basic realm="Manyrein"' }).end();
     const url = URL.parse(request.url);
-    const say = (status, text) => (response.headersSent ? response.destroy() : response.writeHead(status, { "content-type": "text/plain; charset=utf-8" }).end(text));
+    const say = (status, text) =>
+      response.headersSent
+        ? response.destroy()
+        : response.writeHead(status, { "content-type": "text/plain; charset=utf-8" }).end(text);
     if (url?.protocol !== "http:") return void say(400, "This is not a web address.");
     const [host, port] = [bare(url.hostname), portOf(url)];
     const lookup = await allowed(host, port);
     if (!lookup) return void say(403, `${host} is blocked.`);
-    const out = http.request({ host, port, lookup, agent, method: request.method, path: url.pathname + url.search, headers: onward(request.rawHeaders), setHost: false }, (answer) => {
-      response.writeHead(answer.statusCode, answer.statusMessage, onward(answer.rawHeaders));
-      answer.pipe(response);
-      answer.on("error", () => response.destroy());
-    });
+    const out = http.request(
+      {
+        host,
+        port,
+        lookup,
+        agent,
+        method: request.method,
+        path: url.pathname + url.search,
+        headers: onward(request.rawHeaders),
+        setHost: false,
+      },
+      (answer) => {
+        response.writeHead(answer.statusCode, answer.statusMessage, onward(answer.rawHeaders));
+        answer.pipe(response);
+        answer.on("error", () => response.destroy());
+      },
+    );
     out.on("error", (error) => (missed(host, port, error), say(502, `Nothing answers at ${host}:${port}.`)));
     response.on("close", () => out.destroy());
     request.pipe(out);
@@ -75,8 +105,10 @@ export async function openGate({ addressesOf, refused }) {
 
   server.on("connect", async (request, socket, head) => {
     socket.on("error", () => {});
-    const end = (line, more = "") => socket.end(`HTTP/1.1 ${line}\r\n${more}Content-Length: 0\r\nConnection: close\r\n\r\n`);
-    if (request.headers["proxy-authorization"] !== pass) return end("407 Proxy Authentication Required", 'Proxy-Authenticate: Basic realm="Manyrein"\r\n');
+    const end = (line, more = "") =>
+      socket.end(`HTTP/1.1 ${line}\r\n${more}Content-Length: 0\r\nConnection: close\r\n\r\n`);
+    if (request.headers["proxy-authorization"] !== pass)
+      return end("407 Proxy Authentication Required", 'Proxy-Authenticate: Basic realm="Manyrein"\r\n');
     const url = URL.parse(`http://${request.url}`);
     if (!url) return end("400 Bad Request");
     const [host, port] = [bare(url.hostname), portOf(url)];
@@ -99,5 +131,10 @@ export async function openGate({ addressesOf, refused }) {
 
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   server.unref();
-  return { port: server.address().port, name, password, close: () => (server.closeAllConnections(), server.close(), agent.destroy()) };
+  return {
+    port: server.address().port,
+    name,
+    password,
+    close: () => (server.closeAllConnections(), server.close(), agent.destroy()),
+  };
 }

@@ -35,7 +35,14 @@ How to fix: Replace the key first; that is the only step that really ends the ri
     also: "supply chain, vulnerable dependency, npm audit, sbom, typosquatting, dependency confusion, outdated component, malicious package",
     cwe: [1395, 1104, 494],
     refs: ["OWASP CICD-SEC-3 Dependency Chain Abuse"],
-    tools: ["check_dependencies", "check_package", "make_sbom", "lookup_cve", "exploited_now", "inspect_archive"],
+    tools: [
+      "check_dependencies",
+      "check_package",
+      "make_sbom",
+      "lookup_cve",
+      "exploited_now",
+      "inspect_archive",
+    ],
     text: `What it is: Most of a program is written by strangers. Their mistakes become yours, and whoever takes over one of their accounts can reach your users.
 
 Where it hides: Direct and indirect packages, copies of libraries in the repository, base images of containers, plugins of the build, scripts from foreign servers, actions in pipelines, and downloaded AI models.
@@ -60,7 +67,10 @@ How to fix: Update, or remove the package, or block the way to the weak function
     about: "Whoever controls the pipeline controls what is delivered.",
     also: "ci, cd, github actions, gitlab ci, jenkins, poisoned pipeline, pull_request_target, workflow injection, runner",
     cwe: [94, 829, 250],
-    refs: ["OWASP CICD-SEC-4 Poisoned Pipeline Execution", "OWASP CICD-SEC-1 Insufficient Flow Control Mechanisms"],
+    refs: [
+      "OWASP CICD-SEC-4 Poisoned Pipeline Execution",
+      "OWASP CICD-SEC-1 Insufficient Flow Control Mechanisms",
+    ],
     tools: ["check_config", "read_files", "git_overview", "search_files"],
     text: `What it is: A pipeline holds passwords for servers, clouds and registries, and it runs commands from a file in the repository. If strangers influence what it runs, they get all of that.
 
@@ -119,7 +129,10 @@ How to fix: Run as a normal user. Drop all capabilities and set no-new-privilege
     about: "Rights, secrets and pods in a cluster.",
     also: "k8s, rbac, service account, pod security, helm, cluster, kubelet, network policy",
     cwe: [269, 250, 1188],
-    refs: ["OWASP Kubernetes K03 Overly Permissive RBAC Configurations", "OWASP Kubernetes K01 Insecure Workload Configurations"],
+    refs: [
+      "OWASP Kubernetes K03 Overly Permissive RBAC Configurations",
+      "OWASP Kubernetes K01 Insecure Workload Configurations",
+    ],
     tools: ["check_config", "run_scanner", "read_files"],
     text: `What it is: Everything in a cluster goes through one interface. A pod with too many rights, or a user who may start pods, can often reach much more than intended.
 

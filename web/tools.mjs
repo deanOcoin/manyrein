@@ -28,24 +28,45 @@ function toolsOf(slug, { mode, engagementId, models }, task) {
     const proof = state.toolbox[slug]?.[id];
     if (off) return { id, look: "off", why: off };
     if (proof?.missing) return { id, look: "off", why: proof.why };
-    if (sent && !sent.includes(id)) return { id, look: "off", why: "The last step went out without it: this host or this conversation does not support it." };
-    return { id, look: proof ? (proof.ok ? "works" : "fails") : checked.includes(id) ? "unknown" : "unused", why: proof?.why };
+    if (sent && !sent.includes(id))
+      return {
+        id,
+        look: "off",
+        why: "The last step went out without it: this host or this conversation does not support it.",
+      };
+    return {
+      id,
+      look: proof ? (proof.ok ? "works" : "fails") : checked.includes(id) ? "unknown" : "unused",
+      why: proof?.why,
+    };
   });
 }
 
 /** Extra tool servers, as far as somebody has looked. -> [{ id, look, why, tools }] */
 const serversOf = ({ engagementId }) =>
   state.settings.servers.map(({ name }) => {
-    if (engagementId) return { id: name, look: "off", why: "Extra tools are switched off in security engagements." };
+    if (engagementId)
+      return { id: name, look: "off", why: "Extra tools are switched off in security engagements." };
     const now = state.servers?.find((entry) => entry.name === name);
-    return { id: name, look: !now ? "waiting" : now.unknown ? "unknown" : now.error ? "fails" : "works", why: now?.error, tools: now?.tools };
+    return {
+      id: name,
+      look: !now ? "waiting" : now.unknown ? "unknown" : now.error ? "fails" : "works",
+      why: now?.error,
+      tools: now?.tools,
+    };
   });
 
 export async function lookAtServers() {
   const { servers } = state.settings;
   if (!servers.length) return;
   // One silent server blocks the answer about all of them, so then none is known to be broken.
-  const status = await api("serverStatus").catch(() => servers.map(({ name }) => ({ name, unknown: true, error: "One of the extra tool servers does not answer, so none of them could be checked." })));
+  const status = await api("serverStatus").catch(() =>
+    servers.map(({ name }) => ({
+      name,
+      unknown: true,
+      error: "One of the extra tool servers does not answer, so none of them could be checked.",
+    })),
+  );
   set({ servers: status });
 }
 
@@ -75,8 +96,15 @@ export async function checkTools(slug) {
   const result = await attempt("testModel", { slug });
   set({ checking: state.checking.filter((other) => other !== slug) });
   if (!result) return;
-  const failed = Object.entries(result.proofs).flatMap(([id, { ok }]) => (ok ? [] : [TOOLS[id][0].toLowerCase()]));
-  toast(failed.length ? `${modelName(slug)} could not: ${failed.join(", ")}. The Tools menu says why.` : `All tools work with ${modelName(slug)}.`, failed.length ? "warn" : "ok");
+  const failed = Object.entries(result.proofs).flatMap(([id, { ok }]) =>
+    ok ? [] : [TOOLS[id][0].toLowerCase()],
+  );
+  toast(
+    failed.length
+      ? `${modelName(slug)} could not: ${failed.join(", ")}. The Tools menu says why.`
+      : `All tools work with ${modelName(slug)}.`,
+    failed.length ? "warn" : "ok",
+  );
 }
 
 /** How often a model used each tool in this task, from the receipts of its finished steps. Two that take turns share them. */
@@ -95,7 +123,9 @@ function usedHere(task, slugs) {
 }
 
 const times = (n) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
-const inThisTask = (use, who = "") => use && `Used ${times(use.used)} in this task${who}${use.failed ? `, failed ${times(use.failed)}: ${use.why}` : ""}`;
+const inThisTask = (use, who = "") =>
+  use &&
+  `Used ${times(use.used)} in this task${who}${use.failed ? `, failed ${times(use.failed)}: ${use.why}` : ""}`;
 
 const Tool = ({ name, about, look, words, details }) => {
   const [tone, icon, said] = LOOKS[look];
@@ -113,9 +143,16 @@ function ModelTools({ slug, task, options, access }) {
   const used = usedHere(task, inTurns ? [slug, "mix"] : [slug]);
   const busy = state.checking.includes(slug);
   const cost = costOf(model);
-  const checkedAt = Math.max(0, ...Object.values(state.toolbox[slug] ?? {}).map(({ at, by }) => (by === "check" ? at : 0)));
-  const invented = Object.keys(used).filter((id) => !TOOLS[id] && !toolOf(id) && !/^mcp__|mcp_resource/.test(id));
-  const asks = options.engagementId ? [] : { look: ["apply_patch"], full: ["exec_command", "apply_patch"] }[options.access] ?? [];
+  const checkedAt = Math.max(
+    0,
+    ...Object.values(state.toolbox[slug] ?? {}).map(({ at, by }) => (by === "check" ? at : 0)),
+  );
+  const invented = Object.keys(used).filter(
+    (id) => !TOOLS[id] && !toolOf(id) && !/^mcp__|mcp_resource/.test(id),
+  );
+  const asks = options.engagementId
+    ? []
+    : ({ look: ["apply_patch"], full: ["exec_command", "apply_patch"] }[options.access] ?? []);
   return html`
     <section>
       <header class="row">
@@ -123,9 +160,11 @@ function ModelTools({ slug, task, options, access }) {
         ${!model.plan && html`<button type="button" class=${`button push ${checkedAt ? "" : "primary"}`} disabled=${busy} onClick=${() => checkTools(slug)} ...${tip("testModel")}>${busy ? "Checking…" : checkedAt ? "Check again" : "Check now"}</button>`}
       </header>
       <p class="muted small" role="status">${
-        model.plan ? "Runs on your ChatGPT plan, past this app. A tool is confirmed as soon as the model has used it."
-        : busy ? "It uses every tool once in a practice folder. That takes up to a minute, or longer with a slow model."
-        : `${checkedAt ? `Checked ${ago(checkedAt)}.` : "Not checked yet."} A check uses every tool once${cost == null ? "" : cost ? ` and costs about ${money(cost)}` : " and is free"}.`
+        model.plan
+          ? "Runs on your ChatGPT plan, past this app. A tool is confirmed as soon as the model has used it."
+          : busy
+            ? "It uses every tool once in a practice folder. That takes up to a minute, or longer with a slow model."
+            : `${checkedAt ? `Checked ${ago(checkedAt)}.` : "Not checked yet."} A check uses every tool once${cost == null ? "" : cost ? ` and costs about ${money(cost)}` : " and is free"}.`
       }</p>
       <ul>
         ${toolsOf(slug, options, task).map(({ id, look, why }) => html`<${Tool} key=${id} name=${TOOLS[id][0]} about=${`${TOOLS[id][1]} Codex calls it ${id}.`} look=${look} words=${look === "unused" && used[id] ? "Used" : undefined} details=${[why, look !== "off" && asks.includes(id) && `Asks you first each time, because access is set to "${access}".`, inThisTask(used[id], inTurns ? " by the two models" : "")]} />`)}
@@ -186,7 +225,10 @@ export function ToolsMenu({ task, options, roles, change }) {
   const slugs = [...new Set(roles.map((role) => options.models[role.id]))].filter(modelOf);
   if (!slugs.length) return null;
   // A broken extra tool shows on the button as soon as it is known.
-  const [tone, words] = summary([...slugs.flatMap((slug) => toolsOf(slug, options, task)), ...serversOf(options).filter(({ look }) => look === "fails")]);
+  const [tone, words] = summary([
+    ...slugs.flatMap((slug) => toolsOf(slug, options, task)),
+    ...serversOf(options).filter(({ look }) => look === "fails"),
+  ]);
   const busy = slugs.some((slug) => state.checking.includes(slug));
   return html`
     <${Menu} width=${430} label=${html`<span style=${{ color: `var(--${tone || "muted"})`, display: "flex" }}><${Icon} name=${{ ok: "check", bad: "alert" }[tone] ?? "gear"} /></span>${busy ? "Checking…" : words}`} ...${tip("tools")}>

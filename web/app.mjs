@@ -10,14 +10,47 @@ import { Palette } from "./palette.mjs";
 import { Panel } from "./panel.mjs";
 import { SecurityPage } from "./security.mjs";
 import { SetupDialog, importSetup, saveSetup } from "./setups.mjs";
-import { attempt, connect, dismissToast, openTask, set, state, taskNow, toast, useDraft, useStore } from "./store.mjs";
+import {
+  attempt,
+  connect,
+  dismissToast,
+  openTask,
+  set,
+  state,
+  taskNow,
+  toast,
+  useDraft,
+  useStore,
+} from "./store.mjs";
 import { setExplaining, startTips } from "./tips.mjs";
 import { ToolsPage } from "./toolspage.mjs";
 import { Transcript } from "./transcript.mjs";
-import { Guard, Icon, IconButton, ago, customTip, html, memo, money, render, tip, useEffect, useRef, useState } from "./ui.mjs";
+import {
+  Guard,
+  Icon,
+  IconButton,
+  ago,
+  customTip,
+  html,
+  memo,
+  money,
+  render,
+  tip,
+  useEffect,
+  useRef,
+  useState,
+} from "./ui.mjs";
 
 const NAME = document.title;
-const PAGES = { models: ModelsPage, security: SecurityPage, insights: SpendingPage, settings: SettingsPage, flows: FlowsPage, tools: ToolsPage, activity: ActivityPage };
+const PAGES = {
+  models: ModelsPage,
+  security: SecurityPage,
+  insights: SpendingPage,
+  settings: SettingsPage,
+  flows: FlowsPage,
+  tools: ToolsPage,
+  activity: ActivityPage,
+};
 
 // -------------------------------------------------------------- commands
 
@@ -61,7 +94,8 @@ function run(name, data) {
 /** In a browser only those that it leaves to pages; the desktop app has a menu bar with all of them. */
 const SHORTCUTS = { k: "palette", b: "sidebar", ".": "stop" };
 addEventListener("keydown", (event) => {
-  if (desktop || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || !SHORTCUTS[event.key]) return;
+  if (desktop || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || !SHORTCUTS[event.key])
+    return;
   event.preventDefault();
   run(SHORTCUTS[event.key]);
 });
@@ -78,14 +112,22 @@ function App() {
     // Beside the conversation when there is room, never on top of it uninvited.
     const roomy = matchMedia("(min-width: 1101px)");
     const adapt = () => setPanel(roomy.matches);
-    const flipSidebar = () => (innerWidth <= 720 ? setNarrowMenu((on) => !on) : setSidebar((on) => (localStorage.setItem("sidebar", on ? "off" : "on"), !on)));
+    const flipSidebar = () =>
+      innerWidth <= 720
+        ? setNarrowMenu((on) => !on)
+        : setSidebar((on) => (localStorage.setItem("sidebar", on ? "off" : "on"), !on));
     const flipPanel = () => setPanel((on) => !on);
     const flipWidth = () => setWide((on) => !on);
     roomy.addEventListener("change", adapt);
     document.addEventListener("flip-sidebar", flipSidebar);
     document.addEventListener("flip-panel", flipPanel);
     document.addEventListener("widen-panel", flipWidth);
-    return () => (roomy.removeEventListener("change", adapt), document.removeEventListener("flip-sidebar", flipSidebar), document.removeEventListener("flip-panel", flipPanel), document.removeEventListener("widen-panel", flipWidth));
+    return () => (
+      roomy.removeEventListener("change", adapt),
+      document.removeEventListener("flip-sidebar", flipSidebar),
+      document.removeEventListener("flip-panel", flipPanel),
+      document.removeEventListener("widen-panel", flipWidth)
+    );
   }, []);
   const task = state.page === "task" && state.tasks.find((entry) => entry.id === state.taskId);
   useEffect(() => {
@@ -115,13 +157,24 @@ function App() {
       <${Sidebar} close=${() => setNarrowMenu(false)} />
       <main class="main">
         ${!state.connected && html`<div class="offline" role="status">${desktop ? "The app's engine room is starting again. This takes a moment." : "The app's server is not running. Start it again and this page reconnects by itself."}</div>`}
-        ${task
-          ? html`<${TaskView} key=${task.id} task=${task} panel=${panel} togglePanel=${() => setPanel(!panel)} />`
-          : html`${!isEditor && html`<div class="topbar bare"><${SidebarButton} /></div>`}<${Guard} key=${state.page}>${Page ? html`<${Page} />` : html`<${StartPage} />`}<//>`}
+        ${
+          task
+            ? html`<${TaskView} key=${task.id} task=${task} panel=${panel} togglePanel=${() => setPanel(!panel)} />`
+            : html`${!isEditor && html`<div class="topbar bare"><${SidebarButton} /></div>`}<${Guard} key=${state.page}>${Page ? html`<${Page} />` : html`<${StartPage} />`}<//>`
+        }
       </main>
       ${task && panel && html`<${Guard} key=${task.id}><${Panel} task=${task} close=${() => setPanel(false)} /><//>`}
     </div>
-    ${[["picking", ModelPicker], ["keyFor", KeyDialog], ["setup", SetupDialog], ["palette", Palette]].map(([name, Part]) => state[name] && html`<${Guard} key=${name} onError=${(error) => (set({ [name]: undefined }), toast(`That could not be shown: ${error.message}`, "bad"))}><${Part} run=${run} /><//>`)}
+    ${[
+      ["picking", ModelPicker],
+      ["keyFor", KeyDialog],
+      ["setup", SetupDialog],
+      ["palette", Palette],
+    ].map(
+      ([name, Part]) =>
+        state[name] &&
+        html`<${Guard} key=${name} onError=${(error) => (set({ [name]: undefined }), toast(`That could not be shown: ${error.message}`, "bad"))}><${Part} run=${run} /><//>`,
+    )}
     <div class="toasts" role="status" ref=${toasts} popover="manual">
       ${state.toasts.map(({ id, text, tone }) => html`<div key=${id} class=${`toast ${tone}`}><span>${text}</span><${IconButton} icon="close" tipKey="close" onClick=${() => dismissToast(id)} /></div>`)}
     </div>
@@ -130,7 +183,8 @@ function App() {
   `;
 }
 
-const SidebarButton = () => html`<span class="sidebar-button"><${IconButton} icon="sidebar" tipKey="sidebar" onClick=${() => run("sidebar")} /></span>`;
+const SidebarButton = () =>
+  html`<span class="sidebar-button"><${IconButton} icon="sidebar" tipKey="sidebar" onClick=${() => run("sidebar")} /></span>`;
 
 function ExplainBanner() {
   const [on, setOn] = useState(false);
@@ -139,7 +193,10 @@ function ExplainBanner() {
     document.addEventListener("explaining", listen);
     return () => document.removeEventListener("explaining", listen);
   }, []);
-  return on && html`<div class="explain-banner" role="status">Click anything outlined to see what it does. Press Esc when you are done.</div>`;
+  return (
+    on &&
+    html`<div class="explain-banner" role="status">Click anything outlined to see what it does. Press Esc when you are done.</div>`
+  );
 }
 
 /** One line of the list. There can be hundreds, and while a model writes, everything else would be drawn again with every word. */
@@ -156,7 +213,8 @@ function Sidebar({ close }) {
   const minute = Math.floor(Date.now() / 60_000); // how long ago something was
   const openIt = (id) => (openTask(id), close());
   const open = (page, more) => (go(page, more), close());
-  const link = (page, icon, name, words, more) => html`<button type="button" class="nav-item" aria-current=${state.page === page} onClick=${() => open(page, more)} ...${tip(words)}><${Icon} name=${icon} />${name}</button>`;
+  const link = (page, icon, name, words, more) =>
+    html`<button type="button" class="nav-item" aria-current=${state.page === page} onClick=${() => open(page, more)} ...${tip(words)}><${Icon} name=${icon} />${name}</button>`;
   return html`
     <nav class="sidebar" aria-label="Main">
       <div class="brand"><${Logo} /><span class="brand-name">${NAME}</span>
@@ -181,7 +239,8 @@ function Sidebar({ close }) {
   `;
 }
 
-const Logo = () => html`<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" stroke-width="2.2"><path d="M8 3.5h8a4.500 4.500 0 0 1 0 9H8a4 4 0 0 0 0 8h9" /></svg>`;
+const Logo = () =>
+  html`<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" stroke-width="2.2"><path d="M8 3.5h8a4.500 4.500 0 0 1 0 9H8a4 4 0 0 0 0 8h9" /></svg>`;
 
 /** The flow that a task worked with can be deleted, or be the graph of a way of working. */
 function modeNow(id) {
@@ -201,7 +260,12 @@ function TaskView({ task, panel, togglePanel }) {
     set({ refill: undefined });
   }, [state.refill]);
   const archive = () => {
-    if (!confirm(`Remove "${task.title}" from the list? If it is still working, it stops. Its files stay as they are.`)) return;
+    if (
+      !confirm(
+        `Remove "${task.title}" from the list? If it is still working, it stops. Its files stay as they are.`,
+      )
+    )
+      return;
     change({ archived: true });
     set({ taskId: null });
   };
@@ -220,9 +284,11 @@ function TaskView({ task, panel, togglePanel }) {
     <${Guard}><${Transcript} key=${`${task.id} ${state.laneKey}`} task=${task} /><//>
     <div class="composer-area">
       <${Approvals} task=${task} />
-      ${state.laneKey === "main"
-        ? html`<${Composer} task=${task} options=${{ ...task, mode: modeNow(task.mode) }} change=${change} text=${text} setText=${setText} />`
-        : html`<p class="composer-hint">This is one step's own conversation. Go back to ask for more.</p>`}
+      ${
+        state.laneKey === "main"
+          ? html`<${Composer} task=${task} options=${{ ...task, mode: modeNow(task.mode) }} change=${change} text=${text} setText=${setText} />`
+          : html`<p class="composer-hint">This is one step's own conversation. Go back to ask for more.</p>`
+      }
     </div>
   `;
 }

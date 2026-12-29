@@ -22,7 +22,8 @@ export class Activity {
   }
 
   #chain(month) {
-    if (!this.#chains.has(month)) this.#chains.set(month, new Chain(this.#app.store, `activity/${month}.jsonl`));
+    if (!this.#chains.has(month))
+      this.#chains.set(month, new Chain(this.#app.store, `activity/${month}.jsonl`));
     return this.#chains.get(month);
   }
 
@@ -37,7 +38,20 @@ export class Activity {
   add(task, lane, { kind, what, ok, by = lane?.model, ...more }) {
     if (task?.exact) return; // a check of a model in a practice folder
     const short = (text) => blank(this.#app.shield.mask(String(text)).slice(0, LONGEST));
-    const entry = { at: Date.now(), task: task?.id, title: task?.title, kind, what: short(what), ...(ok !== undefined && { ok }), by, ...Object.fromEntries(Object.entries(more).filter(([, value]) => value != null && value !== "").map(([key, value]) => [key, typeof value === "string" ? short(value) : value])) };
+    const entry = {
+      at: Date.now(),
+      task: task?.id,
+      title: task?.title,
+      kind,
+      what: short(what),
+      ...(ok !== undefined && { ok }),
+      by,
+      ...Object.fromEntries(
+        Object.entries(more)
+          .filter(([, value]) => value != null && value !== "")
+          .map(([key, value]) => [key, typeof value === "string" ? short(value) : value]),
+      ),
+    };
     const saved = this.#chain(monthOf(entry.at)).add(entry);
     this.#app.emit("activity", { entry: saved });
   }
@@ -53,10 +67,34 @@ export class Activity {
     this.#asked.delete(item.id);
     if (item.type === "commandExecution") {
       // One that was refused did nothing; the decision is in the list already.
-      if (item.status !== "declined") this.add(task, lane, { kind: "command", what: plainCommand(item.command), ok: item.exitCode === 0, code: item.exitCode, ms: item.durationMs, allowedBy });
+      if (item.status !== "declined")
+        this.add(task, lane, {
+          kind: "command",
+          what: plainCommand(item.command),
+          ok: item.exitCode === 0,
+          code: item.exitCode,
+          ms: item.durationMs,
+          allowedBy,
+        });
     }
-    if (item.type === "fileChange" && item.status !== "declined") this.add(task, lane, { kind: "edit", what: item.changes.map(({ path, kind }) => `${{ add: "new", delete: "deleted" }[kind?.type] ?? "changed"} ${path}`).join("\n"), ok: item.status !== "failed", allowedBy });
-    if (item.type === "mcpToolCall") this.add(task, lane, { kind: "tool", what: `${item.server}: ${item.tool} ${JSON.stringify(item.arguments ?? {})}`, ok: item.status !== "failed", why: item.error?.message, ms: item.durationMs, allowedBy });
+    if (item.type === "fileChange" && item.status !== "declined")
+      this.add(task, lane, {
+        kind: "edit",
+        what: item.changes
+          .map(({ path, kind }) => `${{ add: "new", delete: "deleted" }[kind?.type] ?? "changed"} ${path}`)
+          .join("\n"),
+        ok: item.status !== "failed",
+        allowedBy,
+      });
+    if (item.type === "mcpToolCall")
+      this.add(task, lane, {
+        kind: "tool",
+        what: `${item.server}: ${item.tool} ${JSON.stringify(item.arguments ?? {})}`,
+        ok: item.status !== "failed",
+        why: item.error?.message,
+        ms: item.durationMs,
+        allowedBy,
+      });
   }
 
   /** `kind`, `query` and `taskId` narrow it down. Newest first; `before` is where the last answer ended. */
@@ -64,17 +102,42 @@ export class Activity {
     if (!/^\d{4}-\d{2}$/.test(month)) throw new Error("Unknown month.");
     const entries = this.#chain(month).entries();
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const fitting = entries.filter((entry) => entry.at < before && (!kind || entry.kind === kind) && (!taskId || entry.task === taskId) && words.every((word) => `${entry.what} ${entry.title ?? ""} ${entry.by ?? ""} ${entry.where ?? ""}`.toLowerCase().includes(word)));
-    return { month, months: this.#months(), total: entries.length, found: fitting.length, broken: this.#chain(month).broken(entries), entries: fitting.slice(-SHOWN).reverse() };
+    const fitting = entries.filter(
+      (entry) =>
+        entry.at < before &&
+        (!kind || entry.kind === kind) &&
+        (!taskId || entry.task === taskId) &&
+        words.every((word) =>
+          `${entry.what} ${entry.title ?? ""} ${entry.by ?? ""} ${entry.where ?? ""}`
+            .toLowerCase()
+            .includes(word),
+        ),
+    );
+    return {
+      month,
+      months: this.#months(),
+      total: entries.length,
+      found: fitting.length,
+      broken: this.#chain(month).broken(entries),
+      entries: fitting.slice(-SHOWN).reverse(),
+    };
   }
 
   #months() {
-    const names = this.#app.store.names("activity").flatMap((name) => name.match(/^(\d{4}-\d{2})\.jsonl$/)?.[1] ?? []);
+    const names = this.#app.store
+      .names("activity")
+      .flatMap((name) => name.match(/^(\d{4}-\d{2})\.jsonl$/)?.[1] ?? []);
     return [...new Set([...names, monthOf(Date.now())])].sort().reverse();
   }
 
   /** The whole month as it is on disk, for keeping elsewhere. */
   text(month) {
-    return this.list({ month }) && this.#chain(month).entries().map((entry) => JSON.stringify(entry)).join("\n");
+    return (
+      this.list({ month }) &&
+      this.#chain(month)
+        .entries()
+        .map((entry) => JSON.stringify(entry))
+        .join("\n")
+    );
   }
 }
