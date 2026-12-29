@@ -1,6 +1,8 @@
 server/vendor
 server/samples
 web/vendor
+# Prettier squeezes the html`` templates, so these are laid out by hand.
+web/*.mjs
 desktop/out
 *.md
 *.html
