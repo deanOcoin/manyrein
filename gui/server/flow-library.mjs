@@ -198,6 +198,6 @@ export class Flows {
     };
     const [problem] = problemsOf(entry, world).filter(({ stops }) => stops);
     if (problem) throw new Error(`${problem.id ? `"${nodeOf(entry, problem.id).name}": ` : ""}${problem.text}`);
-    if (task.access === "full" && entry.nodes.some((node) => node.lock)) throw new Error("This flow locks files, which only works inside the sandbox. Choose another access level.");
+    if (["full", "bypass"].includes(task.access) && entry.nodes.some((node) => node.lock)) throw new Error("This flow locks files, which only works inside the sandbox. Choose another access level.");
   }
 }

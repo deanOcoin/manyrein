@@ -165,6 +165,7 @@ export async function toolBench(t, files = {}, { packs, scope = ["127.0.0.1", "l
     tasks: { signalOf() {}, addCost() {}, log: () => [], list: () => [], exec: run, mayRun: async () => ({ decision: "allow", by: "rule", reason: "a test" }) },
   };
   app.modes = { hasHelper: () => false };
+  app.computer = {};
   app.security = new Security(app);
   app.tools = new Tools(app, packs);
   const { id: engagementId } = await app.security.saveEngagement({ name: "Lab", kind: "lab", authorization: "My own machine", confirmed: true, rate: 500, scope, ...engagement });

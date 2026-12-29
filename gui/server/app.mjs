@@ -10,6 +10,7 @@ import { toolServer, writeConfig, writeModelList } from "./engine-home.mjs";
 import { askOnce, createGateway } from "./gateway.mjs";
 import { SecretShield } from "./guards.mjs";
 import { Browsers } from "./browser.mjs";
+import { Computer } from "./computer.mjs";
 import { Flows } from "./flow-library.mjs";
 import { Hosts, cleanKey } from "./hosts.mjs";
 import { Modes } from "./modes.mjs";
@@ -60,6 +61,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
   app.security = new Security(app);
   app.tools = new Tools(app);
   app.browsers = new Browsers(app);
+  app.computer = new Computer(app);
   app.flows = new Flows(app);
   app.modes = new Modes(app);
   app.engine = new Engine();
@@ -423,6 +425,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
       app.closing = true;
       engine.stop();
       app.browsers.stop();
+      app.computer.close();
       web.server.closeAllConnections();
       web.server.close();
     },

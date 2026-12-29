@@ -5,7 +5,7 @@ import { isIP } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 
-export const ACCESS = ["look", "edit", "internet", "full"];
+export const ACCESS = ["look", "edit", "internet", "full", "bypass"];
 
 // Never readable by commands a model runs, whatever the access level. Keeping
 // at least one "deny" entry also matters for enforcement: without it, a single
@@ -263,10 +263,10 @@ export function accessSettings({ access, readOnly, engagement, name, locked }) {
     };
   }
   const level = readOnly ? "look" : access;
-  if (level === "full") {
+  if (level === "full" || level === "bypass") {
     return {
       permissions: ":danger-full-access",
-      approvalPolicy: "untrusted", // no sandbox, so every command asks first
+      approvalPolicy: level === "bypass" ? "never" : "untrusted", // no sandbox, so every command asks first, unless you want no questions at all
       approvalsReviewer: "user",
     };
   }
@@ -283,13 +283,14 @@ const LIMITS = {
   edit: "You can change files in this folder and in temporary folders, but a git commit needs approval. There is no internet access.",
   internet: "You can change files in this folder and in temporary folders, but a git commit needs approval. You can reach public internet sites. This computer's own services and private networks are blocked.",
   full: "There is no sandbox, and the user approves every command.",
+  bypass: "There is no sandbox and nobody is asked: what you do happens at once, on the user's real computer. Before you delete, overwrite, send, buy or publish anything that the request does not clearly ask for, ask with ask_you. Never touch passwords, keys or files that have nothing to do with the request.",
 };
 const ASK_FOR_MORE =
   'If the task truly needs a write outside these limits, run that one command with sandbox_permissions set to "require_escalated" and a one-sentence justification; the user decides. Folders that hold credentials stay blocked.';
 
 /** What the model is told about where it works. */
 export function describeLimits({ cwd, access, readOnly, engagement }) {
-  let limits = access === "full" ? LIMITS.full : `${LIMITS[access]} ${ASK_FOR_MORE}`;
+  let limits = ["full", "bypass"].includes(access) ? LIMITS[access] : `${LIMITS[access]} ${ASK_FOR_MORE}`;
   if (engagement) limits = "You can change files in this folder and in temporary folders. The network reaches only the engagement's in-scope hosts. Nothing can be approved beyond that.";
   if (readOnly) limits = LIMITS.look;
   const today = new Date().toLocaleDateString("sv");

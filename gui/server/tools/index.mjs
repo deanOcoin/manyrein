@@ -36,13 +36,14 @@ import { randomBytes } from "node:crypto";
 import { checkpointsOf } from "../policy.mjs";
 import { Folder, No, Target, lookUp, openWeb } from "../reach.mjs";
 import browser from "./browser.mjs";
+import computer from "./computer.mjs";
 import decode from "./decode.mjs";
 import help from "./help.mjs";
 import recon from "./recon.mjs";
 import report from "./report.mjs";
 import web from "./web.mjs";
 
-const PACKS = [help, web, browser, decode, recon, report];
+const PACKS = [help, web, browser, computer, decode, recon, report];
 
 const LONGEST = 30_000; // characters of one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;
@@ -105,6 +106,7 @@ export class Tools {
   #blocked(tool, task, lane) {
     const engagement = this.#app.security.engagementOf(task);
     if (tool.reach === "target" && !engagement) return "It needs a security engagement, which says what may be tested.";
+    if (tool.reach === "computer" && engagement) return "It would get around the scope of the engagement.";
     if (["target", "browser"].includes(tool.reach) && engagement?.passive && !tool.passive) return "This engagement is look-only.";
     if (["lookup", "web"].includes(tool.reach) && engagement?.private) return "This engagement keeps its data away from other services.";
     if (tool.needs && !this.#app.hosts.key(this.#app.hosts.host(tool.needs))) return `It needs a key for ${this.#app.hosts.host(tool.needs).name}.`;

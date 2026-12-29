@@ -525,6 +525,7 @@ export class Tasks {
       })
       .finally(() => {
         this.#runs.delete(id);
+        this.#app.computer.release(task);
         this.#setStatus(task);
         this.#findBackground(task);
         if (!run.signal.aborted) this.sendNext(task);

@@ -364,7 +364,7 @@ export class Flow {
 
   async #moment() {
     const { task } = this.#run;
-    if (task.access === "full") throw new Error("Files can only be locked inside the sandbox. Choose another access level.");
+    if (["full", "bypass"].includes(task.access)) throw new Error("Files can only be locked inside the sandbox. Choose another access level.");
     if (!this.#run.before) throw new Error(`Locking files needs a checkpoint of the folder, and that failed: ${this.#run.noUndo}`);
     return this.#app.snapshots.take(task.cwd, this.#run.before);
   }

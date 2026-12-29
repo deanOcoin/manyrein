@@ -347,7 +347,7 @@ export class Modes {
 
   async _tests(run) {
     const { task } = run;
-    if (task.access === "full") throw new Error("Tests can only be locked inside the sandbox. Choose another access level for this mode.");
+    if (["full", "bypass"].includes(task.access)) throw new Error("Tests can only be locked inside the sandbox. Choose another access level for this mode.");
     if (!run.before) throw new Error(`This way of working needs a checkpoint of the folder, and that failed: ${run.noUndo}`);
     // The user may have asked for more tests before approving the first ones.
     const earlier = task.build ?? { files: [] };
