@@ -1461,6 +1461,8 @@ export class Tasks {
       permissionProfile: this.#helpers.get(key),
       env: {
         PATH: `${this.#git}:${process.env.PATH}`,
+        // Official Node builds read this file at startup and quit if the sandbox forbids it.
+        OPENSSL_CONF: "/dev/null",
         ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }),
       },
       timeoutMs,

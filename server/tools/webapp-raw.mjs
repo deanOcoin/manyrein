@@ -32,6 +32,9 @@ async function open(ctx, url) {
   });
   socket.setTimeout(0);
   socket.setNoDelay(true);
+  // Node 24.24 resets about half of the TLS connections when http.request() takes one over right
+  // after the handshake. 24.3 does not. After 20 ms it no longer happens.
+  if (isSecure(url)) await sleep(50, undefined, { signal: ctx.signal });
   return socket;
 }
 
