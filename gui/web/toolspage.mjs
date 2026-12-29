@@ -179,7 +179,7 @@ export function TryTool({ tool, close }) {
           <button type="button" class="button" style=${{ justifySelf: "start" }} onClick=${practice} ...${tip("practice")}><${Icon} name="target" />Use the practice target</button>`}
           ${needsFolder && html`<label class="field" ...${tip("folder")}><span>Folder</span><input class="mono" value=${folder} onInput=${(event) => setFolder(event.target.value)} /></label>`}
           <${Arguments} key=${JSON.stringify(needsTarget && engagementId)} tool=${tool} args=${args} onChange=${setArgs} />
-          <div class="row"><button class="button primary" disabled=${busy || (needsTarget && !engagementId)} ...${tip("tryTool")}>${busy ? "Working…" : "Run"}</button>${tool.costs && html`<span class="muted small">Costs ${tool.costs}.</span>`}${tool.sends && html`<span class="muted small">Sends: ${tool.sends}</span>`}</div>
+          <div class="row"><button class="button primary" disabled=${busy || (needsTarget && !engagementId)} ...${tip("tryTool")}>${busy ? "Working…" : "Run"}</button>${busy && tool.reach === "linux" && state.linux?.work && html`<span class="shine small" role="status">${state.linux.work.text}</span>`}${tool.costs && html`<span class="muted small">Costs ${tool.costs}.</span>`}${tool.sends && html`<span class="muted small">Sends: ${tool.sends}</span>`}</div>
         </div>
         <div class="stack">
           ${result ? html`<p class="row"><span class=${`chip ${result.error ? "warn" : "ok"}`}>${result.error ? "Did not work" : "Done"}</span><span class="muted small">${duration(result.ms)}, exactly what a model gets</span></p>

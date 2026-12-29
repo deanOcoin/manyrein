@@ -110,7 +110,7 @@ export const BUILT_IN = [
     "Good plan?": { kind: "ask", prompt: "Shall these areas be tested? You know the system best: say what is missing or off limits.", answers: ["Start testing", "Plan again", "Stop"] },
     Test: { kind: "each", prompt: `${HUNT}\n\nThe user adds: {{comment}}`, files: "change", together: 3 },
     Reproduce: { kind: "verify" },
-    Report: model("The test is over. Write a short summary: what was tested, what is confirmed and how bad it is, what was rejected and why, and what was not covered."),
+    Report: model("The test is over. Call list_findings first: it holds everything on record, also what earlier runs found and this one met again. Then write a short summary: what was tested, what is confirmed and how bad it is, what was rejected and why, and what was not covered."),
   }, ["Request > Map > Plan > Good plan? > Test > Reproduce > Report", "Good plan?:Plan again > Plan x5"], { security: true }),
   flow("hardening", "Security", "Fix and retest", "Repairs every confirmed finding, then attacks each one again.", {
     Fix: { kind: "each", over: "confirmed", prompt: "Fix this confirmed security finding in the project:\n\n{{item}}\n\nFix the root cause, not just this one input, and look for the same mistake elsewhere. Add or update a test that fails without the fix.", files: "change", together: 1 },

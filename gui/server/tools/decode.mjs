@@ -350,47 +350,57 @@ function countsOf(bytes, size, kinds) {
   bytes.forEach((byte, i) => counts[i % size][byte]++);
   return counts;
 }
-/** The key from 0 to `keys` whose result has the most points. */
-function bestKey(keys, pointsOf) {
+/** The key from 0 to `keys` that gives the bytes behind `counts` the most points. */
+function bestKey(keys, counts, pointsOf) {
+  const there = Uint8Array.from(counts.keys()).filter((kind) => counts[kind]);
   let best = [-Infinity, 0];
   for (let key = 0; key < keys; key++) {
-    const points = pointsOf(key);
+    let points = 0;
+    for (const kind of there) points += counts[kind] * pointsOf(kind, key);
     if (points > best[0]) best = [points, key];
   }
   return best[1];
 }
 
-function breakXor(bytes, longest = 32) {
-  const sizes = Array.from({ length: Math.min(longest, Math.floor(bytes.length / 4)) }, (_, i) => i + 1);
-  return sizes.map((size) => {
-    const key = Buffer.from(countsOf(bytes, size, 256).map((counts) => bestKey(256, (tried) => counts.reduce((sum, times, byte) => sum + times * POINTS[byte ^ tried], 0))));
-    const out = xor(bytes, key);
-    return { how: `XOR with ${printable(key) ? JSON.stringify(key.toString()) : `0x${key.toString("hex")}`}`, points: likeText(out) - size * 0.05, out };
-  });
+function xorWith(bytes, size) {
+  const key = Buffer.from(countsOf(bytes, size, 256).map((counts) => bestKey(256, counts, (byte, tried) => POINTS[byte ^ tried])));
+  const out = xor(bytes, key);
+  return { how: `XOR with ${printable(key) ? JSON.stringify(key.toString()) : `0x${key.toString("hex")}`}`, points: likeText(out) - size * 0.05, out };
 }
 
-function breakVigenere(text) {
-  const only = Uint8Array.from(text.toLowerCase().replace(/[^a-z]/g, ""), (letter) => letter.charCodeAt(0) - 97);
-  if (only.length < 40) return [];
-  const common = Object.values(LETTERS);
-  return Array.from({ length: Math.min(16, Math.floor(only.length / 12)) }, (_, i) => i + 2).map((size) => {
-    const shifts = countsOf(only, size, 26).map((counts) => bestKey(26, (by) => counts.reduce((sum, times, letter) => sum + times * common[(letter - by + 26) % 26], 0)));
-    let i = 0;
-    const out = Buffer.from(text.replace(/[a-z]/gi, (letter) => rotate(letter, 26 - shifts[i++ % size])));
-    return { how: `Vigenère with the key "${shifts.map((by) => String.fromCharCode(97 + by)).join("")}"`, points: likeText(out) - size * 0.05, out };
-  });
+const COMMON = Object.values(LETTERS);
+/** `only`: the letters of the text as numbers from 0 to 25. */
+function vigenereWith(text, only, size) {
+  const shifts = countsOf(only, size, 26).map((counts) => bestKey(26, counts, (letter, by) => COMMON[(letter - by + 26) % 26]));
+  let i = 0;
+  const out = Buffer.from(text.replace(/[a-z]/gi, (letter) => rotate(letter, 26 - shifts[i++ % size])));
+  return { how: `Vigenère with the key "${shifts.map((by) => String.fromCharCode(97 + by)).join("")}"`, points: likeText(out) - size * 0.05, out };
 }
 
-function breakCipher(bytes) {
+/** The three most readable results. The rest of the app goes on meanwhile. */
+async function breakCipher(bytes) {
+  const breathe = breather();
   const text = printable(bytes);
-  const tries = [...breakXor(bytes)];
+  const tries = [];
+  for (let size = 1; size <= Math.min(32, Math.floor(bytes.length / 4)); size++) {
+    tries.push(xorWith(bytes, size));
+    await breathe();
+  }
   if (text) {
-    for (let by = 1; by < 26; by++) tries.push({ how: `Caesar, shifted by ${by}`, points: likeText(Buffer.from(rotate(text, 26 - by))) + 0.4, out: Buffer.from(rotate(text, 26 - by)) });
+    for (let by = 1; by < 26; by++) {
+      const out = Buffer.from(rotate(text, 26 - by));
+      tries.push({ how: `Caesar, shifted by ${by}`, points: likeText(out) + 0.4, out });
+      await breathe();
+    }
     const mirrored = text.replace(/[a-z]/gi, (c) => String.fromCharCode((c <= "Z" ? 155 : 219) - c.charCodeAt(0)));
     const turned = STEPS.rot47(text);
     const backwards = STEPS.reverse(text);
     for (const [how, out] of [["Atbash (alphabet mirrored)", mirrored], ["ROT47", turned], ["Written backwards", backwards]]) tries.push({ how, points: likeText(Buffer.from(out)) + 0.2, out: Buffer.from(out) });
-    tries.push(...breakVigenere(text));
+    const only = Uint8Array.from(text.toLowerCase().replace(/[^a-z]/g, ""), (letter) => letter.charCodeAt(0) - 97);
+    for (let size = 2; only.length >= 40 && size <= Math.min(17, Math.floor(only.length / 12) + 1); size++) {
+      tries.push(vigenereWith(text, only, size));
+      await breathe();
+    }
   }
   return tries.sort((a, b) => b.points - a.points).slice(0, 3);
 }
@@ -437,7 +447,7 @@ async function factor(n) {
   let [x, y, c, d] = [2n, 2n, 1n, 1n];
   while (Date.now() < until) {
     await breathe();
-    for (let i = 0; i < 200 && d === 1n; i++) {
+    for (let i = 0; i < 20 && d === 1n; i++) {
       x = (x * x + c) % n;
       y = (y * y + c) % n;
       y = (y * y + c) % n;
@@ -647,10 +657,10 @@ export default {
       rare: true,
       sample: { text: "Gur frperg zrrgvat vf ng gur byq ubhfr orsber zvqavtug" },
       expect: /The secret meeting is at the old house before midnight/,
-      run({ text, form = "text" }) {
+      async run({ text, form = "text" }) {
         const bytes = form === "text" ? Buffer.from(String(text)) : apply(Buffer.from(String(text)), `from-${form}`);
         if (bytes.length < 4) throw new No("That is too short to say anything.");
-        return breakCipher(bytes.subarray(0, 20_000)).map(({ how, points, out }, n) => `${n + 1}. ${how} (${points > 5.5 ? "reads like language" : points > 3 ? "perhaps" : "unlikely"})\n${show(out).slice(0, 2000)}`).join("\n\n");
+        return (await breakCipher(bytes.subarray(0, 20_000))).map(({ how, points, out }, n) => `${n + 1}. ${how} (${points > 5.5 ? "reads like language" : points > 3 ? "perhaps" : "unlikely"})\n${show(out).slice(0, 2000)}`).join("\n\n");
       },
     },
     {

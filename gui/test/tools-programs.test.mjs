@@ -60,20 +60,26 @@ test("ciphers, keys and large files do not hold up the app", async (t) => {
   const { use, cwd } = await toolBench(t);
   const english = "It was a bright cold day in April, and the clocks were striking thirteen. ".repeat(270);
   const key = Buffer.from("s3cr3t!");
-  let last = performance.now();
-  let longest = 0;
-  const timer = setInterval(() => ((longest = Math.max(longest, performance.now() - last)), (last = performance.now())), 5);
+  let last;
+  let longest;
+  const tick = () => ((longest = Math.max(longest, performance.now() - last)), (last = performance.now()));
+  const timer = setInterval(tick, 5);
   t.after(() => clearInterval(timer));
-  assert.match(await use("break_cipher", { text: Buffer.from(Buffer.from(english).map((byte, i) => byte ^ key[i % key.length])).toString("hex"), form: "hex" }), /^1\. XOR with "s3cr3t!" \(reads like language\)\nIt was a bright/);
+  /** How long nothing else could run while a tool worked. */
+  const stall = async (id, args) => {
+    [last, longest] = [performance.now(), 0];
+    const text = await use(id, args);
+    tick();
+    assert.ok(longest < 1000, `${id} stood still for ${longest} ms`);
+    return text;
+  };
+  assert.match(await stall("break_cipher", { text: Buffer.from(Buffer.from(english).map((byte, i) => byte ^ key[i % key.length])).toString("hex"), form: "hex" }), /^1\. XOR with "s3cr3t!" \(reads like language\)\nIt was a bright/);
   let n = 0;
   const shifted = english.slice(0, 3000).replace(/[a-z]/gi, (letter) => String.fromCharCode(((letter.charCodeAt(0) - (letter <= "Z" ? 65 : 97) + "lemon".charCodeAt(n++ % 5) - 97) % 26) + (letter <= "Z" ? 65 : 97)));
-  assert.match(await use("break_cipher", { text: shifted }), /^1\. Vigenère with the key "lemon"/);
-  longest = 0;
+  assert.match(await stall("break_cipher", { text: shifted }), /^1\. Vigenère with the key "lemon"/);
   const { n: modulus } = generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ format: "jwk" });
-  longest = 0;
-  assert.match(await use("solve_rsa", { n: `0x${Buffer.from(modulus, "base64url").toString("hex")}`, e: "65537" }), /No quick weakness found/);
-  assert.ok(longest < 1000, `the app stood still for ${longest} ms`);
+  assert.match(await stall("solve_rsa", { n: `0x${Buffer.from(modulus, "base64url").toString("hex")}`, e: "65537" }), /No quick weakness found/);
   await assert.rejects(use("inspect_certificate", { pem: "-----BEGIN CERTIFICATE-----\n".repeat(37_000) }), /no PEM block/);
   fs.writeFileSync(path.join(cwd, "big.bin"), Buffer.alloc(20_000_000, 7));
-  assert.match(await use("hash_data", { file: "big.bin", algorithm: "md5" }), /md5 of 20000000 bytes/);
+  assert.match(await stall("hash_data", { file: "big.bin", algorithm: "md5" }), /md5 of 20000000 bytes/);
 });

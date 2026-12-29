@@ -135,6 +135,7 @@ const [built] = await packager({
   arch: values.arch,
   overwrite: true,
   prune: false, // there is nothing to leave out
+  ignore: () => false, // by itself it drops every lockfile, and the practice project has one
   asar: false, // helpers of the app run inside a sandbox that has to be able to read these files
   icon: picture,
   appBundleId: ID,
@@ -146,6 +147,9 @@ const [built] = await packager({
   win32metadata: { CompanyName: NAME, FileDescription: NAME, ProductName: NAME },
   quiet: true,
 });
+const packed = path.join(built, values.platform === "darwin" ? `${NAME}.app/Contents/Resources/app` : "resources/app");
+const lost = fs.readdirSync(STAGE, { recursive: true }).filter((name) => path.basename(name) !== ".DS_Store" && !fs.existsSync(path.join(packed, name)));
+if (lost.length) throw new Error(`These files did not get into the app: ${lost.join(", ")}`);
 fs.rmSync(STAGE, { recursive: true, force: true });
 if (values.platform !== "darwin") {
   say(`Ready: ${built}`);

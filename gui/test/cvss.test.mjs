@@ -19,5 +19,6 @@ test("scores match published examples", () => {
 test("a vector a model made up is refused with a useful reason", () => {
   assert.throws(() => scoreVector("CVSS:3.1/AV:N/AC:L"), /CVSS:4.0/);
   assert.throws(() => scoreVector("CVSS:4.0/AV:Z"), /"AV:Z" is not/);
-  assert.throws(() => scoreVector("CVSS:4.0/AV:N/AC:L"), /missing AT, PR/);
+  assert.throws(() => scoreVector("CVSS:4.0/AV:N/AC:L"), /missing AT \(N, P\), PR \(N, L, H\)/);
+  assert.throws(() => scoreVector("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:R/S:U/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"), /"UI:R" is not[^]*UI:P if the victim[^]*"S:U" is not[^]*no scope any more/); // both at once
 });

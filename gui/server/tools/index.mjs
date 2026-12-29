@@ -397,13 +397,16 @@ export class Tools {
   // ------------------------------------------------------------- by hand
 
   /** You use a tool yourself: in a folder, or in an engagement for tools that touch a target. */
-  async tryOut(id, args, { cwd, engagementId, by = "you", as = "by-hand", signal = AbortSignal.timeout(120_000) }) {
+  async tryOut(id, args, { cwd, engagementId, by = "you", as = "by-hand" }) {
     const { talk, reach, writes } = this.#tools.get(id) ?? {};
     if (talk) throw new No("This tool only makes sense inside a conversation.");
     if (!cwd && (["folder", "linux"].includes(reach) || writes)) throw new No("Choose a folder first.");
     const task = { id: `${as}-${engagementId ?? "none"}`, suffix: randomBytes(6).toString("hex"), cwd, access: "internet", mode: "solo", engagementId, spent: 0, cap: null, models: {}, lanes: [], title: "By hand" };
     const lane = { key: "main", label: "You", model: "you", cwd, threadId: undefined };
-    return this.call(task, lane, id, args, { signal, by });
+    const minutes = reach === "linux" ? 45 : 2; // the first use of a system downloads and prepares it
+    return this.call(task, lane, id, args, { signal: AbortSignal.timeout(minutes * 60_000), by }).catch((error) => {
+      throw error.name === "TimeoutError" ? new No(`This took longer than ${minutes} minutes, so it was stopped.`) : error;
+    });
   }
 
   /** Whether the check of a tool needs the practice target. */
@@ -418,12 +421,13 @@ export class Tools {
    * practice target. -> { ok, why }
    */
   async check(id, { practice, ...place }) {
-    const { sample, expect, before = [] } = this.#tools.get(id);
+    const { sample, expect, before = [], reach } = this.#tools.get(id);
+    const machine = reach === "linux" && sample.machine ? (await this.#app.linux.status()).machines.find(({ ready }) => ready)?.id : undefined; // nothing is downloaded for a check
     const as = `check-${id}`; // its own browser, because several checks run at once
     const use = (tool, args) => this.tryOut(tool, JSON.parse(JSON.stringify(args).replaceAll("PRACTICE", practice ?? "")), { ...place, by: "check", as });
     try {
       for (const [tool, args] of before) await use(tool, args);
-      const { text, images } = await use(id, sample);
+      const { text, images } = await use(id, { ...sample, ...(machine && { machine }) });
       const ok = expect.test(text) || (expect.source === "picture" && images.length > 0);
       if (!ok) this.#saw(id, { ok: false, ms: 0, by: "check", why: `It gave an unexpected answer: ${text.slice(0, 200)}` });
       return { ok, why: ok ? undefined : this.#status[id].why };

@@ -33,8 +33,8 @@ export default {
       reach,
       shown: ({ command, machine: id }) => `${id ? `(${id}) ` : ""}${command}`,
       risky: ({ command }) => String(command),
-      sample: { command: "cat /etc/os-release | head -2; id -un", machine: "alpine" },
-      expect: /Alpine[\s\S]*worker/,
+      sample: { command: "cat /etc/os-release | head -2; id -un", machine: "alpine" }, // a check takes one that is set up
+      expect: /NAME=[\s\S]*worker/,
       async run({ command, machine: wanted, seconds = 120, background }, context) {
         const { app, task, lane, signal, leave } = context;
         const id = chosen(context, wanted);

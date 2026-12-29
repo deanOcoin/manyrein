@@ -16,17 +16,29 @@ for (const file of ["cvss_lookup", "max_composed", "max_severity", "metrics", "c
 const { expectedMetricOrder: METRICS } = context;
 const REQUIRED = Object.keys(METRICS).slice(0, 11); // the base metrics
 
+/** What many models still know from CVSS 3, and what became of it. */
+const BEFORE = {
+  "UI:R": "that was CVSS 3. Take UI:P if the victim only has to open a page or a link, UI:A if they have to do something unusual",
+  S: "there is no scope any more. What happens to other systems goes into SC, SI and SA",
+  C: "it is called VC now",
+  I: "it is called VI now",
+  A: "it is called VA now",
+};
+
 export function scoreVector(vector) {
   const [prefix, ...parts] = vector.trim().split("/");
   if (prefix !== "CVSS:4.0") throw new No('A CVSS vector must start with "CVSS:4.0/".');
   const selected = Object.fromEntries(Object.keys(METRICS).map((metric) => [metric, "X"]));
+  const valuesOf = (metric) => METRICS[metric].filter((value) => value !== "X").join(", ");
+  const wrong = [];
   for (const part of parts) {
     const [metric, value] = part.split(":");
-    if (!METRICS[metric]?.includes(value)) throw new No(`"${part}" is not a CVSS 4.0 metric.`);
-    selected[metric] = value;
+    if (METRICS[metric]?.includes(value)) selected[metric] = value;
+    else wrong.push(`"${part}" is not a CVSS 4.0 metric: ${BEFORE[part] ?? BEFORE[metric] ?? (METRICS[metric] ? `${metric} is one of ${valuesOf(metric)}` : "there is nothing of that name")}.`);
   }
-  const missing = REQUIRED.filter((metric) => selected[metric] === "X");
-  if (missing.length) throw new No(`The CVSS vector is missing ${missing.join(", ")}.`);
+  const missing = REQUIRED.filter((metric) => selected[metric] === "X" && !parts.some((part) => part.startsWith(`${metric}:`)));
+  if (missing.length) wrong.push(`The CVSS vector is missing ${missing.map((metric) => `${metric} (${valuesOf(metric)})`).join(", ")}.`);
+  if (wrong.length) throw new No(wrong.join(" ")); // all at once, so that one more try is enough
   const score = context.cvss_score(
     selected,
     context.cvssLookup_global,
