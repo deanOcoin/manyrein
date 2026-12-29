@@ -41,7 +41,9 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 class Session {
   #next = 1;
   #open = new Map();
-  #rest = Buffer.alloc(0);
+  #chunks = []; // what came and is not a whole message yet
+  #size = 0;
+  #need = 0; // bytes until it can be one
   #documents = new Map(); // address -> { text, version }
   #problems = new Map(); // address -> the latest list
   #heard = new Map(); // address -> those who wait for a list
@@ -102,15 +104,20 @@ class Session {
   }
 
   #hear(chunk) {
-    this.#rest = Buffer.concat([this.#rest, chunk]);
+    if (this.isGone) return;
+    this.#chunks.push(chunk);
+    this.#size += chunk.length;
+    if (this.#size < this.#need) return;
+    let rest = Buffer.concat(this.#chunks);
+    const keep = (need) => (([this.#chunks, this.#size, this.#need] = [[rest], rest.length, need]), undefined);
     for (;;) {
-      const end = this.#rest.indexOf("\r\n\r\n");
-      if (end < 0) return;
-      const length = Number(/Content-Length: (\d{1,9})/i.exec(this.#rest.subarray(0, end).toString("latin1"))?.[1]);
+      const end = rest.indexOf("\r\n\r\n");
+      if (end < 0) return rest.length > 64_000 ? this.end() : keep(0); // whatever this is, it does not speak the protocol
+      const length = Number(/Content-Length: (\d{1,9})/i.exec(rest.subarray(0, end).toString("latin1"))?.[1]);
       if (!length || length > 60_000_000) return this.end();
-      if (this.#rest.length < end + 4 + length) return;
-      const text = this.#rest.subarray(end + 4, end + 4 + length).toString("utf8");
-      this.#rest = this.#rest.subarray(end + 4 + length);
+      if (rest.length < end + 4 + length) return keep(end + 4 + length);
+      const text = rest.subarray(end + 4, end + 4 + length).toString("utf8");
+      rest = rest.subarray(end + 4 + length);
       try {
         this.#receive(JSON.parse(text));
       } catch {
@@ -198,15 +205,23 @@ export class LanguageServers {
     const key = `${folder.root}\0${server.id}`;
     clearTimeout(this.#timers.get(key));
     this.#timers.set(key, setTimeout(() => this.#end(key), IDLE).unref());
-    const known = await this.#sessions.get(key);
-    if (known && !known.isGone) return known;
+    // Several calls can come at once: the first one starts the server, and the others wait for it.
+    const known = this.#sessions.get(key);
+    if (known) {
+      const session = await known.catch(() => undefined);
+      if (session && !session.isGone) return session;
+      if (this.#sessions.has(key) && this.#sessions.get(key) !== known) return this.#session(context, file); // somebody was quicker
+    }
     const starting = (async () => {
       const session = new Session(folder.root, { ...server, command: await this.#findCommand(server, folder) });
       await session.start((command, hear) => this.#app.tasks.stream(task, command, { cwd: lane.cwd, hear }));
       return session;
     })();
     this.#sessions.set(key, starting);
-    return starting.catch((error) => (this.#sessions.delete(key), Promise.reject(error)));
+    return starting.catch((error) => {
+      if (this.#sessions.get(key) === starting) this.#sessions.delete(key);
+      throw error;
+    });
   }
 
   #end(key) {

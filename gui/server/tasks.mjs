@@ -49,6 +49,7 @@ export class Tasks {
   #loaded = new Set(); // threads this engine process has open
   #turns = new Map(); // threadId -> the running turn
   #transcripts = new Map(); // threadId -> the file the engine writes it to
+  #calls = new Set(); // tools that models are using right now: AbortControllers
   #requests = new Map(); // approvals waiting for the user
   #runs = new Map(); // taskId -> AbortController of the running mode
   #contexts = new Map(); // threadId -> what its last request was made of
@@ -713,7 +714,10 @@ export class Tasks {
     if (!task) return engine.refuse(id, "Unknown task.");
     if (method === "item/tool/call") {
       const say = (success, { text, images = [] }) => engine.reply(id, { success, contentItems: [{ type: "inputText", text }, ...images.map((imageUrl) => ({ type: "inputImage", imageUrl }))] });
-      return this.#app.tools.call(task, lane, params.tool, params.arguments).then((answer) => say(true, answer), (error) => say(false, { text: error.message }));
+      const stop = new AbortController();
+      this.#calls.add(stop);
+      const signal = AbortSignal.any([stop.signal, this.signalOf(task)].filter(Boolean));
+      return this.#app.tools.call(task, lane, params.tool, params.arguments, { signal }).then((answer) => say(true, answer), (error) => say(false, { text: error.message })).finally(() => this.#calls.delete(stop));
     }
     const isTool = params._meta?.codex_approval_kind === "mcp_tool_call";
     if (!method.endsWith("/requestApproval") && !isTool) {
@@ -794,7 +798,8 @@ export class Tasks {
 
   /** Whether the app itself may run a command of this task. You are asked wherever a model's command would ask you. */
   async mayRun(task, command, cwd, signal) {
-    const lane = task.lanes.find((entry) => entry.key === "main") ?? task.lanes[0];
+    // A flow can begin with a check or a tool, before any model has been asked.
+    const lane = task.lanes.find((entry) => entry.key === "main") ?? task.lanes[0] ?? { key: "main", cwd: task.cwd, model: task.models.main ?? "" };
     const params = { command, cwd };
     if (this.#allowed.get(task.id)?.has(this.#fingerprint(lane, params))) return { decision: "allow", reason: "You allowed it for this task.", by: "you" };
     const check = await this.reviewCommand(task, { ...lane, cwd }, command);
@@ -929,6 +934,7 @@ export class Tasks {
   onEngineExit(reason) {
     this.#loaded.clear();
     this.#helpers.clear(); // a new engine starts with a fresh config
+    for (const stop of this.#calls) stop.abort(new Error("The engine stopped.")); // nobody waits for what these tools find
     for (const [key, { lasting }] of this.#requests) if (!lasting) this.#drop(key);
     for (const [threadId, running] of this.#turns) {
       this.#turns.delete(threadId);
@@ -981,6 +987,17 @@ export class Tasks {
     return files.filter((file) => said.includes(path.basename(file)));
   }
 
+  /**
+   * Files that changed while nothing of this task ran, and that it never named:
+   * most likely you worked on them yourself.
+   */
+  #yours(task, runId, files) {
+    const log = this.log(task.id);
+    const spans = log.slice(log.findIndex((event) => event.params.runId === runId)).flatMap(({ method, at, params }) => (method === "item/completed" && ["commandExecution", "fileChange", "dynamicToolCall", "mcpToolCall"].includes(params.item?.type) ? [[at - (params.item.durationMs ?? 0) - 2000, at + 2000]] : []));
+    const named = new Set(this.touched(task, runId, files.map((file) => file.path)));
+    return files.filter(({ path: name, at }) => at && !named.has(name) && !spans.some(([from, to]) => at >= from && at <= to)).map((file) => file.path);
+  }
+
   /** Files and conversation go back to before a request; later ones go with it. */
   async undo(id, runId) {
     const task = this.get(id);
@@ -994,8 +1011,11 @@ export class Tasks {
     const isShared = [...this.#tasks.values()].some((other) => other !== task && other.cwd === task.cwd && other.updatedAt > since);
     let only = undone.every((entry) => entry.after) ? undone.map(({ before, after }) => [before, after]) : undefined;
     // Another task's work can be in these checkpoints too.
-    if (isShared && undone.every((entry) => entry.files)) only = this.touched(task, runId, undone.flatMap((entry) => entry.files.map((file) => file.path)));
-    await this.alone(task, () => this.#rewind(task, run, only));
+    const files = undone.every((entry) => entry.files) && undone.flatMap((entry) => entry.files);
+    if (isShared && files) only = this.touched(task, runId, files.map((file) => file.path));
+    const left = !isShared && files ? this.#yours(task, runId, files) : [];
+    if (left.length) only = files.map((file) => file.path).filter((name) => !left.includes(name));
+    await this.alone(task, () => this.#rewind(task, run, only, left));
   }
 
   /** Keeps a task busy meanwhile: a second press would save the new state over the one to come back to. */
@@ -1010,7 +1030,7 @@ export class Tasks {
     }
   }
 
-  async #rewind(task, run, only) {
+  async #rewind(task, run, only, left = []) {
     const { runId } = run;
     const saved = await this.#app.snapshots.take(task.cwd);
     await this.#app.snapshots.restore(task.cwd, run.before, only);
@@ -1026,7 +1046,7 @@ export class Tasks {
     delete task.build;
     this.save(task);
     this.#app.activity.add(task, undefined, { kind: "change", what: `Undid a request${only ? ` (${only.length} ${only.length === 1 ? "part" : "parts"})` : ""}`, by: "you" });
-    this.note(task, undefined, "app/undone", { runId, saved, only });
+    this.note(task, undefined, "app/undone", { runId, saved, only, ...(left.length && { left, before: run.before }) });
   }
 
   /** Brings back a state of the folder that was set aside. */
@@ -1085,7 +1105,7 @@ export class Tasks {
   async stream(task, command, { cwd = task.cwd, hear }) {
     this.#app.security.assertActive(task);
     await this.#publish(task);
-    const { permissions } = accessSettings({ access: ["look", "edit"].includes(task.access) ? task.access : "edit", engagement: this.#app.security.engagementOf(task), name: this.#policy(task, cwd).name });
+    const { permissions } = accessSettings({ access: ["look", "edit"].includes(task.access) ? task.access : "edit", readOnly: task.access === "look", engagement: this.#app.security.engagementOf(task), name: this.#policy(task, cwd).name });
     const { engine } = this.#app;
     const processId = newId();
     let complaints = "";
@@ -1112,6 +1132,7 @@ export class Tasks {
     await this.#publish(task);
     const { permissions } = accessSettings({
       access,
+      readOnly: access === "look", // an engagement has access of its own, so it has to be said
       engagement: this.#app.security.engagementOf(task),
       name: this.#policy(task, cwd).name,
     });

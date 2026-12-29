@@ -23,6 +23,8 @@ export class Engine extends EventEmitter {
   #child;
   #nextId = 1;
   #pending = new Map();
+  #asked = new Map(); // our name for a question of the engine -> { child, id }: a new process counts from 0 again
+  #questions = 0;
   #stderr = "";
 
   async start({ bin, home, env = {}, cwd = home }) {
@@ -36,7 +38,7 @@ export class Engine extends EventEmitter {
       this.#stderr = (this.#stderr + chunk).slice(-4000);
     });
     createInterface({ input: child.stdout }).on("line", (line) =>
-      this.#receive(line),
+      this.#receive(line, child),
     );
     child.stdin.on("error", () => {}); // reported once, by "exit"
     const gone = (reason) => {
@@ -45,6 +47,7 @@ export class Engine extends EventEmitter {
       const error = new Error(`The Codex engine stopped (${reason}).`);
       for (const { reject } of this.#pending.values()) reject(error);
       this.#pending.clear();
+      this.#asked.clear(); // nobody waits for these answers any more
       this.emit("exit", `${reason}\n${this.#stderr}`.trim());
     };
     child.on("error", (error) => gone(error.message));
@@ -79,11 +82,17 @@ export class Engine extends EventEmitter {
   }
 
   reply(id, result) {
-    this.#send({ id, result });
+    this.#answer(id, { result });
   }
 
   refuse(id, message) {
-    this.#send({ id, error: { code: -32000, message } });
+    this.#answer(id, { error: { code: -32000, message } });
+  }
+
+  #answer(name, answer) {
+    const { child, id } = this.#asked.get(name) ?? {};
+    this.#asked.delete(name);
+    if (child && child === this.#child) this.#send({ id, ...answer });
   }
 
   stop() {
@@ -94,17 +103,19 @@ export class Engine extends EventEmitter {
     this.#child?.stdin.write(JSON.stringify(message) + "\n");
   }
 
-  #receive(line) {
+  #receive(line, child) {
     let message;
     try {
       message = JSON.parse(line);
     } catch {
       return; // not protocol traffic
     }
-    if (message.method) {
-      this.emit(message.id === undefined ? "notification" : "request", message);
-      return;
+    if (message.method && message.id !== undefined) {
+      const name = `q${++this.#questions}`;
+      this.#asked.set(name, { child, id: message.id });
+      return void this.emit("request", { ...message, id: name });
     }
+    if (message.method) return void this.emit("notification", message);
     const waiting = this.#pending.get(message.id);
     if (!waiting) return;
     this.#pending.delete(message.id);

@@ -25,8 +25,9 @@ async function mayOpen(context, url, page) {
     if (!(await leave({ key: `browse ${place}`, title: `May the browser open ${place}?`, detail: "It is a server on this computer or in your own network, such as a development server." }))) throw new No("The user does not want that address to be opened.");
     return context.app.browsers.allowLocal(page, place);
   }
-  if (["internet", "full", "bypass"].includes(task.access) || context.isKnown(url.href)) return;
-  if (!(await leave({ key: `browse ${hostname}`, title: `May the browser open ${hostname}?`, detail: "This task has no internet access otherwise." }))) throw new No("The user does not want that website to be opened.");
+  const asksAll = task.access === "full";
+  if (!asksAll && (["internet", "bypass"].includes(task.access) || context.isKnown(url.href))) return;
+  if (!(await leave({ key: `browse ${hostname}`, title: `May the browser open ${hostname}?`, detail: asksAll ? url.href : "This task has no internet access otherwise." }))) throw new No("The user does not want that website to be opened.");
 }
 
 /** Clicking and typing can have effects, so you allow it once for every website. `always` asks every time and shows `text` in full. */

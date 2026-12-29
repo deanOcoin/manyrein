@@ -38,7 +38,7 @@ function mapText(item, edit) {
 }
 
 /** Edits decoded strings, so multi-line secrets match despite JSON escaping. */
-function mapJson(json, edit) {
+export function mapJson(json, edit) {
   try {
     const parsed = JSON.parse(json);
     const edited = JSON.stringify(parsed, (_key, value) => (typeof value === "string" ? edit(value) : value));
@@ -75,6 +75,8 @@ const SECRET_PATTERNS = [
   ],
 ];
 
+const MOST_KNOWN = 300; // secrets that are also looked for where they stand alone
+
 /**
  * Swaps secrets for stable placeholders on the way out and back again inside
  * tool calls, so commands still work but the model host never sees the value.
@@ -88,8 +90,18 @@ export class SecretShield {
     this.#salt = salt;
   }
 
+  #keys = new Set(); // your own keys, which are never forgotten
+
   protect(kind, value) {
-    if (value?.length >= 8) this.#known.set(value, kind);
+    if (value?.length >= 8) this.#known.set(value, kind), this.#keys.add(value);
+  }
+
+  /** A text full of made-up keys must not slow down every step after it, so only the latest ones are looked for everywhere. */
+  #remember(secret, kind) {
+    this.#known.delete(secret);
+    this.#known.set(secret, kind);
+    if (this.#known.size <= MOST_KNOWN + this.#keys.size) return;
+    for (const old of this.#known.keys()) if (!this.#keys.has(old)) return void this.#known.delete(old);
   }
 
   mask(text) {
@@ -98,7 +110,7 @@ export class SecretShield {
       const id = createHmac("sha256", this.#salt).update(secret).digest("hex");
       const placeholder = `[[masked-${kind}-${id.slice(0, 8)}]]`;
       this.#real.set(placeholder, secret);
-      this.#known.set(secret, kind);
+      if (!this.#keys.has(secret)) this.#remember(secret, kind);
       return placeholder;
     };
     for (const [kind, pattern] of SECRET_PATTERNS) {
@@ -107,7 +119,7 @@ export class SecretShield {
       );
     }
     // Last, because a value found once can stand alone elsewhere, for example in a command.
-    for (const [value, kind] of this.#known) {
+    for (const [value, kind] of [...this.#known]) {
       if (text.includes(value)) text = text.replaceAll(value, hide(kind, value));
     }
     return text;

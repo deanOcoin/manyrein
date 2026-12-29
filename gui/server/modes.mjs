@@ -624,8 +624,9 @@ export async function fileStats(snapshots, cwd, before, after) {
     .split("\0")
     .filter(Boolean)
     .map((line) => {
-      const [added, removed, ...name] = line.split("\t");
-      return { path: name.join("\t"), added: +added || 0, removed: +removed || 0 };
+      const [added, removed, ...rest] = line.split("\t");
+      const name = rest.join("\t");
+      return { path: name, added: +added || 0, removed: +removed || 0, at: fs.lstatSync(path.join(cwd, name), { throwIfNoEntry: false })?.mtimeMs };
     });
 }
 

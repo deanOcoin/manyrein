@@ -37,6 +37,7 @@
 //   run(args, ctx) -> text, or { text, images: ["data:…"] }; throw `No` if the call was wrong
 import { randomBytes } from "node:crypto";
 import { gist } from "../../web/gist.mjs";
+import { mapJson } from "../guards.mjs";
 import { ACCESS, checkpointsOf } from "../policy.mjs";
 import { Folder, No, Target, lookUp, openWeb } from "../reach.mjs";
 import { fitArguments } from "./arguments.mjs";
@@ -280,7 +281,7 @@ export class Tools {
       lookUp: (url, options) => lookUp(tool.asks ?? [], url, { signal, ...options }),
       /** Any public page, or without internet access only those that somebody named. */
       openWeb: async (url, options) => {
-        const open = ["internet", "full", "bypass"].includes(task.access) && !engagement;
+        const open = by !== "work" || (["internet", "full", "bypass"].includes(task.access) && !engagement);
         if (!open && !this.#isKnown(task, url)) throw new No("This task has no internet access, so only addresses from the user, from search_web or from a page you read can be opened. Search for it first.");
         const scope = engagement && new Target(engagement);
         const check = (host) => {
@@ -323,6 +324,8 @@ export class Tools {
     if (by === "work" && this.modeOf(tool, task, lane) === "off") throw new No("The user switched this tool off.");
     let ignored;
     ({ args, ignored } = fitArguments(tool, args));
+    // Commands get hidden passwords back. The web does not: a search for the placeholder must not send what it stands for.
+    if (by === "work" && ["web", "lookup"].includes(tool.reach)) args = JSON.parse(mapJson(JSON.stringify(args), (text) => this.#app.shield.mask(text)));
 
     const context = this.#context(tool, task, lane, signal, by);
     const isTarget = tool.reach === "target" || (["browser", "linux"].includes(tool.reach) && Boolean(task.engagementId));
@@ -335,8 +338,7 @@ export class Tools {
         if (check.decision !== "allow") throw new No(`The app did not do that: ${check.reason} Do not look for another way to do the same thing.`);
       }
     }
-    // Without the sandbox, every change is yours to allow, as it is for commands.
-    if (tool.writes && task.access === "full" && !(await context.leave({ key: "change files", title: "May I change files in this folder?", detail: `${tool.name}: ${args.file ?? ""}` }))) throw new No("The user did not allow that change.");
+    if (task.access === "full" && !isTarget) await this.#askForAll(tool, args, context);
     const started = Date.now();
     const said = tool.shown?.(args) ?? JSON.stringify(args).slice(0, 300);
     const log = (output, exitCode) => {
@@ -364,6 +366,18 @@ export class Tools {
     } finally {
       context.close();
     }
+  }
+
+  /** "Everything, ask me": changes, commands and websites wait for your yes. For the browser and your programs, their own tools ask. */
+  async #askForAll(tool, args, { leave }) {
+    const what = args.file ?? tool.shown?.(args) ?? gist(tool.id, args);
+    const host = URL.parse(args.url ?? "")?.host;
+    const question =
+      (tool.writes && { key: "change files", title: "May I change files in this folder?" }) ||
+      (tool.reach === "linux" && (args.command || args.packages || args.scanner) && { key: `linux ${tool.id} ${what}`, title: "May I run this in Linux?" }) ||
+      (tool.reach === "web" && { key: `web ${host ?? tool.id}`, title: host ? `May I read ${host}?` : `May I ${tool.name.toLowerCase()}?` }) ||
+      (tool.reach === "lookup" && { key: `web ${tool.asks[0]}`, title: `May I ask ${tool.asks[0]}?` });
+    if (question && !(await leave({ ...question, detail: `${tool.name}: ${what}` }))) throw new No("The user did not allow that.");
   }
 
   /** What really happened with a tool the last time, whoever used it. */

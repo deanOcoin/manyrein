@@ -127,6 +127,12 @@ function convert(html, base) {
     else if (BLOCK.has(tag)) line(tag === "p" || tag === "table" || tag === "blockquote" ? 2 : 1);
   }
   if (link) out.push(link.text);
-  const text = out.join("").replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+(?=[^\s-])/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  // Line by line, because a pattern for "blanks before the end of a line" is slow on a page full of blanks.
+  let isCode = false;
+  const lines = out.join("").split("\n").map((line) => {
+    if (line.trim() === "```") isCode = !isCode;
+    return isCode || /^[ \t]+-/.test(line) ? line.trimEnd() : line.trim();
+  });
+  const text = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   return { title, text, links };
 }

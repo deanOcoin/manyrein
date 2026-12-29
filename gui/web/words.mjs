@@ -267,6 +267,7 @@ export const WORDS = {
   toolsWork: ["Shown to work", "Tools whose last real use on this computer succeeded, by a model, by you or in a check."],
   toolsFail: ["Did not work", "Tools whose last use ended with an error. Hover over the red dot for the reason."],
   checkAll: ["Check all", "Runs every tool on a harmless sample and looks at the answer. Tools that cost money, use your screen or need something that is not set up are left out."],
+  leftAlone: ["Not touched by Undo", "These files changed while the task was not running any command, and it never named them. If they belong to the request after all, they can go back as well."],
   checkTool: ["Check", "Runs this tool once on a harmless sample and compares the answer with what it has to be."],
   tryTool: ["Try it", "Use the tool yourself. It has the same limits as for a model, and you see exactly what a model would get."],
   macPermission: ["Allow in macOS", "Opens the question or the right page of the system settings. Without it, models cannot use other programs at all. You can take it back there at any time."],

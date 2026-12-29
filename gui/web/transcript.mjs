@@ -478,7 +478,10 @@ function Note({ note, task }) {
       `;
     }
     case "app/undone":
-      return html`<${Notice} icon="back">Files and conversation went back to before that request.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved, note.only)} ...${tip("bringBack")}>Bring the files back</button><//>`;
+      return html`
+        <${Notice} icon="back">Files and conversation went back to before that request.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved, note.only)} ...${tip("bringBack")}>Bring the files back</button><//>
+        ${note.left && html`<${Notice} icon="file"><span ...${tip("leftAlone")}>Left as they are, because you probably changed them yourself: ${note.left.slice(0, 6).join(", ")}${note.left.length > 6 ? ` and ${note.left.length - 6} more` : ""}</span><button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.before, note.left)} ...${tip("leftAlone")}>Undo these too</button><//>`}
+      `;
     case "app/restored":
       return html`<${Notice} icon="back">An earlier state of the files is back in the folder.<button type="button" class="button" disabled=${task.status !== "idle"} onClick=${() => bringBack(task, note.saved)} ...${tip("bringBack")}>Go back to before that</button><//>`;
     case "user/steered":

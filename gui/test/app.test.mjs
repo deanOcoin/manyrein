@@ -42,7 +42,7 @@ test("a full turn on a chat-only host: thinking, a command, a patch, a receipt",
   // 600 fresh + 400 cached input at $1, 100 output at $10, three times.
   assert.ok(Math.abs(receipt.cost - 0.006) < 1e-9, String(receipt.cost));
   const [finished] = events(task.id, "run/finished");
-  assert.deepEqual(finished.files, [{ path: "hello.txt", added: 1, removed: 0 }]);
+  assert.deepEqual(finished.files.map(({ at, ...file }) => (assert.ok(at), file)), [{ path: "hello.txt", added: 1, removed: 0 }]);
 });
 
 test("a budget cap limits the next answer and then stops the task", live, async (t) => {
