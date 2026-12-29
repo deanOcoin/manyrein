@@ -1,7 +1,9 @@
 // Builds the app.
 //
-//   node build.mjs [--install] [--platform win32|linux|darwin] [--arch x64|arm64]
+//   node build.mjs [--install] [--zip] [--platform win32|linux|darwin] [--arch x64|arm64]
 //                  [--sign "Name"|none]
+//
+// --install puts it into /Applications, --zip makes a file to share.
 //
 // The files needed at run time are copied into a separate folder first, so that nothing else
 // from this repository, such as tests or keys, can end up in the app.
@@ -23,6 +25,7 @@ const { version } = JSON.parse(fs.readFileSync(path.join(HERE, "../package.json"
 const { values } = parseArgs({
   options: {
     install: { type: "boolean" },
+    zip: { type: "boolean" },
     platform: { type: "string", default: process.platform },
     arch: { type: "string", default: process.arch },
     sign: { type: "string" },
@@ -296,6 +299,15 @@ if (values.platform !== "darwin") {
   process.exit();
 }
 const app = path.join(built, `${NAME}.app`);
+// The licences of Electron and Chromium have to come with the app.
+for (const name of ["LICENSE", "LICENSES.chromium.html"])
+  fs.copyFileSync(path.join(built, name), path.join(app, "Contents/Resources", `electron-${name}`));
 say("Signing…");
 say(`Signed ${await sign(app)}.`);
 say(`Ready: ${values.install ? await install(app) : app}`);
+if (values.zip) {
+  const file = path.join(OUT, `${NAME}-${version}-mac-${values.arch}.zip`);
+  fs.rmSync(file, { force: true });
+  await run("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, file]);
+  say(`To share: ${file}`);
+}
