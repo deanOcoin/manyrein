@@ -16,6 +16,8 @@
 //                 "lookup"  asks the public services in `asks`, and nobody else
 //                 "web"     goes to the public internet
 //                 "target"  goes to hosts in the scope of an engagement
+//                 "browser" uses the app's browser; in an engagement, only for its scope
+//                 "computer" uses your screen, mouse, keyboard and programs
 //   asks          the services of a "lookup" tool: ["api.osv.dev"]
 //   sends         what leaves the computer, in plain words
 //   costs         what one use costs, for people: "about $0.006 each"
@@ -33,12 +35,14 @@
 import { randomBytes } from "node:crypto";
 import { checkpointsOf } from "../policy.mjs";
 import { Folder, No, Target, lookUp, openWeb } from "../reach.mjs";
+import browser from "./browser.mjs";
 import decode from "./decode.mjs";
 import help from "./help.mjs";
 import recon from "./recon.mjs";
 import report from "./report.mjs";
+import web from "./web.mjs";
 
-const PACKS = [help, decode, recon, report];
+const PACKS = [help, web, browser, decode, recon, report];
 
 const LONGEST = 30_000; // characters of one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;
@@ -101,7 +105,7 @@ export class Tools {
   #blocked(tool, task, lane) {
     const engagement = this.#app.security.engagementOf(task);
     if (tool.reach === "target" && !engagement) return "It needs a security engagement, which says what may be tested.";
-    if (tool.reach === "target" && engagement.passive && !tool.passive) return "This engagement is look-only.";
+    if (["target", "browser"].includes(tool.reach) && engagement?.passive && !tool.passive) return "This engagement is look-only.";
     if (["lookup", "web"].includes(tool.reach) && engagement?.private) return "This engagement keeps its data away from other services.";
     if (tool.needs && !this.#app.hosts.key(this.#app.hosts.host(tool.needs))) return `It needs a key for ${this.#app.hosts.host(tool.needs).name}.`;
     if (tool.writes && (lane?.readOnly || task.access === "look")) return "This step may not change files.";
@@ -198,7 +202,7 @@ export class Tools {
     return this.#memory.get(id);
   }
 
-  #context(tool, task, lane, signal) {
+  #context(tool, task, lane, signal, by) {
     const app = this.#app;
     const engagement = app.security.engagementOf(task);
     let folder;
@@ -231,12 +235,15 @@ export class Tools {
       lookUp: (url, options) => lookUp(tool.asks ?? [], url, { signal, ...options }),
       /** Any public page, or without internet access only those that somebody named. */
       openWeb: async (url, options) => {
-        const open = ["internet", "full"].includes(task.access) && !engagement;
+        const open = ["internet", "full", "bypass"].includes(task.access) && !engagement;
         if (!open && !this.#isKnown(task, url)) throw new No("This task has no internet access, so only addresses from the user, from search_web or from a page you read can be opened. Search for it first.");
         if (engagement && new Target(engagement).includes(new URL(url).hostname)) throw new No("That host is part of the test. Use http_request for it.");
         return openWeb(url, { signal, ...options });
       },
       learn: (text) => this.learn(task, text),
+      isKnown: (url) => this.#isKnown(task, url),
+      /** Something outside the sandbox that needs your yes; see tasks.leave. What you do by hand does not. */
+      leave: async (question) => by !== "work" || app.tasks.leave(task, lane, question, signal),
       /** One question to a model, outside the conversation, paid from the same budget. */
       ask: (question) => app.ask({ threadId: lane.threadId, signal: signal ?? AbortSignal.timeout(180_000), ...question }),
       askYou: (question) => app.tasks.askYou(task, lane, question, signal),
@@ -263,7 +270,7 @@ export class Tools {
     const missing = (tool.required ?? []).find((name) => args?.[name] == null || args[name] === "");
     if (missing) throw new No(`"${missing}" is missing.`);
 
-    const isTarget = tool.reach === "target";
+    const isTarget = tool.reach === "target" || (tool.reach === "browser" && Boolean(task.engagementId));
     let check;
     if (isTarget) {
       const engagement = security.engagementOf(task);
@@ -273,7 +280,7 @@ export class Tools {
         if (check.decision !== "allow") throw new No(`The app did not do that: ${check.reason} Do not look for another way to do the same thing.`);
       }
     }
-    const context = this.#context(tool, task, lane, signal);
+    const context = this.#context(tool, task, lane, signal, by);
     const started = Date.now();
     const log = (output, exitCode) => isTarget && security.logTool(task, lane, { command: `${id} ${tool.shown?.(args) ?? JSON.stringify(args).slice(0, 300)}`, exitCode, output, check });
     try {
@@ -313,7 +320,11 @@ export class Tools {
     if (!this.#tools.get(id)?.sample) throw new No("This tool only makes sense inside a conversation.");
     const task = { id: `by-hand-${engagementId ?? "none"}`, suffix: randomBytes(6).toString("hex"), cwd, access: "internet", mode: "solo", engagementId, spent: 0, cap: null, models: {}, lanes: [], title: "By hand" };
     const lane = { key: "main", label: "You", model: "you", cwd, threadId: undefined };
-    return this.call(task, lane, id, args, { signal, by });
+    try {
+      return await this.call(task, lane, id, args, { signal, by });
+    } finally {
+      if (by === "check") this.#app.browsers?.close(task);
+    }
   }
 
   /**

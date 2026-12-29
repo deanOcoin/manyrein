@@ -176,7 +176,7 @@ export class Tasks {
     const allowed = ["title", "models", "effort", "mode", "access", "cap", "check", "private", "archived", "findingId", "hunt", "firstWins"];
     for (const key of allowed) if (key in patch) task[key] = patch[key];
     this.save(task);
-    if (patch.archived) this.stop(id); // out of sight must not mean still spending
+    if (patch.archived) this.stop(id), this.#app.browsers.close(task); // out of sight must not mean still spending
     else if ("access" in patch && task.status !== "idle") this.#app.emit("toast", { tone: "warn", text: "This applies from the next step on. What is running now keeps its old access; press Stop to end it." });
     // Raising the cap answers the question whether to go on.
     const asked = "cap" in patch && this.pending().find((view) => view.taskId === id && view.method === "app/budget");
@@ -820,6 +820,17 @@ export class Tasks {
     this.#setStatus(this.get(request.view.taskId));
   }
 
+  /**
+   * Something outside the sandbox, such as clicking on a website or in another
+   * program. `key` is what "Allow for this task" covers; with `once`, there is no
+   * such answer. With the access level "bypass", nobody is asked. -> whether it may
+   */
+  async leave(task, lane, { key, title, detail, once }, signal) {
+    if (task.archived) return false;
+    if (task.access === "bypass" || (key && this.#allowed.get(task.id)?.has(key))) return true;
+    return this.#askUser(task, lane, { method: "app/leave", params: { key, title, detail, once } }, signal);
+  }
+
   /** A model asks you something, with answers to click or words of your own. -> your answer, or false */
   askYou(task, lane, question, signal, options) {
     if (task.archived) return false; // nobody would see it
@@ -859,6 +870,7 @@ export class Tasks {
       this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(this.#fingerprint(lane, view.params)));
       decision = "accept";
     }
+    if (view.method === "app/leave" && decision === "acceptForSession" && !view.params.once) this.#allowed.set(task.id, new Set(this.#allowed.get(task.id)).add(view.params.key));
     if (request.decide) {
       request.decide(allow && view.method === "app/question" ? String(text ?? "").trim() || "Yes" : allow);
       this.#app.emit("answered", { key });
@@ -1023,13 +1035,14 @@ export class Tasks {
     const key = JSON.stringify([tight, cwd, read, write]);
     if (!this.#helpers.has(key)) {
       const name = `helper_${newId()}`;
-      const programs = [path.dirname(this.#git), path.resolve(fs.realpathSync(process.execPath), "../.."), import.meta.dirname];
+      const node = fs.realpathSync(process.execPath);
+      const programs = [path.dirname(this.#git), node.match(/^.*?\.app(?=\/)/)?.[0] ?? path.resolve(node, "../.."), import.meta.dirname]; // a Mac app needs all of itself to run
       // Only this folder's own checkpoints: git runs hooks that lie in a store.
       const value = helperProfile({ cwd, dataDir: store.dir, tight, read: [...programs, ...read], write: [storeOf(checkpointsOf(store.dir), cwd), ...write] });
       await engine.call("config/batchWrite", { edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }], reloadUserConfig: true });
       this.#helpers.set(key, name);
     }
-    const { exitCode, stdout, stderr } = await engine.call("command/exec", { command, cwd, permissionProfile: this.#helpers.get(key), env: { PATH: `${this.#git}:${process.env.PATH}` }, timeoutMs, disableOutputCap: true });
+    const { exitCode, stdout, stderr } = await engine.call("command/exec", { command, cwd, permissionProfile: this.#helpers.get(key), env: { PATH: `${this.#git}:${process.env.PATH}`, ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }) }, timeoutMs, disableOutputCap: true });
     if (exitCode) throw Object.assign(new Error(stderr.trim() || (exitCode === 124 ? "it took too long" : `exit code ${exitCode}`)), { stderr });
     return stdout;
   }

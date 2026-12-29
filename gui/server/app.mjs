@@ -9,6 +9,7 @@ import { Engine, cleanEnv } from "./engine.mjs";
 import { toolServer, writeConfig, writeModelList } from "./engine-home.mjs";
 import { askOnce, createGateway } from "./gateway.mjs";
 import { SecretShield } from "./guards.mjs";
+import { Browsers } from "./browser.mjs";
 import { Flows } from "./flow-library.mjs";
 import { Hosts, cleanKey } from "./hosts.mjs";
 import { Modes } from "./modes.mjs";
@@ -25,6 +26,7 @@ import { createWeb } from "./web.mjs";
 const run = promisify(execFile);
 const REPO = path.join(import.meta.dirname, "../..");
 const CATALOG_AGE = 6 * 60 * 60_000;
+const { version: VERSION } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"));
 const DEFAULTS = { maskSecrets: true, failover: true, theme: "system", favorites: [], customHosts: [], servers: [] };
 
 /** A secret that survives restarts, so open tabs and placeholders keep working. */
@@ -34,7 +36,7 @@ function lasting(store, name) {
   return store.read("secrets.json")[name];
 }
 
-export async function startApp({ dataDir, bin, port }) {
+export async function startApp({ dataDir, bin, port, shell }) {
   const store = new Store(dataDir);
   const gatewayKey = randomBytes(32).toString("hex");
   const uiKey = randomBytes(32).toString("hex");
@@ -43,6 +45,8 @@ export async function startApp({ dataDir, bin, port }) {
   const app = {
     store,
     keys,
+    port,
+    shell, // what only the desktop app can do; undefined in a browser
     settings: { ...DEFAULTS, ...store.read("settings.json", {}) },
     shield: new SecretShield(lasting(store, "placeholders")),
     escalated: new Set(), // calls where the model asked to leave the sandbox
@@ -55,6 +59,7 @@ export async function startApp({ dataDir, bin, port }) {
   app.toolbox = new Toolbox(app);
   app.security = new Security(app);
   app.tools = new Tools(app);
+  app.browsers = new Browsers(app);
   app.flows = new Flows(app);
   app.modes = new Modes(app);
   app.engine = new Engine();
@@ -214,6 +219,7 @@ export async function startApp({ dataDir, bin, port }) {
       toolbox: app.toolbox.all(),
       packs: app.tools.view(),
       toolStatus: app.tools.status(),
+      browsing: app.browsers.view(),
       hosts: app.hosts.view(),
       modes: app.modes.list(),
       flows: app.flows.list(),
@@ -227,7 +233,7 @@ export async function startApp({ dataDir, bin, port }) {
       engineVersion,
     }),
     history: async ({ taskId }) => tasks.log(taskId),
-    ping: async () => ({}),
+    ping: async () => ({ version: VERSION }),
 
     // Work
     newTask: async ({ prompt, images, ...options }) => {
@@ -253,6 +259,11 @@ export async function startApp({ dataDir, bin, port }) {
     choose: async ({ taskId, runId, letter }) => app.modes.choose(taskId, runId, letter),
     saveFlow: async (flow) => app.flows.save(flow),
     removeFlow: async ({ id }) => app.flows.remove(id),
+    closeBrowser: async ({ taskId }) => app.browsers.close(tasks.get(taskId)),
+
+    // The app's own tools
+    tryTool: async ({ id, args, cwd, engagementId }) => app.tools.tryOut(id, args, { cwd, engagementId }),
+    checkTool: async ({ id, cwd }) => app.tools.check(id, { cwd }),
 
     // Files
     changes: async ({ taskId, before, after, dir }) => {
@@ -411,6 +422,7 @@ export async function startApp({ dataDir, bin, port }) {
     close() {
       app.closing = true;
       engine.stop();
+      app.browsers.stop();
       web.server.closeAllConnections();
       web.server.close();
     },

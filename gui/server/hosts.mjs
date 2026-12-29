@@ -445,6 +445,12 @@ export class Hosts {
     return [...routes, ...spares.filter((spare) => spare.host.id !== first.host.id).slice(0, 2)];
   }
 
+  /** The best model you can use now that sees pictures and costs next to nothing. */
+  eyes() {
+    const cheap = this.models().filter((model) => model.vision && model.price && model.price.in <= 0.5 && model.price.out <= 2.5 && this.usable(this.host(model.host)));
+    return cheap.sort((a, b) => (b.scores?.coding ?? 0) - (a.scores?.coding ?? 0) || a.price.in - b.price.in)[0]?.slug;
+  }
+
   effortFor(slug, wanted) {
     return pickEffort(wanted, (slug === MIX.slug ? MIX : this.#models.get(slug))?.efforts);
   }

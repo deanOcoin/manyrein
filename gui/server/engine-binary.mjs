@@ -13,15 +13,16 @@ const { version, packages } = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, "../engine.json"), "utf8"),
 );
 
-export async function findEngine(dataDir) {
+/** `tell(text, share)` hears about a download: a sentence, and how much of it is done (0 to 1). */
+export async function findEngine(dataDir, tell = () => {}) {
   if (process.env.CODEX_ENGINE) return process.env.CODEX_ENGINE;
   const folder = path.join(dataDir, `engine-${version}`);
   const installed = path.join(folder, "bin", NAME);
-  if (!fs.existsSync(installed)) await download(folder);
+  if (!fs.existsSync(installed)) await download(folder, tell);
   return installed;
 }
 
-async function download(folder) {
+async function download(folder, tell) {
   const release = packages[`${process.platform}-${process.arch}`];
   if (!release) {
     throw new Error(
@@ -29,10 +30,19 @@ async function download(folder) {
     );
   }
   const megabytes = Math.round(release.size / 1e6);
-  console.log(`First start: getting the Codex engine ${version} (${megabytes} MB) from\n  ${release.url}`);
-  const response = await fetch(release.url);
+  tell(`First start: getting the Codex engine ${version} (${megabytes} MB) from\n  ${release.url}`, 0);
+  const response = await fetch(release.url).catch((error) => {
+    throw new Error(`The engine could not be downloaded: ${error.cause?.message ?? error.message}. Check the internet connection and start again.`);
+  });
   if (!response.ok) throw new Error(`The download failed: ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const chunks = [];
+  let got = 0;
+  for await (const chunk of response.body) {
+    chunks.push(chunk);
+    got += chunk.length;
+    if (chunks.length % 200 === 0) tell("", got / release.size);
+  }
+  const bytes = Buffer.concat(chunks);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   if (sha256 !== release.sha256) {
     throw new Error("The downloaded engine does not match its checksum, so it was not installed.");

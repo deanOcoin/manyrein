@@ -192,9 +192,10 @@ export function createGateway(ctx) {
  * One short question outside any conversation, with the same keys, limits and
  * metering. -> { text, call }. `exact` keeps it on the chosen host.
  */
-export async function askOnce(ctx, { model, effort, threadId, instructions, text, tools = [], signal, exact }) {
+export async function askOnce(ctx, { model, effort, threadId, instructions, text, images = [], tools = [], signal, exact }) {
   const message = (role, content) => ({ type: "message", role, content: [{ type: "input_text", text: content }] });
   const input = [...(instructions ? [message("developer", instructions)] : []), message("user", text)];
+  input.at(-1).content.push(...images.map((image_url) => ({ type: "input_image", image_url })));
   const body = { model, tools, input, stream: true, store: false, ...(effort && { reasoning: { effort } }) };
   const result = { text: "" };
   const send = (event) => {
