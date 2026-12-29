@@ -8,7 +8,7 @@ import { Card } from "./flow-view.mjs";
 import { toolOf } from "./results.mjs";
 import { SetupButtons } from "./setups.mjs";
 import { api, set, state, toast } from "./store.mjs";
-import { Icon, IconButton, customTip, html, tip, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "./ui.mjs";
+import { Icon, IconButton, customTip, html, isMoved, tip, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "./ui.mjs";
 
 const HISTORY = 200;
 const newId = () => Math.random().toString(36).slice(2, 9);
@@ -195,7 +195,7 @@ export function FlowEditor({ saved }) {
       const kept = before.edges.filter((edge) => !gone.has(edge.from) && !gone.has(edge.to));
       // One step taken out of a row leaves the row whole.
       const [only] = gone.size === 1 ? gone : [];
-      const [ins, outs] = [before.edges.filter((edge) => edge.to === only), before.edges.filter((edge) => edge.from === only)];
+      const [ins, outs] = [before.edges.filter((edge) => edge.to === only && !edge.max), before.edges.filter((edge) => edge.from === only && !edge.max)];
       const healed = only && ins.length === 1 && outs.length === 1 && ins[0].from !== outs[0].to && !kept.some((edge) => edge.from === ins[0].from && edge.out === ins[0].out && edge.to === outs[0].to) ? [{ ...ins[0], to: outs[0].to }] : [];
       return { ...before, nodes: before.nodes.filter((node) => !gone.has(node.id)), edges: [...kept, ...healed] };
     });
@@ -526,7 +526,7 @@ function QuickAdd({ style, onPick, close }) {
     <div class="quick-add" style=${style} role="dialog" aria-label="Add a step" onKeyDown=${onKeyDown}>
       <input autofocus ref=${(element) => element && document.activeElement !== element && !query && element.focus({ preventScroll: true })} placeholder="Add a step, or search all tools" value=${query} aria-label="Search steps and tools" onInput=${(event) => (setQuery(event.target.value), setAt(0))} />
       <div class="quick-list" ref=${list} role="listbox">
-        ${all.map((entry, n) => html`<button type="button" key=${entry.id} class="option" role="option" aria-selected=${n === chosen} onPointerEnter=${() => setAt(n)} onClick=${entry.pick}><${Icon} name=${entry.icon} /><b>${entry.name}</b><span></span><small>${entry.about}</small></button>`)}
+        ${all.map((entry, n) => html`<button type="button" key=${entry.id} class="option" role="option" aria-selected=${n === chosen} onPointerMove=${(event) => isMoved(event) && setAt(n)} onClick=${entry.pick}><${Icon} name=${entry.icon} /><b>${entry.name}</b><span></span><small>${entry.about}</small></button>`)}
         ${!all.length && html`<p class="muted small" style=${{ padding: "10px" }}>Nothing is called like that.</p>`}
       </div>
     </div>

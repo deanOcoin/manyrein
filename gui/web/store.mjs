@@ -178,6 +178,9 @@ function tell(task) {
   card.onclick = () => (window.focus(), openTask(task.id), card.close());
 }
 
+/** What finished parts of a conversation show, too: names, prices, what is allowed. */
+const WORLD = ["models", "hosts", "modes", "settings", "engagements", "account", "packs"];
+
 const HANDLERS = {
   task({ task }) {
     const before = state.tasks.find((other) => other.id === task.id);
@@ -198,8 +201,9 @@ const HANDLERS = {
     state.requests = state.requests.filter((request) => request.key !== key);
   },
   patch({ patch }) {
+    // Tools report after every use. If each time a long conversation were drawn again, it would stutter.
+    if (WORLD.some((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(state[key]))) state.world++;
     Object.assign(state, patch);
-    state.world++;
   },
   activity({ entry }) {
     for (const listener of watching) listener(entry);

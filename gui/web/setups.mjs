@@ -7,6 +7,7 @@ import { KINDS, readFlow } from "./flow-rules.mjs";
 import { Miniature } from "./flow-view.mjs";
 import { fileName, openFile, saveFile } from "./native.mjs";
 import { toolOf } from "./results.mjs";
+import { SETTINGS } from "./segments.mjs";
 import { api, set, state, toast } from "./store.mjs";
 import { Dialog, Icon, customTip, html, tip, useMemo, useState } from "./ui.mjs";
 
@@ -154,6 +155,7 @@ export function SetupDialog() {
         ${options.effort && html`<dt>Thinking</dt><dd>${EFFORTS[options.effort]}</dd>`}
         ${options.cap && html`<dt>Budget cap</dt><dd>$${options.cap}</dd>`}
         ${options.private && html`<dt>Private routing</dt><dd>On</dd>`}
+        ${Object.entries(options.packs).map(([id, value]) => html`<dt key=${id}>${state.packs.find((pack) => pack.id === id).name}</dt><dd>${SETTINGS[value][0]}</dd>`)}
       </dl>
       ${changed.length > 0 && html`<div class="notice"><${Icon} name="swap" /><div>${changed.map(([wanted, instead]) => html`<span key=${wanted}><b>${last(wanted)}</b> ${instead ? html`comes from ${nameOf(instead)} at another host here.` : "is not available here, so your main model takes its place."}</span>`)}</div></div>`}
       ${commands.length > 0 &&

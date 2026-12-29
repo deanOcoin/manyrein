@@ -22,6 +22,17 @@ const Row = memo(
 );
 
 const headerText = (headers = {}) => Object.entries(headers).map(([name, value]) => `${name}: ${value}`).join("\n");
+/** What was changed in the headers, by name. One that was taken out gets an empty value, which removes it. */
+function changedHeaders(before, text) {
+  const linesOf = (value) => value.split("\n").filter((line) => line.trim());
+  const nameOf = (line) => line.slice(0, line.indexOf(":")).trim().toLowerCase();
+  const [old, now] = [linesOf(headerText(before)), linesOf(text)];
+  const odd = now.find((line) => line.indexOf(":") < 1);
+  if (odd) throw new Error(`"${odd.trim().slice(0, 60)}" is not a header. Write it as name: value.`);
+  const names = now.map(nameOf);
+  const gone = old.map(nameOf).filter((name) => !names.includes(name));
+  return Object.fromEntries([...gone.map((name) => [name, ""]), ...now.filter((line) => !old.includes(line)).map((line) => [nameOf(line), line.slice(line.indexOf(":") + 1).trim()])]);
+}
 const bodyText = (text) => {
   try {
     return JSON.stringify(JSON.parse(text), null, 2);
@@ -74,10 +85,8 @@ function Exchange({ entry, engagement, sent }) {
     // Values that are hidden here stay hidden: only what you changed is sent along, the rest comes from the original.
     const before = { method: entry.method, url: entry.url, body: entry.request.body ?? "" };
     const changed = Object.fromEntries(Object.entries(before).filter(([name, value]) => request[name] !== value).map(([name]) => [name, request[name]]));
-    const headers = {};
-    const old = new Map(headerText(entry.request.headers).split("\n").map((line) => [line, true]));
-    for (const line of request.headers.split("\n")) if (line.trim() && !old.has(line)) headers[line.slice(0, line.indexOf(":")).trim()] = line.slice(line.indexOf(":") + 1).trim();
     try {
+      const headers = changedHeaders(entry.request.headers, request.headers);
       const result = await api("tryTool", { id: "http_request", args: { from: entry.n, ...changed, ...(Object.keys(headers).length && { headers }) }, engagementId: engagement.id, cwd: state.suggestedFolder || undefined });
       setAnswer(result.text);
       sent(Number(result.text.match(/^#(\d+)/)?.[1]) || undefined);

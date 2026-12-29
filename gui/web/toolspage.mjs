@@ -4,6 +4,7 @@ import { ExtraTools } from "./extra.mjs";
 import { Arguments } from "./forms.mjs";
 import { LinuxMachines } from "./machines.mjs";
 import { visible } from "./command.mjs";
+import { desktop, isMac } from "./native.mjs";
 import { Segments, without } from "./segments.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
 import { Dialog, Icon, ago, customTip, duration, html, memo, tip, useEffect, useRef, useState } from "./ui.mjs";
@@ -76,6 +77,7 @@ export function ToolsPage() {
                 </button>
                 <${Segments} label=${`When models get ${pack.name}`} value=${state.settings.packs?.[pack.id]} usual=${pack.usual.edit} onPick=${(value) => attempt("saveSettings", { packs: without(state.settings.packs, pack.id, value) })} />
               </div>
+              ${isOpen && pack.id === "computer" && html`<${MacPermissions} />`}
               ${isOpen && html`<ul class="tool-list">${pack.shown.map((tool) => html`<${ToolRow} key=${tool.id} tool=${tool} status=${state.toolStatus[tool.id]} own=${state.settings.tools?.[tool.id]} onTry=${() => setTrying({ ...tool, pack })} />`)}</ul>`}
             </section>
           `;
@@ -86,6 +88,26 @@ export function ToolsPage() {
     </div></div>
     ${trying && html`<${TryTool} tool=${trying} close=${() => setTrying()} />`}
   `;
+}
+
+/** What macOS itself lets this app do. Only you can change it, in the system's settings. */
+function MacPermissions() {
+  const [now, setNow] = useState();
+  useEffect(() => {
+    if (!desktop || !isMac) return;
+    const look = () => desktop.permissions().then(setNow);
+    look();
+    const timer = setInterval(look, 2500); // it changes in another window
+    return () => clearInterval(timer);
+  }, []);
+  if (!isMac) return html`<p class="muted small" style=${{ marginTop: "10px" }}>Using your computer works on Macs only so far.</p>`;
+  if (!desktop) return html`<p class="muted small" style=${{ marginTop: "10px" }}>In a browser window, macOS asks for permission for the terminal that this app was started from. The Mac app has its own permission.</p>`;
+  if (!now) return null;
+  const line = (id, name, text) => html`<li class="row"><span class=${`chip ${now[id] ? "ok" : "warn"}`}>${now[id] ? "Allowed" : "Not yet"}</span><span style=${{ flex: 1 }}><b>${name}</b> <span class="muted small">${text}</span></span>${!now[id] && html`<button type="button" class="button" onClick=${() => desktop.permissions(id)} ...${tip("macPermission")}>Allow in macOS</button>`}</li>`;
+  return html`<ul class="plain-list" style=${{ margin: "10px 0 2px 42px" }}>
+    ${line("control", "Use other programs", "Reading windows, clicking and typing. macOS calls it Accessibility.")}
+    ${line("screen", "See the screen", "Only for pictures of windows. macOS calls it Screen Recording, and wants the app restarted afterwards.")}
+  </ul>`;
 }
 
 const ToolRow = memo(

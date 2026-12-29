@@ -28,7 +28,7 @@ const Entry = memo(
         <code class="awhat">${visible(entry.what)}</code>
         <p class="muted small">
           ${who(entry.by)}${entry.allowedBy && html`, allowed by ${who(entry.allowedBy)}`}${entry.ms > 400 && ` · ${duration(entry.ms)}`}
-          ${entry.title && html` · <button type="button" class="link small" onClick=${() => state.tasks.some((task) => task.id === entry.task) && openTask(entry.task)}>${entry.title}</button>`}
+          ${entry.title && !/^by-hand/.test(entry.task) && (state.tasks.some((task) => task.id === entry.task) ? html` · <button type="button" class="link small" onClick=${() => openTask(entry.task)}>${entry.title}</button>` : ` · ${entry.title}`)}
           ${entry.why && html`<br /><span style=${{ color: "var(--warn)" }}>${visible(entry.why)}</span>`}
         </p>
       </div>

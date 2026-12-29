@@ -147,7 +147,10 @@ export class Linux {
 
   async #startApple() {
     const state = await this.#quick(this.#program, ["system", "status"]);
-    if (/^status\s+running/m.test(state ?? "")) return;
+    if (/^status\s+running/m.test(state ?? "")) {
+      this.#ours = state.includes(path.join(this.dir, "data")); // left behind by a crash of this app: then it is ended with it
+      return;
+    }
     fs.mkdirSync(path.join(this.dir, "data"), { recursive: true, mode: 0o700 });
     await run(this.#program, ["system", "start", "--app-root", path.join(this.dir, "data"), "--install-root", path.join(this.dir, `container-${APPLE.version}`, "Payload"), "--enable-kernel-install", "--timeout", "60"], { timeout: 180_000, env: cleanEnv(process.env) }).catch((error) => {
       throw new Error(`Linux could not be started: ${(error.stderr || error.message).trim().split("\n").at(-1)}`);
@@ -502,8 +505,11 @@ export class Linux {
   close() {
     for (const name of [...this.#relays.keys()]) this.#endRelays(name);
     if (!this.#found) return;
-    const end = (args) => spawn(this.#found.program, args, { detached: true, stdio: "ignore", env: cleanEnv(process.env) }).on("error", () => {}).unref();
-    if (this.#machines.size) end(["rm", "-f", ...this.#machines.keys()]);
-    if (this.#ours) setTimeout(() => end(["system", "stop"]), 0);
+    const { program } = this.#found;
+    const boxes = [...this.#machines.keys()];
+    const end = (file, args) => spawn(file, args, { detached: true, stdio: "ignore", env: cleanEnv(process.env) }).on("error", () => {}).unref();
+    // Both in one go: this process is gone before it could send a second command.
+    if (this.#ours) end("/bin/sh", ["-c", '[ $# -gt 0 ] && "$0" rm -f "$@"; "$0" system stop', program, ...boxes]);
+    else if (boxes.length) end(program, ["rm", "-f", ...boxes]);
   }
 }

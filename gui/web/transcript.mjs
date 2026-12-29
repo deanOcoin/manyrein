@@ -16,6 +16,8 @@ const plainCommand = (command) => visible(unwrapped(command));
 
 const elapsed = (since) => duration(Math.max(0, Date.now() - since));
 
+const AT_ONCE = 150; // parts of a conversation that are on the page at first
+
 export function Transcript({ task }) {
   const view = state.views[task.id];
   const lane = view?.lanes?.[state.laneKey];
@@ -23,12 +25,20 @@ export function Transcript({ task }) {
   const idle = task.status === "idle";
   const { box, column, away, follow } = useFollowing(lane?.turns.filter((turn) => turn.kind === "run").length);
   const newest = lane?.turns.findLast((turn) => !turn.kind);
+  const [shown, setShown] = useState(AT_ONCE);
+  const hidden = Math.max(0, (lane?.turns.length ?? 0) - shown);
+  const showEarlier = () => {
+    const below = box.current.scrollHeight - box.current.scrollTop;
+    setShown(shown + AT_ONCE);
+    requestAnimationFrame(() => (box.current.scrollTop = box.current.scrollHeight - below)); // what you were reading stays where it is
+  };
   const shared = { task, idle, world: state.world };
   return html`
     <div class="scroll" ref=${box}>
       <div class="column" ref=${column}>
         ${!view || view.loading ? html`<p class="muted">Loading…</p>` : null}
-        ${lane?.turns.map((turn) => {
+        ${hidden > 0 && html`<button type="button" class="button" style=${{ justifySelf: "center" }} onClick=${showEarlier} ...${tip("earlier")}>Show earlier parts (${hidden})</button>`}
+        ${lane?.turns.slice(hidden).map((turn) => {
           const { id, runId, undone } = turn;
           if (turn.kind === "run") return html`<${RunStart} key=${id} ...${shared} run=${view.runs[runId]} undone=${undone} />`;
           if (undone) return null;

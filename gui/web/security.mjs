@@ -3,6 +3,7 @@ import { visible } from "./command.mjs";
 import { markdown } from "./markdown.mjs";
 import { fileName, saveFile } from "./native.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
+import { Checklist, KnowHow } from "./knowhow.mjs";
 import { SiteMap, Traffic } from "./traffic.mjs";
 import { modelName } from "./transcript.mjs";
 import { Dialog, Icon, ago, customTip, html, tip, useEffect, useState } from "./ui.mjs";
@@ -89,12 +90,14 @@ function EngagementView({ engagement, edit }) {
       <p class="row wrap"><span class="chip" ...${tip("checkMode", CHECKS[engagement.check ?? "auto"][1])}><${Icon} name="shield" size=${12} />${CHECKS[engagement.check ?? "auto"][0]}</span>${engagement.passive && html`<span class="chip" ...${tip("passive")}>Look only</span>`}${engagement.private && html`<span class="chip" ...${tip("engagementPrivate")}>Private hosts only</span>`}</p>
     </section>
     <div class="tabs" role="tablist" style=${{ padding: 0 }}>
-      ${[["findings", `Findings (${findings.length})`, "finding"], ["traffic", "Requests", "traffic"], ["map", "Site map", "siteMap"], ["coverage", "Coverage", "coverage"], ["evidence", "Evidence log", "evidence"], ["report", "Report", "report"]].map(([id, name, words]) => html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${() => setTab(id)} ...${tip(words)}>${name}</button>`)}
+      ${[["findings", `Findings (${findings.length})`, "finding"], ["traffic", "Requests", "traffic"], ["map", "Site map", "siteMap"], ["coverage", "Coverage", "coverage"], ["checklist", "Checklist", "checklist"], ["evidence", "Evidence log", "evidence"], ["report", "Report", "report"], ["knowhow", "Know-how", "knowHow"]].map(([id, name, words]) => html`<button type="button" key=${id} role="tab" aria-selected=${tab === id} onClick=${() => setTab(id)} ...${tip(words)}>${name}</button>`)}
     </div>
     ${tab === "findings" && (findings.length ? html`<div class="stack">${findings.map((finding) => html`<${FindingCard} key=${finding.id} finding=${finding} start=${start} />`)}</div>` : html`<div class="empty">Nothing recorded yet. Start a sweep, or give any task this engagement and ask for a review.</div>`)}
     ${tab === "traffic" && html`<${Traffic} engagement=${engagement} />`}
     ${tab === "map" && html`<${SiteMap} engagement=${engagement} />`}
     ${tab === "coverage" && html`<${Coverage} id=${engagement.id} />`}
+    ${tab === "checklist" && html`<${Checklist} engagement=${engagement} />`}
+    ${tab === "knowhow" && html`<${KnowHow} engagement=${engagement} />`}
     ${tab === "evidence" && html`<${Evidence} id=${engagement.id} />`}
     ${tab === "report" && html`<${Report} engagement=${engagement} />`}
   `;

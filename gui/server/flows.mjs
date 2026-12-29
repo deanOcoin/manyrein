@@ -12,9 +12,16 @@ const PICKS_THE_WAY = ["decide", "ask"];
 const short = (text, limit) => (text.length <= limit ? text : `${text.slice(0, limit / 2)}\n… (${text.length - limit} characters left out) …\n${text.slice(-limit / 2)}`);
 const tagged = (tag, text, more = "") => `<${tag}${more}>\n${text}\n</${tag}>`;
 
+/** The part of a sentence before its first pause, for a list of steps. */
+function titleOf(text) {
+  const [line] = text.replace(/[*_`#]+/g, "").trim().split("\n");
+  const pause = line.slice(12).search(/ [–—-] |[.;:,] |\(/);
+  return (pause < 0 ? line : line.slice(0, 12 + pause)).trim().slice(0, 60);
+}
+
 /** One entry of a list, as text for a model and as a short title for you. */
 function readItem(item) {
-  if (typeof item !== "object" || !item) return { text: String(item), title: String(item).split("\n")[0].slice(0, 60) };
+  if (typeof item !== "object" || !item) return { text: String(item), title: titleOf(String(item)) };
   const title = item.name ?? item.title ?? item.path ?? item.id ?? Object.values(item).find((value) => typeof value === "string") ?? "Item";
   return { text: Object.entries(item).map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`).join("\n"), title: String(title).slice(0, 60) };
 }

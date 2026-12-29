@@ -71,6 +71,7 @@ const ICONS = {
   moon: "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z",
   refresh: "M20 11.5a8 8 0 1 0-2 5.8M20 5v6.5h-6.5",
   pin: "M9 4h6l-1 6 3.5 3.5h-11L10 10zM12 13.5V21",
+  wrench: "M20 6.500l-3 3-2.500-2.500 3-3a5 5 0 0 0-6.600 6.200L4.500 16.600a2 2 0 0 0 2.900 2.900l6.400-6.400A5 5 0 0 0 20 6.500z",
   window: "M4 5h16v14H4zM4 9h16M7 7h.01M9.5 7h.01",
   screen: "M3.5 5h17v11.500h-17zM9 20h6M12 16.500V20",
   box: "M12 3l8 4.200v9.600L12 21l-8-4.200V7.200zM4 7.200l8 4.300 8-4.300M12 11.500V21",
@@ -92,6 +93,9 @@ const ICONS = {
   note: "M5 4h14v11l-5 5H5zM14 20v-5h5",
   linux: "M4 5h16v14H4zM7.500 9.500l3 2.500-3 2.500M12.500 15h4",
 };
+
+/** A list that changes under a resting mouse also sends move events, and those choose nothing. */
+export const isMoved = ({ movementX, movementY }) => Boolean(movementX || movementY);
 
 export const Icon = ({ name, size = 16 }) => html`
   <svg width=${size} height=${size} viewBox="0 0 24 24" aria-hidden="true">

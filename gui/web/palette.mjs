@@ -3,7 +3,7 @@ import { suggestions } from "./choices.mjs";
 import { openFlow } from "./flow-editor.mjs";
 import { keys } from "./native.mjs";
 import { attempt, openTask, set, state, taskNow } from "./store.mjs";
-import { Icon, html, useEffect, useMemo, useRef, useState } from "./ui.mjs";
+import { Icon, html, isMoved, useEffect, useMemo, useRef, useState } from "./ui.mjs";
 
 /** How well words fit a text: whole words at its start count most. */
 export function fit(text, words) {
@@ -30,7 +30,7 @@ function entries(run) {
     command("explain", "help", "Explain what I click", keys("Mod+Shift+H"), "help"),
     { kind: "Do", icon: "target", title: "Start the practice target", words: "security test vulnerable", act: async () => (await attempt("practice", {})) && set({ page: "security", taskId: null }) },
     { kind: "Do", icon: "graph", title: "New flow", words: "graph editor orchestration", act: () => openFlow() },
-    ...[["flows", "graph", "Flows", "graph orchestration editor"], ["tools", "gear", "Tools", "linux kali mcp scanners"], ["activity", "clock", "Activity", "log audit history"], ["models", "layers", "Models and keys", "api key host nanogpt"], ["security", "shield", "Security work", "engagement findings report"], ["insights", "chart", "Spending", "cost money"], ["settings", "gear", "Settings", "theme notifications"]].map(([page, icon, title, words]) => ({ kind: "Go to", icon, title, words, act: go(page) })),
+    ...[["flows", "graph", "Flows", "graph orchestration editor"], ["tools", "wrench", "Tools", "linux kali mcp scanners"], ["activity", "clock", "Activity", "log audit history"], ["models", "layers", "Models and keys", "api key host nanogpt"], ["security", "shield", "Security work", "engagement findings report"], ["insights", "chart", "Spending", "cost money"], ["settings", "gear", "Settings", "theme notifications"]].map(([page, icon, title, words]) => ({ kind: "Go to", icon, title, words, act: go(page) })),
     ...state.tasks.map((entry) => ({ kind: "Tasks", icon: "file", title: entry.title, words: entry.cwd, note: entry.cwd.split("/").at(-1), act: () => openTask(entry.id) })),
     ...state.modes.filter((mode) => !mode.hidden && !mode.security).map((mode) => ({ kind: "Work like this", icon: mode.flow ? "graph" : "steps", title: mode.name, words: mode.tagline, note: mode.tagline, act: start({ mode: mode.id }) })),
     ...state.flows.map((flow) => ({ kind: "Flows", icon: "graph", title: flow.name, words: flow.about, note: flow.group, act: () => openFlow(flow.id) })),
@@ -70,7 +70,7 @@ export function Palette({ run }) {
     <dialog ref=${dialog} class="palette" closedby="any" aria-label="Find anything" onClose=${() => set({ palette: false })} onKeyDown=${onKeyDown}>
       <div class="row palette-field"><${Icon} name="search" /><input autofocus placeholder="Find a task, a tool, a page, a model…" aria-label="Find anything" role="combobox" aria-expanded="true" aria-controls="palette-list" value=${query} onInput=${(event) => (setQuery(event.target.value), setAt(0))} /><kbd>esc</kbd></div>
       <div class="palette-list" id="palette-list" role="listbox" ref=${list}>
-        ${found.map((entry, n) => html`<button type="button" key=${entry.kind + entry.title + n} role="option" aria-selected=${n === at} onPointerMove=${() => n !== at && setAt(n)} onClick=${() => act(entry)}><${Icon} name=${entry.icon} /><span class="clip">${entry.title}</span><span class="muted small clip">${entry.note ?? ""}</span><span class="muted small">${entry.shortcut ? html`<kbd>${entry.shortcut}</kbd>` : entry.kind}</span></button>`)}
+        ${found.map((entry, n) => html`<button type="button" key=${entry.kind + entry.title + n} role="option" aria-selected=${n === at} onPointerMove=${(event) => isMoved(event) && setAt(n)} onClick=${() => act(entry)}><${Icon} name=${entry.icon} /><span class="clip">${entry.title}</span><span class="muted small clip">${entry.note ?? ""}</span><span class="muted small">${entry.shortcut ? html`<kbd>${entry.shortcut}</kbd>` : entry.kind}</span></button>`)}
         ${!found.length && html`<p class="muted" style=${{ padding: "16px" }}>Nothing is called like that.</p>`}
       </div>
     </dialog>

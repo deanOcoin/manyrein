@@ -28,6 +28,9 @@ import { Tasks } from "./tasks.mjs";
 import { Toolbox } from "./toolcheck.mjs";
 import { Training } from "./training.mjs";
 import { Tools } from "./tools/index.mjs";
+import { notebook, removeNote } from "./tools/help.mjs";
+import CHECKLISTS from "./tools/guides-checklists.mjs";
+import { PARTS as GUIDES, checklistOf } from "./tools/guides.mjs";
 import { surface, traffic as requestsTo } from "./tools/webapp.mjs";
 import { parse, parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
@@ -159,6 +162,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
   let starting;
   /** Waits for a restart that is going on, or starts an engine that is gone. */
   app.engineUp = () => {
+    if (app.closing) return Promise.reject(new Error("The app is closing.")); // or a flow's next step would start one that nobody ends
     if (!starting && engine.running) return undefined;
     return (starting ??= startEngine().finally(() => (starting = undefined)));
   };
@@ -440,11 +444,17 @@ export async function startApp({ dataDir, bin, port, shell }) {
       if (!found) throw new Error("That request is not in the log any more.");
       return found;
     },
+    checklists: async ({ id }) => ({ lists: CHECKLISTS, marks: checklistOf(store, app.security.engagement(id).id) }),
+    guides: async () => ({ guides: GUIDES.map(([title, guides]) => ({ title, guides: guides.map(({ id, name, about, also }) => ({ id, name, about, also })) })) }),
     surface: async ({ id }) => ({ hosts: surface(store, app.security.engagement(id).id) }),
     replay: async ({ id }) => app.security.replay(app.security.finding(id), { byHand: true }),
     startBuild: async ({ taskId, runId }) => app.modes.startBuild(taskId, runId),
     startHunt: async ({ taskId, runId, areas }) => app.modes.startHunt(taskId, runId, areas),
     report: async ({ id, format }) => (format === "sarif" ? { text: JSON.stringify(app.security.sarif(id), null, 2) } : { text: app.security.report(id) }),
+
+    // What models noted down about a folder, for later tasks in it
+    notes: async ({ taskId }) => ({ notes: store.lines(notebook(tasks.get(taskId))) }),
+    removeNote: async ({ taskId, at }) => removeNote(store, tasks.get(taskId), at),
 
     // What happened, and examples from it
     activity: async (which) => app.activity.list(which),

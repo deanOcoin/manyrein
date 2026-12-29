@@ -403,6 +403,10 @@
   border-radius: 8px;
   background: var(--sunken);
 }
+.row > .miniature {
+  width: 190px;
+  flex: none;
+}
 .miniature path {
   fill: none;
   stroke: var(--line-strong);

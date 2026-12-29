@@ -44,6 +44,8 @@ import code from "./code.mjs";
 import codesec from "./codesec.mjs";
 import computer from "./computer.mjs";
 import decode from "./decode.mjs";
+import files from "./files.mjs";
+import guides from "./guides.mjs";
 import help from "./help.mjs";
 import intel from "./intel.mjs";
 import linux from "./linux.mjs";
@@ -54,7 +56,7 @@ import web from "./web.mjs";
 import webapp from "./webapp.mjs";
 import work from "./work.mjs";
 
-const PACKS = [help, work, code, web, browser, computer, linux, codesec, programs, decode, recon, webapp, intel, report];
+const PACKS = [help, work, code, web, browser, computer, linux, codesec, programs, decode, files, recon, webapp, intel, guides, report];
 
 const LONGEST = 30_000; // characters of one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;

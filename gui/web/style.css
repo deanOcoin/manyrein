@@ -911,6 +911,13 @@ dialog::backdrop {
   align-content: start;
   gap: 14px;
 }
+.note-line {
+  align-items: flex-start;
+  padding: 6px 4px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+}
 .offline {
   padding: 7px 16px;
   background: var(--bad-tint);
@@ -1707,6 +1714,9 @@ button.run-step:hover {
   font-family: var(--mono);
   font-size: 12px;
 }
+.with-entry .traffic-place {
+  max-width: 236px;
+}
 .exchange {
   position: sticky;
   top: 0;
@@ -1730,6 +1740,45 @@ button.run-step:hover {
   align-items: center;
   gap: 5px;
   min-height: 26px;
+}
+
+.checks {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.checks li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.checks select.chip:not([type="checkbox"]) {
+  width: auto;
+  flex: none;
+  min-height: 25px;
+  height: 25px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+}
+.checks select.chip.ok {
+  color: var(--ok);
+}
+.checks select.chip.bad {
+  color: var(--bad);
+  background: var(--bad-tint);
+}
+.knowhow {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: 18px;
+}
+.guide-list {
+  max-height: 64vh;
+  overflow: auto;
 }
 
 /* Find anything ------------------------------------------------------------------ */

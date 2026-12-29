@@ -43,7 +43,7 @@ export function Panel({ task, close }) {
         ${tab === "changes" && html`<${Changes} task=${task} view=${view} />`}
         ${tab === "flow" && html`<${LiveFlow} run=${run} />`}
         ${tab === "browser" && html`<${LiveBrowser} key=${task.id} task=${task} page=${page} />`}
-        ${tab === "context" && html`<${Context} view=${view} task=${task} />`}
+        ${tab === "context" && html`<${Context} view=${view} task=${task} /><${Notes} task=${task} />`}
         ${tab === "cost" && html`<${Cost} view=${view} task=${task} />`}
         ${tab === "findings" && html`<${Findings} task=${task} />`}
       </div>
@@ -141,6 +141,18 @@ function Context({ view, task }) {
       ${context.largest.map((item, n) => html`<div key=${n} class="row" ...${customTip(PARTS[item.kind][0], `${item.label}\n${price && item.sent ? `Read ${item.sent} ${item.sent === 1 ? "time" : "times"} so far, for about ${money(rent(item))} in all. It is read again at every step until the conversation is summarized.` : ""}`)}><span class="clip small" style=${{ flex: 1 }}>${item.label}</span><span class="num small muted">${count(item.tokens)}${price && item.sent ? ` · ${money(rent(item))}` : ""}</span></div>`)}
     </section>
   `;
+}
+
+/** What earlier tasks in this folder wrote down for later ones. Models can read it, so you should be able to, too. */
+function Notes({ task }) {
+  const [notes, setNotes] = useState([]);
+  const load = () => api("notes", { taskId: task.id }).then((answer) => setNotes(answer.notes), () => {});
+  useEffect(() => void load(), [task.id, task.status]);
+  if (!notes.length) return null;
+  const remove = async (at) => (await attempt("removeNote", { taskId: task.id, at }), load());
+  return html`<section class="stack" style=${{ gap: "6px" }}><h3 ...${tip("notes")}>Notes for this ${task.engagementId ? "engagement" : "folder"}</h3>
+    ${notes.toReversed().map((note) => html`<div key=${note.at} class="row note-line"><p class="small" style=${{ flex: 1 }}>${note.topic && html`<b>${note.topic}: </b>`}${note.text}</p><${IconButton} icon="trash" tipKey="removeNote" onClick=${() => remove(note.at)} /></div>`)}
+  </section>`;
 }
 
 function Cost({ view, task }) {

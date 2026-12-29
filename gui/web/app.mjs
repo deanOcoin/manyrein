@@ -169,10 +169,10 @@ function Sidebar({ close }) {
         ${!state.tasks.length && html`<p class="muted small" style=${{ padding: "8px" }}>Your tasks will be listed here.</p>`}
       </div>
       <div class="nav-links">
-        ${link("flows", "graph", "Flows", "navFlows", { flowId: undefined })} ${link("tools", "gear", "Tools", "navTools")}
+        ${link("flows", "graph", "Flows", "navFlows", { flowId: undefined })} ${link("tools", "wrench", "Tools", "navTools")}
         ${link("security", "shield", "Security work", "navSecurity")} ${link("activity", "clock", "Activity", "navActivity")}
         ${link("models", "layers", "Models and keys", "navModels")} ${link("insights", "chart", "Spending", "navSpending")}
-        ${link("settings", "sun", "Settings", "navSettings")}
+        ${link("settings", "gear", "Settings", "navSettings")}
       </div>
     </nav>
   `;
