@@ -87,13 +87,15 @@ export class Stage {
     this.#onDraw = onDraw;
     const { width, height } = root.getBoundingClientRect();
     this.#size = { width, height };
+    let isOpen = false; // the first call comes before anything can be seen
     const resized = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
-      const isFirst = !this.#size.width;
+      const glide = isOpen && this.#size.width > 0;
+      isOpen = true;
       if (width === this.#size.width && height === this.#size.height) return;
       this.#size = { width, height };
-      if (!this.#isYours && width) this.home(!isFirst); // show the flow until the user moves the view
-      this.draw();
+      if (!this.#isYours && width) this.home(glide); // show the flow until the user moves the view
+      if (this.#isSeen) this.#step(performance.now()); // now, or the lines would be stretched for a frame
     });
     resized.observe(root);
     const colors = matchMedia("(prefers-color-scheme: dark)");
@@ -249,7 +251,7 @@ export class Stage {
   #show(next, glide) {
     this.#speed = undefined;
     if (glide && !calm.matches) this.#goal = next;
-    else ((this.#goal = undefined), (this.view = next));
+    else ((this.#goal = undefined), (this.view = next), this.#aim());
     this.#moving();
   }
 
@@ -396,14 +398,18 @@ export class Stage {
       this.#route();
       again = true;
     }
-    const { x, y, k } = this.view;
-    this.#world.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
-    const isFar = k < FAR[this.#isFar ? 1 : 0];
+    this.#aim();
+    const isFar = this.view.k < FAR[this.#isFar ? 1 : 0];
     if (this.#isFar !== isFar) this.#root.classList.toggle("far", (this.#isFar = isFar));
     this.#paint();
     this.#drawPull();
     this.#onDraw?.();
     if (again) this.draw();
+  }
+
+  #aim() {
+    const { x, y, k } = this.view;
+    this.#world.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
   }
 
   #read() {

@@ -14,6 +14,7 @@ import {
   routesOf,
   tidy,
   untouched,
+  upright,
 } from "../web/flow-layout.mjs";
 import { GRAPHED, graphOf } from "../web/flow-presets.mjs";
 import { KINDS, closesLoop, problemsOf, readFlow, talkOf } from "../web/flow-rules.mjs";
@@ -131,6 +132,18 @@ test("lines go from the right result to the right step, and around the others", 
           );
       }
     }
+  }
+});
+
+test("a flow from version 1.0 is turned upright, a newer one stays as it is", () => {
+  for (const flow of COMES_WITH_IT) {
+    const sideways = flow.nodes.map((node, n) => ({ ...node, x: (n % 4) * 308, y: Math.floor(n / 4) * 200 }));
+    const { nodes } = upright({ nodes: sideways, edges: flow.edges });
+    const start = nodes.find((node) => node.kind === "start");
+    for (const edge of flow.edges.filter(({ from }) => from === start.id))
+      assert.ok(nodes.find((node) => node.id === edge.to).y > start.y, flow.name);
+    const newer = { nodes: sideways, edges: flow.edges, down: true };
+    assert.equal(upright(newer), newer);
   }
 });
 

@@ -16,7 +16,7 @@ import {
   money,
   quietTip,
   tip,
-  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "./ui.mjs";
@@ -101,8 +101,9 @@ export function Composer({ task, options, change, text, setText, runs = !task })
   const running = task && task.status !== "idle";
   const blocked = missingFor(options, mode, task);
 
-  useEffect(() => input.current.focus(), [task?.id]);
-  useEffect(() => {
+  // Before the page is shown: later it could take the cursor from someone who has clicked elsewhere.
+  useLayoutEffect(() => input.current.focus(), [task?.id]);
+  useLayoutEffect(() => {
     input.current.style.height = "auto";
     input.current.style.height = `${input.current.scrollHeight + 2}px`;
   }, [text]);

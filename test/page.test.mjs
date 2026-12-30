@@ -91,7 +91,11 @@ test("a changed graph becomes your own version, and undoing it the preset again"
   const saved = async () => (await api.state()).flows.filter((flow) => flow.own).map((flow) => flow.name);
   await page.click(".choice", "Plan, build, check");
   await page.click(".switch-view button", "Graph");
+  const place = await page.box("[data-node=fix]");
+  await pause(400);
+  assert.deepEqual(await page.box("[data-node=fix]"), place, "the graph opens where it stays");
   await page.click("[data-node=fix]");
+  await until(() => page.box(".flow-side textarea"));
   await page.run(`(() => {
     const field = document.querySelector(".flow-side textarea");
     field.focus();

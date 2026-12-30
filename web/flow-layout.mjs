@@ -286,17 +286,11 @@ function spread(wanted, distance) {
 }
 
 /**
- * Before version 1.1, flows ran from left to right. One that still does is arranged again, so
- * that its lines do not have to go around everything. `down` says that a flow is newer, and
- * then every step stays where the user has put it.
+ * Before version 1.1, flows ran from left to right. Newer ones say `down`, and every step stays
+ * where the user has put it. The others are arranged again, or their lines would have to go
+ * around everything.
  */
-export function upright(flow) {
-  if (flow.down) return flow;
-  const at = new Map(flow.nodes.map((node) => [node.id, node]));
-  const ahead = forward(flow);
-  const sideways = ahead.filter((edge) => at.get(edge.to).y < at.get(edge.from).y + TITLE);
-  return sideways.length > ahead.length / 2 ? tidy(flow) : flow;
-}
+export const upright = (flow) => (flow.down ? flow : tidy(flow));
 
 const average = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : undefined);
 
