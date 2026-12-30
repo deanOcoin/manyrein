@@ -16,7 +16,7 @@ import { Browsers } from "./browser.mjs";
 import { Computer } from "./computer.mjs";
 import { Flows } from "./flow-library.mjs";
 import { Hosts, cleanKey } from "./hosts.mjs";
-import { Linux } from "./linux.mjs";
+import { Linux } from "./machines.mjs";
 import { LanguageServers } from "./lsp.mjs";
 import { Modes } from "./modes.mjs";
 import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
@@ -386,13 +386,11 @@ export async function startApp({ dataDir, bin, port, shell }) {
       }
       return { url: practice.url, engagementId: practice.engagementId };
     },
-    ...(!windows && {
-      linux: async () => app.linux.status(),
-      installLinux: async () => app.linux.install(),
-      prepareLinux: async ({ id, sets }) => app.linux.prepare(id, sets),
-      removeLinux: async ({ id }) => app.linux.remove(id),
-      linuxShell: async ({ id, cwd }) => ({ command: await app.linux.shellCommand(id, cwd) }),
-    }),
+    linux: async () => app.linux.status(),
+    installLinux: async () => app.linux.install(),
+    prepareLinux: async ({ id, sets }) => app.linux.prepare(id, sets),
+    removeLinux: async ({ id }) => app.linux.remove(id),
+    linuxShell: async ({ id, cwd }) => ({ command: await app.linux.shellCommand(id, cwd) }),
 
     // Files
     changes: async ({ taskId, before, after, dir }) => {

@@ -12,12 +12,13 @@ import { No, assertReadable } from "../reach.mjs";
 const run = promisify(execFile);
 const reach = "computer";
 const isMac = process.platform === "darwin";
+const windows = process.platform === "win32";
 const element = { type: "integer", description: "The number in [brackets] from computer_look" };
 const x = { type: "integer", description: "Place in the last picture, from the left" };
 const y = { type: "integer", description: "Place in the last picture, from the top" };
 const app = { type: "string", description: "Name of the program; the front one by default" };
-const sees = ({ model }) => isMac && (!model || Boolean(model.vision));
-const onMac = () => isMac;
+const supported = () => isMac || windows;
+const sees = ({ model }) => supported() && (!model || Boolean(model.vision));
 
 const program = (file, args, options) =>
   run(file, args, { timeout: 60_000, maxBuffer: 4_000_000, env: cleanEnv(process.env), ...options });
@@ -26,12 +27,12 @@ const gigabytes = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
 const isClosed = (file) =>
   PRIVATE_PATHS.some((place) => `${file}/`.startsWith(`${place.replace(/^~/, os.homedir())}/`));
 
-export default {
+const computer = {
   id: "computer",
   name: "Your computer",
   icon: "screen",
   about:
-    'Sees and uses programs on this Mac: windows, menus, mouse and keyboard. You are asked for every program first, unless the task\'s access is "Bypass".',
+    'Sees and uses programs on this computer: windows, menus, mouse and keyboard. You are asked for every program first, unless the task\'s access is "Bypass".',
   when: ({ engagement, access }) => (engagement ? "off" : access === "bypass" ? "always" : "needed"),
   tools: [
     {
@@ -47,8 +48,8 @@ export default {
         menu: { type: "boolean", description: "The program's menu instead of its window" },
       },
       reach,
-      only: onMac,
-      sample: { app: "Finder" },
+      only: supported,
+      sample: { app: windows ? "Notepad" : "Finder" },
       run: (args, context) => context.app.computer.look(context, args),
     },
     {
@@ -63,12 +64,12 @@ export default {
         y,
         button: { type: "string", enum: ["left", "right", "middle"] },
         count: { type: "integer", description: "2 for a double-click, 3 to select a line" },
-        hold: { type: "string", description: "Keys to hold, such as cmd or shift+alt" },
+        hold: { type: "string", description: "Keys to hold, such as Ctrl or Shift+Alt" },
         mouse: { type: "boolean", description: "true: use the real mouse, if pressing did nothing" },
       },
       reach,
       after: ["computer_look", "computer_open"],
-      only: onMac,
+      only: supported,
       run: (args, context) => context.app.computer.click(context, args),
     },
     {
@@ -83,23 +84,27 @@ export default {
         keep: { type: "boolean", description: "Add to the text that is there" },
       },
       required: ["text"],
+      shown: ({ text }) => `${text.length} characters`,
       reach,
       after: ["computer_look", "computer_open"],
-      only: onMac,
+      only: supported,
       run: ({ text, ...args }, context) =>
         context.app.computer.type(context, { ...args, text: String(text) }),
     },
     {
       id: "computer_key",
       name: "Press keys",
-      about: "Presses a key or a shortcut such as cmd+s.",
-      description:
-        "Press a key or a combination in the front program, for example return, escape, cmd+s or shift+tab.",
+      about: windows
+        ? "Presses a key or a shortcut such as Ctrl+S."
+        : "Presses a key or a shortcut such as cmd+s.",
+      description: windows
+        ? "Press a key or a combination in the front program, for example return, escape, ctrl+s or shift+tab."
+        : "Press a key or a combination in the front program, for example return, escape, cmd+s or shift+tab.",
       input: { keys: { type: "string" }, times: { type: "integer" } },
       required: ["keys"],
       reach,
       after: ["computer_look", "computer_open"],
-      only: onMac,
+      only: supported,
       run: (args, context) => context.app.computer.key(context, args),
     },
     {
@@ -112,7 +117,7 @@ export default {
       required: ["path"],
       reach,
       after: ["computer_look", "computer_open"],
-      only: onMac,
+      only: supported,
       run: (args, context) => context.app.computer.menu(context, args),
     },
     {
@@ -126,7 +131,7 @@ export default {
       },
       required: ["what"],
       reach,
-      only: onMac,
+      only: supported,
       run: ({ what }, context) => context.app.computer.open(context, { what: String(what).trim() }),
     },
     {
@@ -163,7 +168,7 @@ export default {
       required: ["direction"],
       reach,
       after: ["computer_look", "computer_open"],
-      only: onMac,
+      only: supported,
       run: (args, context) => context.app.computer.scroll(context, args),
     },
     {
@@ -186,13 +191,14 @@ export default {
     },
     {
       id: "clipboard",
+      shown: ({ text }) => (text === undefined ? "Read" : "Write"),
       name: "Clipboard",
       about: "Reads what you copied last, or puts text there for you to paste.",
       description: "Read the text on the user's clipboard, or put text on it.",
       input: { text: { type: "string", description: "Text to put there. Leave it out to read" } },
       reach,
       rare: true,
-      only: onMac,
+      only: supported,
       run: (args, context) => context.app.computer.clipboard(context, args),
     },
     {
@@ -210,7 +216,7 @@ export default {
       required: ["words"],
       reach,
       rare: true,
-      only: onMac,
+      only: supported,
       async run({ words, name_only: nameOnly, inside }, { leave }) {
         const place = inside
           ? path.resolve(String(inside).replace(/^~(?=\/|$)/, os.homedir()))
@@ -259,6 +265,7 @@ export default {
         const has = (process.env.PATH ?? "").split(path.delimiter);
         const tools = [
           "git",
+          ...(windows ? ["python", "dotnet", "wsl", "pwsh"] : []),
           "node",
           "python3",
           "go",
@@ -297,7 +304,7 @@ export default {
           ? await context.app.computer.status().catch(() => undefined)
           : undefined;
         return [
-          `System: ${isMac ? "macOS" : os.type()} ${version}, ${os.arch()}`,
+          `System: ${isMac ? "macOS" : windows ? "Windows" : os.type()} ${version}, ${os.arch()}`,
           `Processor: ${os.cpus()[0]?.model}, ${os.cpus().length} cores`,
           `Memory: ${gigabytes(os.totalmem())}, ${gigabytes(os.freemem())} free`,
           `Disk: ${gigabytes(blocks * bsize)}, ${gigabytes(bavail * bsize)} free`,
@@ -325,7 +332,7 @@ export default {
       required: ["script"],
       reach,
       rare: true,
-      only: onMac,
+      only: supported,
       async run({ script, language = "applescript" }, { leave, signal }) {
         const text = String(script);
         if (/1password|bitwarden|keychain|lastpass|dashlane/i.test(text))
@@ -357,7 +364,7 @@ export default {
       input: { name: { type: "string" }, input: { type: "string" } },
       reach,
       rare: true,
-      only: onMac,
+      only: supported,
       sample: {},
       async run({ name, input }, { leave, signal }) {
         const { stdout } = await program("/usr/bin/shortcuts", ["list"]);
@@ -409,3 +416,15 @@ export default {
     },
   ],
 };
+
+if (windows) {
+  const { find, automation } = await import("./computer-windows.mjs");
+  computer.tools = computer.tools.flatMap((tool) => {
+    if (tool.id === "find_on_computer") return find;
+    if (tool.id === "run_applescript") return automation;
+    if (tool.id === "run_shortcut") return [];
+    return tool;
+  });
+}
+
+export default computer;

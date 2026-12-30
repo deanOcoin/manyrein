@@ -42,9 +42,10 @@ function stage() {
     fs.cpSync(path.join(REPO, from), path.join(STAGE, to), {
       recursive: true,
       filter(file) {
-        if (values.platform !== "win32" || path.dirname(file) !== path.join(REPO, "server/tools"))
-          return true;
-        return !/^(?:more|computer|linux|codesec|programs|decode|recon|webapp|intel|guides|report)[.-]/.test(
+        if (values.platform !== "win32") return true;
+        if (file === path.join(REPO, "server/linux.mjs")) return false;
+        if (path.dirname(file) !== path.join(REPO, "server/tools")) return true;
+        return !/^(?:more|codesec|programs|decode|recon|webapp|intel|guides|report)[.-]/.test(
           path.basename(file),
         );
       },
@@ -282,6 +283,10 @@ async function install(app) {
 fs.mkdirSync(OUT, { recursive: true });
 say("Collecting the files…");
 stage();
+if (values.platform === "win32" && process.platform === "win32") {
+  const { buildDriver } = await import("../server/drivers/windows.mjs");
+  await buildDriver(path.join(STAGE, "server/drivers/windows.exe"));
+}
 const picture = await icon();
 say(`Packing for ${values.platform} ${values.arch}…`);
 const [built] = await packager({

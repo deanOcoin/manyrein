@@ -1,6 +1,15 @@
 # Changelog
 
-## 1.1.1 for Windows (2026-12-29)
+## 1.2.0 for Windows (2026-12-29)
+
+- Models can use other programs on Windows. The floating Stop button and Ctrl+Shift+F12 stop them.
+- You can save a list of actions as a shortcut on the Tools page.
+- Alpine Linux runs inside the app, even without WSL or Docker. Each task gets its own machine.
+- Eight more tools, among them a bill of materials, a certificate reader and a severity calculator.
+
+## 1.1.2 for Windows (2026-12-29)
+
+- A private file stays private when Windows gives its folder a second name.
 
 - Unpack the folder and open Manyrein.exe. The first start gets the Windows version of the Codex engine.
 - The app checks that the Windows sandbox is ready before the first task. If it needs setting up,

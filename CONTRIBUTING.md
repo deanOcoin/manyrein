@@ -58,6 +58,18 @@ npm test
 Without that folder the tests leave out the run in the sandbox. The test computers on GitHub
 have ripgrep but no engine or sandbox setup.
 
+For the Linux test, set up Alpine under Tools first. The desktop test opens a window of its own,
+clicks and types there and closes it. Run it on an unlocked desktop and leave the mouse still.
+
+```powershell
+$env:MANYREIN_TEST_LINUX = "$HOME\.manyrein\linux"
+$env:MANYREIN_TEST_DESKTOP = "1"
+npm test
+```
+
+The desktop build compiles the Windows driver with the C# compiler in .NET Framework. From a
+checkout the driver is built in a temporary folder the first time a program is used.
+
 ## Releasing the desktop app
 
 Set the version in `package.json` and `desktop/package.json`, add it to `CHANGELOG.md`, and run:

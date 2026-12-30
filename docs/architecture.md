@@ -21,6 +21,8 @@ masking, loop detection and cost tracking live.
 | File | Job |
 |---|---|
 | `desktop/main.mjs`, `browse.mjs`, `build.mjs` | The desktop app. Window, menus, the models' browser and packaging. The server runs in its own process |
+| `server/drivers/windows.cs`, `windows.mjs` | Read controls through UI Automation and act on an approved window |
+| `server/linux-qemu.mjs`, `linux-windows*.mjs` | Set up QEMU and Alpine and pass files and commands over a serial port |
 | `server/windows.mjs`, `git.mjs` | Check and set up the Windows sandbox, find Git for Windows and its shell |
 | `server/app.mjs` | Wires everything together, and defines every action the page may call |
 | `server/web.mjs` | Local web server and its defences |

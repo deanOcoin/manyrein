@@ -44,9 +44,9 @@ export function ToolsPage() {
   const [trying, setTrying] = useState();
   const [progress, setProgress] = useState();
   useEffect(() => {
-    if (!state.windows) api("linux")
+    api("linux")
       .then((linux) => set({ linux }))
-      .catch(() => {});
+      .catch((error) => set({ linux: { engine: { problem: error.message }, machines: [] } }));
     set({ toolQuery: undefined }); // the search from the palette is in the field now
   }, []);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -58,6 +58,9 @@ export function ToolsPage() {
       shown: words.length ? pack.tools.filter((tool) => fits(pack, tool)) : pack.tools,
     }))
     .filter((pack) => pack.shown.length);
+  const showLinux = words.every((word) =>
+    ["linux", "machines", "alpine", "qemu", "ubuntu", "debian", "fedora", "docker", "podman"].some((name) => name.includes(word)),
+  );
   const all = state.packs.flatMap((pack) => pack.tools);
   const [good, bad] = [true, false].map(
     (ok) => all.filter((tool) => state.toolStatus[tool.id]?.ok === ok).length,
@@ -156,7 +159,7 @@ export function ToolsPage() {
                     <span>
                       <b>${pack.name}</b> <span class="muted small">
                         ${pack.tools.length} ${pack.tools.length === 1 ? "tool" : "tools"}
-                        ${pack.usual.engagement === "always" && pack.usual.edit !== "always" ? ", always there in security engagements" : ""}
+                        ${!state.windows && pack.usual.engagement === "always" && pack.usual.edit !== "always" ? ", always there in security engagements" : ""}
                       </span>
                       <br />
                       <span class="muted small">${pack.about}</span>
@@ -186,9 +189,9 @@ export function ToolsPage() {
               </section>
             `;
           })}
-          ${!packs.length && html`<div class="empty">No tool fits these words.</div>`}
+          ${!packs.length && !showLinux && html`<div class="empty">No tool fits these words.</div>`}
         </div>
-        ${!words.length && !state.windows && html`<${LinuxMachines} />`}
+        ${showLinux && html`<${LinuxMachines} />`}
         ${!words.length && html`<${ExtraTools} servers=${state.settings.servers} />`}
       </div>
     </div>
@@ -206,9 +209,17 @@ function MacPermissions() {
     const timer = setInterval(look, 2500); // they change in another window
     return () => clearInterval(timer);
   }, []);
+  if (state.windows)
+    return html`
+      <p class="muted small" style=${{ marginTop: "10px" }}>
+        ${desktop
+          ? "To stop a model using the computer, click Stop on the floating panel or press Ctrl+Shift+F12."
+          : "Use the desktop app for the floating Stop button and the Ctrl+Shift+F12 shortcut."}
+      </p>
+    `;
   if (!isMac)
     return html`
-      <p class="muted small" style=${{ marginTop: "10px" }}>Using your computer works on Macs only so far.</p>
+      <p class="muted small" style=${{ marginTop: "10px" }}>Using your computer needs Windows or macOS.</p>
     `;
   if (!desktop)
     return html`
@@ -310,7 +321,7 @@ export function TryTool({ tool, close }) {
   const [busy, setBusy] = useState(false);
   const started = useRef(0);
   const needsTarget = tool.engagement;
-  const needsFolder = ["folder", "linux"].includes(tool.reach) || tool.writes;
+  const needsFolder = tool.reach === "folder" || (tool.reach === "linux" && tool.id !== "linux_machines") || tool.writes;
   const run = async (event) => {
     event?.preventDefault();
     setBusy(true);

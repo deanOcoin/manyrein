@@ -774,7 +774,7 @@ export const WORDS = {
   ],
   linuxEngine: [
     "Set up Linux",
-    "Downloads Apple's own engine for Linux containers, checks its signature, and keeps it in this app's folder. No administrator password is needed.",
+    "Downloads the engine, checks it and keeps it in this app's folder. No administrator password is needed.",
   ],
   linuxChoice: [
     "Engine",
@@ -782,7 +782,7 @@ export const WORDS = {
   ],
   linuxPrepare: [
     "Set up",
-    "Downloads the system and installs the chosen programs. That happens once; afterwards every task starts with a fresh copy in about a second.",
+    "Downloads the system and installs the chosen programs. That happens once. Afterwards each task starts with a fresh copy.",
   ],
   linuxSets: ["Programs", "Groups of programs that are installed in this system. More can be added later."],
   linuxShell: [

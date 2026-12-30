@@ -49,8 +49,12 @@ import web from "./web.mjs";
 import work from "./work.mjs";
 
 const PACKS = [help, work, code, web, browser];
-if (process.platform === "win32") PACKS.push(files);
-else PACKS.push(...(await import("./more.mjs")).default);
+if (process.platform === "win32") {
+  const computer = (await import("./computer.mjs")).default;
+  const linux = (await import("./linux.mjs")).default;
+  const extra = (await import("./portable.mjs")).default;
+  PACKS.push(computer, linux, ...extra, files);
+} else PACKS.push(...(await import("./more.mjs")).default);
 
 const LONGEST = 30_000; // max. characters in one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;
@@ -358,6 +362,7 @@ export class Tools {
     };
     const context = {
       app,
+      by,
       task,
       lane,
       signal,
@@ -568,7 +573,8 @@ export class Tools {
   async tryOut(id, args, { cwd, engagementId, by = "you", as = "by-hand", signal }) {
     const { talk, reach, writes } = this.#tools.get(id) ?? {};
     if (talk) throw new No("This tool only makes sense inside a conversation.");
-    if (!cwd && (["folder", "linux"].includes(reach) || writes)) throw new No("Choose a folder first.");
+    if (!cwd && (reach === "folder" || (reach === "linux" && id !== "linux_machines") || writes))
+      throw new No("Choose a folder first.");
     const task = {
       id: `${as}-${engagementId ?? "none"}`,
       suffix: randomBytes(6).toString("hex"),
@@ -634,7 +640,9 @@ export class Tools {
       this.#saw(id, { ok: false, ms: 0, by: "check", why: error.message.slice(0, 300) });
       return { ok: false, why: error.message };
     } finally {
-      this.#app.browsers?.close({ id: `${as}-${place.engagementId ?? "none"}` });
+      const task = { id: `${as}-${place.engagementId ?? "none"}` };
+      this.#app.browsers?.close(task);
+      if (reach === "linux") await this.#app.linux?.forget(task);
     }
   }
 

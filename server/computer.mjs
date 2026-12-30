@@ -11,8 +11,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { cleanEnv } from "./engine.mjs";
 import { No, assertReadable } from "./reach.mjs";
+import { startDriver } from "./drivers/windows.mjs";
 
 const run = promisify(execFile);
+const windows = process.platform === "win32";
 const ANSWER_LIMIT = 15_000;
 const WIDEST = 1280; // width of a screenshot in pixels; more costs more and helps little
 const OUTLINE = 12_000; // characters
@@ -32,6 +34,10 @@ const isOwnPage = (title) => /^(?:\(\d+\) )?Manyrein(?: [-\u2013\u2014] .*)?$/.t
  */
 const CAREFUL =
   /terminal|iterm|warp|kitty|alacritty|ghostty|wezterm|hyper|scripteditor|automator|shortcuts|systempreferences|systemsettings|activitymonitor|diskutility|consol/i;
+const PRIVATE_WINDOWS =
+  /^(?:consent|credentialuibroker|logonui|lockapp|winlogon|useroobebroker|passwords|dashlane|keeper|windowssecurity)$/i;
+const CAREFUL_WINDOWS =
+  /^(?:cmd|powershell(?:_ise)?|pwsh|conhost|explorer|taskmgr|regedit|mmc|control|wscript|cscript|mintty|bash|wsl|code|devenv|rundll32|applicationframehost)$/i;
 
 const FLAGS = {
   cmd: 0x100000,
@@ -128,6 +134,47 @@ const KEYS = {
   arrowup: 126,
 };
 
+// Windows virtual keys. Accept command as an alias for Ctrl for saved shortcuts.
+const WINDOWS_KEYS = {
+  ...Object.fromEntries(
+    [..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((c) => [c.toLowerCase(), c.charCodeAt(0)]),
+  ),
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => ["f" + (i + 1), 112 + i])),
+  backspace: 8,
+  tab: 9,
+  return: 13,
+  enter: 13,
+  escape: 27,
+  esc: 27,
+  space: 32,
+  pageup: 33,
+  pagedown: 34,
+  end: 35,
+  home: 36,
+  left: 37,
+  up: 38,
+  right: 39,
+  down: 40,
+  arrowleft: 37,
+  arrowup: 38,
+  arrowright: 39,
+  arrowdown: 40,
+  insert: 45,
+  delete: 46,
+  forwarddelete: 46,
+  ";": 186,
+  "=": 187,
+  ",": 188,
+  "-": 189,
+  ".": 190,
+  "/": 191,
+  "`": 192,
+  "[": 219,
+  "\\": 220,
+  "]": 221,
+  "'": 222,
+};
+
 /** "cmd+shift+s" -> { code, flags } */
 export function readKeys(text) {
   const parts = String(text)
@@ -137,14 +184,20 @@ export function readKeys(text) {
   if (String(text).endsWith("+")) parts.splice(-2, 2, "="); // "cmd++"
   const name = parts.pop();
   const flags = parts.reduce((sum, part) => {
-    if (!(part in FLAGS)) throw new No(`"${part}" is not a key to hold. Use cmd, shift, ctrl, alt or fn.`);
+    if (windows && !["ctrl", "control", "shift", "alt", "cmd", "command", "option"].includes(part))
+      throw new No("Use ctrl, shift or alt.");
+    if (!Object.hasOwn(FLAGS, part))
+      throw new No(`"${part}" is not a key to hold. Use cmd, shift, ctrl, alt or fn.`);
     return sum | FLAGS[part];
   }, 0);
-  if (!(name in KEYS))
+  const codes = windows ? WINDOWS_KEYS : KEYS;
+  if (!Object.hasOwn(codes, name))
     throw new No(
       `"${name}" is not a key. Use letters, digits, return, tab, escape, delete, space, arrows, home, end, pageup, pagedown or f1 to f12.`,
     );
-  return { code: KEYS[name], flags };
+  if (windows && ((flags & FLAGS.alt && name === "tab") || (flags && codes[name] === 27)))
+    throw new No("Use computer_look to choose a program.");
+  return { code: codes[name], flags };
 }
 
 const ROLES = {
@@ -276,6 +329,7 @@ function findProgram(name) {
 export class Computer {
   #app;
   #child;
+  #starting;
   #next = 1;
   #open = new Map(); // question id -> { resolve, reject, timer }
   #looks = new Map(); // task id -> { app, list, lines } of its last look, which its numbers refer to
@@ -290,36 +344,20 @@ export class Computer {
   }
 
   get isSupported() {
-    return process.platform === "darwin";
+    return windows || process.platform === "darwin";
   }
 
-  #drive(name, args = {}) {
-    if (!this.isSupported) throw new No("Using the computer works on Macs only so far.");
+  async #drive(name, args = {}) {
+    if (!this.isSupported) throw new No("Using the computer works on Windows and Macs.");
     if (!this.#child) {
-      const child = spawn(
-        "/usr/bin/osascript",
-        ["-l", "JavaScript", path.join(import.meta.dirname, "drivers/mac.js")],
-        { stdio: ["pipe", "pipe", "ignore"], env: cleanEnv(process.env) },
-      );
-      this.#child = child;
-      createInterface({ input: child.stdout }).on("line", (line) => {
-        const { id, result, error } = JSON.parse(line);
-        const waiting = this.#open.get(id);
-        this.#open.delete(id);
-        clearTimeout(waiting?.timer);
-        error === undefined
-          ? waiting?.resolve(result)
-          : waiting?.reject(
-              error === "gone" ? new No("That is not there any more. Look again.") : new No(error),
-            );
-      });
-      child.stdin.on("error", () => {});
-      child.on("exit", () => {
-        if (this.#child === child) this.#child = undefined;
-        for (const { reject, timer } of this.#open.values())
-          (clearTimeout(timer), reject(new Error("The connection to the screen was lost. Try again.")));
-        this.#open.clear();
-      });
+      const child = windows
+        ? await (this.#starting ??= startDriver().finally(() => (this.#starting = undefined)))
+        : spawn(
+            "/usr/bin/osascript",
+            ["-l", "JavaScript", path.join(import.meta.dirname, "drivers/mac.js")],
+            { stdio: ["pipe", "pipe", "ignore"], env: cleanEnv(process.env) },
+          );
+      if (!this.#child) this.#listen(child);
     }
     return new Promise((resolve, reject) => {
       const id = this.#next++;
@@ -332,6 +370,31 @@ export class Computer {
     });
   }
 
+  #listen(child) {
+    this.#child = child;
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      const { id, result, error } = JSON.parse(line);
+      const waiting = this.#open.get(id);
+      this.#open.delete(id);
+      clearTimeout(waiting?.timer);
+      error === undefined
+        ? waiting?.resolve(result)
+        : waiting?.reject(
+            error === "gone" ? new No("That is not there any more. Look again.") : new No(error),
+          );
+    });
+    child.stdin.on("error", () => {});
+    child.on("error", () => {});
+    child.on("close", () => {
+      this.#child = undefined;
+      this.#looks.clear();
+      this.#pictures.clear();
+      for (const { reject, timer } of this.#open.values())
+        (clearTimeout(timer), reject(new Error("The connection to the screen was lost. Try again.")));
+      this.#open.clear();
+    });
+  }
+
   /** The permissions that the system gives this app, and the running programs. */
   status() {
     return this.#drive("status");
@@ -340,6 +403,7 @@ export class Computer {
   async #assertAllowed(what) {
     const { control, screen } = await this.status();
     if (what === "screen" ? screen : control) return;
+    if (windows) throw new No("The desktop is unavailable. Unlock Windows or close the system prompt first.");
     this.#app.shell?.call("permissions", what).catch(() => {});
     throw new No(
       what === "screen"
@@ -356,9 +420,10 @@ export class Computer {
    * typed.
    */
   async #ask({ leave }, program, what, text) {
-    const name = `${program.name} ${program.id}`;
+    const name = `${program.name} ${windows ? path.basename(program.id) : program.id}`;
     if (
       NEVER.test(name) ||
+      (windows && PRIVATE_WINDOWS.test(program.name)) ||
       program.pid === process.pid ||
       program.pid === process.ppid ||
       isOwnPage(program.window)
@@ -366,17 +431,19 @@ export class Computer {
       throw new No(
         `${isOwnPage(program.window) ? "That window" : program.name} is off limits: it holds passwords, or belongs to this app.`,
       );
-    const isCareful = CAREFUL.test(name.replace(/\s/g, ""));
+    const isCareful =
+      CAREFUL.test(name.replace(/\s/g, "")) || (windows && CAREFUL_WINDOWS.test(program.name));
+    const where = windows ? `\n\n${program.id}` : "";
     const question = isCareful
       ? {
           title: `May I ${what}?`,
-          detail: `${program.name} can change anything on this computer, so you are asked every time.${text === undefined ? "" : `\n\nThis would be typed:\n${assertReadable(text, "The text")}`}`,
+          detail: `${program.name} can change anything on this computer, so you are asked every time.${text === undefined ? "" : `\n\nThis would be typed:\n${assertReadable(text, "The text")}`}${where}`,
           once: true,
         }
       : {
           key: `computer ${program.id || program.name}`,
           title: `May I use ${program.name}?`,
-          detail: `See its windows, click and type there. Now: ${what}${text === undefined ? "" : `: ${short(oneLine(text), 200)}`}.`,
+          detail: `See its windows, click and type there. Now: ${what}${text === undefined ? "" : `: ${short(oneLine(text), 200)}`}.${where}`,
         };
     if (!(await leave(question)))
       throw new No("The user did not allow that. Do not look for another way to do it.");
@@ -386,11 +453,12 @@ export class Computer {
    * Keystrokes go to the program in front, and answering a question brings this app to the
    * front. So bring the allowed program back first, and give up if that fails.
    */
-  async #bring({ id, name, pid }, signal) {
+  async #bring(target, signal) {
+    const { id, name, pid } = target;
     for (let tries = 0; tries < 10; tries++) {
       const front = await this.#drive("ahead");
-      if (front.pid === pid) return;
-      if (tries % 4 === 0) await this.#drive("front", { app: id || name });
+      if (front.pid === pid && (!windows || front.hwnd === target.hwnd)) return;
+      if (tries % 4 === 0) await this.#drive("front", { app: id || name, target });
       await sleep(120, undefined, { signal });
     }
     throw new No(`${name} does not come to the front, so nothing was done.`);
@@ -399,7 +467,8 @@ export class Computer {
   /** Checks that the position still belongs to the same program right before the mouse is used. */
   async #assertThere(at, program, signal) {
     for (const isLast of [false, true]) {
-      if ((await this.#drive("under", at)).pid === program.pid) return;
+      const now = await this.#drive("under", at);
+      if (now.pid === program.pid && (!windows || now.hwnd === program.hwnd)) return;
       if (isLast) throw new No(`Something else covers that place in ${program.name} now. Look again.`);
       await this.#bring(program, signal);
     }
@@ -410,7 +479,7 @@ export class Computer {
     const { task, signal } = context;
     const next = this.#busy.then(async () => {
       signal?.throwIfAborted();
-      if (!this.#users.has(task.id)) {
+      if (context.by === "work" && !this.#users.has(task.id)) {
         this.#users.add(task.id);
         this.#app.shell?.call("hands", { on: true, title: task.title }).catch(() => {});
       }
@@ -456,7 +525,7 @@ export class Computer {
     return this.#act(context, async () => {
       const { app: program } = await this.#drive("window", { app });
       await this.#ask(context, program, "look at its window");
-      const seen = await this.#drive("look", { app: program.id || program.name, menu });
+      const seen = await this.#drive("look", { app: program.id || program.name, menu, target: program });
       if (isOwnPage(seen.app.window)) throw new No("That window is off limits: it belongs to this app.");
       const lines = outlineOf(seen.list);
       this.#looks.set(context.task.id, { ...seen, lines, menu });
@@ -499,9 +568,11 @@ export class Computer {
   async #changes(context, did) {
     const before = this.#looks.get(context.task.id);
     await sleep(350, undefined, { signal: context.signal });
-    const seen = await this.#drive("look", { app: before?.app.id || before?.app.name, menu: false }).catch(
-      () => undefined,
-    );
+    const seen = await this.#drive("look", {
+      app: before?.app.id || before?.app.name,
+      menu: false,
+      target: before?.app,
+    }).catch(() => undefined);
     if (!seen) return `${did}\nThe program closed.`;
     const lines = outlineOf(seen.list);
     this.#looks.set(context.task.id, { ...seen, lines });
@@ -539,7 +610,10 @@ export class Computer {
       }
       if (source) {
         await this.#ask(context, source.app, "take a picture of its window");
-        const now = await this.#drive("window", { app: source.app.id || source.app.name });
+        const now = await this.#drive("window", {
+          app: source.app.id || source.app.name,
+          target: source.app,
+        });
         if (now.id !== source.id || String(now.frame) !== String(source.frame) || isOwnPage(now.app.window))
           throw new No("That window changed meanwhile. Take a new picture of it.");
       } else {
@@ -555,6 +629,19 @@ export class Computer {
         area ??= [0, 0, width, height];
       }
       const [left, top, wide, high] = area.map(Math.round);
+      if (windows) {
+        const { image, width, height } = await this.#drive("picture", {
+          target: source?.app,
+          frame: source?.frame,
+          area: [left, top, wide, high],
+          pixels: Math.min(WIDEST, wide),
+        });
+        this.#pictures.set(context.task.id, { left, top, wide, high, scale: wide / width, source });
+        return {
+          text: `${wide} x ${high} on screen, shown as ${width} x ${height} pixels. Places are counted in these pixels.`,
+          images: [`data:image/jpeg;base64,${image}`],
+        };
+      }
       const file = path.join(os.tmpdir(), `look-${randomBytes(6).toString("hex")}.jpg`);
       try {
         // Capture only the window itself, not what covers it. A smaller area is cropped afterwards.
@@ -625,7 +712,14 @@ export class Computer {
     const at = this.#toScreen(context, { x, y });
     const program = await this.#drive("under", at);
     await this.#ask(context, program, `${what} at ${x}, ${y}`);
+    this.#remember(context, program);
     return { at, program, name: `${x}, ${y} in ${program.name}` };
+  }
+
+  #remember(context, program) {
+    const previous = this.#looks.get(context.task.id);
+    if (!previous || (windows && previous.app.hwnd !== program.hwnd))
+      this.#looks.set(context.task.id, { app: program, list: [], lines: [], menu: true });
   }
 
   async click(context, { element, x, y, button = "left", count = 1, hold = "", mouse }) {
@@ -644,13 +738,14 @@ export class Computer {
         !flags &&
         !mouse &&
         !["AXRow", "AXTextField", "AXTextArea", "AXSecureTextField", "AXCell"].includes(entry.role);
-      if (canPress && (await this.#drive("press", { number: Number(element) })).done)
+      if (canPress && (await this.#drive("press", { number: Number(element), target: program })).done)
         return this.#changes(context, `Pressed ${name}.`);
       await this.#whenFree(context.signal);
       if (entry) await this.#bring(program, context.signal);
       await this.#assertThere(at, program, context.signal);
-      await this.#drive("mouse", { kind: "move", ...at });
+      if (!windows) await this.#drive("mouse", { kind: "move", ...at });
       await this.#drive("mouse", {
+        target: program,
         kind: "click",
         ...at,
         button,
@@ -665,8 +760,10 @@ export class Computer {
   async type(context, { text, element, keep }) {
     return this.#act(context, async () => {
       await this.#assertAllowed("control");
+      let target;
       if (element != null) {
         const { entry, seen, name } = await this.#aim(context, { element }, "type into", text);
+        target = seen.app;
         if (
           entry.role === "AXSecureTextField" &&
           !(await context.leave({
@@ -676,21 +773,22 @@ export class Computer {
           }))
         )
           throw new No("The user did not allow that.");
-        if (!keep && (await this.#drive("fill", { number: Number(element), text })).done)
+        if (!keep && (await this.#drive("fill", { number: Number(element), text, target })).done)
           return this.#changes(context, `Filled in ${name}.`);
         await this.#whenFree(context.signal);
         await this.#bring(seen.app, context.signal);
-        await this.#drive("focus", { number: Number(element) });
-        if (!keep) await this.#drive("key", readKeys("cmd+a"));
+        await this.#drive("focus", { number: Number(element), target });
+        if (!keep) await this.#drive("key", { ...readKeys("cmd+a"), target });
       } else {
         const front = await this.#drive("ahead");
+        target = front;
         await this.#ask(context, front, "type there", text);
         await this.#whenFree(context.signal);
         await this.#bring(front, context.signal);
-        if (!this.#looks.has(context.task.id))
-          this.#looks.set(context.task.id, { app: front, list: [], lines: [], menu: true });
+        this.#remember(context, front);
       }
-      await this.#paste(text);
+      if (windows) await this.#drive("type", { text, target });
+      else await this.#paste(text);
       return this.#changes(context, `Typed ${text.length} characters.`);
     });
   }
@@ -717,9 +815,12 @@ export class Computer {
       await this.#ask(context, front, `press ${keys}`);
       await this.#whenFree(context.signal);
       await this.#bring(front, context.signal);
-      if (!this.#looks.has(context.task.id))
-        this.#looks.set(context.task.id, { app: front, list: [], lines: [], menu: true });
-      await this.#drive("key", { ...wanted, times: Math.min(100, Math.max(1, Number(times) || 1)) });
+      this.#remember(context, front);
+      await this.#drive("key", {
+        ...wanted,
+        target: front,
+        times: Math.min(100, Math.max(1, Number(times) || 1)),
+      });
       return this.#changes(context, `Pressed ${keys}${times > 1 ? ` ${times} times` : ""}.`);
     });
   }
@@ -736,7 +837,13 @@ export class Computer {
       await this.#whenFree(context.signal);
       await this.#assertThere(at, program, context.signal);
       const steps = Math.min(50, Math.max(1, Number(amount) || 5));
-      await this.#drive("scroll", { ...at, dx: (by.dx ?? 0) * steps, dy: (by.dy ?? 0) * steps });
+      await this.#drive(windows ? "mouse" : "scroll", {
+        ...at,
+        kind: "scroll",
+        target: program,
+        dx: (by.dx ?? 0) * steps,
+        dy: (by.dy ?? 0) * steps,
+      });
       this.#cursor = at;
       return this.#changes(context, `Scrolled ${direction}.`);
     });
@@ -746,9 +853,15 @@ export class Computer {
     return this.#act(context, async () => {
       const { at, name, program } = await this.#aim(context, { x: from_x, y: from_y }, "drag");
       const to = this.#toScreen(context, { x: to_x, y: to_y });
-      await this.#ask(context, await this.#drive("under", to), "drop something");
+      const drop = await this.#drive("under", to);
+      await this.#ask(context, drop, "drop something");
       await this.#whenFree(context.signal);
       await this.#assertThere(at, program, context.signal);
+      if (windows) {
+        await this.#drive("mouse", { kind: "drag", ...at, dx: to.x, dy: to.y, target: program, drop });
+        this.#cursor = to;
+        return this.#changes(context, `Dragged from ${name} to ${to_x}, ${to_y}.`);
+      }
       await this.#drive("mouse", { kind: "move", ...at });
       await this.#drive("mouse", { kind: "down", ...at });
       for (let step = 1; step <= 12; step++)
@@ -768,8 +881,7 @@ export class Computer {
     return this.#act(context, async () => {
       await this.#assertAllowed("control");
       const { app: chosen } = await this.#drive("window", { app });
-      const seen = await this.#drive("look", { app: chosen.id || chosen.name, menu: true });
-      await this.#ask(context, seen.app, `choose ${words} in its menu`);
+      await this.#ask(context, chosen, `choose ${words} in its menu`);
       const wanted = String(words)
         .split(">")
         .map((word) =>
@@ -778,6 +890,13 @@ export class Computer {
             .toLowerCase()
             .replace(/(?:\.\.\.|…)$/, ""),
         );
+      if (windows) {
+        await this.#bring(chosen, context.signal);
+        await this.#drive("menu", { words: wanted, target: chosen });
+        this.#remember(context, chosen);
+        return this.#changes(context, `Chose ${words}.`);
+      }
+      const seen = await this.#drive("look", { app: chosen.id || chosen.name, menu: true });
       const same = (entry, word) =>
         oneLine(entry.title)
           .toLowerCase()
@@ -819,8 +938,9 @@ export class Computer {
   /** Opens a program, one of your files or folders, or an address in your default browser. */
   async open(context, { what }) {
     const isAddress = /^(?:https?|mailto):/i.test(what);
-    const isPlace = /^[~/]/.test(what);
-    const place = isPlace ? path.resolve(what.replace(/^~(?=\/|$)/, os.homedir())) : undefined;
+    const isPlace = /^[~/]/.test(what) || (windows && path.isAbsolute(what));
+    const place = isPlace ? path.resolve(what.replace(/^~(?=[/\\]|$)/, os.homedir())) : undefined;
+    if (windows && isPlace && !/^[a-z]:\\/i.test(place)) throw new No("Choose a file on a local drive.");
     if (isPlace && !fs.existsSync(place)) throw new No(`There is no "${what}".`);
     return this.#act(context, async () => {
       if (isAddress || isPlace) {
@@ -829,17 +949,37 @@ export class Computer {
             key: isAddress ? `open ${new URL(what).host}` : undefined,
             once: isPlace,
             title: `May I open ${short(what, 80)}?`,
-            detail: isPlace
-              ? "It opens in the program that belongs to it. A script or program would run."
-              : "It opens in your usual browser.",
+            detail:
+              (windows ? assertReadable(place ?? what, "The address") + "\n\n" : "") +
+              (isPlace
+                ? "It opens in the program that belongs to it. A script or program would run."
+                : "It opens in your usual browser."),
           }))
         )
           throw new No("The user did not allow that.");
-        await run("/usr/bin/open", [isPlace ? place : what]).catch((error) =>
-          Promise.reject(new No(error.stderr.trim())),
-        );
+        if (windows) await this.#drive("open", { what: place ?? what });
+        else
+          await run("/usr/bin/open", [isPlace ? place : what]).catch((error) =>
+            Promise.reject(new No(error.stderr.trim())),
+          );
         await sleep(900, undefined, { signal: context.signal });
-        return `Opened. In front now: ${(await this.status()).front.name}.`;
+        const { front } = await this.status();
+        return front ? `Opened. In front now: ${front.name}.` : "Opened.";
+      }
+      if (windows) {
+        const program = await this.#drive("installed", { what });
+        await this.#ask(context, program, "open it");
+        await this.#drive("open", { what: program.id });
+        for (let i = 0; i < 12; i++) {
+          await sleep(300, undefined, { signal: context.signal });
+          const found = await this.#drive("window", { app: program.id }).catch(() => undefined);
+          if (!found || found.app.id.toLowerCase() !== program.id.toLowerCase()) continue;
+          const seen = await this.#drive("look", { target: found.app });
+          const lines = outlineOf(seen.list);
+          this.#looks.set(context.task.id, { ...seen, lines });
+          return this.#show(seen, lines);
+        }
+        return `${program.name} is starting. Look again in a moment.`;
       }
       const program = findProgram(what);
       if (!program)
@@ -878,5 +1018,6 @@ export class Computer {
 
   close() {
     this.#child?.kill();
+    this.#starting?.then((child) => child.kill()).catch(() => {});
   }
 }

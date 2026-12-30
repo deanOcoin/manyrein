@@ -60,7 +60,7 @@ function entries(run) {
       "flow view nodes orchestration",
     ),
     ...[
-      ["tools", "wrench", "Tools", state.windows ? "mcp" : "linux kali mcp scanners"],
+      ["tools", "wrench", "Tools", state.windows ? "linux alpine qemu mcp" : "linux kali mcp scanners"],
       ["activity", "clock", "Activity", "log audit history"],
       ["models", "layers", "Models and keys", "api key host nanogpt"],
       ...(!state.windows ? [["security", "shield", "Security work", "engagement findings report"]] : []),

@@ -80,7 +80,7 @@ edited yourself in the meantime and offers them separately.
 ### Windows app
 
 1. Install [Git for Windows](https://git-scm.com/downloads/win) if you do not have it yet.
-2. Download [`Manyrein-1.1.2-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/tag/v1.1.2-windows).
+2. Download [`Manyrein-1.2.0-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/tag/v1.2.0-windows).
    Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
 3. The first start downloads the Codex engine (167 MB) and checks it. If **Set up sandbox** appears,
    click it before the first task. Windows asks for an administrator once.
@@ -88,12 +88,15 @@ edited yourself in the meantime and offers them separately.
 The app is unsigned. To check the download, compare this in PowerShell with the SHA-256 in the release notes.
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Manyrein-1.1.2-windows-x64.zip"
+Get-FileHash "$HOME\Downloads\Manyrein-1.2.0-windows-x64.zip"
 ```
 
-The Windows app has the coding and research presets, the graph editor and six packs of tools.
-Security engagements and the specialist packs, control of other programs and the built-in Linux
-machines are left out. The pictures and the list above show the Mac app.
+The Windows app has twelve presets, the graph editor and twelve packs of tools. Under **Tools**,
+open **Your computer** to use other programs, or **Linux machines** to set up Alpine. To stop a
+model using the computer, click **Stop** on the floating panel or press **Ctrl+Shift+F12**.
+
+The pictures and the list above show the Mac app. Windows has [its own shortcuts](docs/tools.md#your-computer)
+and eight of the specialist tools. It leaves out security engagements, scanners and key recovery.
 
 ### Mac app
 
@@ -197,7 +200,8 @@ allowed to test.
 ## Limits
 
 - Tested on macOS 26 with an Apple chip and Windows 10 Home 21H2 (19044.2130) on an Intel Core i7-12700K.
-  Computer use works on Macs only, and the built-in Linux engine needs macOS 26.
+  On Windows, Linux commands run offline, in a copy of up to 30,000 files and 128 MB. On a Mac,
+  the built-in Linux engine needs macOS 26.
 - With a ChatGPT plan, traffic goes straight from the engine to OpenAI. The budget cap, secret
   masking and a few other features do not apply there.
 - Checkpoints leave out what `.gitignore` lists and installed packages. On Windows, checkpoints and

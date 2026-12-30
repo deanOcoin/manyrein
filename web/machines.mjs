@@ -21,9 +21,12 @@ export function LinuxMachines() {
       <div class="row">
         <h2 ...${tip("linux")}>Linux machines</h2>
         ${engine && !engine.problem && html`<span class="chip ok push">${engine.name}</span>`}
+        ${state.windows && docker && html`<span class="chip ok">${docker}</span>`}
       </div>
       <p class="muted">
-        Kali and other systems inside this app, for tools that only run on Linux. A task gets its own copy with only the project folder in it. Nothing is installed on your Mac, and no other app is needed.
+        ${state.windows
+          ? "Alpine runs inside this app with QEMU. It works offline, with a copy of the project. You do not need WSL or Docker."
+          : "Kali and other systems inside this app, for tools that only run on Linux. A task gets its own copy with only the project folder in it. Nothing is installed on your Mac, and no other app is needed."}
       </p>
       ${engine?.problem && html`<p class="problem bad"><${Icon} name="alert" size=${14} /><span>${engine.problem}</span></p>`}
       ${!engine && (builtIn === "available" ? html`
@@ -36,14 +39,16 @@ export function LinuxMachines() {
             ...${tip("linuxEngine")}
           >Set up Linux</button>
           <span class="muted small">
-            Downloads Apple's open-source engine (
+            Downloads ${state.windows ? "QEMU and 7-Zip" : "Apple's open-source engine"} (
             ${megabytes(linux.size)}
             ) into this app's folder.
           </span>
         </div>
       ` : html`
         <p>
-          This computer cannot run the built-in engine: it needs a Mac with an Apple chip and macOS 26. Install Docker or Podman, and the machines appear here.
+          ${state.windows
+            ? "The built-in engine needs 64-bit Windows."
+            : "This computer cannot run the built-in engine: it needs a Mac with an Apple chip and macOS 26. Install Docker or Podman, and the machines appear here."}
         </p>
       `)}
       ${work && html`
@@ -66,7 +71,7 @@ export function LinuxMachines() {
           Show ${machines.length - shown.length} more systems
         </button>
       `}
-      ${docker && builtIn !== "unavailable" && html`
+      ${!state.windows && docker && builtIn !== "unavailable" && html`
         <label class="row" ...${tip("linuxChoice")}>
           <span class="muted small">Engine</span>
           <select
@@ -99,7 +104,9 @@ function Machine({ machine, busy }) {
     const result = await attempt("linuxShell", { id: machine.id, cwd: state.suggestedFolder });
     if (!result) return;
     await navigator.clipboard.writeText(result.command);
-    toast("The command is on your clipboard. Paste it into a terminal to look around in the machine.");
+    toast(state.windows
+      ? "Paste the command into PowerShell to open a fresh shell without your project."
+      : "The command is on your clipboard. Paste it into a terminal to look around in the machine.");
   };
   const remove = () =>
     confirm(
@@ -115,6 +122,9 @@ function Machine({ machine, busy }) {
         <div style=${{ flex: 1, minWidth: 0 }}>
           <b>${machine.name}</b>
           <p class="muted small">${machine.about}</p>
+          ${state.windows && machine.id !== "alpine" && state.linux.docker && html`
+            <p class="muted small">Runs in ${state.linux.docker}.</p>
+          `}
         </div>
         ${machine.ready && html`<span class="chip ok">Ready</span>`}
       </div>
