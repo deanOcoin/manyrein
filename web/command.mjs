@@ -3,7 +3,11 @@
 
 /** The command as the model wrote it, without the engine's shell wrapper. */
 export function plainCommand(command = "") {
-  const script = command.match(/^\S*sh -l?c ([\s\S]+)$/)?.[1];
+  // The engine quotes the Windows program and the script separately. It uses the
+  // same shell quoting for the script on both systems.
+  const script =
+    command.match(/^\S*sh -l?c ([\s\S]+)$/)?.[1] ??
+    command.match(/^"[A-Z]:\\+Windows\\+System32\\+WindowsPowerShell\\+v1\.0\\+powershell\.exe" -NoProfile -Command ([\s\S]+)$/i)?.[1];
   if (!script) return command;
   // The wrapper quotes the script in pieces and mixes quoting styles.
   return script.replace(

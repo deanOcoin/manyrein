@@ -106,6 +106,8 @@ function commandsIn(line) {
 const WRITES =
   /^(?:sed\s(?:.*\s)?-\w*i|perl\s+-\w*i|git\s+(?:apply|checkout|restore|reset|stash|revert|merge|rebase|pull)\b|patch\s|(?:cat|echo|printf)\b.*?>>?\s*(?![\s&>]|\/(?:dev|tmp)\/)|tee\s+(?:-a\s+)?(?!-|\/(?:dev|tmp)\/))/;
 
+const FILE_COMMAND = /^(?:(?:Set|Add|Clear)-Content|Out-File|(?:New|Copy|Move|Remove|Rename|Set)-Item)\b/i;
+
 const EDITS = ["edit_file", "write_file", "make_picture"];
 
 /**
@@ -142,7 +144,7 @@ export function checkClaims(text, all) {
     (item, n) =>
       (item.type === "fileChange" && !["failed", "declined"].includes(item.status)) ||
       (item.type === "dynamicToolCall" && EDITS.includes(item.tool) && item.success !== false) ||
-      ran[n].some((one) => WRITES.test(one.text)),
+      ran[n].some((one) => WRITES.test(one.text) || FILE_COMMAND.test(one.text)),
   );
   return CHECKS.flatMap(({ label, claim, command }) => {
     const claimed = sentences.some((line) => {

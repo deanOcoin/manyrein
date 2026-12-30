@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkClaims, isRefusal } from "../server/claims.mjs";
+import { plainCommand } from "../web/command.mjs";
 
 const run = (command, exitCode = 0, aggregatedOutput = "") => ({
   type: "commandExecution",
@@ -10,6 +11,25 @@ const run = (command, exitCode = 0, aggregatedOutput = "") => ({
 });
 const edit = { type: "fileChange" };
 const verdict = (text, items) => checkClaims(text, items).map((c) => c.verdict);
+
+test("Windows reports the PowerShell wrapper even when the model just ran node --test", () => {
+  const prefix = String.raw`"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command `;
+  const item = (line, exitCode = 0) => ({
+    type: "commandExecution",
+    command: prefix + `'${line}'`,
+    exitCode,
+  });
+  const check = (...items) => verdict("All tests pass.", items);
+  const passed = item("node --test");
+  assert.equal(plainCommand(passed.command), "node --test");
+  assert.deepEqual(check(edit, passed), ["proven"]);
+  assert.deepEqual(check(passed, item("npm test", 1)), ["contradicted"]);
+  assert.deepEqual(check(passed, item("Set-Content readme.md changed")), ["stale"]);
+  assert.deepEqual(check(passed, item("Get-Content readme.md")), ["proven"]);
+  assert.deepEqual(check(item('Write-Output "node --test"')), ["unproven"]);
+  const other = prefix.replace("powershell.exe", "other.exe") + "'node --test'";
+  assert.equal(plainCommand(other), other);
+});
 
 test("a claim is proven only by a passing run after the last edit", () => {
   const text = "Fixed the parser. All 12 tests pass.";
