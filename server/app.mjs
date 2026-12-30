@@ -17,6 +17,7 @@ import { Computer } from "./computer.mjs";
 import { Flows } from "./flow-library.mjs";
 import { Hosts, cleanKey } from "./hosts.mjs";
 import { Linux } from "./machines.mjs";
+import { LocalReports } from "./local-reports.mjs";
 import { LanguageServers } from "./lsp.mjs";
 import { Modes } from "./modes.mjs";
 import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
@@ -281,6 +282,11 @@ export async function startApp({ dataDir, bin, port, shell }) {
     return samples;
   };
   const newest = new Map(); // host id -> last key entered, to notice a newer one while a key is being tested
+  // Keep the tester's notes out of tasks, model context and the activity log. Only
+  // the Security work page asks for them, even when several tabs are open.
+  const reports = windows && new LocalReports(store, (text) => app.shield.mask(text));
+  let reportChanges = 0;
+  const reportsChanged = () => app.emit("patch", { patch: { reportChanges: ++reportChanges } });
   const api = {
     state: async () => ({
       windows,
@@ -508,6 +514,20 @@ export async function startApp({ dataDir, bin, port, shell }) {
     startBuild: async ({ taskId, runId }) => app.modes.startBuild(taskId, runId),
 
     // Security
+    ...(windows && {
+      localFindings: async () => reports.list(),
+      saveLocalFinding: async (finding) => {
+        const saved = reports.save(finding);
+        reportsChanged();
+        return saved;
+      },
+      removeLocalFinding: async ({ id }) => {
+        reports.remove(id);
+        reportsChanged();
+        return { removed: true };
+      },
+      localReport: async ({ project, format }) => ({ text: reports.export(project, format) }),
+    }),
     ...(!windows && {
       saveEngagement: async (engagement) => app.security.saveEngagement(engagement),
       removeEngagement: async ({ id }) => app.security.removeEngagement(id),

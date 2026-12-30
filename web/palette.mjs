@@ -63,7 +63,7 @@ function entries(run) {
       ["tools", "wrench", "Tools", state.windows ? "linux alpine qemu mcp" : "linux kali mcp scanners"],
       ["activity", "clock", "Activity", "log audit history"],
       ["models", "layers", "Models and keys", "api key host nanogpt"],
-      ...(!state.windows ? [["security", "shield", "Security work", "engagement findings report"]] : []),
+      ["security", "shield", "Security work", state.windows ? "findings report markdown sarif cwe cvss" : "engagement findings report"],
       ["insights", "chart", "Spending", "cost money"],
       ["settings", "gear", "Settings", "theme notifications"],
     ].map(([page, icon, title, words]) => ({ kind: "Go to", icon, title, words, act: go(page) })),

@@ -20,6 +20,16 @@ export const WORDS = {
     "Security work",
     "Engagements with an enforced scope, findings, the evidence log and reports.",
   ],
+  navReports: [
+    "Security work",
+    "Keep your own findings together by project, look up a CWE number, score the severity and save a report. This works offline.",
+  ],
+  newLocalFinding: [
+    "New finding",
+    "Write down what you found and how to fix it. Use the same project name to keep findings together.",
+  ],
+  localMarkdown: ["Markdown report", "Save all findings for this project, including the ones you fixed."],
+  localSarif: ["SARIF report", "Save the open findings for this project. A file and line number help an editor show where each one belongs."],
   navSpending: ["Spending", "What each model has cost you, how fast it is, and how you rated its work."],
   navSettings: ["Settings", "Theme, privacy protections, automatic host switching and ChatGPT sign-in."],
   navTools: [
