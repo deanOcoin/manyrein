@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart LR
-    UI["Mac app or browser<br/>desktop/, web/"] <--> Server["Local server<br/>server/"]
+    UI["Desktop app or browser<br/>desktop/, web/"] <--> Server["Local server<br/>server/"]
     Server <--> Engine["codex-app-server<br/>(Rust, unmodified)"]
     Engine -- Responses API --> Gateway["Gateway<br/>server/gateway.mjs"]
     Gateway --> Hosts["Model hosts"]
@@ -20,7 +20,8 @@ masking, loop detection and cost tracking live.
 
 | File | Job |
 |---|---|
-| `desktop/main.mjs`, `browse.mjs`, `build.mjs` | The Mac app: window, menus, the models' browser, packaging. The server runs in its own process |
+| `desktop/main.mjs`, `browse.mjs`, `build.mjs` | The desktop app. Window, menus, the models' browser and packaging. The server runs in its own process |
+| `server/windows.mjs`, `git.mjs` | Check and set up the Windows sandbox, find Git for Windows and its shell |
 | `server/app.mjs` | Wires everything together, and defines every action the page may call |
 | `server/web.mjs` | Local web server and its defences |
 | `server/engine.mjs`, `engine-home.mjs`, `engine-binary.mjs` | Run, configure and find the engine |
@@ -40,7 +41,7 @@ masking, loop detection and cost tracking live.
 | `web/words.mjs` | Every hover explanation, in one place |
 
 The server and the page have no npm dependencies and no build step. `web/vendor` holds Preact and
-htm. Only the Mac app needs Electron.
+htm. Only the desktop app needs Electron.
 
 Your data is in `~/.manyrein`, with checkpoints and race copies in folders of the same name next to
 it. Set `MANYREIN_HOME` to move them. An existing Codex install and its `~/.codex` folder are never

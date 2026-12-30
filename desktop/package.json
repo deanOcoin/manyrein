@@ -1,7 +1,7 @@
 {
   "name": "manyrein-desktop",
   "productName": "Manyrein",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "The desktop shell of Manyrein",
   "license": "Apache-2.0",
@@ -14,6 +14,7 @@
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",
+    "@resvg/resvg-js": "2.6.2",
     "electron": "45.8.2"
   }
 }

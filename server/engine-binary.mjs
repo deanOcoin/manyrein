@@ -7,11 +7,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { cleanEnv } from "./engine.mjs";
+import { shellCommand } from "./engine-home.mjs";
 
 const NAME = process.platform === "win32" ? "codex-app-server.exe" : "codex-app-server";
 const { version, packages } = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, "../engine.json"), "utf8"),
 );
+const folderOf = (dataDir) => path.join(dataDir, `engine-${version}`);
+export const installedEngine = (dataDir) => path.join(folderOf(dataDir), "bin", NAME);
 
 /**
  * Returns the path of the engine, and downloads it first if needed. `tell(text, share)`
@@ -19,9 +22,8 @@ const { version, packages } = JSON.parse(
  */
 export async function findEngine(dataDir, tell = () => {}) {
   if (process.env.CODEX_ENGINE) return process.env.CODEX_ENGINE;
-  const folder = path.join(dataDir, `engine-${version}`);
-  const installed = path.join(folder, "bin", NAME);
-  if (!fs.existsSync(installed)) await download(folder, tell);
+  const installed = installedEngine(dataDir);
+  if (!fs.existsSync(installed)) await download(folderOf(dataDir), tell);
   return installed;
 }
 
@@ -58,7 +60,17 @@ async function download(folder, tell) {
   fs.mkdirSync(partial, { recursive: true, mode: 0o700 });
   const archive = path.join(partial, "engine.tar.gz");
   fs.writeFileSync(archive, bytes);
-  await promisify(execFile)("tar", ["-xzf", archive, "-C", partial], { env: cleanEnv(process.env) });
+  const tar = process.platform === "win32" ? path.join(process.env.SystemRoot, "System32", "tar.exe") : "tar";
+  // Older Windows installations have no tar of their own. Git Bash comes with one.
+  const [program, ...args] =
+    process.platform === "win32" && !fs.existsSync(tar)
+      ? shellCommand("tar -xzf engine.tar.gz")
+      : [tar, "-xzf", "engine.tar.gz"];
+  await promisify(execFile)(program, args, {
+    cwd: partial,
+    env: cleanEnv(process.env),
+    windowsHide: true,
+  });
   fs.rmSync(archive);
   fs.renameSync(partial, folder);
 }

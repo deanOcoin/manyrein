@@ -44,7 +44,7 @@ export function ToolsPage() {
   const [trying, setTrying] = useState();
   const [progress, setProgress] = useState();
   useEffect(() => {
-    api("linux")
+    if (!state.windows) api("linux")
       .then((linux) => set({ linux }))
       .catch(() => {});
     set({ toolQuery: undefined }); // the search from the palette is in the field now
@@ -188,7 +188,8 @@ export function ToolsPage() {
           })}
           ${!packs.length && html`<div class="empty">No tool fits these words.</div>`}
         </div>
-        ${!words.length && html`<${LinuxMachines} /><${ExtraTools} servers=${state.settings.servers} />`}
+        ${!words.length && !state.windows && html`<${LinuxMachines} />`}
+        ${!words.length && html`<${ExtraTools} servers=${state.settings.servers} />`}
       </div>
     </div>
     ${trying && html`<${TryTool} tool=${trying} close=${() => setTrying()} />`}

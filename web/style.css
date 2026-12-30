@@ -2249,7 +2249,7 @@ dialog.palette {
 :root[data-shell] :is(button, select, summary, .check, .chip, .switch) {
   cursor: default;
 }
-:root[data-shell] :is(.topbar, .brand) {
+:root[data-shell]:not([data-shell="windows"]) :is(.topbar, .brand) {
   -webkit-app-region: drag;
 }
 :root[data-shell] :is(.topbar, .brand) :is(button, a, input, select, label, .chip, .segments) {

@@ -42,6 +42,13 @@ const isFree = (port) =>
  * reports the progress of a slow first start.
  */
 export async function launch({ shell, tell } = {}) {
+  if (process.platform === "win32") {
+    const relative = path.relative(os.tmpdir(), dataDir);
+    if (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..")
+      throw new Error(
+        "Windows cannot keep checkpoints in its temporary folder. Set MANYREIN_HOME to a folder outside it or remove the variable and start again.",
+      );
+  }
   // Open windows can reconnect if the port stays the same.
   let port = Number(process.env.PORT ?? 4178);
   while (!(await isFree(port))) port++;

@@ -3,7 +3,8 @@
 import { attempt, toast } from "./store.mjs";
 
 export const desktop = globalThis.desktop;
-export const isMac = /mac/i.test(desktop?.platform ?? navigator.platform);
+export const isMac = desktop ? desktop.platform === "darwin" : /mac/i.test(navigator.platform);
+export const folderName = (cwd) => cwd.split(/[\\/]/).at(-1) || cwd;
 /** Formats a shortcut for this platform. */
 export const keys = (text) =>
   isMac ? text.replace("Mod+", "⌘").replace("Shift+", "⇧") : text.replace("Mod+", "Ctrl+");

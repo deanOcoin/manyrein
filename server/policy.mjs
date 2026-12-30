@@ -1,6 +1,7 @@
 // What a task may read, write and connect to. Codex enforces these profiles with the
 // operating system's sandbox and its own network proxy; nothing here relies on the model
 // following instructions.
+import fs from "node:fs";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -76,7 +77,27 @@ export const PRIVATE_PATHS = [
   "~/Library/Safari",
   "~/Library/Group Containers",
   "~/Library/Containers",
+  ...(process.platform === "win32"
+    ? [
+        "~/AppData/Roaming/gh",
+        "~/AppData/Roaming/Microsoft/Credentials",
+        "~/AppData/Roaming/Microsoft/Protect",
+        "~/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine",
+        "~/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
+        "~/AppData/Roaming/Mozilla/Firefox",
+        "~/AppData/Local/Microsoft/Credentials",
+        "~/AppData/Local/Microsoft/Edge/User Data",
+        "~/AppData/Local/Google/Chrome/User Data",
+      ]
+    : []),
 ];
+
+// Windows creates a folder for every missing deny entry, even one meant for a file
+// such as .npmrc. Check again when a new profile is made.
+const privatePaths = () =>
+  process.platform === "win32"
+    ? PRIVATE_PATHS.filter((place) => fs.existsSync(path.join(homedir(), place.slice(2))))
+    : PRIVATE_PATHS;
 
 // System files and installed programs, but none of the user's own files.
 const PROGRAMS = {
@@ -106,7 +127,7 @@ export const helperProfile = ({ cwd, dataDir, tight, read, write }) => ({
     ...Object.fromEntries(
       read.filter((place) => !`${place}/`.startsWith(`${cwd}/`)).map((place) => [place, "read"]),
     ),
-    ...Object.fromEntries([...PRIVATE_PATHS, dataDir].map((place) => [place, "deny"])),
+    ...Object.fromEntries([...privatePaths(), dataDir].map((place) => [place, "deny"])),
     ":workspace_roots": "write", // the project folder; written as a path, a [ or * in its name would be a pattern
     ...Object.fromEntries(write.map((place) => [place, "write"])),
   },
@@ -206,7 +227,7 @@ export const isExcluded = (domains, host) => rulesFor(domains, host).includes("d
  */
 export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers = {}, locked = [] }) {
   const walls = Object.fromEntries(
-    [...PRIVATE_PATHS, dataDir, checkpointsOf(dataDir)].map((place) => [place, "deny"]),
+    [...privatePaths(), dataDir, checkpointsOf(dataDir)].map((place) => [place, "deny"]),
   );
   walls["~/.config/git"] = "read"; // git fails if it cannot read this
   const name = (kind) => `${kind}_${suffix}`;
@@ -336,13 +357,15 @@ export function describeLimits({ cwd, access, readOnly, engagement }) {
       "You can change files in this folder and in temporary folders. The network reaches only the engagement's in-scope hosts. Nothing can be approved beyond that.";
   if (readOnly) limits = LIMITS.look;
   const today = new Date().toLocaleDateString("sv");
-  return `Folder: ${cwd}\nShell: ${path.basename(process.env.SHELL ?? "sh")}\nToday: ${today}\n${limits}`;
+  const shell =
+    process.platform === "win32" ? "Windows PowerShell" : path.basename(process.env.SHELL ?? "sh");
+  return `Folder: ${cwd}\nShell: ${shell}\nToday: ${today}\n${limits}`;
 }
 
 /** Rejects folders that would give a model access to far more than one project. */
 export function checkWorkspace(cwd) {
-  const home = homedir();
-  if (cwd === home || cwd === "/" || home.startsWith(cwd + path.sep)) {
+  const toHome = path.relative(cwd, homedir());
+  if (cwd === path.parse(cwd).root || (!path.isAbsolute(toHome) && toHome.split(path.sep)[0] !== "..")) {
     throw new Error(
       "Pick a project folder, not your whole home folder or disk. The model can change anything inside the folder you choose.",
     );

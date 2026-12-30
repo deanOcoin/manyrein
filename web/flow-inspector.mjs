@@ -410,7 +410,7 @@ export function Inspector({ node, flow, patch, connect, cut, remove, copy, probl
       <${Choices}
         name="over"
         title="For each what?"
-        table=${OVER}
+        table=${state.windows ? { list: OVER.list, lines: OVER.lines, files: OVER.files } : OVER}
         value=${node.over ?? "list"}
         onPick=${(over) => patch({ over })}
       />

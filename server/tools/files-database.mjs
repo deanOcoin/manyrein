@@ -57,6 +57,7 @@ function ask(question, signal, time) {
     const child = fork(CHILD, [], {
       execArgv: ["--no-warnings", "--max-old-space-size=256"],
       env,
+      windowsHide: true,
       stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
     const done = (finish, value) => {

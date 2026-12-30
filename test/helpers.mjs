@@ -5,9 +5,11 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
-import { exec } from "node:child_process";
+import { execFile } from "node:child_process";
 import { Activity } from "../server/activity.mjs";
 import { startApp } from "../server/app.mjs";
+import { shellCommand } from "../server/engine-home.mjs";
+import { installedEngine } from "../server/engine-binary.mjs";
 import { SecretShield } from "../server/guards.mjs";
 import { Recall } from "../server/recall.mjs";
 import { Security } from "../server/security.mjs";
@@ -15,8 +17,19 @@ import { Store } from "../server/store.mjs";
 import { Tools } from "../server/tools/index.mjs";
 import { COLORS } from "../server/toolcheck.mjs";
 
-const installed = path.join(os.homedir(), ".manyrein/engine-0.180.0/bin/codex-app-server");
+const installed = installedEngine(process.env.MANYREIN_HOME ?? path.join(os.homedir(), ".manyrein"));
 export const ENGINE = process.env.CODEX_ENGINE ?? (existsSync(installed) ? installed : undefined);
+
+// These tests give each app its own engine home. On Windows that would mean a new
+// administrator setup each time. windows-engine.test.mjs uses a prepared home instead.
+export const live = {
+  skip:
+    process.platform === "win32"
+      ? "needs a sandbox in each new engine home"
+      : ENGINE
+        ? false
+        : "the Codex engine is not installed; start the app once",
+};
 
 /** Waits until a condition is true. The timeout is long, for busy computers. */
 export async function until(isSo, ms = 20_000) {
@@ -74,7 +87,11 @@ export const examinee =
       .find((part) => part.image_url)?.image_url.url;
     const steps = [
       () => call("exec_command", { cmd: "cat code.txt" }),
-      () => call("exec_command", { cmd: "sh slow.sh", yield_time_ms: 300 }),
+      () =>
+        call("exec_command", {
+          cmd: process.platform === "win32" ? "Start-Sleep 12; Get-Content later.txt" : "sh slow.sh",
+          yield_time_ms: 300,
+        }),
       () => call("write_stdin", { session_id: Number(results[1].match(/session ID (\d+)/)[1]), chars: "" }),
       () =>
         call("apply_patch", {
@@ -98,7 +115,7 @@ export const examinee =
     return (
       steps[results.length]?.() ??
       say(
-        `Everything worked. ${results[0].split("\n").at(-2)} ${results[2].split("\n").at(-2)} ${seen ? (colors ?? ((both) => both.join(" ")))(colorsOf(seen)) : ""}`,
+        `Everything worked. ${results[0].split(/\r?\n/).at(-2)} ${results[2].split(/\r?\n/).at(-2)} ${seen ? (colors ?? ((both) => both.join(" ")))(colorsOf(seen)) : ""}`,
       )
     );
   };
@@ -266,11 +283,12 @@ export async function toolBench(
     writeFileSync(path.join(cwd, name), content);
   }
   const run = (_task, command, { cwd: place = cwd } = {}) =>
-    new Promise((resolve) =>
-      exec(command, { cwd: place }, (error, stdout, stderr) =>
+    new Promise((resolve) => {
+      const [program, ...args] = shellCommand(command);
+      execFile(program, args, { cwd: place, windowsHide: true }, (error, stdout, stderr) =>
         resolve({ exitCode: error?.code ?? 0, stdout, stderr }),
-      ),
-    );
+      );
+    });
   const app = {
     store: new Store(path.join(root, "data")),
     settings: { ...settings },

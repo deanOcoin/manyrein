@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -2125,11 +2126,8 @@ test("a damaged database is an answer, not a crash", async () => {
   db.exec(
     "CREATE TABLE a(b TEXT, c BLOB); INSERT INTO a VALUES ('x', x'0102'), ('y', NULL); CREATE INDEX i ON a(b)",
   );
-  const file = path.join(
-    fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR ?? "/tmp"), "gui-test-")),
-    "a.db",
-  );
-  db.exec(`VACUUM INTO '${file}'`);
+  const file = path.join(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "gui-test-")), "a.db");
+  db.prepare("VACUUM INTO ?").run(file);
   db.close();
   const good = fs.readFileSync(file);
   fs.rmSync(path.dirname(file), { recursive: true });

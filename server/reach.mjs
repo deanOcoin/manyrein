@@ -71,8 +71,13 @@ const fold = ["darwin", "win32"].includes(process.platform)
   : (name) => name;
 export const sameName = (a, b) => fold(a) === fold(b);
 
-const expand = (place) => place.replace(/^~(?=\/)/, homedir());
+const expand = (place) => path.normalize(place.replace(/^~(?=\/)/, () => homedir()));
 const isIn = (place, dir) => place === dir || place.startsWith(dir + path.sep);
+
+// Windows drops trailing dots and spaces, and a colon can name a second stream of a file.
+export const ambiguousName = (relative) =>
+  process.platform === "win32" &&
+  relative.split(path.sep).some((part) => /:|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(part));
 
 /**
  * File access within one project folder. Symlinks may not lead out of it, and folders that
@@ -83,7 +88,20 @@ export class Folder {
 
   constructor(root, { denied = [] } = {}) {
     this.root = fs.realpathSync.native(root);
-    this.#denied = [...PRIVATE_PATHS, ...denied].map(expand);
+    this.#denied = [...PRIVATE_PATHS, ...denied].map(expand).map(fold);
+  }
+
+  #private(file) {
+    const name = fold(file);
+    return this.#denied.some((dir) => isIn(name, dir));
+  }
+
+  #resolve(name) {
+    if (typeof name !== "string" || !name || name.includes("\0")) throw new No("Say which file.");
+    const file = path.resolve(this.root, name);
+    if (!isIn(file, this.root) || ambiguousName(path.relative(this.root, file)) || this.#private(file))
+      throw new No(`"${name}" is outside the project folder.`);
+    return file;
   }
 
   /** The path relative to the project, with "/" on every system. */
@@ -96,9 +114,7 @@ export class Folder {
    * but the path may not contain symlinks, leave the project, or lead to a private folder.
    */
   place(name) {
-    if (typeof name !== "string" || !name || name.includes("\0")) throw new No("Say which file.");
-    const wanted = path.resolve(this.root, name);
-    if (!isIn(wanted, this.root)) throw new No(`"${name}" is outside the project folder.`);
+    const wanted = this.#resolve(name);
     let there = wanted;
     while (!fs.lstatSync(there, { throwIfNoEntry: false })) there = path.dirname(there);
     let real;
@@ -109,7 +125,7 @@ export class Folder {
     }
     if (!sameName(real, there)) throw new No(`"${name}" is reached through a link. Use its real path.`);
     const file = path.join(real, path.relative(there, wanted));
-    if (this.#denied.some((dir) => isIn(file, dir))) throw new No(`"${name}" is outside the project folder.`);
+    if (this.#private(file)) throw new No(`"${name}" is outside the project folder.`);
     return { file, inside: this.relative(file), exists: there === wanted };
   }
 
@@ -168,8 +184,7 @@ export class Folder {
    * swapped in meanwhile.
    */
   #open(name) {
-    if (typeof name !== "string" || !name || name.includes("\0")) throw new No("Say which file.");
-    const file = path.resolve(this.root, name);
+    const file = this.#resolve(name);
     let handle;
     try {
       handle = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)); // opening a pipe would block otherwise
@@ -180,10 +195,11 @@ export class Folder {
     }
     try {
       const place = fs.realpathSync(file);
-      if (!isIn(place, this.root) || this.#denied.some((dir) => isIn(place, dir)))
+      if (!isIn(place, this.root) || this.#private(place))
         throw new No(`"${name}" is outside the project folder.`);
       const [opened, there] = [fs.fstatSync(handle), fs.lstatSync(place)];
       if (!opened.isFile()) throw new No(`"${name}" is not a file.`);
+      if (process.platform === "win32" && opened.nlink > 1) throw new No(`"${name}" has another hard link.`);
       if (opened.ino !== there.ino || opened.dev !== there.dev)
         throw new No(`"${name}" changed while it was opened. Try again.`);
       return { handle, size: opened.size };
@@ -248,7 +264,7 @@ export class Folder {
     let count = 0;
     while (open.length) {
       const dir = open.shift();
-      if (this.#denied.some((denied) => isIn(dir, denied))) continue;
+      if (this.#private(dir)) continue;
       let entries = [];
       try {
         entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
@@ -259,7 +275,7 @@ export class Folder {
         const file = path.join(dir, entry.name);
         if (entry.isDirectory() && !skip.has(entry.name) && !fs.existsSync(path.join(file, "CACHEDIR.TAG")))
           open.push(file);
-        if (!entry.isFile()) continue;
+        if (!entry.isFile() || this.#private(file)) continue;
         if (++count > max) return;
         yield { name: this.relative(file), size: fs.lstatSync(file, { throwIfNoEntry: false })?.size ?? 0 };
         await breathe();

@@ -10,6 +10,7 @@ import { Activity } from "./activity.mjs";
 import { Engine, cleanEnv } from "./engine.mjs";
 import { toolServer, writeConfig, writeModelList } from "./engine-home.mjs";
 import { askOnce, createGateway } from "./gateway.mjs";
+import { gitForWindows } from "./git.mjs";
 import { SecretShield } from "./guards.mjs";
 import { Browsers } from "./browser.mjs";
 import { Computer } from "./computer.mjs";
@@ -29,12 +30,11 @@ import { Toolbox } from "./toolcheck.mjs";
 import { Training } from "./training.mjs";
 import { Tools } from "./tools/index.mjs";
 import { notebook, removeNote } from "./tools/help.mjs";
-import CHECKLISTS from "./tools/guides-checklists.mjs";
-import { PARTS as GUIDES, checklistOf } from "./tools/guides.mjs";
-import { surface, traffic as requestsTo } from "./tools/webapp.mjs";
 import { parse, parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
+import { sandboxReady, setupSandbox } from "./windows.mjs";
 
+const windows = process.platform === "win32";
 const run = promisify(execFile);
 const CATALOG_AGE = 6 * 60 * 60_000;
 const PRACTICE_PORT = 4180;
@@ -283,6 +283,9 @@ export async function startApp({ dataDir, bin, port, shell }) {
   const newest = new Map(); // host id -> last key entered, to notice a newer one while a key is being tested
   const api = {
     state: async () => ({
+      windows,
+      needsGit: windows && !gitForWindows()?.bash,
+      needsSandbox: !(await sandboxReady(engine)),
       tasks: tasks.list(),
       requests: tasks.pending(),
       models: allModels(),
@@ -295,8 +298,8 @@ export async function startApp({ dataDir, bin, port, shell }) {
       modes: app.modes.list(),
       flows: app.flows.list(),
       runs: app.modes.history(),
-      engagements: app.security.engagements(),
-      findings: app.security.findings(),
+      engagements: windows ? [] : app.security.engagements(),
+      findings: windows ? [] : app.security.findings(),
       settings: app.settings,
       account,
       suggestedFolder: tasks.list()[0]?.cwd ?? "",
@@ -306,9 +309,16 @@ export async function startApp({ dataDir, bin, port, shell }) {
     history: async ({ taskId }) => tasks.log(taskId),
     conversation: async ({ taskId }) => ({ events: tasks.log(taskId), upTo: tasks.told }),
     ping: async () => ({ version: VERSION }),
+    setupSandbox: async () => {
+      await setupSandbox(engine);
+      app.emit("patch", { patch: { needsSandbox: false } });
+      return { ready: true };
+    },
 
     // Work
     newTask: async ({ prompt, images, ...options }) => {
+      if (windows && !gitForWindows()?.bash) throw new Error("Install Git for Windows first.");
+      if (!(await sandboxReady(engine))) throw new Error("Set up the Windows sandbox first.");
       app.modes.assertCanRun({ access: "edit", models: {}, ...options }); // check first, or a task would be created that can never start
       const task = tasks.create({ prompt, ...options });
       await tasks.send(task.id, { text: prompt, images });
@@ -376,11 +386,13 @@ export async function startApp({ dataDir, bin, port, shell }) {
       }
       return { url: practice.url, engagementId: practice.engagementId };
     },
-    linux: async () => app.linux.status(),
-    installLinux: async () => app.linux.install(),
-    prepareLinux: async ({ id, sets }) => app.linux.prepare(id, sets),
-    removeLinux: async ({ id }) => app.linux.remove(id),
-    linuxShell: async ({ id, cwd }) => ({ command: await app.linux.shellCommand(id, cwd) }),
+    ...(!windows && {
+      linux: async () => app.linux.status(),
+      installLinux: async () => app.linux.install(),
+      prepareLinux: async ({ id, sets }) => app.linux.prepare(id, sets),
+      removeLinux: async ({ id }) => app.linux.remove(id),
+      linuxShell: async ({ id, cwd }) => ({ command: await app.linux.shellCommand(id, cwd) }),
+    }),
 
     // Files
     changes: async ({ taskId, before, after, dir }) => {
@@ -409,7 +421,9 @@ export async function startApp({ dataDir, bin, port, shell }) {
           : has("go.mod")
             ? "go test ./..."
             : has("pyproject.toml") || has("pytest.ini") || has("tests")
-              ? "python3 -m pytest -q"
+              ? windows
+                ? "python -m pytest -q"
+                : "python3 -m pytest -q"
               : /^test:/m.test(read("Makefile"))
                 ? "make test"
                 : "";
@@ -493,60 +507,70 @@ export async function startApp({ dataDir, bin, port, shell }) {
       await refreshAccount();
     },
 
-    // Security
-    saveEngagement: async (engagement) => app.security.saveEngagement(engagement),
-    removeEngagement: async ({ id }) => app.security.removeEngagement(id),
-    testScope: async ({ scope, exclude }) => testScope(scope, exclude),
-    setFinding: async ({ id, status, note }) => app.security.setFinding(id, { status, note }),
-    evidence: async ({ id }) => {
-      const all = app.security.evidence(id);
-      const entries = all.slice(-300).map((entry) => ({ ...entry, output: entry.output.slice(0, 5000) }));
-      return { entries, broken: app.security.checkEvidence(id), total: all.length };
-    },
-    coverage: async ({ id }) => app.security.coverage(id),
-    /** The requests of an engagement without their contents, newest first. */
-    traffic: async ({ id, query = "" }) => {
-      const all = requestsTo(store, app.security.engagement(id).id);
-      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-      const found = all.filter((entry) =>
-        words.every((word) =>
-          `${entry.method} ${entry.url} ${entry.status} ${entry.session ?? ""} ${entry.tool}`
-            .toLowerCase()
-            .includes(word),
-        ),
-      );
-      return {
-        total: all.length,
-        found: found.length,
-        entries: found
-          .slice(-500)
-          .reverse()
-          .map(({ request, response, ...entry }) => entry),
-      };
-    },
-    trafficEntry: async ({ id, n }) => {
-      const found = requestsTo(store, app.security.engagement(id).id).find((entry) => entry.n === n);
-      if (!found) throw new Error("That request is not in the log any more.");
-      return found;
-    },
-    checklists: async ({ id }) => ({
-      lists: CHECKLISTS,
-      marks: checklistOf(store, { engagementId: app.security.engagement(id).id }),
-    }),
-    guides: async () => ({
-      guides: GUIDES.map(([title, guides]) => ({
-        title,
-        guides: guides.map(({ id, name, about, also }) => ({ id, name, about, also })),
-      })),
-    }),
-    surface: async ({ id }) => ({ hosts: surface(store, app.security.engagement(id).id) }),
-    replay: async ({ id }) => app.security.replay(app.security.finding(id), { byHand: true }),
     startBuild: async ({ taskId, runId }) => app.modes.startBuild(taskId, runId),
-    startHunt: async ({ taskId, runId, areas }) => app.modes.startHunt(taskId, runId, areas),
-    report: async ({ id, format }) =>
-      format === "sarif"
-        ? { text: JSON.stringify(app.security.sarif(id), null, 2) }
-        : { text: app.security.report(id) },
+
+    // Security
+    ...(!windows && {
+      saveEngagement: async (engagement) => app.security.saveEngagement(engagement),
+      removeEngagement: async ({ id }) => app.security.removeEngagement(id),
+      testScope: async ({ scope, exclude }) => testScope(scope, exclude),
+      setFinding: async ({ id, status, note }) => app.security.setFinding(id, { status, note }),
+      evidence: async ({ id }) => {
+        const all = app.security.evidence(id);
+        const entries = all.slice(-300).map((entry) => ({ ...entry, output: entry.output.slice(0, 5000) }));
+        return { entries, broken: app.security.checkEvidence(id), total: all.length };
+      },
+      coverage: async ({ id }) => app.security.coverage(id),
+      /** The requests of an engagement without their contents, newest first. */
+      traffic: async ({ id, query = "" }) => {
+        const { traffic: requestsTo } = await import("./tools/webapp.mjs");
+        const all = requestsTo(store, app.security.engagement(id).id);
+        const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+        const found = all.filter((entry) =>
+          words.every((word) =>
+            `${entry.method} ${entry.url} ${entry.status} ${entry.session ?? ""} ${entry.tool}`
+              .toLowerCase()
+              .includes(word),
+          ),
+        );
+        return {
+          total: all.length,
+          found: found.length,
+          entries: found
+            .slice(-500)
+            .reverse()
+            .map(({ request, response, ...entry }) => entry),
+        };
+      },
+      trafficEntry: async ({ id, n }) => {
+        const { traffic: requestsTo } = await import("./tools/webapp.mjs");
+        const found = requestsTo(store, app.security.engagement(id).id).find((entry) => entry.n === n);
+        if (!found) throw new Error("That request is not in the log any more.");
+        return found;
+      },
+      checklists: async ({ id }) => {
+        const { checklistOf } = await import("./tools/guides.mjs");
+        return {
+          lists: (await import("./tools/guides-checklists.mjs")).default,
+          marks: checklistOf(store, { engagementId: app.security.engagement(id).id }),
+        };
+      },
+      guides: async () => ({
+        guides: (await import("./tools/guides.mjs")).PARTS.map(([title, guides]) => ({
+          title,
+          guides: guides.map(({ id, name, about, also }) => ({ id, name, about, also })),
+        })),
+      }),
+      surface: async ({ id }) => ({
+        hosts: (await import("./tools/webapp.mjs")).surface(store, app.security.engagement(id).id),
+      }),
+      replay: async ({ id }) => app.security.replay(app.security.finding(id), { byHand: true }),
+      startHunt: async ({ taskId, runId, areas }) => app.modes.startHunt(taskId, runId, areas),
+      report: async ({ id, format }) =>
+        format === "sarif"
+          ? { text: JSON.stringify(app.security.sarif(id), null, 2) }
+          : { text: app.security.report(id) },
+    }),
 
     // What models noted down about a folder, for later tasks in it
     notes: async ({ taskId }) => ({ notes: store.lines(notebook(tasks.get(taskId))) }),

@@ -5,9 +5,9 @@
 <h1 align="center">Manyrein</h1>
 
 <p align="center">
-  A Mac app that runs the Codex agent engine with any model, for coding and pentesting.<br>
-  Chain models in a graph, run tools in built-in Kali VMs, and see which<br>
-  of a model's test results and exploits really hold up.
+  A desktop app that runs the Codex agent engine with any model.<br>
+  Chain models in a graph, give each one a copy of your project,<br>
+  and see which of their test results really hold up.
 </p>
 
 <p align="center">
@@ -77,12 +77,30 @@ edited yourself in the meantime and offers them separately.
 
 ## Install
 
+### Windows app
+
+1. Install [Git for Windows](https://git-scm.com/downloads/win) if you do not have it yet.
+2. Download [`Manyrein-1.1.1-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/tag/v1.1.1-windows).
+   Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
+3. The first start downloads the Codex engine (167 MB) and checks it. If **Set up sandbox** appears,
+   click it before the first task. Windows asks for an administrator once.
+
+The app is unsigned. To check the download, compare this in PowerShell with the SHA-256 in the release notes.
+
+```powershell
+Get-FileHash "$HOME\Downloads\Manyrein-1.1.1-windows-x64.zip"
+```
+
+The Windows app has the coding and research presets, the graph editor and six packs of tools.
+Security engagements and the specialist packs, control of other programs and the built-in Linux
+machines are left out. The pictures and the list above show the Mac app.
+
 ### Mac app
 
 For Macs with an Apple chip:
 
 1. Download `Manyrein-1.1.0-mac-arm64.zip` from the
-   [latest release](https://github.com/deanOcoin/manyrein/releases/latest), unpack it, and move
+   [Mac release](https://github.com/deanOcoin/manyrein/releases/tag/v1.1.0), unpack it, and move
    Manyrein to your Applications folder.
 2. Open it. The app is not notarized by Apple, so macOS blocks it the first time. Go to
    **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
@@ -103,14 +121,23 @@ You also need git (`xcode-select --install`). On the first start, the app downlo
 This needs git and [Node.js](https://nodejs.org) 22.15 or newer, and nothing to install:
 
 ```bash
-git clone https://github.com/deanOcoin/manyrein.git
+git clone -b windows https://github.com/deanOcoin/manyrein.git
 cd manyrein
 node start.mjs
 ```
 
 Both versions share the same data, so you can switch between them.
 
-### Build the Mac app yourself
+### Build the app yourself
+
+To make the Windows zip from this branch, run
+
+```powershell
+npm ci --prefix desktop
+npm run release --prefix desktop
+```
+
+The zip is in `desktop/out`. To build and install on a Mac, run
 
 ```bash
 npm ci --prefix desktop
@@ -130,9 +157,10 @@ npm run build --prefix desktop -- --install
 4. **Press Run** and look at the panel on the right for the changes, the cost and the steps. Not what
    you wanted? Press *Undo*.
 
-**Cmd+K** finds every task, page, tool and model. The **?** at the top explains whatever you click.
+**Ctrl+K** on Windows or **Cmd+K** on a Mac finds every task, page, tool and model.
+The **?** at the top explains whatever you click.
 
-To see the security side without touching anyone's system, open *Security work*, start the *Practice
+On a Mac, to see the security side without touching anyone's system, open *Security work*, start the *Practice
 target* and run the *Web app test* preset. With DeepSeek V4.1 Flash, that took 15 minutes and cost
 $0.18.
 
@@ -140,7 +168,7 @@ $0.18.
 
 ```mermaid
 flowchart LR
-    UI["Mac app or browser"] <--> Server["Local server"]
+    UI["Desktop app or browser"] <--> Server["Local server"]
     Server <--> Engine["Codex engine<br/>agent loop, sandbox"]
     Engine --> Gateway["Gateway<br/>translates, meters,<br/>hides secrets"]
     Gateway --> Hosts["Any model host"]
@@ -168,18 +196,19 @@ allowed to test.
 
 ## Limits
 
-- Built and tested on macOS 26 with an Apple chip. The browser version should run on Linux; Windows
-  is untested. Computer use works on Macs only, and the built-in Linux engine needs macOS 26.
+- Tested on macOS 26 with an Apple chip and Windows 10 Home 21H2 (19044.2130) on an Intel Core i7-12700K.
+  Computer use works on Macs only, and the built-in Linux engine needs macOS 26.
 - With a ChatGPT plan, traffic goes straight from the engine to OpenAI. The budget cap, secret
   masking and a few other features do not apply there.
-- Checkpoints leave out what `.gitignore` lists and installed packages.
+- Checkpoints leave out what `.gitignore` lists and installed packages. On Windows, checkpoints and
+  copies also leave out junctions, symbolic links and files with more than one hard link.
 - A key that your shell profile exports is visible to every program you start from a terminal. It is
   safer to save it in the app and remove it there.
 
 ## Development
 
 ```bash
-npm test          # drives the real engine against scripted model hosts, costs nothing
+npm test          # runs the tests for this system, costs nothing
 npm run format
 ```
 

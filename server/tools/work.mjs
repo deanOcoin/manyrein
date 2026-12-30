@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { cleanEnv } from "../engine.mjs";
+import { onPath } from "../git.mjs";
 import { No, sameName } from "../reach.mjs";
 import { condense, detectChecks, detectTests } from "./work-output.mjs";
 
@@ -14,6 +15,7 @@ const MATCHES = 150;
 const CLOSED = /^\.(?:git|codex|agents)(?:\/|$)/i; // what is in these files can run later, outside the sandbox
 
 const quote = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
+const fromSearch = (name) => name.replaceAll(path.sep, "/").replace(/^\.\//, "");
 const cutLine = (line) => (line.length > WIDE ? `${line.slice(0, WIDE)}… (${line.length} characters)` : line);
 const numbered = (lines, from) => lines.map((line, n) => `${from + n}: ${cutLine(line)}`).join("\n");
 
@@ -27,11 +29,21 @@ function rg({ app, folder, signal }, args) {
     "codex-path",
     process.platform === "win32" ? "rg.exe" : "rg",
   );
+  const program =
+    path.isAbsolute(own) && fs.existsSync(own) ? own : process.platform === "win32" ? onPath("rg.exe") : "rg";
   return new Promise((resolve, reject) => {
+    if (!program) return reject(new Error("ripgrep is not installed."));
     execFile(
-      fs.existsSync(own) ? own : "rg",
+      program,
       ["--no-config", "--color=never", ...args],
-      { cwd: folder.root, timeout: 20_000, maxBuffer: 30_000_000, signal, env: cleanEnv(process.env) },
+      {
+        cwd: folder.root,
+        windowsHide: true,
+        timeout: 20_000,
+        maxBuffer: 30_000_000,
+        signal,
+        env: cleanEnv(process.env),
+      },
       (error, stdout, stderr) => {
         if (error?.code === "ENOENT") return reject(new Error("ripgrep is not installed."));
         const isCut = error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
@@ -287,7 +299,7 @@ export default {
           if (!line) continue;
           const { type, data } = JSON.parse(line);
           if (type !== "match" && type !== "context") continue;
-          const name = (data.path.text ?? "?").replace(/^\.\//, "");
+          const name = fromSearch(data.path.text ?? "?");
           if (type === "match") total++;
           if (shown >= MATCHES) continue;
           if (type === "match") shown++;
@@ -324,7 +336,7 @@ export default {
         const all = stdout
           .split("\n")
           .filter(Boolean)
-          .map((file) => file.replace(/^\.\//, ""))
+          .map(fromSearch)
           .filter((file) => !name || isGlob || file.toLowerCase().includes(String(name).toLowerCase()));
         if (!all.length) return "No file has that name.";
         if (!name) {
@@ -551,9 +563,13 @@ export default {
       rare: true,
       async run({ file, commit }, { run, folder }) {
         const git = async (args, lines = 80) => {
-          const { stdout } = await run(`git --no-pager -c color.ui=false -c core.fsmonitor=false ${args}`, {
-            timeoutMs: 30_000,
-          });
+          // Without --git-dir, git may go up to a repository outside the project.
+          const { stdout } = await run(
+            `git --git-dir=.git --no-pager -c color.ui=false -c core.fsmonitor=false ${args}`,
+            {
+              timeoutMs: 30_000,
+            },
+          );
           const all = stdout.trimEnd().split("\n");
           return all.length > lines
             ? `${all.slice(0, lines).join("\n")}\n(${all.length - lines} more lines)`

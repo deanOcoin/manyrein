@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.1 for Windows (2026-12-29)
+
+- Unpack the folder and open Manyrein.exe. The first start gets the Windows version of the Codex engine.
+- The app checks that the Windows sandbox is ready before the first task. If it needs setting up,
+  there is a button for it on the start page.
+- Checkpoints and Undo keep Windows line endings. A junction in a project never takes Undo into
+  another folder.
+- Ctrl+G switches between Simple and Graph. Closing the window while a task runs asks you first.
+- The Windows app has twelve presets and six packs of tools. Security engagements, the specialist
+  packs, control of other programs and the built-in Linux machines are left out.
+
 ## 1.1.0 (2026-12-29)
 
 - One switch, **Simple | Graph**, for a new task: the card you picked and its graph are two views of the

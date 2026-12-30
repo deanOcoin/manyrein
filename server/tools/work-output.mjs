@@ -1,6 +1,8 @@
 // Detects how a project is tested and checked, and shortens long output to what went wrong.
 import path from "node:path";
 
+const PYTHON = process.platform === "win32" ? "python" : "python3";
+
 const parse = (text) => {
   try {
     return JSON.parse(text);
@@ -33,7 +35,7 @@ export function detectTests(folder) {
     text("tox.ini") ||
     folder.isFolder("tests")
   )
-    return text("uv.lock") ? "uv run pytest -q" : "python3 -m pytest -q";
+    return text("uv.lock") ? "uv run pytest -q" : `${PYTHON} -m pytest -q`;
   if (text("Gemfile")) return folder.isFolder("spec") ? "bundle exec rspec" : "bundle exec rake test";
   if (text("composer.json")) return "vendor/bin/phpunit";
   if (text("pom.xml")) return "mvn -q test";
@@ -87,7 +89,7 @@ export function detectChecks(folder, files) {
     },
     (/\[tool\.mypy/.test(python) || has("mypy.ini")) && {
       name: "mypy",
-      command: `python3 -m mypy --no-color-output --no-error-summary${files.length ? "" : " ."}`,
+      command: `${PYTHON} -m mypy --no-color-output --no-error-summary${files.length ? "" : " ."}`,
       fits: py,
     },
     (/\[tool\.pyright/.test(python) || has("pyrightconfig.json")) && {
@@ -114,7 +116,7 @@ export function detectChecks(folder, files) {
     ["JavaScript", "node --check", plain],
     [
       "Python",
-      "python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding=\"utf-8\").read(), sys.argv[1])'",
+      `${PYTHON} -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1])'`,
       py,
     ],
     ["shell scripts", "bash -n", ending(".sh", ".bash")],

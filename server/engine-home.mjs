@@ -2,6 +2,7 @@
 // ~/.codex, so an existing Codex installation is never touched.
 import fs from "node:fs";
 import path from "node:path";
+import { gitForWindows } from "./git.mjs";
 
 /**
  * Instructions for models that were not trained on Codex. Short on purpose: they are sent
@@ -93,11 +94,21 @@ export function writeModelList(home, models, bundled) {
   );
 }
 
+/** Our own checks use shell scripts. Git for Windows includes the shell to run them. */
+export function shellCommand(script) {
+  if (process.platform !== "win32") return [process.env.SHELL ?? "/bin/sh", "-c", script];
+  const bash = gitForWindows()?.bash;
+  if (!bash) throw new Error("Install Git for Windows with Git Bash, then start Manyrein again.");
+  return [bash, "--noprofile", "--norc", "-c", script];
+}
+
 /** Config of an extra MCP server: a command to run locally, or a URL. */
 export const toolServer = ({ target }) => ({
   ...(/^https?:\/\//.test(target)
     ? { url: target }
-    : { command: process.env.SHELL ?? "/bin/sh", args: ["-c", target] }),
+    : process.platform === "win32"
+      ? { command: path.join(process.env.SystemRoot, "System32", "cmd.exe"), args: ["/d", "/c", target] }
+      : { command: process.env.SHELL ?? "/bin/sh", args: ["-c", target] }),
   default_tools_approval_mode: "prompt", // otherwise tools that call themselves harmless run without asking
   startup_timeout_sec: 20, // one server that does not respond delays the list of all of them
 });
@@ -129,7 +140,16 @@ include_permissions_instructions = false
 include_environment_context = false
 cli_auth_credentials_store = "file"
 mcp_oauth_credentials_store = "file"
-
+${
+  process.platform === "win32"
+    ? `
+# Without this choice the engine can accept a profile and still run outside the sandbox.
+# The unelevated sandbox cannot keep commands out of the folder that holds the keys.
+[windows]
+sandbox = "elevated"
+`
+    : ""
+}
 [model_providers.gw]
 name = "Local gateway"
 base_url = "http://127.0.0.1:${port}/gw"
@@ -140,7 +160,7 @@ stream_max_retries = 4
 [model_providers.gw.capabilities]
 remote_compaction = "v2"
 
-[features]
+[features]${process.platform === "win32" ? "\nprefer_mxc = true" : ""}
 network_proxy = true
 plugins = false
 apps = false

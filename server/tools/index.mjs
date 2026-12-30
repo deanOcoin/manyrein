@@ -43,39 +43,14 @@ import { Folder, No, Target, lookUp, openWeb } from "../reach.mjs";
 import { fitArguments } from "./arguments.mjs";
 import browser from "./browser.mjs";
 import code from "./code.mjs";
-import codesec from "./codesec.mjs";
-import computer from "./computer.mjs";
-import decode from "./decode.mjs";
 import files from "./files.mjs";
-import guides from "./guides.mjs";
 import help from "./help.mjs";
-import intel from "./intel.mjs";
-import linux from "./linux.mjs";
-import programs from "./programs.mjs";
-import recon from "./recon.mjs";
-import report from "./report.mjs";
 import web from "./web.mjs";
-import webapp from "./webapp.mjs";
 import work from "./work.mjs";
 
-const PACKS = [
-  help,
-  work,
-  code,
-  web,
-  browser,
-  computer,
-  linux,
-  codesec,
-  programs,
-  decode,
-  files,
-  recon,
-  webapp,
-  intel,
-  guides,
-  report,
-];
+const PACKS = [help, work, code, web, browser];
+if (process.platform === "win32") PACKS.push(files);
+else PACKS.push(...(await import("./more.mjs")).default);
 
 const LONGEST = 30_000; // max. characters in one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;

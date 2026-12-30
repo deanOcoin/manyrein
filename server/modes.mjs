@@ -285,7 +285,8 @@ export class Modes {
   }
 
   list() {
-    return [...MODES, ...this.#app.flows.asModes()];
+    const modes = [...MODES, ...this.#app.flows.asModes()];
+    return process.platform === "win32" ? modes.filter((mode) => !mode.security) : modes;
   }
 
   /** Whether this conversation can currently hand work to a cheaper model. */
@@ -330,6 +331,9 @@ export class Modes {
    */
   assertCanRun(task, id = task.mode ?? "solo") {
     const mode = this.mode(id);
+    if (!mode) throw new Error("Choose a way of working.");
+    if (process.platform === "win32" && (mode.security || task.engagementId))
+      throw new Error("Security engagements are not available on Windows.");
     if (mode.security && !task.engagementId) {
       throw new Error(`${mode.name} needs an engagement, so the network can be locked to your scope.`);
     }
@@ -1016,6 +1020,7 @@ class Run {
     this.#emit("run/finished", {
       status,
       after,
+      noUndo: this.noUndo,
       files: after
         ? await fileStats(this.app.snapshots, this.task.cwd, this.before, after).catch(() => undefined)
         : undefined,
@@ -1243,12 +1248,18 @@ class Run {
   /** Creates a private copy of the folder that nobody else can change. It is deleted with the run. */
   async copy(name) {
     const dir = path.join(this.app.modes.copies, this.id, name, path.basename(this.task.cwd));
-    fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
+    const windows = process.platform === "win32";
+    // Windows sets permissions on the destination itself before the copy starts.
+    fs.mkdirSync(windows ? dir : path.dirname(dir), { recursive: true, mode: 0o700 });
     // On macOS, "-c" makes instant clones that take no extra disk space.
-    const flags = process.platform === "darwin" ? ["-cRp"] : ["-a", "--reflink=auto"];
-    await this.app.tasks.helper(this.task.cwd, ["cp", ...flags, this.task.cwd, dir], {
+    const copy = windows
+      ? [process.execPath, path.join(import.meta.dirname, "copy.mjs")]
+      : process.platform === "darwin"
+        ? ["cp", "-cRp"]
+        : ["cp", "-a", "--reflink=auto"];
+    await this.app.tasks.helper(this.task.cwd, [...copy, this.task.cwd, dir], {
       timeoutMs: COPY_TIMEOUT,
-      write: [path.join(this.app.modes.copies, this.id)],
+      write: [windows ? dir : path.join(this.app.modes.copies, this.id)],
     });
     return dir;
   }

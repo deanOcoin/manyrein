@@ -3,7 +3,9 @@
 // https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
+import path from "node:path";
 import { createInterface } from "node:readline";
+import { sandboxReady } from "./windows.mjs";
 
 // Codex passes its whole environment to the commands a model runs, so remove everything that
 // looks like a secret before the engine starts.
@@ -25,11 +27,23 @@ export class Engine extends EventEmitter {
   #asked = new Map(); // our id for a request from the engine -> { child, id }; ids start at 0 again in a new process
   #questions = 0;
   #stderr = "";
+  #ready;
 
   async start({ bin, home, env = {}, cwd = home }) {
+    this.#ready = process.platform !== "win32";
+    // Use the copy that comes with Windows. An unrelated program's own pwsh.exe can
+    // be on PATH and need a newer version of Windows.
+    const environment = { ...cleanEnv(process.env), ...env, CODEX_HOME: home };
+    if (process.platform === "win32") {
+      environment.CODEX_POWERSHELL_PATH = path.join(
+        process.env.SystemRoot,
+        "System32/WindowsPowerShell/v1.0/powershell.exe",
+      );
+    }
     const child = spawn(bin, [], {
       cwd,
-      env: { ...cleanEnv(process.env), ...env, CODEX_HOME: home },
+      env: environment,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.#child = child;
@@ -69,6 +83,13 @@ export class Engine extends EventEmitter {
    * done.
    */
   call(method, params = {}, { lasting } = {}) {
+    if (!this.#ready && /^(?:thread\/(?:start|resume|fork)|turn\/start|command\/exec)$/.test(method)) {
+      return sandboxReady(this).then((ready) => {
+        if (!ready) throw new Error("Set up the Windows sandbox before you run a task.");
+        this.#ready = true;
+        return this.call(method, params, { lasting });
+      });
+    }
     return new Promise((resolve, reject) => {
       if (!this.#child) return reject(new Error("The engine is not running."));
       const id = this.#nextId++;

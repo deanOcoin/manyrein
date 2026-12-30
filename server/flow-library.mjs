@@ -280,7 +280,9 @@ export class Flows {
 
   /** Your own first, then the built-in ones. */
   list() {
-    return [...this.own().map((entry) => ({ ...entry, own: true, group: OWN })), ...BUILT_IN];
+    const builtIn =
+      process.platform === "win32" ? BUILT_IN.filter(({ group }) => group !== "Security") : BUILT_IN;
+    return [...this.own().map((entry) => ({ ...entry, own: true, group: OWN })), ...builtIn];
   }
 
   get(id) {

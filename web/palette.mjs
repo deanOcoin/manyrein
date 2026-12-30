@@ -1,6 +1,6 @@
 // The command palette. Finds tasks, pages, modes, tools, models and commands.
 import { suggestions } from "./choices.mjs";
-import { keys } from "./native.mjs";
+import { folderName, keys } from "./native.mjs";
 import { attempt, openTask, set, state, taskNow } from "./store.mjs";
 import { Icon, html, isMoved, useEffect, useMemo, useRef, useState } from "./ui.mjs";
 import { showView } from "./work.mjs";
@@ -38,13 +38,13 @@ function entries(run) {
     command("save-setup", "export", "Save setup…", keys("Mod+S"), "export"),
     command("import-setup", "import", "Import setup…", keys("Mod+Shift+O"), "open file"),
     command("explain", "help", "Explain what I click", keys("Mod+Shift+H"), "help"),
-    {
+    ...(!state.windows ? [{
       kind: "Do",
       icon: "target",
       title: "Start the practice target",
       words: "security test vulnerable",
       act: async () => (await attempt("practice", {})) && set({ page: "security", taskId: null }),
-    },
+    }] : []),
     {
       kind: "Do",
       icon: "graph",
@@ -60,10 +60,10 @@ function entries(run) {
       "flow view nodes orchestration",
     ),
     ...[
-      ["tools", "wrench", "Tools", "linux kali mcp scanners"],
+      ["tools", "wrench", "Tools", state.windows ? "mcp" : "linux kali mcp scanners"],
       ["activity", "clock", "Activity", "log audit history"],
       ["models", "layers", "Models and keys", "api key host nanogpt"],
-      ["security", "shield", "Security work", "engagement findings report"],
+      ...(!state.windows ? [["security", "shield", "Security work", "engagement findings report"]] : []),
       ["insights", "chart", "Spending", "cost money"],
       ["settings", "gear", "Settings", "theme notifications"],
     ].map(([page, icon, title, words]) => ({ kind: "Go to", icon, title, words, act: go(page) })),
@@ -72,7 +72,7 @@ function entries(run) {
       icon: "file",
       title: entry.title,
       words: entry.cwd,
-      note: entry.cwd.split("/").at(-1),
+      note: folderName(entry.cwd),
       act: () => openTask(entry.id),
     })),
     ...state.modes

@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows]
   pull_request:
 
 permissions:
@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.ref != 'refs/heads/windows'
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -24,3 +25,16 @@ jobs:
       # Comes with the engine on a real installation. Without the engine, its tests are skipped.
       - run: brew install ripgrep
       - run: npm test
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: choco install ripgrep -y
+      - run: npm test
+      - run: npm ci --prefix desktop
+      - run: npm run release --prefix desktop

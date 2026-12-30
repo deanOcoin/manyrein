@@ -5,9 +5,7 @@ import test from "node:test";
 import { Chain } from "../server/chain.mjs";
 import { foldOld } from "../server/recall.mjs";
 import { fitArguments } from "../server/tools/arguments.mjs";
-import { ENGINE, call, mockHost, say, testApp, toolBench } from "./helpers.mjs";
-
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
+import { call, live, mockHost, say, testApp, toolBench } from "./helpers.mjs";
 
 test("near misses in arguments are put right, and everything else is explained at once", () => {
   const tool = {
@@ -246,9 +244,9 @@ test("tools that need another one first come along once it was used", async (t) 
     app.tools.visible(task, { ...lane, model: "chatgpt/gpt", threadId: undefined }).has("browser_click"),
     "a plan model's list cannot grow, so it has them from the start",
   );
-  assert.ok(!seen().has("hash_data"));
-  app.tools.mentioned(lane, "Use hash_data on it, and no_such_tool.");
-  assert.ok(seen().has("hash_data"), "a request that names a tool gets it at once");
+  assert.ok(!seen().has("find_symbol"));
+  app.tools.mentioned(lane, "Use find_symbol on it, and no_such_tool.");
+  assert.ok(seen().has("find_symbol"), "a request that names a tool gets it at once");
   // The tool for reading notes is only included if there are earlier notes.
   assert.ok(!seen().has("read_notes"));
   await app.tools.call(task, lane, "save_note", { note: "The tests need port 3000." });

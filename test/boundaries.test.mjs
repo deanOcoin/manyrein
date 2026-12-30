@@ -54,6 +54,7 @@ test("a file is never written or found through a link", async (t) => {
 
   folder.write("sub/a.txt", "one");
   fs.chmodSync(path.join(cwd, "sub/a.txt"), 0o755);
+  const mode = fs.statSync(path.join(cwd, "sub/a.txt")).mode & 0o777;
   folder.write("sub/a.txt", "a longer text");
   folder.write("sub/a.txt", "two");
   assert.deepEqual(
@@ -61,7 +62,7 @@ test("a file is never written or found through a link", async (t) => {
       fs.readFileSync(path.join(cwd, "sub/a.txt"), "utf8"),
       fs.statSync(path.join(cwd, "sub/a.txt")).mode & 0o777,
     ],
-    ["two", 0o755],
+    ["two", mode],
   );
   assert.throws(() => folder.write("sub/a.txt", "x", { isNew: true }), /exists already/);
 });
@@ -85,7 +86,10 @@ test("searching does not follow a link, and locked files are known by their real
   );
   await assert.rejects(use("search_files", { pattern: "needle", path: "docs" }), /through a link/);
   await assert.rejects(use("find_files", { path: "docs" }), /through a link/);
-  for (const file of ["tests/login.test.js", ...(isMac ? ["TESTS/Login.test.js"] : [])])
+  for (const file of [
+    "tests/login.test.js",
+    ...(isMac || process.platform === "win32" ? ["TESTS/Login.test.js"] : []),
+  ])
     await assert.rejects(use("write_file", { file, content: "x", replace: true }), /locked/, file);
   await assert.rejects(use("write_file", { file: ".GIT/config", content: "x" }), /protected/);
 });

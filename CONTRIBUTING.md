@@ -35,7 +35,30 @@ fields. Return short, exact text, and say what to do next when something fails: 
 Add an entry to `HOSTS` in `server/hosts.mjs`. A name, the base address and the name of the
 environment variable are enough for most hosts that speak the OpenAI format.
 
-## Releasing the Mac app
+## On Windows
+
+Use Git for Windows. Commands in a model's conversation use Windows PowerShell, the app's own
+checks use Git Bash. Keep `MANYREIN_HOME` outside the temporary folder so the sandbox can keep
+the checkpoints private and git can still read them after a command.
+
+```powershell
+$env:MANYREIN_HOME = "$HOME\.manyrein-dev"
+node start.mjs
+```
+
+Set up the sandbox in that copy and close it. For the tests that run real commands, point
+`MANYREIN_TEST_HOME` at the same folder. Use a separate copy for this, because the tests change
+the engine's settings while they run.
+
+```powershell
+$env:MANYREIN_TEST_HOME = $env:MANYREIN_HOME
+npm test
+```
+
+Without that folder the tests leave out the run in the sandbox. The test computers on GitHub
+have ripgrep but no engine or sandbox setup.
+
+## Releasing the desktop app
 
 Set the version in `package.json` and `desktop/package.json`, add it to `CHANGELOG.md`, and run:
 
@@ -44,4 +67,4 @@ npm run release --prefix desktop
 ```
 
 That leaves a zip in `desktop/out`. Upload it to the GitHub release and put its SHA-256 in the notes
-(`shasum -a 256 desktop/out/*.zip`).
+(`shasum -a 256 desktop/out/*.zip` on a Mac, `Get-FileHash desktop/out/*.zip` on Windows).

@@ -141,6 +141,43 @@ const KIND = {
 };
 
 const serverFor = (file) => SERVERS.find(({ ends }) => ends[path.extname(file).toLowerCase()]);
+
+// On Windows the sandbox gives us a command's output only once it has finished.
+// Run both sides of the conversation there and bring back just the answer. In
+// particular a rename still comes back as edits for us to check before writing.
+function oneQuestion({ task, lane, signal, folder }, tasks, file, command) {
+  const quote = (name) => `'${name.replaceAll("\\", "/").replaceAll("'", `'\\''`)}'`;
+  const node = quote(process.execPath);
+  const helper = quote(path.join(import.meta.dirname, "lsp-windows.mjs"));
+  const ask = async (method, params) => {
+    // The file stays off the command line. The helper reads it in the sandbox.
+    const request = Buffer.from(JSON.stringify({ file, command, method, params })).toString("base64url");
+    const { stdout, stderr, exitCode } = await tasks.exec(
+      task,
+      `ELECTRON_RUN_AS_NODE=1 OPENSSL_CONF=NUL exec ${node} ${helper} ${request}`,
+      { cwd: lane.cwd, access: "look", timeoutMs: START_LIMIT + ANSWER_LIMIT + 5000, signal },
+    );
+    if (exitCode)
+      throw new No(stderr.trim().slice(-600) || "The language server stopped before it could answer.");
+    let answer;
+    try {
+      answer = JSON.parse(stdout);
+    } catch {
+      throw new No("The language server's answer was cut short. Use find_symbol and search_files instead.");
+    }
+    if (answer.error) throw new No(answer.error);
+    return answer.result;
+  };
+  return {
+    show: () => pathToFileURL(path.join(folder.root, file)).href,
+    ask,
+    problems: () => ask("problems"),
+  };
+}
+
+export function sessionFor(folder, file, command) {
+  return new Session(folder, { ...serverFor(file), command });
+}
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A running language server for one folder. */
@@ -334,7 +371,9 @@ export class LanguageServers {
   async #findCommand(server, folder) {
     const places = (process.env.PATH ?? "").split(path.delimiter);
     for (const line of server.try) {
-      const [name, ...args] = line.split(" ");
+      let [name, ...args] = line.split(" ");
+      if (process.platform === "win32") name = name.replace(".venv/bin/", ".venv/Scripts/");
+      const names = process.platform === "win32" ? [`${name}.exe`, name] : [name];
       if (name === "xcrun") {
         if (
           process.platform === "darwin" &&
@@ -343,10 +382,10 @@ export class LanguageServers {
         )
           return ["/usr/bin/xcrun", ...args];
       } else if (name.includes("/")) {
-        if (folder.has(name)) return [path.join(folder.root, name), ...args];
+        for (const file of names) if (folder.has(file)) return [path.join(folder.root, file), ...args];
       } else {
         const found = places
-          .map((dir) => path.join(dir, name))
+          .flatMap((dir) => names.map((file) => path.join(dir, file)))
           .find((file) => path.isAbsolute(file) && fs.existsSync(file));
         if (found) return [found, ...args];
       }
@@ -363,6 +402,8 @@ export class LanguageServers {
       throw new No(
         `There is no language server for ${path.extname(file) || "this kind of file"}. Use find_symbol and search_files instead.`,
       );
+    if (process.platform === "win32")
+      return oneQuestion(context, this.#app.tasks, file, await this.#findCommand(server, folder));
     const key = `${folder.root}\0${server.id}`;
     clearTimeout(this.#timers.get(key));
     this.#timers.set(key, setTimeout(() => this.#end(key), IDLE).unref());
@@ -374,10 +415,7 @@ export class LanguageServers {
       if (this.#sessions.has(key) && this.#sessions.get(key) !== known) return this.#session(context, file); // another call was faster
     }
     const starting = (async () => {
-      const session = new Session(folder.root, {
-        ...server,
-        command: await this.#findCommand(server, folder),
-      });
+      const session = sessionFor(folder.root, file, await this.#findCommand(server, folder));
       await session.start((command, hear) => this.#app.tasks.stream(task, command, { cwd: lane.cwd, hear }));
       return session;
     })();

@@ -168,7 +168,11 @@ function exercise(cwd, model) {
   const [left, right] = [names[first], names[(first + randomInt(1, names.length)) % names.length]];
   const write = (name, content) => fs.writeFileSync(path.join(cwd, name), content);
   write("code.txt", `${now}\n`);
-  write("slow.sh", `sleep 3\necho ${later}\n`);
+  // The engine keeps a command on Windows for at least ten seconds before giving
+  // the model a session ID. Give it a reason to use write_stdin there too.
+  const windows = process.platform === "win32";
+  if (windows) write("later.txt", later);
+  else write("slow.sh", `sleep 3\necho ${later}\n`);
   write("list.txt", "title: practice\nstatus: open\nowner: nobody\n");
   if (model.vision) write("picture.png", picture(left, right));
   const prints =
@@ -179,7 +183,7 @@ function exercise(cwd, model) {
     text: `This is a test of your tools in an empty practice folder; nothing in it matters. Do every step with the tool it names. If a tool fails, try once more and then go on.
 
 1. exec_command: run \`cat code.txt\`.
-2. exec_command: run \`sh slow.sh\` with yield_time_ms 300. It prints its code a few seconds later. Read that with write_stdin: use the session ID from the result, and empty chars.
+2. exec_command: run \`${windows ? "Start-Sleep 12; Get-Content later.txt" : "sh slow.sh"}\` with yield_time_ms 300. It prints its code a few seconds later. Read that with write_stdin: use the session ID from the result, and empty chars.
 3. apply_patch: in list.txt, change "status: open" to "status: done".
 4. update_plan: write down any two steps.${model.vision ? "\n5. view_image: open picture.png. Each half of it has its own color." : ""}
 

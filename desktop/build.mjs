@@ -9,6 +9,7 @@
 // from this repository, such as tests or keys, can end up in the app.
 import { packager } from "@electron/packager";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -38,7 +39,16 @@ const say = (text) => console.log(text);
 function stage() {
   fs.rmSync(STAGE, { recursive: true, force: true });
   const copy = (from, to = from) =>
-    fs.cpSync(path.join(REPO, from), path.join(STAGE, to), { recursive: true });
+    fs.cpSync(path.join(REPO, from), path.join(STAGE, to), {
+      recursive: true,
+      filter(file) {
+        if (values.platform !== "win32" || path.dirname(file) !== path.join(REPO, "server/tools"))
+          return true;
+        return !/^(?:more|computer|linux|codesec|programs|decode|recon|webapp|intel|guides|report)[.-]/.test(
+          path.basename(file),
+        );
+      },
+    });
   for (const name of ["server", "web", "engine.json", "LICENSE", "NOTICE"])
     if (fs.existsSync(path.join(REPO, name))) copy(name);
   for (const name of fs.readdirSync(HERE))
@@ -61,10 +71,36 @@ function stage() {
   );
 }
 
-/** Renders icon.svg as .icns and .ico, in all sizes the systems ask for. */
+/** Windows picks a size from the directory at the start of the .ico file. */
+async function windowsIcon(file) {
+  const { Resvg } = await import("@resvg/resvg-js");
+  const svg = fs.readFileSync(file);
+  const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
+  const head = Buffer.alloc(6 + sizes.length * 16);
+  head.writeUInt16LE(1, 2);
+  head.writeUInt16LE(sizes.length, 4);
+  let offset = head.length;
+  const pictures = sizes.map((size, i) => {
+    const png = new Resvg(svg, { fitTo: { mode: "width", value: size } }).render().asPng();
+    const at = 6 + i * 16;
+    head[at] = head[at + 1] = size % 256; // zero stands for 256
+    head.writeUInt16LE(1, at + 4);
+    head.writeUInt16LE(32, at + 6);
+    head.writeUInt32LE(png.length, at + 8);
+    head.writeUInt32LE(offset, at + 12);
+    offset += png.length;
+    return png;
+  });
+  const result = path.join(OUT, "icon.ico");
+  fs.writeFileSync(result, Buffer.concat([head, ...pictures]));
+  return result;
+}
+
+/** Renders icon.svg in the sizes the system asks for. */
 async function icon() {
   const file = path.join(HERE, "icon.svg");
-  if (process.platform !== "darwin") return undefined; // needs macOS tools; without them the app gets the default icon
+  if (values.platform === "win32") return windowsIcon(file);
+  if (process.platform !== "darwin") return undefined;
   const set = path.join(OUT, "icon.iconset");
   fs.rmSync(set, { recursive: true, force: true });
   fs.mkdirSync(set, { recursive: true });
@@ -81,20 +117,7 @@ async function icon() {
         path.join(set, `icon_${size}x${size}${scale > 1 ? "@2x" : ""}.png`),
       ]);
   await run("/usr/bin/iconutil", ["-c", "icns", set, "-o", path.join(OUT, "icon.icns")]);
-  // An .ico file is a short header in front of a PNG.
-  const png = fs.readFileSync(path.join(set, "icon_256x256.png"));
-  const head = Buffer.alloc(22);
-  for (const [at, value] of [
-    [2, 1],
-    [4, 1],
-    [10, 1],
-    [12, 32],
-  ])
-    head.writeUInt16LE(value, at);
-  head.writeUInt32LE(png.length, 14);
-  head.writeUInt32LE(22, 18);
-  fs.writeFileSync(path.join(OUT, "icon.ico"), Buffer.concat([head, png]));
-  return path.join(OUT, "icon"); // the packager appends the extension
+  return path.join(OUT, "icon.icns");
 }
 
 const PLIST = {
@@ -303,6 +326,13 @@ closeDoors(
 );
 if (values.platform !== "darwin") {
   say(`Ready: ${built}`);
+  if (values.platform === "win32" && values.zip) {
+    const file = path.join(OUT, `${NAME}-${version}-windows-${values.arch}.zip`);
+    // Windows comes with bsdtar, which chooses the format from the extension.
+    await run("tar", ["-a", "-cf", file, "-C", OUT, path.basename(built)]);
+    say(`To share: ${file}`);
+    say(`SHA-256: ${createHash("sha256").update(fs.readFileSync(file)).digest("hex")}`);
+  }
   process.exit();
 }
 const app = path.join(built, `${NAME}.app`);

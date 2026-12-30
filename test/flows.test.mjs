@@ -18,9 +18,8 @@ import {
 } from "../web/flow-layout.mjs";
 import { GRAPHED, graphOf } from "../web/flow-presets.mjs";
 import { KINDS, closesLoop, problemsOf, readFlow, talkOf } from "../web/flow-rules.mjs";
-import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
+import { call, live, mockHost, say, testApp } from "./helpers.mjs";
 
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const MODELS = ["mock-1", "mock-2", "mock-3"];
 const model = (n) => `one/mock-${n}`;
 const add = (file, text) =>

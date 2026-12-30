@@ -4,7 +4,7 @@ import { Approvals } from "./approvals.mjs";
 import { Composer, startOptions } from "./composer.mjs";
 import { GraphView } from "./flow-editor.mjs";
 import { KeyDialog, ModelPicker, ModelsPage } from "./models.mjs";
-import { desktop, pickFolder } from "./native.mjs";
+import { desktop, folderName, isMac, pickFolder } from "./native.mjs";
 import { SettingsPage, SpendingPage, StartPage } from "./pages.mjs";
 import { Palette } from "./palette.mjs";
 import { Panel } from "./panel.mjs";
@@ -302,7 +302,8 @@ function Sidebar({ close }) {
       </div>
       <div class="nav-links">
         ${link("tools", "wrench", "Tools", "navTools")}
-        ${link("security", "shield", "Security work", "navSecurity")} ${link("activity", "clock", "Activity", "navActivity")}
+        ${!state.windows && link("security", "shield", "Security work", "navSecurity")}
+        ${link("activity", "clock", "Activity", "navActivity")}
         ${link("models", "layers", "Models and keys", "navModels")} ${link("insights", "chart", "Spending", "navSpending")}
         ${link("settings", "gear", "Settings", "navSettings")}
       </div>
@@ -405,8 +406,8 @@ function TaskView({ task, panel, togglePanel }) {
           type="button"
           class="quiet clip"
           onClick=${() => desktop?.reveal(task.cwd)}
-          ...${customTip("Project folder", `${task.cwd}${desktop ? "\nClick to show it in the Finder." : ""}`)}
-        >${task.cwd.split("/").at(-1)}</button>
+          ...${customTip("Project folder", `${task.cwd}${desktop ? "\nClick to show this folder." : ""}`)}
+        >${folderName(task.cwd)}</button>
         ${task.spent > 0 && html`
           <span class="chip num" ...${tip("cost")}>
             ${money(task.spent)}
@@ -457,7 +458,7 @@ addEventListener("drop", async (event) => {
   if (setup) importSetup({ name: setup.name, text: await setup.text() });
 });
 
-if (desktop) document.documentElement.dataset.shell = desktop.platform === "darwin" ? "mac" : "other";
+if (desktop) document.documentElement.dataset.shell = isMac ? "mac" : desktop.platform === "win32" ? "windows" : "other";
 desktop?.onCommand(run);
 addEventListener("blur", () => document.documentElement.classList.add("unfocused"));
 addEventListener("focus", () => document.documentElement.classList.remove("unfocused"));

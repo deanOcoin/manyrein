@@ -98,6 +98,10 @@ test("a folder that became a link does not break the checkpoint, and bytes stay 
   fs.symlinkSync("b", path.join(cwd, "a"));
   fs.writeFileSync(path.join(cwd, "windows.txt"), "changed\r\n");
   await snapshots.take(cwd);
+  if (process.platform === "win32") {
+    await assert.rejects(snapshots.restore(cwd, start), /through a link/);
+    fs.unlinkSync(path.join(cwd, "a"));
+  }
   await snapshots.restore(cwd, start);
   assert.equal(fs.readFileSync(path.join(cwd, "a/x.txt"), "utf8"), "a\n");
   assert.equal(fs.readFileSync(path.join(cwd, "b/x.txt"), "utf8"), "b\n");

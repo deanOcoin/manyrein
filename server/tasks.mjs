@@ -13,7 +13,8 @@ import { plainCommand } from "../web/command.mjs";
 import { fingerprint, reviewCommand, staysInside } from "./checks.mjs";
 import { checkClaims, isRefusal } from "./claims.mjs";
 import { cleanEnv } from "./engine.mjs";
-import { MIX, toolServer } from "./engine-home.mjs";
+import { gitForWindows } from "./git.mjs";
+import { MIX, shellCommand, toolServer } from "./engine-home.mjs";
 import {
   accessSettings,
   buildPolicy,
@@ -1426,6 +1427,11 @@ export class Tasks {
   async helper(cwd, command, { timeoutMs = 90_000, read = [], write = [] } = {}) {
     const { engine, store, modes } = this.#app;
     await this.#app.engineUp();
+    if (!this.#git && process.platform === "win32") {
+      const git = gitForWindows()?.git;
+      if (!git) throw new Error("Install Git for Windows and restart Manyrein to use checkpoints.");
+      this.#git = path.dirname(git);
+    }
     if (!this.#git) {
       // Find the real git. Apple's wrapper for it takes seconds to locate it from inside the
       // sandbox.
@@ -1437,8 +1443,10 @@ export class Tasks {
       });
       this.#git = path.resolve(stdout.trim(), "../../bin");
     }
+    // The Windows sandbox needs :root read access. On Windows the checkpoint helper
+    // walks a copy itself, without following links to other folders.
     const tight =
-      cwd.startsWith(modes.copies) ||
+      (process.platform !== "win32" && cwd.startsWith(modes.copies + path.sep)) ||
       [...this.#tasks.values()].some((task) => task.engagementId && task.cwd === cwd);
     const key = JSON.stringify([tight, cwd, read, write]);
     if (!this.#helpers.has(key)) {
@@ -1446,7 +1454,9 @@ export class Tasks {
       const node = fs.realpathSync(process.execPath);
       const programs = [
         path.dirname(this.#git),
-        node.match(/^.*?\.app(?=\/)/)?.[0] ?? path.resolve(node, "../.."),
+        process.platform === "win32"
+          ? path.dirname(node)
+          : (node.match(/^.*?\.app(?=\/)/)?.[0] ?? path.resolve(node, "../..")),
         import.meta.dirname,
       ]; // a Mac app needs its whole bundle to run
       // Only this folder's own checkpoints, because git runs hooks that it finds in a store.
@@ -1468,13 +1478,13 @@ export class Tasks {
       cwd,
       permissionProfile: this.#helpers.get(key),
       env: {
-        PATH: `${this.#git}:${process.env.PATH}`,
+        PATH: `${this.#git}${path.delimiter}${process.env.PATH}`,
         // Official Node builds read this file at startup and quit if the sandbox forbids it.
-        OPENSSL_CONF: "/dev/null",
+        OPENSSL_CONF: os.devNull,
         ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }),
       },
       timeoutMs,
-      disableOutputCap: true,
+      ...(process.platform !== "win32" && { disableOutputCap: true }),
     });
     if (exitCode)
       throw Object.assign(
@@ -1567,7 +1577,7 @@ export class Tasks {
     try {
       return await engine.call("command/exec", {
         processId,
-        command: [process.env.SHELL ?? "/bin/sh", "-c", command],
+        command: shellCommand(command),
         cwd,
         permissionProfile: permissions,
         timeoutMs,

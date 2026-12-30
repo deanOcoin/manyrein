@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ambiguousName } from "./reach.mjs";
 import { parseJson } from "./tuning.mjs";
 
 const MAX_SCRIPT = 12_000;
@@ -165,7 +166,7 @@ export async function reviewCommand({ command, cwd, folder, engagement, model, a
 
 /**
  * Whether a patch only touches files inside the task's own folder, and none that the sandbox
- * keeps read-only there. On a Mac, .GIT and .git are the same folder.
+ * keeps read-only there. On Windows and Mac, .GIT and .git are the same folder.
  */
 export const staysInside = (cwd, changes) =>
   changes.length > 0 &&
@@ -174,6 +175,9 @@ export const staysInside = (cwd, changes) =>
     .every((file) => {
       const inside = path.relative(cwd, path.resolve(cwd, file));
       return (
-        inside && !/^\.\.(?:\/|$)|^\.(?:git|codex|agents)(?:\/|$)/i.test(inside) && !path.isAbsolute(inside)
+        inside &&
+        !path.isAbsolute(inside) &&
+        !ambiguousName(inside) &&
+        !/^\.(?:\.|git|codex|agents)$/i.test(inside.split(path.sep)[0])
       );
     });

@@ -15,7 +15,7 @@ import { Origin } from "./flow-inspector.mjs";
 import { OWN } from "./flow-presets.mjs";
 import { KINDS } from "./flow-rules.mjs";
 import { lineOf } from "./flow-view.mjs";
-import { pickFolder, saveFile } from "./native.mjs";
+import { desktop, pickFolder, saveFile } from "./native.mjs";
 import { toolOf } from "./results.mjs";
 import { SetupButtons } from "./setups.mjs";
 import { api, attempt, removeFlow, set, state, toast, useDraft } from "./store.mjs";
@@ -136,7 +136,10 @@ export function StartPage() {
   const work = useWork(options, change);
   const isGraph = state.view === "graph";
   const ready = state.account || state.hosts.some((host) => host.usable);
-  const where = html`<${Where} options=${options} change=${change} info=${info} />`;
+  const where = html`
+    ${(state.needsSandbox || state.needsGit) && html`<${WindowsSetup} />`}
+    <${Where} options=${options} change=${change} info=${info} />
+  `;
   const composer = html`<${Composer} options=${options} change=${change} text=${text} setText=${setText} />`;
   return html`
     <div class=${`work ${isGraph ? "as-graph" : ""}`}>
@@ -363,6 +366,32 @@ const NoKey = () => html`
   </p>
 `;
 
+function WindowsSetup() {
+  const [busy, setBusy] = useState(false);
+  const setup = async () => {
+    setBusy(true);
+    if (await attempt("setupSandbox")) toast("The sandbox is ready.");
+    setBusy(false);
+  };
+  if (state.needsGit) return html`
+    <p class="notice needs">
+      Manyrein needs Git for Windows for checkpoints and Undo. Install it and reopen Manyrein.
+      <a href="https://git-scm.com/downloads/win" class="button push" target="_blank" rel="noopener"
+        ...${tip("getGit")}>Get Git</a>
+    </p>
+  `;
+  return html`
+    <div class="notice needs">
+      <${Icon} name="shield" />
+      <span>Before the first task, Codex needs an administrator to set up the Windows sandbox.
+        It adds local accounts and firewall rules to limit what commands can change and reach.</span>
+      <button type="button" class="button push" disabled=${busy} onClick=${setup} ...${tip("setupSandbox")}>
+        ${busy ? "Setting up…" : "Set up sandbox"}
+      </button>
+    </div>
+  `;
+}
+
 function FolderPicker({ cwd, change, missing }) {
   const pick = async () => {
     const folder = await pickFolder();
@@ -375,7 +404,7 @@ function FolderPicker({ cwd, change, missing }) {
       <${TextField}
         list="recent-folders"
         class="mono"
-        placeholder="/path/to/your/project"
+        placeholder=${state.windows ? "C:\\Projects\\my-app" : "/path/to/your/project"}
         aria-label="Project folder"
         aria-invalid=${missing}
         value=${cwd}
@@ -385,7 +414,7 @@ function FolderPicker({ cwd, change, missing }) {
         ${recent.map((folder) => html`<option key=${folder} value=${folder} />`)}
       </datalist>
     </label>
-    <button type="button" class="button" onClick=${pick} ...${tip("folder")}>Choose…</button>
+    ${(!state.windows || desktop) && html`<button type="button" class="button" onClick=${pick} ...${tip("folder")}>Choose…</button>`}
     ${missing && html`<span class="chip bad">No such folder</span>`}
   `;
 }

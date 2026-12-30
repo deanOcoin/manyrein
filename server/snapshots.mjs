@@ -2,10 +2,11 @@
 // folder. The user's repository, index and branches are never touched, and folders that are
 // not git repositories work just the same.
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { gitForWindows } from "./git.mjs";
 
 const run = promisify(execFile);
 const TIMEOUT = 60_000;
@@ -13,18 +14,24 @@ const SKIP = ["node_modules", ".venv", "venv", ".next", "__pycache__", ".git", "
 
 const DAY = 86_400;
 const KEEP_DAYS = 30;
-/**
- * Deletes old checkpoints and frees their space. Runs inside a store. Objects newer than an
- * hour are kept, because a request may be writing them right now.
- */
-const TIDY = `
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-old=$(($(date +%s) - ${KEEP_DAYS * DAY}))
-git --git-dir=. for-each-ref --format='%(committerdate:unix) %(refname)' refs/checkpoints |
-  while read -r at ref; do if [ "$at" -lt "$old" ]; then echo "delete $ref"; fi; done |
-  git --git-dir=. -c core.hooksPath=/dev/null update-ref --stdin
-git --git-dir=. -c gc.autoDetach=false -c core.hooksPath=/dev/null gc --quiet --prune=1.hour.ago
-touch tidied`;
+const git = process.platform === "win32" ? gitForWindows()?.git : "git";
+
+/** git can write right through a Windows junction that has replaced a folder. */
+function checkLinks(cwd, names) {
+  const checked = new Set();
+  for (const name of names.split("\0").filter(Boolean)) {
+    let file = cwd;
+    for (const part of name.split("/")) {
+      file = path.join(file, part);
+      if (checked.has(file)) continue;
+      const info = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (!info) break;
+      if (info.isSymbolicLink() || (info.isFile() && info.nlink > 1))
+        throw new Error(`"${name}" goes through a link. Move the link first.`);
+      checked.add(file);
+    }
+  }
+}
 
 /** Path of the git store for one folder. */
 export const storeOf = (dir, cwd) =>
@@ -58,10 +65,12 @@ export class Snapshots {
     return this.#run(await this.#store(cwd), cwd, args);
   }
 
-  async #run(store, cwd, args, { input = "", env } = {}) {
-    const job = run("git", [`--git-dir=${store}`, `--work-tree=${cwd}`, ...args], {
+  async #run(store, cwd, args, { input = "", env, timeout = TIMEOUT } = {}) {
+    if (!git) throw new Error("git is not installed");
+    const job = run(git, [`--git-dir=${store}`, `--work-tree=${cwd}`, ...args], {
       cwd,
-      timeout: TIMEOUT,
+      windowsHide: true,
+      timeout,
       maxBuffer: 256 * 1024 * 1024,
       env: { ...this.#env, ...env },
     });
@@ -73,6 +82,43 @@ export class Snapshots {
         : error;
     });
     return stdout;
+  }
+
+  /**
+   * git ls-files walks right through Windows junctions, even into another project.
+   * Give git only regular files and let it decide which ones .gitignore leaves out.
+   */
+  async #windowsFiles(cwd, store, output, ignored, links) {
+    const files = [];
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(path.join(cwd, dir), { withFileTypes: true })) {
+        const name = dir + entry.name;
+        if (entry.isDirectory()) {
+          if (SKIP.includes(entry.name.toLowerCase()) || output.includes("/" + name))
+            ignored.push(name + "/");
+          else walk(name + "/");
+        } else if (
+          entry.isFile() &&
+          fs.lstatSync(path.join(cwd, name), { throwIfNoEntry: false })?.nlink === 1
+        ) {
+          files.push(name);
+        } else {
+          links.add(name);
+          ignored.push(name);
+        }
+      }
+    };
+    walk("");
+    if (!files.length) return [];
+    const left = await this.#run(store, cwd, ["check-ignore", "--no-index", "-z", "--stdin"], {
+      input: files.join("\0") + "\0",
+    }).catch((error) => {
+      if (error.code === 1) return ""; // nothing ignored
+      throw error;
+    });
+    const skip = new Set(left.split("\0").filter(Boolean));
+    for (const name of skip) ignored.push(name);
+    return files.filter((name) => !skip.has(name));
   }
 
   /**
@@ -104,10 +150,15 @@ export class Snapshots {
       const files = [];
       for (const name of await names()) {
         if (name.endsWith("/")) files.push(...(await list(path.join(dir, name), at + name)));
-        else if (!isHidden(at + name)) files.push(at + name);
+        else files.push(at + name);
       }
       return files;
     };
+    const links = new Set();
+    const found =
+      process.platform === "win32"
+        ? await this.#windowsFiles(cwd, store, output, ignored, links)
+        : await list(cwd);
     const known = (await this.#git(cwd, "ls-files", "-z")).split("\0").filter(Boolean);
     // git refuses files whose parent folder has been replaced by a symlink.
     const folders = new Map([[".", true]]);
@@ -120,13 +171,13 @@ export class Snapshots {
         );
       return folders.get(dir);
     };
-    const stays = (name) => isFolder(path.dirname(name)) && !isHidden(name);
+    const stays = (name) => isFolder(path.dirname(name)) && !links.has(name) && !isHidden(name);
     const [kept, gone] = [known.filter(stays), known.filter((name) => !stays(name))];
     if (gone.length)
       await this.#run(store, cwd, ["update-index", "-z", "--force-remove", "--stdin"], {
         input: gone.join("\0"),
       });
-    const files = new Set([...kept, ...(await list(cwd))]);
+    const files = new Set([...kept, ...found.filter((name) => !isHidden(name))]);
     for (;;) {
       try {
         await this.#run(store, cwd, ["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], {
@@ -147,7 +198,8 @@ export class Snapshots {
     if (!this.#ready.has(cwd)) {
       const store = storeOf(this.#dir, cwd);
       const create = async () => {
-        await run("git", ["init", "--quiet", "--bare", store], { env: this.#env });
+        if (!git) throw new Error("git is not installed");
+        await run(git, ["init", "--quiet", "--bare", store], { env: this.#env, windowsHide: true });
         // Keep the exact bytes, whatever line endings the project configures for git.
         fs.writeFileSync(
           path.join(store, "info/attributes"),
@@ -155,9 +207,30 @@ export class Snapshots {
         );
         return store;
       };
-      this.#ready.set(cwd, fs.existsSync(store) ? Promise.resolve(store) : create());
+      this.#ready.set(cwd, fs.existsSync(path.join(store, "HEAD")) ? Promise.resolve(store) : create());
     }
     return this.#ready.get(cwd);
+  }
+
+  /** Keep recent objects too, because a request may be writing them right now. */
+  async tidy(store) {
+    const old = Math.floor(Date.now() / 1000) - KEEP_DAYS * DAY;
+    const refs = await this.#run(store, store, [
+      "for-each-ref",
+      "--format=%(committerdate:unix) %(refname)",
+      "refs/checkpoints",
+    ]);
+    const input = refs
+      .split("\n")
+      .map((line) => line.split(" "))
+      .filter(([at, ref]) => ref && Number(at) < old)
+      .map(([, ref]) => `delete ${ref}\n`)
+      .join("");
+    if (input) await this.#run(store, store, ["update-ref", "--stdin"], { input });
+    await this.#run(store, store, ["-c", "gc.autoDetach=false", "gc", "--quiet", "--prune=1.hour.ago"], {
+      timeout: 600_000,
+    });
+    fs.writeFileSync(path.join(store, "tidied"), "");
   }
 
   /**
@@ -200,6 +273,8 @@ export class Snapshots {
       before,
       after,
     );
+    if (process.platform === "win32")
+      checkLinks(cwd, await this.diff(from, before, after, "--name-only", "--no-renames", "-z"));
     await this.#git(cwd, "apply", "--whitespace=nowarn", patch);
   }
 
@@ -210,8 +285,12 @@ export class Snapshots {
    */
   async restore(cwd, id, only) {
     await this.#stage(cwd, id);
-    if (!only) return void (await this.#git(cwd, "read-tree", "-u", "--reset", id));
-    const known = await this.#git(cwd, "diff", "--name-only", "--no-renames", "--cached", "-z", id);
+    const changed = () => this.#git(cwd, "diff", "--name-only", "--no-renames", "--cached", "-z", id);
+    if (!only) {
+      if (process.platform === "win32") checkLinks(cwd, await changed());
+      return void (await this.#git(cwd, "read-tree", "-u", "--reset", id));
+    }
+    const known = await changed();
     const wanted = new Set(only.filter((entry) => typeof entry === "string"));
     for (const pair of only.filter(Array.isArray))
       for (const name of (await this.diff(cwd, ...pair, "--name-only", "--no-renames", "-z")).split("\0"))
@@ -221,6 +300,7 @@ export class Snapshots {
       .filter((name) => wanted.has(name))
       .join("\0");
     if (!input) return;
+    if (process.platform === "win32") checkLinks(cwd, input);
     await this.#run(
       await this.#store(cwd),
       cwd,
@@ -244,12 +324,22 @@ export class Snapshots {
 export function walledSnapshots(dir, exec) {
   const job =
     (method, options = () => undefined) =>
-    (cwd, ...args) =>
-      exec(
-        cwd,
-        [process.execPath, import.meta.filename, dir, method, JSON.stringify([cwd, ...args])],
-        options(...args),
-      );
+    async (cwd, ...args) => {
+      // Windows can only give the sandbox write access to a folder that already exists.
+      if (method === "take" && process.platform === "win32")
+        fs.mkdirSync(storeOf(dir, cwd), { recursive: true });
+      const command = [process.execPath, import.meta.filename, dir, method, JSON.stringify([cwd, ...args])];
+      if (method !== "diff" || process.platform !== "win32") return exec(cwd, command, options(...args));
+      // The Windows sandbox cuts off long output. Keep the whole diff in the checkpoint
+      // folder, where the project cannot change it.
+      const file = path.join(storeOf(dir, cwd), `diff-${randomUUID()}`);
+      try {
+        await exec(cwd, [...command, file], options(...args));
+        return fs.readFileSync(file, "utf8");
+      } finally {
+        fs.rmSync(file, { force: true });
+      }
+    };
   // Two tasks can share a folder, but git allows only one index change at a time.
   const busy = new Map(); // folder -> promise of the last change
   const oneByOne =
@@ -268,8 +358,13 @@ export function walledSnapshots(dir, exec) {
     for (const name of fs.readdirSync(dir).filter((entry) => entry.endsWith(".git"))) {
       const store = path.join(dir, name);
       const last = fs.statSync(path.join(store, "tidied"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
-      if (Date.now() - last > 7 * DAY * 1000)
-        await exec(store, ["/bin/sh", "-c", TIDY], { timeoutMs: 600_000 }).catch(() => {}); // try again next time
+      if (Date.now() - last <= 7 * DAY * 1000) continue;
+      // Windows protects git's files in the project folder. Start in an empty folder
+      // and give the helper write access to this one store.
+      const cwd = process.platform === "win32" ? path.join(dir, "empty") : store;
+      if (cwd !== store) fs.mkdirSync(cwd, { recursive: true });
+      const command = [process.execPath, import.meta.filename, dir, "tidy", JSON.stringify([store])];
+      await exec(cwd, command, { timeoutMs: 600_000, write: [store] }).catch(() => {}); // try again next time
     }
   };
   const transfer = job("transfer", (from) => ({ read: [path.dirname(from), storeOf(dir, from)] }));
@@ -283,9 +378,11 @@ export function walledSnapshots(dir, exec) {
 }
 
 if (process.argv[1] === import.meta.filename) {
-  const [dir, method, args] = process.argv.slice(2);
+  const [dir, method, args, file] = process.argv.slice(2);
   try {
-    process.stdout.write((await new Snapshots(dir)[method](...JSON.parse(args))) ?? "");
+    const output = (await new Snapshots(dir)[method](...JSON.parse(args))) ?? "";
+    if (file) fs.writeFileSync(file, output, { flag: "wx" });
+    else process.stdout.write(output);
   } catch (error) {
     process.stderr.write(error.stderr || error.message);
     process.exitCode = 1;

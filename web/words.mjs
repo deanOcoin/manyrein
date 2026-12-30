@@ -2,6 +2,8 @@
 // short sentences that a newcomer understands.
 export const WORDS = {
   // Frame
+  getGit: ["Get Git for Windows", "Opens the download page. Manyrein uses git to remember how your files looked before each request."],
+  setupSandbox: ["Set up the Windows sandbox", "Windows asks for permission once. If you cancel, you can come back here and try again."],
   newTask: [
     "New task",
     "Start fresh work in any folder. Each task keeps its own conversation, models, limits and costs.",

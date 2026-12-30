@@ -25,12 +25,14 @@ import { shellEnv } from "./shell-env.mjs";
 import { wire } from "./wire.mjs";
 
 const isMac = process.platform === "darwin";
+const isWindows = process.platform === "win32";
 const NAME = "Manyrein";
 const dataDir = process.env.MANYREIN_HOME ?? path.join(os.homedir(), ".manyrein");
 const stateFile = path.join(dataDir, "window.json");
 const SETUP = "manyrein"; // file extension of a saved setup
 
 app.setName(NAME);
+if (isWindows) app.setAppUserModelId("app.manyrein.desktop");
 if (process.env.MANYREIN_HOME) app.setPath("userData", path.join(dataDir, "window")); // keeps a second copy for tests separate
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
@@ -38,7 +40,6 @@ let window;
 let origin; // of the page, set once the server is up
 let server; // { call, close }
 let browser; // the one for the models, see browse.mjs
-let wantsToQuit = false;
 let isLeaving = false;
 let busy = { running: 0, waiting: 0 };
 let awake;
@@ -80,7 +81,7 @@ function openWindow() {
     minHeight: 480,
     title: NAME,
     show: false,
-    // Translucent sidebar, as in other Mac apps.
+    // On Windows the title bar sits above the menu and leaves the whole page to the app.
     ...(isMac
       ? {
           titleBarStyle: "hiddenInset",
@@ -88,7 +89,7 @@ function openWindow() {
           vibrancy: "sidebar",
           visualEffectState: "followWindow",
         }
-      : {
+      : !isWindows && {
           titleBarStyle: "hidden",
           titleBarOverlay: {
             height: 50,
@@ -117,12 +118,14 @@ function openWindow() {
   };
   for (const change of ["resized", "moved", "maximize", "unmaximize"]) window.on(change, remember);
   window.on("close", (event) => {
-    // On a Mac, closing the window only hides it. The app and its tasks keep running.
-    if (!isMac || wantsToQuit) return;
+    if (isLeaving) return;
     event.preventDefault();
+    // Ask about running tasks while the window is still there. On a Mac it only hides.
+    if (!isMac) return app.quit();
     if (window.isFullScreen()) window.once("leave-full-screen", () => window.hide()).setFullScreen(false);
     else window.hide();
   });
+  window.on("closed", () => (window = undefined));
   // Links open in the default browser. This window only ever shows the app.
   const outside = (url) => /^(?:https?|mailto):/i.test(url) && shell.openExternal(url);
   page.setWindowOpenHandler(({ url }) => (outside(url), { action: "deny" }));
@@ -247,6 +250,7 @@ async function open() {
 }
 
 function giveUp(error) {
+  if (isLeaving) return;
   dialog.showErrorBox(`${NAME} could not start`, error.message);
   isLeaving = true;
   app.quit();
@@ -372,7 +376,7 @@ listen("ready", () => {
 });
 listen("busy", (state) => {
   busy = { running: Number(state?.running) || 0, waiting: Number(state?.waiting) || 0 };
-  app.setBadgeCount(busy.waiting);
+  if (!isWindows) app.setBadgeCount(busy.waiting);
   // Keep the computer awake while tasks are running.
   if (busy.running && awake === undefined) awake = powerSaveBlocker.start("prevent-app-suspension");
   if (!busy.running && awake !== undefined) (powerSaveBlocker.stop(awake), (awake = undefined));
@@ -395,7 +399,7 @@ const placesIn = (args) =>
         !arg.startsWith("-") &&
         path.isAbsolute(arg) &&
         fs.existsSync(arg) &&
-        (arg.endsWith(`.${SETUP}`) || fs.statSync(arg).isDirectory()) &&
+        (arg.toLowerCase().endsWith(`.${SETUP}`) || fs.statSync(arg).isDirectory()) &&
         !app.getAppPath().startsWith(arg),
     );
 
@@ -492,7 +496,6 @@ app.on("open-file", (event, place) => {
 app.on("activate", show);
 app.on("window-all-closed", () => isMac || app.quit());
 app.on("before-quit", (event) => {
-  wantsToQuit = true;
   if (isLeaving) return;
   event.preventDefault();
   if (busy.running) {
@@ -505,7 +508,7 @@ app.on("before-quit", (event) => {
       defaultId: 0,
       cancelId: 0,
     });
-    if (choice === 0) return void (wantsToQuit = false);
+    if (choice === 0) return;
   }
   isLeaving = true;
   // The server stops its engine and commands first. If it does not answer in time, quit

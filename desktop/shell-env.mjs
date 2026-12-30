@@ -1,4 +1,4 @@
-// An app opened with a double-click does not get the environment of your shell, such as the
+// On a Mac an app opened with a double-click does not get the environment of your shell, such as the
 // PATH to your tools and the API keys of model hosts.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -8,7 +8,8 @@ const PATIENCE = 6000; // ms; some shells load a lot
 
 /** -> the variables of a login shell, or {} if it does not answer in time */
 export function shellEnv() {
-  if (process.platform === "win32") return Promise.resolve({}); // on Windows every program gets the same ones
+  // Windows gives the app the keys. The server starts without them and gets them in a message.
+  if (process.platform === "win32") return Promise.resolve({ ...process.env });
   const shell = process.env.SHELL || os.userInfo().shell || "/bin/zsh";
   const mark = randomUUID(); // startup files may print things too
   return new Promise((resolve) => {

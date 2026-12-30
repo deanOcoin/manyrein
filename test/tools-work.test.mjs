@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { checkClaims } from "../server/claims.mjs";
+import { LanguageServers } from "../server/lsp.mjs";
 import { condense, detectChecks, detectTests } from "../server/tools/work-output.mjs";
 import { applyEdits, shortDiff } from "../server/tools/work.mjs";
 import { Folder } from "../server/reach.mjs";
@@ -60,6 +61,7 @@ test("edits are exact, all or nothing, and a miss shows the closest place", asyn
   });
   const read = (name) => fs.readFileSync(path.join(cwd, name), "utf8");
   fs.chmodSync(path.join(cwd, "a.js"), 0o755);
+  const mode = fs.statSync(path.join(cwd, "a.js")).mode;
   const said = await use("edit_file", {
     file: "a.js",
     edits: [
@@ -69,7 +71,7 @@ test("edits are exact, all or nothing, and a miss shows the closest place", asyn
   });
   assert.match(said, /^Changed a\.js in 2 places\.[\s\S]*-2: {3}return a - b;\n\+2: {3}return a \+ b;/);
   assert.ok(read("a.js").includes("$1: 1"), "a dollar sign is only a dollar sign");
-  assert.equal(fs.statSync(path.join(cwd, "a.js")).mode & 0o777, 0o755);
+  assert.equal(fs.statSync(path.join(cwd, "a.js")).mode, mode);
   const before = read("a.js");
   await assert.rejects(
     use("edit_file", {
@@ -135,6 +137,78 @@ test("nothing is written outside the folder, through a link, into git or into a 
   assert.equal(fs.readFileSync(path.join(cwd, "a.txt"), "utf8"), "b");
 });
 
+// Stands in for typescript-language-server. The second rename asks to change a
+// protected file too. Neither change may be applied.
+function exampleServer() {
+  const answer = (body) => {
+    const text = JSON.stringify({ jsonrpc: "2.0", ...body });
+    process.stdout.write(`Content-Length: ${Buffer.byteLength(text)}\r\n\r\n${text}`);
+  };
+  let buffer = Buffer.alloc(0);
+  process.stdin.on("data", (bytes) => {
+    buffer = Buffer.concat([buffer, bytes]);
+    while (buffer.includes("\r\n\r\n")) {
+      const start = buffer.indexOf("\r\n\r\n") + 4;
+      const size = Number(
+        buffer
+          .subarray(0, start)
+          .toString()
+          .match(/Content-Length: (\d+)/)[1],
+      );
+      if (buffer.length < start + size) return;
+      const { id, method, params } = JSON.parse(buffer.subarray(start, start + size));
+      buffer = buffer.subarray(start + size);
+      const uri = params.textDocument?.uri;
+      if (method === "initialize") answer({ id, result: { capabilities: {} } });
+      if (method === "textDocument/didOpen")
+        answer({ method: "textDocument/publishDiagnostics", params: { uri, diagnostics: [] } });
+      if (method === "textDocument/hover") answer({ id, result: { contents: "adds two numbers" } });
+      if (method === "textDocument/rename") {
+        const range = {
+          start: params.position,
+          end: { ...params.position, character: params.position.character + 3 },
+        };
+        const changes = { [uri]: [{ range, newText: params.newName }] };
+        if (params.newName === "bad") changes[new URL(".git/config", uri).href] = changes[uri];
+        answer({ id, result: { changes } });
+      }
+    }
+  });
+}
+
+test(
+  "on Windows a language server runs with Look and its changes are checked",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const file = "a file's name.js";
+    const { app, use, cwd } = await toolBench(t, {
+      [file]: CODE,
+      ".git/config": "[core]\n",
+      "node_modules/.bin/typescript-language-server": "#!/bin/sh\nexec node example.cjs\n",
+      "example.cjs": `(${exampleServer})();`,
+    });
+    const run = app.tasks.exec;
+    app.tasks.exec = (task, script, options) => {
+      assert.equal(options.access, "look");
+      assert.equal(options.cwd, cwd);
+      return run(task, script, options);
+    };
+    app.languages = new LanguageServers(app);
+    const describe = () => use("code_intel", { file, action: "describe", symbol: "add" });
+    const rename = (new_name) => use("rename_symbol", { file, symbol: "add", new_name });
+    assert.equal(await describe(), "adds two numbers");
+    assert.match(await use("code_intel", { file, action: "problems" }), /No problems/);
+    await rename("sum");
+    const changed = CODE.replace("add", "sum");
+    assert.equal(fs.readFileSync(path.join(cwd, file), "utf8"), changed);
+    await assert.rejects(rename("bad"), /protected/);
+    assert.equal(fs.readFileSync(path.join(cwd, file), "utf8"), changed);
+    assert.equal(fs.readFileSync(path.join(cwd, ".git/config"), "utf8"), "[core]\n");
+    app.tasks.exec = async () => ({ exitCode: 0, stdout: "{" });
+    await assert.rejects(describe(), /cut short/);
+  },
+);
+
 test("a small diff shows small edits, not one big block", () => {
   const before = Array.from({ length: 40 }, (_, i) => `line ${i}`);
   const after = before.with(3, "changed").toSpliced(20, 1).toSpliced(30, 0, "added");
@@ -185,7 +259,12 @@ test("the usual commands of a project are found", async (t) => {
   const at = (name) => new Folder(path.join(cwd, name));
   assert.deepEqual(
     ["js", "rust", "py", "none"].map((name) => detectTests(at(name))),
-    ["pnpm test", "cargo test", "python3 -m pytest -q", undefined],
+    [
+      "pnpm test",
+      "cargo test",
+      process.platform === "win32" ? "python -m pytest -q" : "python3 -m pytest -q",
+      undefined,
+    ],
   );
   assert.deepEqual(
     detectChecks(at("py"), ["a.py"]).map(({ name }) => name),
@@ -225,7 +304,8 @@ test("tests and checks run for real, and a claim about them is proven by it", as
 });
 
 test("one look at a repository, and at one commit", async (t) => {
-  const { use, cwd } = await toolBench(t, { "a.txt": "one\n" });
+  const { use, cwd, root } = await toolBench(t, { "a.txt": "one\n" });
+  execFileSync("git", ["init", "-q"], { cwd: root }); // a repository above the project is off limits
   assert.match(await use("git_overview", {}), /not a git repository/);
   const git = (...args) =>
     execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], {

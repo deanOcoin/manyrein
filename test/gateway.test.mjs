@@ -5,9 +5,8 @@ import { SecretShield } from "../server/guards.mjs";
 import { engineModel } from "../server/engine-home.mjs";
 import { ChatStream, toUsage } from "../server/translate.mjs";
 import { repairArguments } from "../server/tuning.mjs";
-import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
+import { call, live, mockHost, say, testApp } from "./helpers.mjs";
 
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const EXEC = {
   type: "function",
   name: "exec_command",

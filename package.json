@@ -1,6 +1,6 @@
 {
   "name": "manyrein",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Runs the Codex agent engine with any model, for coding and pentesting",
   "license": "Apache-2.0",
@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node start.mjs",
-    "test": "node --test --test-concurrency=3 --test-timeout=120000 \"test/*.test.mjs\"",
+    "test": "node test/run.mjs",
     "format": "npx prettier@3.10.3 --write \"{server,desktop,test}/**/*.{mjs,cjs,js}\" \"web/*.css\" start.mjs"
   },
   "repository": {
