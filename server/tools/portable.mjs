@@ -5,6 +5,7 @@ import { conversions, inspectCertificate, inspectFlask } from "./portable-data.m
 import inventory from "./portable-packages.mjs";
 import severity from "./portable-score.mjs";
 import explanation from "./portable-weakness.mjs";
+import threatModel from "./threat-model.mjs";
 
 const inspectToken = {
   id: "inspect_token",
@@ -63,6 +64,14 @@ export default [
     about: "Explains a weakness by name or CWE number and how to fix it. Works offline.",
     when: () => "needed",
     tools: [explanation],
+  },
+  {
+    id: "guides",
+    name: "Security know-how",
+    icon: "flag",
+    about: "Questions to ask about the design of a system before you build it. Works offline.",
+    when: () => "needed",
+    tools: [threatModel],
   },
   {
     id: "report",

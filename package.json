@@ -1,6 +1,6 @@
 {
   "name": "manyrein",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "Runs the Codex agent engine with any model, for coding and security reviews",
   "license": "Apache-2.0",

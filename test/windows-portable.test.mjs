@@ -6,7 +6,7 @@ import { deflateSync } from "node:zlib";
 import packs from "../server/tools/portable.mjs";
 import { toolBench } from "./helpers.mjs";
 
-test("every local tool in the four packs works with its own sample", async (t) => {
+test("every local tool in the specialist packs works with its own sample", async (t) => {
   const { app } = await toolBench(t, {}, { packs });
   const cwd = path.join(import.meta.dirname, "../server/samples");
   for (const { tools } of packs) {
@@ -17,6 +17,47 @@ test("every local tool in the four packs works with its own sample", async (t) =
       assert.ok(ok, `${id}: ${why}`);
     }
   }
+});
+
+test("a design review needs no folder, model, key or connection", async (t) => {
+  const { app } = await toolBench(t, {}, { packs });
+  const id = "plan_threats";
+  const pack = app.tools.view().find((pack) => pack.id === "guides");
+  const tool = pack.tools.find((tool) => tool.id === id);
+  assert.equal(tool.engagement, false);
+  assert.equal(tool.reach, "none");
+  assert.deepEqual(tool.required, ["system"]);
+  assert.equal(app.tools.modeOf(app.tools.get(id), { access: "look" }), "needed");
+  assert.equal(app.tools.modeOf(app.tools.get(id), { packs: { guides: "off" } }), "off");
+  const { text } = await app.tools.tryOut(id, { system: "  An Electron\r\n  app for notes  " }, {});
+  assert.match(text, /^Threat model for: An Electron app for notes\n/);
+  assert.match(text, /Understood as: desktop program\./);
+  assert.match(text, /Are updates signed and checked\?/);
+  assert.doesNotMatch(text, /refund or invoice/);
+  await assert.rejects(app.tools.tryOut(id, {}, {}), /system/);
+});
+
+test("the questions follow the parts of the design, even when it has no name for one of them", async (t) => {
+  const { use } = await toolBench(t, {}, { packs });
+  const unknown = await use("plan_threats", { system: "A notebook" });
+  assert.match(unknown, /general questions/);
+  const known = await use("plan_threats", {
+    system: "Web, API, Android, desktop, cloud, AI, sensors, payments and several customers",
+  });
+  assert.match(
+    known,
+    /web application, API, mobile app, desktop program, cloud environment, AI application, device or IoT, payments, several customers in one system/,
+  );
+  for (const text of [known, unknown])
+    for (const topic of [
+      "Spoofing",
+      "Tampering",
+      "Repudiation",
+      "Information disclosure",
+      "Denial of service",
+      "Elevation of privilege",
+    ])
+      assert.equal(text.split("\n").filter((line) => line.startsWith(topic + ":")).length, 1);
 });
 
 test("a weakness can be looked up by number and by its usual name", async (t) => {

@@ -201,3 +201,23 @@ export function threatQuestions(system) {
     "Do not forget what lies outside of the code: people who can be fooled, suppliers, lost devices, and mistakes by administrators.",
   ].join("\n\n");
 }
+
+// The same questions work offline on both systems.
+export default {
+  id: "plan_threats",
+  name: "Plan against threats",
+  about:
+    "Asks the right questions about a system you describe, so that weak points are found on paper before anybody writes or attacks code.",
+  description:
+    "Get the questions of a threat model (STRIDE) for a described system: web application, API, mobile app, desktop program, cloud, AI agent, device, payments, several customers. You answer them yourself and end with a ranked table. Good before building something new or at the start of a review.",
+  input: {
+    system: { type: "string", description: "What it does, its parts, who uses it, which data it holds" },
+  },
+  required: ["system"],
+  reach: "none",
+  rare: true,
+  sample: { system: "A web shop with a REST API, a mobile app and card payments" },
+  expect:
+    /Understood as: web application, API, mobile app, payments[\s\S]*Spoofing[\s\S]*Elevation of privilege/,
+  run: ({ system }) => threatQuestions(String(system).replace(/\s+/g, " ").trim().slice(0, 1500)),
+};

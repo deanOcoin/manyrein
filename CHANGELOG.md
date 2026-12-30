@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0 for Windows (2026-12-30)
+
+- **Plan against threats** asks the same questions as on the Mac. Describe what you want to build
+  under **Tools > Security know-how**. It works offline, even before you have a project folder.
+
+## 1.3.0 for Windows (2026-12-30)
+
+- Keep your own findings together by project. Give the app a CWE number or a CVSS 4.0 vector
+  and it looks up the name or works out the score.
+- Save a Markdown report with everything in it, or a SARIF file with just the open findings.
+- The app now recognizes a test run inside PowerShell when it checks what a model said.
+
 ## 1.2.0 for Windows (2026-12-29)
 
 - Models can use other programs on Windows. The floating Stop button and Ctrl+Shift+F12 stop them.
