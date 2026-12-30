@@ -61,6 +61,19 @@ test("a private file stays private under another spelling", windows, async (t) =
   assert.throws(() => folder.text("another name"), /hard link/);
 });
 
+test("the project and a private path can have different names for the same folder", windows, (t) => {
+  const cwd = project(t);
+  const alias = path.join(cwd, "alias");
+  const real = path.join(cwd, "long folder name");
+  fs.mkdirSync(real);
+  fs.symlinkSync(real, alias, "junction");
+  fs.writeFileSync(path.join(real, "private"), "keep");
+  const folder = new Folder(real, { denied: ["private", "new"].map((name) => path.join(alias, name)) });
+  assert.throws(() => folder.text("private"), No);
+  assert.throws(() => folder.write("new/file", "changed"), No);
+  assert.equal(fs.existsSync(path.join(real, "new")), false);
+});
+
 test("copies, checkpoints and Undo stay out of junctions", windows, async (t) => {
   const root = project(t);
   const cwd = path.join(root, "project");

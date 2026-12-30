@@ -80,7 +80,7 @@ edited yourself in the meantime and offers them separately.
 ### Windows app
 
 1. Install [Git for Windows](https://git-scm.com/downloads/win) if you do not have it yet.
-2. Download [`Manyrein-1.1.1-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/tag/v1.1.1-windows).
+2. Download [`Manyrein-1.1.2-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/tag/v1.1.2-windows).
    Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
 3. The first start downloads the Codex engine (167 MB) and checks it. If **Set up sandbox** appears,
    click it before the first task. Windows asks for an administrator once.
@@ -88,7 +88,7 @@ edited yourself in the meantime and offers them separately.
 The app is unsigned. To check the download, compare this in PowerShell with the SHA-256 in the release notes.
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Manyrein-1.1.1-windows-x64.zip"
+Get-FileHash "$HOME\Downloads\Manyrein-1.1.2-windows-x64.zip"
 ```
 
 The Windows app has the coding and research presets, the graph editor and six packs of tools.

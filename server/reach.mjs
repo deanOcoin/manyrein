@@ -74,6 +74,23 @@ export const sameName = (a, b) => fold(a) === fold(b);
 const expand = (place) => path.normalize(place.replace(/^~(?=\/)/, () => homedir()));
 const isIn = (place, dir) => place === dir || place.startsWith(dir + path.sep);
 
+// Windows can give us a short name like RUNNER~1 in a path. The project uses the
+// long name, so keep both spellings of every private path, even one still to be made.
+function privateNames(file) {
+  if (process.platform !== "win32") return [file];
+  let dir = file;
+  while (!fs.existsSync(dir)) {
+    const parent = path.dirname(dir);
+    if (parent === dir) return [file];
+    dir = parent;
+  }
+  try {
+    return [file, path.join(fs.realpathSync.native(dir), path.relative(dir, file))];
+  } catch {
+    return [file];
+  }
+}
+
 // Windows drops trailing dots and spaces, and a colon can name a second stream of a file.
 export const ambiguousName = (relative) =>
   process.platform === "win32" &&
@@ -88,7 +105,7 @@ export class Folder {
 
   constructor(root, { denied = [] } = {}) {
     this.root = fs.realpathSync.native(root);
-    this.#denied = [...PRIVATE_PATHS, ...denied].map(expand).map(fold);
+    this.#denied = [...new Set([...PRIVATE_PATHS, ...denied].map(expand).flatMap(privateNames).map(fold))];
   }
 
   #private(file) {
