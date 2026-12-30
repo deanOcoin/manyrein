@@ -73,8 +73,9 @@ without image input. You can save several actions as a shortcut. The app asks be
 program unless you chose *Bypass permissions*. The floating Stop button and **Ctrl+Shift+F12**
 stop desktop control.
 
-**Spending caps per task.** You see the estimated price before a step and the real one after it. When a
-task gets close to its cap, it pauses, asks, and continues from there.
+**Spending caps per task.** If the model has a listed price, you can set a limit in dollars. When
+there is too little left for another answer, the task pauses and asks you. If the host leaves out
+the token count, Manyrein works out the cost from the length of the text and marks it *Estimate*.
 
 **Undo.** Each request starts with a checkpoint of the files and the conversation. Undo skips files you
 edited yourself in the meantime and offers them separately.
@@ -144,15 +145,16 @@ The zip is in `desktop/out`.
    balance for about 600 models, including web search and pictures. OpenRouter, OpenAI,
    Audn.ai, Moonshot, DeepSeek, xAI, Mistral and others work too, and so do Ollama and LM Studio on
    your own computer. Keys in your shell, such as `OPENROUTER_API_KEY`, are found by themselves.
-2. **Choose a folder** and write what should be done. Pick a model, or take one of the suggestions,
-   which are worked out from today's prices and scores.
+2. **Choose a folder** and write what should be done. In a browser, type the full path to the folder.
+   Pick a model, or take one of the suggestions, which are worked out from today's prices and scores.
 3. **Pick a way of working.** Solo is fine for most things. Try *Tests first* when it has to be right.
    Switch to **Graph** at the top to see its steps, or to change them.
 4. **Press Run** and look at the panel on the right for the changes, the cost and the steps. Not what
    you wanted? Press *Undo*.
 
-**Ctrl+K** finds every task, page, tool and model. The **?** at the top explains whatever you click.
-In a browser, type the full path to the folder.
+**Ctrl+K** finds tasks, pages, tools and suggested models. To search the catalog, open **Models and
+keys**. Clear **Ready to use** to include hosts you have yet to set up. The **?** at the top
+explains whatever you click.
 
 To try something without a key, open **Tools > Packages** and click **Try it** next to *List all
 packages*. Give it a folder with a lockfile and click **Run**.
