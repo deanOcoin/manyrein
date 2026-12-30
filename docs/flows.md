@@ -1,10 +1,9 @@
 # Ways of working and graphs
 
-A single model answering a single prompt is only one way to get work done. The start page groups the
-others by what you care about. Rest the mouse on one to read what it does, what it costs and which
-steps it has.
+The Windows app comes with 12 presets. The start page groups them by what you care about. Rest the
+mouse on one to read what it does, what it costs and which steps it has.
 
-![The start page](images/start.png)
+![The start page on Windows](images/windows/start.jpg)
 
 | | Preset | What happens |
 |---|---|---|
@@ -20,11 +19,6 @@ steps it has.
 | Build | Careful change | Three readers explore side by side, one plans, you approve, then it is built and reviewed twice |
 | | Bug hunt | First a test that shows the bug, then the fix, then someone who tries to break it |
 | | Review panel | Three reviewers with different eyes read your uncommitted changes |
-| Security | Security sweep | A scout proposes a plan, you approve it, hunters test it side by side, and every finding must be reproduced |
-| | Fix and retest | Repairs every confirmed finding, then attacks each one again |
-| | Code audit | The app's scanners run first, then models prove or drop each lead |
-| | Web app test | Maps a site, shows you a plan, tests each area and reproduces every finding |
-| | Puzzle team | Three solvers with different ideas work on a CTF task or a crash |
 
 These follow published measurements where there are any. Handing a failed attempt to a stronger
 model, transcript and all, recovers less than half of the quality gap and costs more
@@ -34,21 +28,20 @@ between models did not beat plain sampling with the same budget
 
 ## The two views
 
-**Simple | Graph** at the top switches between two views of the same thing. Your request, the models
-and the **Run** button stay where they are.
+**Simple | Graph** at the top switches between two views of the same thing. In the desktop app
+**Ctrl+G** does the same. Your request, the models and the **Run** button stay where they are.
 
-- **Simple to graph:** you see the preset you picked, step by step, with the models you chose for it.
-  Click a step to read exactly what it is told. The graph is what runs; a test in this repository
-  compares the steps of every preset with its graph.
-- **Graph to simple:** a graph you have changed shows up as the preset it comes closest to, with your
-  changes listed below it. From there you can change the model of any step, or go back to the plain
-  preset.
+- Switch to **Graph** to see the preset you picked, step by step, with the models you chose for it.
+  Click a step to read exactly what it is told.
+- Switch back to **Simple** after changing the graph and you see the preset it comes closest to,
+  with your changes listed below it. From there you can change the model of any step, or go back
+  to the plain preset.
 
 Moving steps around or choosing models for a preset keeps it a preset. Any other change makes it a
 version of your own. It is saved by itself under **Yours**, and the preset stays as it was. Undo
 everything, and it is the preset again.
 
-![A preset as a graph](images/flow-light.png)
+![A preset as a graph](images/windows/flow-light.jpg)
 
 ## While it runs
 
@@ -56,7 +49,7 @@ Tasks have the same switch, between **Chat** and **Graph**. Each step lights up 
 a dot runs along the line that led to it, and a step that waits for you turns yellow. Click a step to
 read its conversation. Earlier requests in a task keep the graph they ran with.
 
-![A web app test after its run](images/run-dark.png)
+![The finished graph of a Markdown export check on Windows](images/windows/run-dark.jpg)
 
 ## Drawing
 
@@ -71,7 +64,8 @@ read its conversation. Earlier requests in a task keep the graph they ran with.
 | Decide | A model looks into one question, and its answer picks the way |
 | Ask me | Waits for your decision and passes on what you write |
 | Tool | Uses one of the app's tools directly, without a model |
-| Reproduce findings | A fresh model tries to disprove every open finding |
+| Finish | Ends a branch with a line for you |
+| Note | A note to yourself, left alone when the graph runs |
 
 **Connecting them.** Click the dot below a step to add the next one, or pull a line from it to another
 step. A line that leads back is a loop, and every loop has a limit. As long as you have not moved a
@@ -80,13 +74,13 @@ step by hand, the others make room by themselves.
 **Passing text on.** `{{request}}`, `{{changes}}`, `{{check}}` or the name of any step inserts that
 text into an instruction. Rename a step and the references follow.
 
-**Mistakes show up while you draw**: a loop without an end, two steps that would change the same
-files at the same time, a model you have no key for.
+**Mistakes show up while you draw.** The app spots a loop without an end, two steps that would
+change the same files at the same time or a model you have no key for.
 
 ## Sharing a setup
 
 **Save** and **Import** sit at the top of the start page. A `.manyrein` file is a small JSON file with
-the preset or your whole graph, the models and the limits. It holds no keys, folders or engagements.
+the preset or your whole graph, the models and the limits. It leaves out your API keys and project folder.
 
 An import shows everything the file brings before anything is saved, including every command it would
 run and every instruction. It never raises the access level.

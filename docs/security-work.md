@@ -1,45 +1,45 @@
-# Security work
+# Security work on Windows
 
-Only test systems you own or have written permission to test. Manyrein's limits prevent mistakes and
-leave a record. They do not make a test legal; your authorization does.
+You can keep a report here without setting up a model. Use it for a project of your own or one
+you have permission to review.
 
-![Findings, worst first](images/security.png)
+![Three open findings and two fixed ones in the same project](images/windows/security.jpg)
 
-## Start with the practice target
+## Your first finding
 
-**Security work > Practice target** starts a small website with deliberate mistakes. It runs inside
-the app and only this computer can reach it. Pick the "Web app test" preset, let it run, and you have
-seen most of what follows.
+1. Open **Security work** and click **New finding**. Give the project a name and the finding a
+   title. Those are the only two things you have to fill in.
+2. If you know the file, put in a name relative to the project, such as `src\sync.js`, and the
+   line number. Manyrein uses them in the report. It never opens the file.
+3. Write down what you saw and how to fix it. Leave passwords, keys and personal data out.
+4. Give a CWE number if you have one. For example, enter `532` for sensitive information in a
+   log. If you also have a CVSS 4.0 vector, paste it in. Manyrein looks up the name of the
+   weakness and works out the score on your computer.
+5. Click **Save finding**. Click its title to read the details. Click **Edit** to change them.
 
-## Engagements
+Give the next finding the same project name to add it to the report. Type a new name to start
+another report. To move a finding, change the project name under **Edit**.
 
-An engagement records who authorized the test, what is in scope, what must never be touched, and the
-dates. Tasks that belong to it can reach only those targets.
+## What goes into a report
 
-| Feature | How it works |
-|---|---|
-| Scope lock | The sandbox blocks every other address, also for tools that ignore proxy settings. **Test the lock** proves it before you start |
-| Command check | "Check for me" lets a second model that sees only the command read it first. "Ask me" asks for everything beyond reading. "Hands-off" is only for your own systems and labs |
-| Request history | Every request with its answer, to change and send again |
-| Proof by replay | The app itself runs the attack three times and the normal request once, and compares the output |
-| Evidence receipts | A finding is refused unless its quote was really printed by a command |
-| Reproduction | A second model must reproduce each finding, starting from the assumption that it is wrong |
-| Plan approval | You see and change the test plan before anything is attacked |
-| Coverage | Worked out from the commands that ran, next to a site map from the traffic and checklists for web, API, AI, mobile, cloud, code and network |
-| Retest | After a fix, the attack is replayed. A server that is down never counts as fixed |
-| Evidence log | Every entry is hashed together with the one before it, so later changes show |
-| Severity | CVSS 4.0, CWE and OWASP are calculated or looked up, never taken from the model |
-| Reports | Markdown and SARIF, including what was not confirmed and what was not tested |
+Choose the project at the top. The tabs change what you see. Both downloads always cover the
+whole project.
 
-The ideas come from tools that do this for a living, such as Burp Suite, Caido, XBOW, Strix,
-PentestGPT and RAPTOR. No code or prompts were copied from them.
+- **Download report** saves a Markdown file with the open findings and the ones you fixed.
+- **Download SARIF** saves the open ones in SARIF 2.1.0. An editor can use the file and line
+  number to show where a finding belongs.
 
-## Limits
+Once you have checked a fix, click **Mark fixed**. It stays in the first file and drops out of
+the second the next time you save them. **Reopen** puts it back.
 
-- The app's own tools keep to a pace you set, 10 requests per second by default.
-- "Look only" engagements allow nothing but reading.
-- Load tests, password guessing and hiding traffic are refused in every setting.
-- The command check is done by a model, so it can be wrong. The scope lock does not depend on it.
-- A host is in or out of scope as a whole. Put limits by path or port under "Extra rules": models are
-  told about them, but the network does not enforce them.
-- Someone who edits the source can remove all of this.
+The findings and their status come from you. Manyrein keeps them in `local-reports.json` in
+its data folder, separate from the conversations. It leaves them out of model requests. Check
+your notes again before sharing a report.
+
+## Things you can check without a model
+
+Under [Tools](tools.md#offline-checks) you can list the packages in a build, check a file's
+checksum, read a certificate and look up a weakness and its usual fix. Click **Try it** to
+use any of these yourself.
+
+The Windows app leaves out engagements, scanners, automatic proof replay and key recovery.

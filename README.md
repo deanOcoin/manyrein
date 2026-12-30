@@ -17,9 +17,9 @@
   </tr>
   <tr>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.2.0-windows/Manyrein-1.2.0-windows-x64.zip"><strong>Download 1.2.0 (.zip)</strong></a><br>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.3.0-windows/Manyrein-1.3.0-windows-x64.zip"><strong>Download 1.3.0 (.zip)</strong></a><br>
       <a href="https://github.com/deanOcoin/manyrein/tree/windows">Windows branch</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.2.0-windows">Release notes</a>
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.3.0-windows">Release notes</a>
     </td>
     <td align="center">
       <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.1.0/Manyrein-1.1.0-mac-arm64.zip"><strong>Download 1.1.0 (.zip)</strong></a><br>
@@ -38,45 +38,40 @@
   <a href="docs/architecture.md">How it is built</a>
 </p>
 
-![The graph of a web app test after its run, every step with its time and cost](docs/images/run-dark.png)
+![A finished run in Manyrein on Windows with the time of each step](docs/images/windows/run-dark.jpg)
 
 ## Why
 
-I wanted Codex's agent loop and sandbox with whatever model fits the job: Claude for one step, a cheap
-DeepSeek for the next, a security-tuned model for a pentest, or something local through Ollama. So
-Manyrein puts a small gateway between the unmodified [Codex](https://github.com/openai/codex) engine
-and 21 model hosts, and builds a desktop app around it. You use your own API keys and pay the hosts
+I wanted Codex's agent loop and sandbox with whatever model fits the job. I can have Claude plan a
+change, a cheaper model do the work and something local through Ollama look it over. So Manyrein
+puts a small gateway between the unmodified [Codex](https://github.com/openai/codex) engine and
+21 model hosts, and builds a desktop app around it. You use your own API keys and pay the hosts
 directly.
 
 ## What it does
 
-The Mac app has 17 presets and 116 tools. The [Windows app](https://github.com/deanOcoin/manyrein/tree/windows#windows-app)
-has 12 presets and 76 tools, including desktop control and its own Linux machine. The pictures below
-show the Mac app.
-
 **Checks claims against the command log.** If a model writes "all tests pass", the app looks for a
-test run after the last file change and labels the claim as backed up, out of date, not true or without
-proof. In security work, a finding needs a quote that a command really printed. If it comes with a
-proof command, the app runs the attack three times and the normal request once, and compares the output.
+test run after the last file change. It tells you if the tests passed, if they failed, if the files
+changed since or if it has no proof either way. Rest the mouse on the label to see why.
 
-**Multi-model workflows as cards or as a graph.** 17 presets come with the Mac app, from one model working
-alone to a complete web app test. One switch turns the preset you picked into its graph and back. Steps
-can be models, shell checks, loops over a list, races between models in separate copies of the folder,
-decisions, direct tool calls, or questions to you. Change a graph and the card view shows the closest
-preset with your changes listed. While it runs, each step lights up with its time and cost. The graph
-stays at 60 fps with 60 steps on screen, and setups export as small `.manyrein` files.
+**12 ways of working, as cards or as a graph.** Pick *Solo* for one model or *Tests first* to have
+one write the tests and another make them pass. In a *Race* each model gets its own copy of the
+folder and you choose the result. Switch to **Graph** to see the steps and change them. While it
+runs, each step lights up with its time and cost. Share a setup as a small `.manyrein` file.
 
-**Kali without Docker.** On macOS 26, the app downloads Apple's `container` engine into its own folder
-and runs Kali, Ubuntu, Debian, Alpine, Fedora, Parrot or REMnux as lightweight VMs. Every task gets a
-fresh copy that sees only the project folder. What it can reach on the network is set from outside the VM.
+**Linux without WSL or Docker.** Manyrein gets QEMU and runs Alpine inside the Windows app. Each task
+gets its own machine with a copy of your project. A command can keep running while you do something
+else. Changes come back with a diff and you can undo them. The machine works offline.
 
-**Pentest scopes in the sandbox.** You list the targets you are authorized to test. Everything else is
-blocked by the sandbox, including for tools that ignore proxy settings, and a button tests the block
-before you start. Findings get CVSS 4.0 scores, and reports export as Markdown or SARIF.
+**Security work.** See which packages went into a build, make a bill of materials, check a file's
+checksum or read a certificate. Keep your own findings by project. Give the app a CWE number or a
+CVSS 4.0 vector and it looks up the name or calculates the score. Save everything as Markdown or
+just the open findings as SARIF. All of that works without a model.
 
-**Browser and desktop control.** Models get a page or window as a numbered outline, which works without
-image input and costs a fraction of a screenshot. You approve each program first.
-**Ctrl+Shift+F12** on Windows or **Cmd+Shift+Esc** on a Mac stops the model.
+**Browser and desktop control.** Models get a page or window as a numbered outline, which works
+without image input. You can save several actions as a shortcut. The app asks before using a
+program unless you chose *Bypass permissions*. The floating Stop button and **Ctrl+Shift+F12**
+stop desktop control.
 
 **Spending caps per task.** You see the estimated price before a step and the real one after it. When a
 task gets close to its cap, it pauses, asks, and continues from there.
@@ -86,55 +81,41 @@ edited yourself in the meantime and offers them separately.
 
 ## A look around
 
+**Manyrein 1.3.0 on Windows 10 · December 30, 2026**
+
+*Field notes* is a small example project. The replies come from a scripted model on this computer.
+The app made the changes and ran the tests. The findings are examples too.
+
 | | |
 |---|---|
-| ![Start page](docs/images/start.png) **Start** by what matters most: get it done, spend less, be sure, or get more ideas | ![A finished task](docs/images/task.png) **A task**: what the model did, the change, and the proof that the tests pass |
-| ![A preset as a graph, in dark mode](docs/images/flow-dark.png) **Graph**: who does what, in which order, and what happens when something fails | ![The Tools page](docs/images/tools.png) **Tools**: 116 in 16 packs. "Check all" runs them on a sample project |
-| ![Findings](docs/images/security.png) **Security work**: findings with replayed proof, a site map, coverage, checklists and reports | ![The activity log](docs/images/activity.png) **Activity**: every command, file change, tool call and approval, in a hash-chained log |
-| ![Models and keys](docs/images/models.png) **Models**: about 1,500 models from 21 hosts, with live prices | |
+| ![Start page](docs/images/windows/start.jpg) **Start** with what matters most to you | ![The changes and the passing tests](docs/images/windows/task.jpg) **A task** with the diff and the proof that the tests pass |
+| ![Tests first as a graph](docs/images/windows/flow-dark.jpg) **Graph** shows who does what and where a failed check leads | ![The Tools page](docs/images/windows/tools.jpg) **Tools** groups 76 tools into 12 packs |
+| ![Three open findings and two fixed ones](docs/images/windows/security.jpg) **Security work** keeps track of what you found and what you fixed | ![The command log](docs/images/windows/activity.jpg) **Activity** shows the commands, file changes, tool calls and approvals |
+| ![Models and keys](docs/images/windows/models.jpg) **Models and keys** lists the models, what they can do and what they cost | ![Tests first in light mode](docs/images/windows/flow-light.jpg) **Tests first** waits for you to approve the tests and locks them while the code is written |
 
 ## Install
 
 ### Windows app
 
 1. Install [Git for Windows](https://git-scm.com/downloads/win) if you do not have it yet.
-2. Download [`Manyrein-1.2.0-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.2.0-windows/Manyrein-1.2.0-windows-x64.zip).
+2. Download [`Manyrein-1.3.0-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.3.0-windows/Manyrein-1.3.0-windows-x64.zip).
    Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
 3. The first start downloads the Codex engine (167 MB) and checks it. If **Set up sandbox** appears,
    click it before the first task. Windows asks for an administrator. It can ask again when
    the sandbox changes its network rules.
 
 The app is unsigned. Run this in PowerShell and compare the result with the SHA-256 in the
-[Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.2.0-windows).
+[Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.3.0-windows).
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Manyrein-1.2.0-windows-x64.zip"
+Get-FileHash "$HOME\Downloads\Manyrein-1.3.0-windows-x64.zip"
 ```
 
-Under **Tools**, open **Your computer** to use other programs or **Linux machines** to set up Alpine.
-Windows has [its own shortcuts](https://github.com/deanOcoin/manyrein/blob/windows/docs/tools.md#your-computer).
-Security engagements, scanners and key recovery are left out.
-
-### Mac app
-
-1. Download [`Manyrein-1.1.0-mac-arm64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.1.0/Manyrein-1.1.0-mac-arm64.zip)
-   for a Mac with an Apple chip, unpack it, and move Manyrein to your Applications folder.
-2. Open it. The app is not notarized by Apple, so macOS blocks it the first time. Go to
-   **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
-
-To check the download, compare the result of this command with the SHA-256 in the
-[Mac release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.1.0).
-
-```bash
-shasum -a 256 ~/Downloads/Manyrein-1.1.0-mac-arm64.zip
-```
-
-You also need git (`xcode-select --install`). On the first start, the app downloads the Codex engine
-(140 MB) from OpenAI's GitHub release and checks its checksum.
+Under **Tools**, open [Your computer](docs/tools.md#your-computer) to use other programs or
+[Linux machines](docs/tools.md#linux-inside-the-app) to set up Alpine.
+[On a Mac, start here.](https://github.com/deanOcoin/manyrein/tree/main#mac-app)
 
 ### In a browser
-
-These commands are for Windows. [On a Mac, use the main branch.](https://github.com/deanOcoin/manyrein/tree/main#in-a-browser)
 
 You need git and [Node.js](https://nodejs.org) 22.15 or newer.
 
@@ -159,8 +140,8 @@ The zip is in `desktop/out`.
 
 ## First steps
 
-1. **Add a key** under *Models and keys*. The easiest start is [NanoGPT](https://nano-gpt.com/api):
-   one prepaid balance for about 600 models, including web search and pictures. OpenRouter, OpenAI,
+1. **Add a key** under *Models and keys*. [NanoGPT](https://nano-gpt.com/api) has one prepaid
+   balance for about 600 models, including web search and pictures. OpenRouter, OpenAI,
    Audn.ai, Moonshot, DeepSeek, xAI, Mistral and others work too, and so do Ollama and LM Studio on
    your own computer. Keys in your shell, such as `OPENROUTER_API_KEY`, are found by themselves.
 2. **Choose a folder** and write what should be done. Pick a model, or take one of the suggestions,
@@ -170,12 +151,11 @@ The zip is in `desktop/out`.
 4. **Press Run** and look at the panel on the right for the changes, the cost and the steps. Not what
    you wanted? Press *Undo*.
 
-**Ctrl+K** on Windows or **Cmd+K** on a Mac finds every task, page, tool and model.
-The **?** at the top explains whatever you click.
+**Ctrl+K** finds every task, page, tool and model. The **?** at the top explains whatever you click.
+In a browser, type the full path to the folder.
 
-On a Mac, to see the security side without touching anyone's system, open *Security work*, start the *Practice
-target* and run the *Web app test* preset. With DeepSeek V4.1 Flash, that took 15 minutes and cost
-$0.18.
+To try something without a key, open **Tools > Packages** and click **Try it** next to *List all
+packages*. Give it a folder with a lockfile and click **Run**.
 
 ## How it works
 
@@ -188,19 +168,19 @@ flowchart LR
     Server --> Tools["Tools, browser,<br/>Linux machines"]
 ```
 
-Everything runs on your computer. The engine works in a sandbox and speaks only OpenAI's own API, so
-a small gateway translates for every other host. All model traffic passes through it, which is why
-budgets, cost tracking and secret masking work the same for every model.
+The app, engine and gateway run on your computer. The engine speaks OpenAI's API. The gateway
+translates for the other hosts, keeps track of the cost and masks secrets. When you use a hosted
+model, your request goes to that host.
 
 The server and the interface are plain JavaScript without dependencies or a build step. Read more in
 [How it is built](docs/architecture.md).
 
 ## Safety
 
-- Commands run in the operating system's sandbox. By default they can change only the project folder
-  and have no internet access.
+- Commands run in the Windows sandbox. By default they can change files in the project and in
+  temporary folders and have no internet access.
 - Passwords and keys that the app recognizes become placeholders before text leaves your computer.
-- Keys are stored in one local file that only you can read, and go only to their own host.
+- Keys you save in the app stay in a file under your Windows profile. Each goes only to its own host.
 - Two access levels switch the sandbox off. They are never remembered, and everything still lands in
   the activity log.
 
@@ -209,9 +189,11 @@ allowed to test.
 
 ## Limits
 
-- Tested on macOS 26 with an Apple chip and Windows 10 Home 21H2 (19044.2130) on an Intel Core i7-12700K.
-  On Windows, Linux commands run offline, in a copy of up to 30,000 files and 128 MB. On a Mac,
-  the built-in Linux engine needs macOS 26.
+- Tested on Windows 10 Home 21H2, build 19044.2130, Intel Core i7-12700K, 32 GB of RAM,
+  Git for Windows 2.47.0.
+- The Windows app has 12 presets and 76 tools. The [Mac app](https://github.com/deanOcoin/manyrein/tree/main)
+  has 17 and 116. Windows leaves out engagements, scanners, automatic proof replay and key recovery.
+- Linux commands run offline, in a copy of up to 30,000 files and 128 MB.
 - With a ChatGPT plan, traffic goes straight from the engine to OpenAI. The budget cap, secret
   masking and a few other features do not apply there.
 - Checkpoints leave out what `.gitignore` lists and installed packages. On Windows, checkpoints and
@@ -224,14 +206,14 @@ allowed to test.
 [![Tests](https://github.com/deanOcoin/manyrein/actions/workflows/test.yml/badge.svg?branch=windows)](https://github.com/deanOcoin/manyrein/actions/workflows/test.yml?query=branch%3Awindows)
 [![Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-17705a)](LICENSE)
 
-```bash
+```powershell
 npm test          # runs the tests for this system, costs nothing
 npm run format
 ```
 
-Start the app once before you run the tests: they use the engine and the ripgrep that it downloads.
-Some measure time, so run them on a computer that is not busy. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a tool or
-a host.
+Start the app once for the engine and ripgrep. Tests that need a prepared sandbox, a Linux machine
+or a desktop of their own are skipped by default. See [CONTRIBUTING.md](CONTRIBUTING.md) for how
+to add a tool or a host.
 
 ## Credits and licence
 
