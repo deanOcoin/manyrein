@@ -17,9 +17,9 @@
   </tr>
   <tr>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.3.0-windows/Manyrein-1.3.0-windows-x64.zip"><strong>Download 1.3.0 (.zip)</strong></a><br>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip"><strong>Download 1.4.0 (.zip)</strong></a><br>
       <a href="https://github.com/deanOcoin/manyrein/tree/windows">Windows branch</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.3.0-windows">Release notes</a>
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows">Release notes</a>
     </td>
     <td align="center">
       <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.1.0/Manyrein-1.1.0-mac-arm64.zip"><strong>Download 1.1.0 (.zip)</strong></a><br>
@@ -63,7 +63,8 @@ runs, each step lights up with its time and cost. Share a setup as a small `.man
 gets its own machine with a copy of your project. A command can keep running while you do something
 else. Changes come back with a diff and you can undo them. The machine works offline.
 
-**Security work.** See which packages went into a build, make a bill of materials, check a file's
+**Security work.** Before you build something, describe it to [Plan against threats](docs/tools.md#offline-checks)
+for a set of questions about the design. See which packages went into a build, make a bill of materials, check a file's
 checksum or read a certificate. Keep your own findings by project. Give the app a CWE number or a
 CVSS 4.0 vector and it looks up the name or calculates the score. Save everything as Markdown or
 just the open findings as SARIF. All of that works without a model.
@@ -82,15 +83,16 @@ edited yourself in the meantime and offers them separately.
 
 ## A look around
 
-**Manyrein 1.3.0 on Windows 10 · December 30, 2026**
+**Windows 10 · December 30, 2026**
 
-*Field notes* is a small example project. The replies come from a scripted model on this computer.
+The Tools page is from 1.4.0 and the other pictures are from 1.3.0. *Field notes* is a small
+example project. The replies come from a scripted model on this computer.
 The app made the changes and ran the tests. The findings are examples too.
 
 | | |
 |---|---|
 | ![Start page](docs/images/windows/start.jpg) **Start** with what matters most to you | ![The changes and the passing tests](docs/images/windows/task.jpg) **A task** with the diff and the proof that the tests pass |
-| ![Tests first as a graph](docs/images/windows/flow-dark.jpg) **Graph** shows who does what and where a failed check leads | ![The Tools page](docs/images/windows/tools.jpg) **Tools** groups 76 tools into 12 packs |
+| ![Tests first as a graph](docs/images/windows/flow-dark.jpg) **Graph** shows who does what and where a failed check leads | ![The Tools page](docs/images/windows/tools.jpg) **Tools** groups 77 tools into 13 packs |
 | ![Three open findings and two fixed ones](docs/images/windows/security.jpg) **Security work** keeps track of what you found and what you fixed | ![The command log](docs/images/windows/activity.jpg) **Activity** shows the commands, file changes, tool calls and approvals |
 | ![Models and keys](docs/images/windows/models.jpg) **Models and keys** lists the models, what they can do and what they cost | ![Tests first in light mode](docs/images/windows/flow-light.jpg) **Tests first** waits for you to approve the tests and locks them while the code is written |
 
@@ -99,17 +101,17 @@ The app made the changes and ran the tests. The findings are examples too.
 ### Windows app
 
 1. Install [Git for Windows](https://git-scm.com/downloads/win) if you do not have it yet.
-2. Download [`Manyrein-1.3.0-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.3.0-windows/Manyrein-1.3.0-windows-x64.zip).
+2. Download [`Manyrein-1.4.0-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip).
    Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
 3. The first start downloads the Codex engine (167 MB) and checks it. If **Set up sandbox** appears,
    click it before the first task. Windows asks for an administrator. It can ask again when
    the sandbox changes its network rules.
 
 The app is unsigned. Run this in PowerShell and compare the result with the SHA-256 in the
-[Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.3.0-windows).
+[Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows).
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Manyrein-1.3.0-windows-x64.zip"
+Get-FileHash "$HOME\Downloads\Manyrein-1.4.0-windows-x64.zip"
 ```
 
 Under **Tools**, open [Your computer](docs/tools.md#your-computer) to use other programs or
@@ -193,7 +195,7 @@ allowed to test.
 
 - Tested on Windows 10 Home 21H2, build 19044.2130, Intel Core i7-12700K, 32 GB of RAM,
   Git for Windows 2.47.0.
-- The Windows app has 12 presets and 76 tools. The [Mac app](https://github.com/deanOcoin/manyrein/tree/main)
+- The Windows app has 12 presets and 77 tools. The [Mac app](https://github.com/deanOcoin/manyrein/tree/main)
   has 17 and 116. Windows leaves out engagements, scanners, automatic proof replay and key recovery.
 - Linux commands run offline, in a copy of up to 30,000 files and 128 MB.
 - With a ChatGPT plan, traffic goes straight from the engine to OpenAI. The budget cap, secret

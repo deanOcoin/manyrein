@@ -38,8 +38,9 @@ your notes again before sharing a report.
 
 ## Things you can check without a model
 
-Under [Tools](tools.md#offline-checks) you can list the packages in a build, check a file's
-checksum, read a certificate and look up a weakness and its usual fix. Click **Try it** to
-use any of these yourself.
+Under [Tools](tools.md#offline-checks), click **Try it** next to **Plan against threats**.
+Describe what you want to build and you get questions about the design, even before you have
+a project folder. Once you have code, you can list the packages in a build, check a file's
+checksum, read a certificate and look up a weakness and its usual fix.
 
 The Windows app leaves out engagements, scanners, automatic proof replay and key recovery.

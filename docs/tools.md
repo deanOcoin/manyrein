@@ -1,6 +1,6 @@
 # Tools
 
-The Windows app has 76 tools in 12 packs. Open **Tools** or press **Ctrl+Shift+T** in the desktop
+The Windows app has 77 tools in 13 packs. Open **Tools** or press **Ctrl+Shift+T** in the desktop
 app. Click **Try it** next to a tool to see exactly what a model would get back.
 
 ![The Tools page on Windows](images/windows/tools.jpg)
@@ -21,6 +21,7 @@ run once you have a machine ready.
 | [Packages](#offline-checks) | 1 | list the packages in a project with their versions |
 | Encoding and checksums | 5 | convert text, recognize encodings, calculate a checksum, read a token or certificate |
 | Weaknesses and fixes | 1 | look up a weakness by name or CWE number and see how to fix it |
+| [Security know-how](#offline-checks) | 1 | get questions about the design of a system you describe |
 | Severity | 1 | calculate a CVSS 4.0 score |
 | Look inside files | 10 | programs, archives, PDF and Office files, network captures, databases, logs |
 
@@ -33,6 +34,12 @@ tells the model exactly what to change for the rest.
 
 ## Offline checks
 
+If you are still drawing up the design, open **Security know-how** and click **Try it** next
+to **Plan against threats**. Describe what you want to build and click **Run**. Try a web shop
+first, then add a mobile app and card payments and see which questions change.
+
+![Plan against threats with a web shop as an example](images/windows/threat-model.jpg)
+
 To see what goes into a build, open **Packages** and click **Try it** next to **List all packages**.
 Enter the project folder, leave **Format** on `list` and click **Run**. The app reads the lockfiles
 without installing or running anything. Pick `cyclonedx` for a bill of materials in CycloneDX 1.6
@@ -43,7 +50,7 @@ for and when it expires. **Look into a token** reads the contents of a JSON Web 
 cookie. It leaves the signature unchecked.
 
 For a report you already have, put its CWE number into **Explain a weakness** or its CVSS 4.0
-vector into **Score the severity**. All eight tools in these four packs work without a model
+vector into **Score the severity**. All nine tools in these five packs work without a model
 or an internet connection when you use **Try it**.
 
 ## Linux inside the app
