@@ -17,9 +17,9 @@
   </tr>
   <tr>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.2.0-windows/Manyrein-1.2.0-windows-x64.zip"><strong>Download 1.2.0 (.zip)</strong></a><br>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.3.0-windows/Manyrein-1.3.0-windows-x64.zip"><strong>Download 1.3.0 (.zip)</strong></a><br>
       <a href="https://github.com/deanOcoin/manyrein/tree/windows">Windows branch</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.2.0-windows">Release notes</a>
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.3.0-windows">Release notes</a>
     </td>
     <td align="center">
       <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.1.0/Manyrein-1.1.0-mac-arm64.zip"><strong>Download 1.1.0 (.zip)</strong></a><br>
@@ -98,22 +98,23 @@ edited yourself in the meantime and offers them separately.
 ### Windows app
 
 1. Install [Git for Windows](https://git-scm.com/downloads/win) if you do not have it yet.
-2. Download [`Manyrein-1.2.0-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.2.0-windows/Manyrein-1.2.0-windows-x64.zip).
+2. Download [`Manyrein-1.3.0-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.3.0-windows/Manyrein-1.3.0-windows-x64.zip).
    Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
 3. The first start downloads the Codex engine (167 MB) and checks it. If **Set up sandbox** appears,
    click it before the first task. Windows asks for an administrator. It can ask again when
    the sandbox changes its network rules.
 
 The app is unsigned. Run this in PowerShell and compare the result with the SHA-256 in the
-[Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.2.0-windows).
+[Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.3.0-windows).
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Manyrein-1.2.0-windows-x64.zip"
+Get-FileHash "$HOME\Downloads\Manyrein-1.3.0-windows-x64.zip"
 ```
 
 Under **Tools**, open **Your computer** to use other programs or **Linux machines** to set up Alpine.
 Windows has [its own shortcuts](https://github.com/deanOcoin/manyrein/blob/windows/docs/tools.md#your-computer).
-Security engagements, scanners and key recovery are left out.
+In **Security work** you can enter your findings by hand, score them and save a Markdown or SARIF
+report. Windows leaves out engagements, scanners, proof replay and key recovery.
 
 ### Mac app
 
