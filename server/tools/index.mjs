@@ -579,7 +579,9 @@ export class Tools {
       id: `${as}-${engagementId ?? "none"}`,
       suffix: randomBytes(6).toString("hex"),
       cwd,
-      access: "internet",
+      // A local sample such as "echo All good" needs no internet. On Windows,
+      // switching the sandbox proxy on and back off can ask for an administrator twice.
+      access: process.platform === "win32" && by === "check" && reach === "folder" ? "edit" : "internet",
       mode: "solo",
       engagementId,
       spent: 0,

@@ -83,7 +83,8 @@ edited yourself in the meantime and offers them separately.
 2. Download [`Manyrein-1.2.0-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/tag/v1.2.0-windows).
    Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
 3. The first start downloads the Codex engine (167 MB) and checks it. If **Set up sandbox** appears,
-   click it before the first task. Windows asks for an administrator once.
+   click it before the first task. Windows asks for an administrator. It can ask again when
+   the sandbox changes its network rules.
 
 The app is unsigned. To check the download, compare this in PowerShell with the SHA-256 in the release notes.
 
