@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.1 (2026-12-30)
+
+Found by letting a model use the tools one by one.
+
+- **Computer use, important:** for clicks at a place on the screen, the app took everything for the Dock,
+  which has an invisible window over the whole screen on macOS 26. The question before the click named the
+  wrong program, and the block on password managers did not work there.
+- Computer use finds programs that were opened a moment ago. Models can press keys such as `*` and `+`, and
+  scroll at something that is out of view.
+- Renaming in C reaches headers and files that are not open. After a rename in any language, the app lists
+  files where the old name is still used.
+- A picture gets the file ending of what it really is. Some were JPEGs with the name `.png`.
+- `find_tools` says when a tool is not available and why, so models do not look for it again and again.
+
 ## 1.1.0 (2026-12-29)
 
 - One switch, **Simple | Graph**, for a new task: the card you picked and its graph are two views of the

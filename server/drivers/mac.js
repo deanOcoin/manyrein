@@ -14,6 +14,8 @@ bind("AXUIElementSetAttributeValue", "int", "id", "id", "id");
 bind("AXUIElementPerformAction", "int", "id", "id");
 bind("AXUIElementCopyActionNames", "int", "id", "id*");
 bind("AXUIElementSetMessagingTimeout", "int", "id", "float");
+bind("AXUIElementCopyElementAtPosition", "int", "id", "float", "float", "id*");
+bind("AXUIElementGetPid", "int", "id", "int*");
 bind("CFCopyDescription", "id", "id");
 bind("CFHash", "unsigned long", "id");
 bind("CFEqual", "bool", "id", "id");
@@ -79,6 +81,12 @@ const rootOf = (pid) => {
   $.AXUIElementSetMessagingTimeout(root, 1.5); // a program that hangs must not hang us
   return root;
 };
+/** Whether a click at this place would reach a program. */
+const reaches = (pid, x, y) => {
+  const [element, owner] = [Ref(), Ref()];
+  if ($.AXUIElementCopyElementAtPosition($.AXUIElementCreateSystemWide(), x, y, element) !== 0) return false;
+  return $.AXUIElementGetPid(element[0], owner) === 0 && owner[0] === pid;
+};
 let lent = []; // what was on the clipboard before a text was put there for a moment
 
 const actions = {
@@ -130,7 +138,9 @@ const actions = {
   /** What lies at a place of the screen, and whose it is. */
   under({ x, y }) {
     const isIn = ([left, top, width, height]) => x >= left && y >= top && x < left + width && y < top + height;
-    const hit = onScreen().find(({ kCGWindowBounds: b }) => isIn([b.X, b.Y, b.Width, b.Height]));
+    // The Dock has an invisible window over the whole screen, which clicks go through.
+    const dock = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.dock").js[0]?.processIdentifier;
+    const hit = onScreen().find(({ kCGWindowBounds: b, kCGWindowOwnerPID: pid }) => isIn([b.X, b.Y, b.Width, b.Height]) && (pid !== dock || reaches(pid, x, y)));
     if (!hit) return { name: "the desktop", id: "com.apple.finder" };
     const pid = hit.kCGWindowOwnerPID;
     const app = programs().find((entry) => entry.processIdentifier === pid);
@@ -266,6 +276,9 @@ function run() {
     rest = $.NSMutableData.data;
     for (const line of text.split("\n").filter(Boolean)) {
       const { id, name, args } = JSON.parse(line);
+      // macOS only updates the list of running programs while this loop runs. Without it, a
+      // program that was opened later would never be found.
+      $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.02));
       try {
         say({ id, result: actions[name](args ?? {}) });
       } catch (error) {

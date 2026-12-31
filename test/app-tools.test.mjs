@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import test from "node:test";
+import { readKeys } from "../server/computer.mjs";
 import { ENGINE, call, mockHost, say, testApp, toolBench } from "./helpers.mjs";
 
 const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
@@ -95,6 +97,23 @@ test("a model gets the tools that are on, and can take out more by itself", live
   assert.ok((await api.state()).toolStatus.transform_text.ok);
 });
 
+test(
+  "a model learns why it cannot have a tool, instead of looking for it again and again",
+  live,
+  async (t) => {
+    const host = await mockHost((body) =>
+      results({ body }).length
+        ? say("Pity.")
+        : call("find_tools", { need: "score_severity or make_picture" }),
+    );
+    const { start } = await testApp(t, { one: host });
+    await start({ prompt: "Score it" });
+    const [said] = results(host.requests.at(-1));
+    assert.match(said, /^Not available in this task[^\n]*\nscore_severity: It is switched off here\.\n/);
+    assert.match(said, /make_picture: It needs a key for NanoGPT\./);
+  },
+);
+
 test("a question to you waits, and your own words go back to the model", live, async (t) => {
   const host = await mockHost((body) =>
     results({ body }).length
@@ -161,4 +180,56 @@ test("tools stay in the folder and in the scope", async (t) => {
     app.tools.tryOut("check_ports", { host: "127.0.0.1", ports: "80" }, { cwd }),
     /needs a security engagement/,
   );
+});
+
+const clangd = spawnSync("sh", ["-c", "command -v clangd"]).status === 0;
+test(
+  "a rename in C reaches headers and files that nobody has opened",
+  { skip: !ENGINE || !clangd },
+  async (t) => {
+    const { api, cwd } = await testApp(t, {});
+    const write = (name, text) => fs.writeFileSync(path.join(cwd, name), text);
+    const read = (name) => fs.readFileSync(path.join(cwd, name), "utf8");
+    write("price.h", "double add_tax(double price);\n");
+    write("price.c", '#include "price.h"\ndouble add_tax(double price) { return price * 1.2; }\n');
+    write("main.c", '#include "price.h"\n// add_tax is tested\nint main(void) { return (int)add_tax(1); }\n');
+    const use = async (id, args) => (await api.tryTool({ id, args, cwd })).text;
+    const found = await use("code_intel", { action: "references", file: "price.c", symbol: "add_tax" });
+    assert.match(found, /^3 places in 3 files/);
+    const said = await use("rename_symbol", { file: "price.c", symbol: "add_tax", new_name: "with_tax" });
+    assert.match(said, /in 3 files/);
+    assert.match(said, /add_tax is still in main\.c\./, "in the comment");
+    assert.match(read("price.h"), /with_tax/);
+    assert.match(read("main.c"), /\)with_tax\(1\)/);
+    assert.ok(!fs.existsSync(path.join(cwd, ".cache")), "nothing else is left in the project");
+  },
+);
+
+test("a picture gets the ending of what it is", async (t) => {
+  const { app, use, cwd } = await toolBench(t, { "old.jpg": "x" });
+  app.hosts.key = () => "key-0123456789";
+  let paid = 0;
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]);
+  t.mock.method(globalThis, "fetch", async () => {
+    paid++;
+    return Response.json({ data: [{ b64_json: jpeg.toString("base64") }] });
+  });
+  const make = (file) => use("make_picture", { description: "a leaf", file });
+  assert.match(await make("leaf.png"), /^Saved as leaf\.jpg .*JPEG/);
+  assert.deepEqual(fs.readFileSync(path.join(cwd, "leaf.jpg")), jpeg);
+  assert.ok(!fs.existsSync(path.join(cwd, "leaf.png")));
+  assert.match(await make("tree.jpg"), /^Saved as tree\.jpg \([^)]*\)\.$/);
+  assert.equal(paid, 2);
+  await assert.rejects(make("old.png"), /"old\.jpg" exists already/);
+  assert.equal(paid, 2, "nothing is paid for a name that is taken");
+});
+
+test("keys can be named by the character they type", () => {
+  const [shift, cmd] = [0x20000, 0x100000];
+  assert.deepEqual(readKeys("*"), { code: readKeys("8").code, flags: shift });
+  assert.deepEqual(readKeys("+"), { code: readKeys("=").code, flags: shift });
+  assert.deepEqual(readKeys("?"), { code: readKeys("/").code, flags: shift });
+  assert.deepEqual(readKeys("cmd++"), { code: readKeys("=").code, flags: cmd });
+  assert.deepEqual(readKeys("cmd+shift+s"), { code: readKeys("s").code, flags: cmd | shift });
+  assert.throws(() => readKeys("hello"), /is not a key/);
 });

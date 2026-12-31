@@ -30,10 +30,15 @@ export default {
       reach: "none",
       sample: { need: "decode base64" },
       expect: /transform_text/,
-      run({ need }, { find, describe }) {
+      run({ need }, { find, refused, describe }) {
         const found = find(String(need));
-        if (!found.length) return "Nothing fits. Use exec_command, or describe the need in other words.";
-        return `You can call these now:\n${describe(found)
+        const not = refused(String(need));
+        const no = not.length
+          ? `Not available in this task, so do not look for it again:\n${not.join("\n")}\n\n`
+          : "";
+        if (!found.length)
+          return `${no}Nothing ${no ? "else " : ""}fits. Use exec_command, or describe the need in other words.`;
+        return `${no}You can call these now:\n${describe(found)
           .map(
             ({ name, description, inputSchema }) =>
               `\n${name}: ${description}\nArguments: ${JSON.stringify(inputSchema.properties)}`,

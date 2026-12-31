@@ -128,21 +128,30 @@ const KEYS = {
   arrowup: 126,
 };
 
+/** Characters above others on the same key: "*" is shift+8. */
+const SHIFTED = Object.fromEntries(
+  Array.from('!@#$%^&*()_+{}|:"<>?~', (above, n) => [above, "1234567890-=[]\\;',./`"[n]]),
+);
+
 /** "cmd+shift+s" -> { code, flags } */
 export function readKeys(text) {
   const parts = String(text)
     .toLowerCase()
     .split("+")
     .map((part) => part.trim());
-  if (String(text).endsWith("+")) parts.splice(-2, 2, "="); // "cmd++"
-  const name = parts.pop();
-  const flags = parts.reduce((sum, part) => {
-    if (!(part in FLAGS)) throw new No(`"${part}" is not a key to hold. Use cmd, shift, ctrl, alt or fn.`);
-    return sum | FLAGS[part];
-  }, 0);
+  if (String(text).endsWith("+")) parts.splice(-2, 2, parts.length > 2 ? "=" : "+"); // "cmd++", or only "+"
+  const last = parts.pop();
+  const name = SHIFTED[last] ?? last;
+  const flags = parts.reduce(
+    (sum, part) => {
+      if (!(part in FLAGS)) throw new No(`"${part}" is not a key to hold. Use cmd, shift, ctrl, alt or fn.`);
+      return sum | FLAGS[part];
+    },
+    SHIFTED[last] ? FLAGS.shift : 0,
+  );
   if (!(name in KEYS))
     throw new No(
-      `"${name}" is not a key. Use letters, digits, return, tab, escape, delete, space, arrows, home, end, pageup, pagedown or f1 to f12.`,
+      `"${name}" is not a key. Use letters, digits, symbols, return, tab, escape, delete, space, arrows, home, end, pageup, pagedown or f1 to f12.`,
     );
   return { code: KEYS[name], flags };
 }
@@ -400,7 +409,10 @@ export class Computer {
   async #assertThere(at, program, signal) {
     for (const isLast of [false, true]) {
       if ((await this.#drive("under", at)).pid === program.pid) return;
-      if (isLast) throw new No(`Something else covers that place in ${program.name} now. Look again.`);
+      if (isLast)
+        throw new No(
+          `That place is not visible in ${program.name}: it is scrolled out of view, or something covers it. Scroll or look again.`,
+        );
       await this.#bring(program, signal);
     }
   }
@@ -728,11 +740,19 @@ export class Computer {
     const by = { up: { dy: 1 }, down: { dy: -1 }, left: { dx: 1 }, right: { dx: -1 } }[direction];
     if (!by) throw new No("Scroll up, down, left or right.");
     return this.#act(context, async () => {
-      const { at, program } = await this.#aim(
+      const { at, program, entry } = await this.#aim(
         context,
         { element: element ?? (x == null ? this.#lookOf(context).list[0]?.number : undefined), x, y },
         "scroll",
       );
+      // An element can be further down than the window reaches. That is why somebody scrolls.
+      const { frame } = entry ? await this.#drive("window", { app: program.id || program.name }) : {};
+      if (frame) {
+        const [left, top, width, height] = frame;
+        const isInside = at.x > left && at.x < left + width && at.y > top && at.y < top + height;
+        if (!isInside)
+          Object.assign(at, { x: Math.round(left + width / 2), y: Math.round(top + height / 2) });
+      }
       await this.#whenFree(context.signal);
       await this.#assertThere(at, program, context.signal);
       const steps = Math.min(50, Math.max(1, Number(amount) || 5));

@@ -96,6 +96,9 @@ export const shorten = (text, limit = LONGEST) =>
     ? text
     : `${text.slice(0, limit * 0.7)}\n\n… (${text.length - limit} characters left out; ask for a smaller part) …\n\n${text.slice(-limit * 0.3)}`;
 
+/** Everything in a text that looks like the name of a tool. */
+const namesIn = (text) => new Set(String(text).match(/\b[a-z]+(?:_[a-z0-9]+)+\b/g));
+
 export class Tools {
   #app;
   #packs;
@@ -316,12 +319,20 @@ export class Tools {
     return best;
   }
 
+  /** The tools that a need names and this conversation cannot have, each with the reason. */
+  refused(task, lane, need) {
+    const packs = this.packsOf(task);
+    return [...namesIn(need)]
+      .map((id) => this.#tools.get(id))
+      .filter((tool) => tool && ["off", "blocked"].includes(this.modeOf(tool, task, lane, packs)))
+      .map((tool) => `${tool.id}: ${this.#blocked(tool, task, lane) ?? "It is switched off here."}`);
+  }
+
   /** Tools that a request mentions by name are switched on right away, without a lookup. */
   mentioned(lane, text) {
-    const names = new Set(String(text).match(/\b[a-z]+(?:_[a-z0-9]+)+\b/g));
     this.#open(
       lane,
-      [...names].filter((name) => this.#tools.has(name)),
+      [...namesIn(text)].filter((name) => this.#tools.has(name)),
     );
   }
 
@@ -456,6 +467,7 @@ export class Tools {
         });
       },
       find: (need) => this.find(task, lane, need),
+      refused: (need) => this.refused(task, lane, need),
       describe: (found) => found.map((entry) => this.#spec(entry)),
     };
     return context;

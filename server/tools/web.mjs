@@ -294,7 +294,7 @@ export default {
         "Create a picture from a description and save it as a new file in the project, for example an illustration or placeholder. Not for diagrams with exact text: write SVG for those.",
       input: {
         description: { type: "string" },
-        file: { type: "string", description: "New file, ending in .png" },
+        file: { type: "string", description: "New file, ending in .png or .jpg" },
         size: { type: "string", enum: ["1024x1024", "1280x720", "720x1280"] },
       },
       required: ["description", "file"],
@@ -306,10 +306,12 @@ export default {
       costs: "about half a cent",
       sample: { description: "A small green leaf on white, flat icon", file: "leaf.png", size: "1024x1024" },
       async run({ description, file, size = "1024x1024" }, context) {
-        if (!/\.png$/i.test(file)) throw new No("The file name has to end in .png.");
-        const { inside } = placeFor(context, file); // fails before anything is paid
-        if (context.folder.place(inside).exists)
-          throw new No(`"${file}" exists already. Choose another name.`);
+        if (!/\.(?:png|jpe?g)$/i.test(file)) throw new No("The file name has to end in .png or .jpg.");
+        const named = (end) => file.replace(/\.\w+$/, end);
+        // Fails before anything is paid. Which kind of picture comes back is only known afterwards.
+        for (const name of [file, named(".png"), named(".jpg")])
+          if (context.folder.place(placeFor(context, name).inside).exists)
+            throw new No(`"${name}" exists already. Choose another name.`);
         context.affords(0.02);
         const { data: [made] = [], cost } = await nano(
           context,
@@ -330,12 +332,15 @@ export default {
             ? (await openWeb(made.url, { max: 20_000_000 })).body
             : undefined;
         if (!bytes?.length) throw new Error("NanoGPT sent no picture back.");
-        context.folder.write(inside, bytes, { isNew: true });
+        const isJpeg = bytes[0] === 0xff;
+        const isRight = isJpeg === /\.jpe?g$/i.test(file);
+        const name = isRight ? file : named(isJpeg ? ".jpg" : ".png");
+        context.folder.write(placeFor(context, name).inside, bytes, { isNew: true });
         return {
-          text: `Saved as ${file} (${Math.round(bytes.length / 1000)} kB).`,
+          text: `Saved as ${name} (${Math.round(bytes.length / 1000)} kB).${isRight ? "" : ` It is a ${isJpeg ? "JPEG" : "PNG"}, so it did not get the name ${file}.`}`,
           images:
             bytes.length < 3_000_000
-              ? [`data:image/${bytes[0] === 0xff ? "jpeg" : "png"};base64,${bytes.toString("base64")}`]
+              ? [`data:image/${isJpeg ? "jpeg" : "png"};base64,${bytes.toString("base64")}`]
               : [],
         };
       },

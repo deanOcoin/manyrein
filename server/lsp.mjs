@@ -61,6 +61,7 @@ const SERVERS = [
     },
     try: ["clangd --background-index=false", "xcrun clangd --background-index=false"],
     get: "xcode-select --install, or brew install llvm",
+    onlyOpen: true, // it knows no other files, because its index would leave a folder in the project
   },
   { id: "swift", ends: { ".swift": "swift" }, try: ["sourcekit-lsp", "xcrun sourcekit-lsp"], get: "Xcode" },
   { id: "java", ends: { ".java": "java" }, try: ["jdtls"], get: "brew install jdtls" },
@@ -142,6 +143,10 @@ const KIND = {
 
 const serverFor = (file) => SERVERS.find(({ ends }) => ends[path.extname(file).toLowerCase()]);
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const wordOf = (symbol) => new RegExp(`(?<![\\w$])${escape(symbol)}(?![\\w$])`);
+const MOST_OPEN = 200; // files that are opened for one question
+const CPLUSPLUS = /\.(?:cpp|cc|cxx|hpp|hh|mm?)$/i;
+const C_SETTINGS = ["compile_commands.json", "build/compile_commands.json", "compile_flags.txt", ".clangd"];
 
 /** A running language server for one folder. */
 class Session {
@@ -303,6 +308,18 @@ class Session {
 
   ask = (method, params) => this.#ask(method, params);
 
+  /** Without settings of the project, clangd takes every .h for C++ and does not connect it to C code. */
+  headersAreC(names) {
+    const commands = names.map((name) => {
+      const file = path.join(this.folder, name);
+      const compilationCommand = ["clang", "-xc-header", file];
+      return [file, { workingDirectory: this.folder, compilationCommand }];
+    });
+    this.#say("workspace/didChangeConfiguration", {
+      settings: { compilationDatabaseChanges: Object.fromEntries(commands) },
+    });
+  }
+
   /** The server publishes diagnostics whenever it is done, so wait for them, up to a limit. */
   async problems(uri, limit = 12_000) {
     if (!this.#problems.has(uri)) {
@@ -405,7 +422,7 @@ export class LanguageServers {
   /** Position of a name in a file: on or next to the given line, or its first occurrence. */
   #positionOf(text, { symbol, line }, file) {
     const lines = text.split("\n");
-    const word = new RegExp(`(?<![\\w$])${escape(symbol)}(?![\\w$])`);
+    const word = wordOf(symbol);
     const order = line ? [line - 1, line, line - 2] : lines.keys();
     for (const n of order) {
       const found = word.exec(lines[n] ?? "");
@@ -414,11 +431,35 @@ export class LanguageServers {
     throw new No(`"${symbol}" is not in ${file}${line ? ` around line ${line}` : ""}.`);
   }
 
-  async #at(context, { file, symbol, line }) {
+  /** The files in the language of `file` that contain a name as a whole word. */
+  async mentions({ folder, signal }, file, symbol) {
+    const { ends } = serverFor(file);
+    const word = wordOf(String(symbol));
+    const found = [];
+    for await (const { name, size } of folder.files()) {
+      signal?.throwIfAborted();
+      if (ends[path.extname(name).toLowerCase()] && size < 1_000_000 && word.test(folder.textOr(name)))
+        found.push(name);
+    }
+    return found;
+  }
+
+  /** `everywhere`: the answer depends on other files, too. */
+  async #at(context, { file, symbol, line }, { everywhere } = {}) {
     if (!symbol) throw new No("Say which symbol.");
     const inside = context.folder.relative(path.resolve(context.folder.root, String(file)));
     const text = context.folder.text(inside);
     const session = await this.#session(context, inside);
+    if (everywhere && session.setup.onlyOpen) {
+      const others = (await this.mentions(context, inside, symbol)).slice(0, MOST_OPEN);
+      const headers = others.filter((name) => /\.h$/i.test(name));
+      const isPlain =
+        !others.some((name) => CPLUSPLUS.test(name)) && !C_SETTINGS.some((name) => context.folder.has(name));
+      if (headers.length && isPlain) session.headersAreC(headers);
+      await Promise.all(
+        others.map((name) => session.problems(session.show(name, context.folder.textOr(name)))),
+      );
+    }
     return {
       session,
       inside,
@@ -458,7 +499,7 @@ export class LanguageServers {
   }
 
   async definition(context, args) {
-    const { session, params } = await this.#at(context, args);
+    const { session, params } = await this.#at(context, args, { everywhere: true });
     const places = [await session.ask("textDocument/definition", params)].flat().filter(Boolean);
     return places.length
       ? this.#lines(context, places.slice(0, 10), 4).join("\n\n")
@@ -466,7 +507,7 @@ export class LanguageServers {
   }
 
   async references(context, args) {
-    const { session, params } = await this.#at(context, args);
+    const { session, params } = await this.#at(context, args, { everywhere: true });
     const places = [
       await session.ask("textDocument/references", { ...params, context: { includeDeclaration: true } }),
     ]
@@ -530,7 +571,7 @@ export class LanguageServers {
     const name = String(args.new_name ?? "");
     if (!/^[\p{L}_$][\p{L}\p{N}_$]{0,100}$/u.test(name))
       throw new No("The new name is not a name that code can use.");
-    const { session, params } = await this.#at(context, args);
+    const { session, params } = await this.#at(context, args, { everywhere: true });
     const edit = await session.ask("textDocument/rename", { ...params, newName: name });
     const changes = edit?.documentChanges
       ? edit.documentChanges
