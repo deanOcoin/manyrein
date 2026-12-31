@@ -22,9 +22,9 @@
       <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows">Release notes</a>
     </td>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.1.0/Manyrein-1.1.0-mac-arm64.zip"><strong>Download 1.1.0 (.zip)</strong></a><br>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.1.1/Manyrein-1.1.1-mac-arm64.zip"><strong>Download 1.1.1 (.zip)</strong></a><br>
       <a href="https://github.com/deanOcoin/manyrein/tree/main">macOS branch</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.1.0">Release notes</a>
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.1.1">Release notes</a>
     </td>
   </tr>
 </table>
@@ -118,16 +118,16 @@ report. Windows leaves out engagements, scanners, proof replay and key recovery.
 
 ### Mac app
 
-1. Download [`Manyrein-1.1.0-mac-arm64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.1.0/Manyrein-1.1.0-mac-arm64.zip)
+1. Download [`Manyrein-1.1.1-mac-arm64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.1.1/Manyrein-1.1.1-mac-arm64.zip)
    for a Mac with an Apple chip, unpack it, and move Manyrein to your Applications folder.
 2. Open it. The app is not notarized by Apple, so macOS blocks it the first time. Go to
    **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
 
 To check the download, compare the result of this command with the SHA-256 in the
-[Mac release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.1.0).
+[Mac release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.1.1).
 
 ```bash
-shasum -a 256 ~/Downloads/Manyrein-1.1.0-mac-arm64.zip
+shasum -a 256 ~/Downloads/Manyrein-1.1.1-mac-arm64.zip
 ```
 
 You also need git (`xcode-select --install`). On the first start, the app downloads the Codex engine
