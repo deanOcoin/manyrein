@@ -2,6 +2,11 @@
 // web/flow-presets.mjs.
 import { randomBytes } from "node:crypto";
 import { upright } from "../web/flow-layout.mjs";
+import { apps } from "./recipes/apps.mjs";
+import { coding } from "./recipes/coding.mjs";
+import { defenseWorkflows } from "./recipes/defense.mjs";
+import { research } from "./recipes/research.mjs";
+import { model, reader } from "./recipes/steps.mjs";
 import { OWN, asMode, draw } from "../web/flow-presets.mjs";
 import { nodeOf, problemsOf, readFlow } from "../web/flow-rules.mjs";
 
@@ -12,8 +17,6 @@ const flow = (id, group, name, about, steps, lines, more) => ({
   ...more,
 });
 
-const model = (prompt, more) => ({ kind: "model", prompt, ...more });
-const reader = (prompt, more) => model(prompt, { talk: "new", files: "read", ...more });
 const CHECKER =
   'Try to prove this finished work wrong. You did not write it, and this is a throwaway copy, so you may run anything and write files. Read the code around the changes, run the project\'s checks, and write a small reproducer for anything you suspect.\n\n<changes>\n{{changes}}\n</changes>\n\nLook for: parts of the request that are missing, bugs, broken callers, and things changed that nobody asked for. Ignore style. List only problems you have shown or can point to in the code. If there are none, say "No problems".';
 const HUNT =
@@ -263,6 +266,10 @@ export const BUILT_IN = [
       cost: "about 4x",
     },
   ),
+  ...coding,
+  ...apps,
+  ...research,
+  ...defenseWorkflows,
 ];
 
 const FILE = "flows.json";
@@ -302,7 +309,9 @@ export class Flows {
 
   #write(flows) {
     this.#app.store.write(FILE, flows);
-    this.#app.emit("patch", { patch: { flows: this.list(), modes: this.#app.modes.list() } });
+    // Only personal graphs change on save. Re-sending every bundled graph
+    // twice (flows and modes) would make a single edit nearly a megabyte.
+    this.#app.emit("patch", { patch: { ownFlows: flows.map(upright) } });
   }
 
   /** The flows as ways of working that can be chosen in a task. */

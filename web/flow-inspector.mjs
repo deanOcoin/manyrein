@@ -68,6 +68,10 @@ export function Overview({ work, outline, origin, problems, show, edit, takePlai
       <div class="stack flow-summary">
         <h2>${mode?.name}</h2>
         <p>${mode?.tip}</p>
+        ${mode?.example && html`<details class="flow-example">
+          <summary>Example request</summary>
+          <p>${mode.example}</p>
+        </details>`}
         <p class="muted small">${count}${mode?.cost ? ` · costs ${mode.cost}` : ""}</p>
       </div>
       <p class="muted small">Edits save as a separate workflow.</p>

@@ -1079,3 +1079,138 @@ dialog.palette {
 .brand-mark img {
   margin: -3.5px;
 }
+
+/* Keep filters and selection actions nearby in a large workflow library. */
+.library .filter-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(12px);
+  border-radius: 10px;
+  padding-block: 9px;
+  margin-block: -9px;
+}
+.workflow-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.workflow-section > h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  margin: 10px 0 0;
+}
+.workflow-section > h3 span {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.workflow-section > h3::after {
+  content: "";
+  background: var(--line);
+  height: 1px;
+  flex: 1;
+}
+.library-card {
+  display: grid;
+  position: relative;
+  min-width: 0;
+}
+.choices .choice {
+  min-width: 0;
+  scroll-margin-block: 62px 6px;
+  overflow-wrap: anywhere;
+}
+.choices .choice[data-group="Defense"] {
+  --hue: light-dark(#ab6000, #ffbc72);
+}
+.choices .choice[data-group="Build"] {
+  --hue: var(--blue);
+}
+.choice-facts {
+  font-size: 11px;
+  color: var(--muted);
+  grid-column: 2;
+  line-height: 1.4;
+  font-weight: 500;
+}
+.choices .library-card:has(.choice-actions) .choice {
+  padding-bottom: 48px;
+}
+.choice-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  position: absolute;
+  bottom: 9px;
+  right: 9px;
+  left: 9px;
+  justify-content: flex-end;
+}
+.choice-actions button {
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 570;
+  color: var(--accent);
+  padding: 5px 8px;
+}
+.choice-actions button:hover {
+  background: var(--tint);
+}
+.example-prompt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  min-width: 0;
+  max-width: calc(100% - 20px);
+  padding: 6px 8px;
+  margin: 0 10px 5px;
+  font-size: 12px;
+  font-weight: 530;
+  color: var(--accent);
+  background: var(--tint);
+  border-radius: 8px;
+}
+.example-prompt span:first-of-type {
+  white-space: nowrap;
+}
+.example-prompt .clip {
+  color: var(--muted);
+  font-weight: 440;
+}
+.example-prompt:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.flow-example {
+  font-size: 12px;
+  color: var(--muted);
+}
+.flow-example summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 550;
+}
+.flow-example p {
+  margin-top: 6px;
+}
+@container (max-width: 615px) {
+  .choices .choice {
+    scroll-margin-block-start: 100px;
+  }
+}
+
+.library .workflow-search input[type="search"] {
+  width: 100%;
+  min-width: 0;
+}
+@container (max-width: 710px) {
+  .library .workflow-search {
+    flex: 1 0 180px;
+  }
+}

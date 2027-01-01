@@ -22,9 +22,9 @@
       <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows">Release notes</a>
     </td>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.3.0/Manyrein-1.3.0-mac-arm64.zip"><strong>Download 1.3.0 (.zip)</strong></a><br>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.0/Manyrein-1.4.0-mac-arm64.zip"><strong>Download 1.4.0 (.zip)</strong></a><br>
       <a href="https://github.com/deanOcoin/manyrein/tree/main">macOS branch</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.3.0">Release notes</a>
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0">Release notes</a>
     </td>
   </tr>
 </table>
@@ -33,6 +33,7 @@
   <a href="#install">Install</a> ·
   <a href="#first-steps">First steps</a> ·
   <a href="docs/flows.md">Presets and graphs</a> ·
+  <a href="docs/workflow-library.md">100 workflow examples</a> ·
   <a href="docs/tools.md">Tools</a> ·
   <a href="docs/security-work.md">Security work</a> ·
   <a href="docs/architecture.md">How it is built</a>
@@ -50,7 +51,7 @@ directly.
 
 ## What it does
 
-The Mac app has 17 presets and 116 tools. The [Windows app](https://github.com/deanOcoin/manyrein/tree/windows#windows-app)
+The Mac app has 117 presets and 116 tools. The [Windows app](https://github.com/deanOcoin/manyrein/tree/windows#windows-app)
 has 12 presets and 77 tools, including desktop control and its own Linux machine. The pictures below
 show the Mac app with example projects and simulated providers.
 
@@ -63,8 +64,9 @@ proof command, the app runs the attack three times and the normal request once, 
 Choose a default for the task or set a different level on a particular step. The
 [reasoning guide](docs/flows.md#choose-a-reasoning-level) shows how to check which level each model supports.
 
-**Multi-model workflows as cards or as a graph.** 17 presets come with the Mac app, from one model working
-alone to a complete web app test. One switch turns the preset you picked into its graph and back. Steps
+**Multi-model workflows as cards or as a graph.** The [Mac workflow library](docs/workflow-library.md)
+adds 100 editable examples to the 17 original presets. Search by goal or step, preview the example
+and adapt it to your project. One switch turns the preset you picked into its graph and back. Steps
 can be models, shell checks, loops over a list, races between models in separate copies of the folder,
 decisions, direct tool calls, or questions to you. Change a graph and the card view shows the closest
 preset with your changes listed. While it runs, each step lights up with its time and cost. The graph
@@ -122,16 +124,16 @@ report. Windows leaves out engagements, scanners, proof replay and key recovery.
 
 ### Mac app
 
-1. Download [`Manyrein-1.3.0-mac-arm64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.3.0/Manyrein-1.3.0-mac-arm64.zip)
+1. Download [`Manyrein-1.4.0-mac-arm64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.4.0/Manyrein-1.4.0-mac-arm64.zip)
    for a Mac with an Apple chip, unpack it, and move Manyrein to your Applications folder.
 2. Open it. The app is not notarized by Apple, so macOS blocks it the first time. Go to
    **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
 
 To check the download, compare the result of this command with the SHA-256 in the
-[Mac release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.3.0).
+[Mac release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0).
 
 ```bash
-shasum -a 256 ~/Downloads/Manyrein-1.3.0-mac-arm64.zip
+shasum -a 256 ~/Downloads/Manyrein-1.4.0-mac-arm64.zip
 ```
 
 You also need git (`xcode-select --install`). On the first start, the app downloads the Codex engine

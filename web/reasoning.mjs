@@ -1,6 +1,5 @@
 import { EFFORTS, pickEffort } from "./levels.mjs";
 import { attachPreview } from "./sky-camera.mjs";
-import { Observatory } from "./observatory.mjs";
 import { sceneName, skyFor } from "./sky.mjs";
 import { state, toast } from "./store.mjs";
 import { Icon, Menu, calm, customTip, html, memo, tip, useLayoutEffect, useRef, useState } from "./ui.mjs";
@@ -45,11 +44,11 @@ export const Planet = memo(({slug, size = 22, effort = "high"}) => {
   }}></span>`;
 }, (a,b) => a.slug === b.slug && a.size === b.size && a.effort === b.effort);
 
-function Sky({slug, effort, preview = false, paused = false}) {
+function Sky({slug, effort, preview = false}) {
   const {src} = skyFor(slug, effort);
   const surface = useRef();
-  useLayoutEffect(() => attachPreview(surface.current, slug, effort, preview, paused),
-    [slug, effort, preview, paused]);
+  useLayoutEffect(() => attachPreview(surface.current, slug, effort, preview),
+    [slug, effort, preview]);
   return html`<span class="sky-frame" aria-hidden="true">
     <img class="sky" src=${src} alt="" draggable="false" />
     <span class="sky-render" ref=${surface}></span>
@@ -113,7 +112,6 @@ export function PlanetInfo({slug, size=28, effort}) {
 const preview = (effort, slug, animate = false) => document.dispatchEvent(new CustomEvent("sky-preview", {detail: {effort, slug, animate}}));
 export function Horizon({slug, effort}) {
   const [peek, show] = useState();
-  const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
     const listen = event => show(event.detail);
     document.addEventListener("sky-preview", listen);
@@ -121,14 +119,11 @@ export function Horizon({slug, effort}) {
   }, []);
   return html`
     <span class="horizon" aria-hidden="true">
-      <${Sky} slug=${peek?.slug ?? slug} effort=${peek?.effort ?? effort} preview=${peek?.animate} paused=${open} />
+      <${Sky} slug=${peek?.slug ?? slug} effort=${peek?.effort ?? effort} preview=${peek?.animate} />
     </span>
-    <button type="button" class="orbit-target" aria-haspopup="dialog"
-      aria-label=${"Explore " + sceneName(slug,effort) + " in 3D. Drag to orbit."}
-      onClick=${()=>setOpen(true)}>
-      <span><${Icon} name="fit" size=${13}/>Explore 3D</span>
-    </button>
-    ${open && html`<${Observatory} slug=${slug} effort=${effort} onClose=${()=>setOpen(false)} />`}
+    <span class="orbit-target" role="group" tabindex="0"
+      aria-label=${sceneName(slug, effort) + ". Drag or use the arrow keys to orbit. Press 0 to reset."}
+      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown 0" />
   `;
 }
 

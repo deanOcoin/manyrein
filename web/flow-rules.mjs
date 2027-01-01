@@ -209,18 +209,39 @@ export const closesLoop = (flow, edge) =>
 function sideBySide(flow) {
   const later = new Map(flow.nodes.map(({ id }) => [id, after(flow, id)]));
   const reaches = (edge, id) => edge.to === id || later.get(edge.to)?.has(id);
+  // Limited return paths take priority over ordinary paths. A choice can
+  // fork along several edges of one result, never along different results.
   const forks = flow.nodes.flatMap((node) =>
-    outsOf(node)
-      .map((out) => from(flow, node.id, out))
-      .filter((edges) => edges.filter((edge) => !edge.max).length > 1),
+    outsOf(node).flatMap((out) => {
+      const edges = from(flow, node.id, out);
+      return [edges.filter(edge => edge.max), edges.filter(edge => !edge.max)]
+        .filter(group => group.length > 1);
+    }),
   );
+  // After a join, only one copy of the following decision runs. A fork
+  // before that join cannot make two mutually exclusive answers concurrent.
+  // Cache the reachable set with each possible join blocked, per fork.
+  const bypass = new Map();
+  function separate(edges, a, b) {
+    if (!edges.some(one => reaches(one, a) && edges.some(other => other !== one && reaches(other, b))))
+      return false;
+    const origin = edges[0].from;
+    if (!bypass.has(edges)) bypass.set(edges, new Map());
+    const routes = bypass.get(edges);
+    for (const [id, descendants] of later) {
+      if (id === origin || !descendants.has(a) || !descendants.has(b)) continue;
+      if (!routes.has(id))
+        routes.set(id, after(flow, origin, edge => edge.from !== origin || edges.includes(edge), id));
+      const without = routes.get(id);
+      if (!without.has(a) && !without.has(b)) return false;
+    }
+    return true;
+  }
   return (a, b) =>
     a !== b &&
     !later.get(a.id).has(b.id) &&
     !later.get(b.id).has(a.id) &&
-    forks.some((edges) =>
-      edges.some((one) => reaches(one, a.id) && edges.some((other) => other !== one && reaches(other, b.id))),
-    );
+    forks.some(edges => separate(edges, a.id, b.id));
 }
 
 /**

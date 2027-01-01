@@ -7,7 +7,6 @@ const live = { skip: ENGINE && CHROME ? false : "needs Chrome and the engine" };
 const levels = ["low", "medium", "high", "max"];
 const banner = ".start-title .orbit-target";
 const horizon = ".horizon canvas";
-const stage = ".observatory-stage";
 const scene = (level) => `.reason-scene[data-effort="${level}"]`;
 
 async function workspace(t, { reduced = false, fallback = false } = {}) {
@@ -190,34 +189,30 @@ test(
   },
 );
 
-test(
-  "The home scene responds to hover and drag at every reasoning level without opening the viewer on drag",
-  live,
-  async (t) => {
-    const page = await workspace(t);
-    if (!page) return;
-    for (const level of levels) {
-      await page.click(".sky-choice");
-      await page.click(scene(level));
-      await page.move(1, 1, 1);
-      await until(() =>
-        page.run(`document.querySelectorAll(".sky-meter .lit").length === ${levels.indexOf(level) + 1}`),
-      );
-      const rest = await resting(page, horizon);
-      await page.point(banner);
-      const moving = await sample(page, horizon, rest);
-      await pause(200);
-      await sample(page, horizon, moving);
-      await drag(page, banner);
-      await page.move(1, 1, 1);
-      assert.equal(await page.box("dialog.observatory"), null);
-      await sample(page, horizon, rest, false);
-    }
-  },
-);
+test("The home scene responds inline to hover and drag at every reasoning level", live, async (t) => {
+  const page = await workspace(t);
+  if (!page) return;
+  for (const level of levels) {
+    await page.click(".sky-choice");
+    await page.click(scene(level));
+    await page.move(1, 1, 1);
+    await until(() =>
+      page.run(`document.querySelectorAll(".sky-meter .lit").length === ${levels.indexOf(level) + 1}`),
+    );
+    const rest = await resting(page, horizon);
+    await page.point(banner);
+    const moving = await sample(page, horizon, rest);
+    await pause(200);
+    await sample(page, horizon, moving);
+    await drag(page, banner);
+    await page.move(1, 1, 1);
+    assert.equal(await page.box("dialog[open]"), null);
+    await sample(page, horizon, rest, false);
+  }
+});
 
 test(
-  "Reduced motion keeps hover still and the expanded view allows deliberate drag and reset at all levels",
+  "Reduced motion keeps hover still and the banner allows deliberate drag and keyboard orbit",
   live,
   async (t) => {
     const page = await workspace(t, { reduced: true });
@@ -229,7 +224,7 @@ test(
     await drag(page, banner, () => sample(page, horizon, home));
     await page.move(1, 1, 1);
     await sample(page, horizon, home, false);
-    assert.equal(await page.box("dialog.observatory"), null);
+    assert.equal(await page.box("dialog[open]"), null);
     await page.click(".sky-choice");
     const card = scene("low") + " canvas";
     const idle = await resting(page, card);
@@ -238,44 +233,19 @@ test(
     await sample(page, card, idle, false);
     await page.key("Escape");
     await page.click(banner);
-    await until(() => page.box("dialog.observatory"));
-    const view = stage + " canvas";
-    for (const level of levels) {
-      const target = `.observatory-levels button[data-effort="${level}"]`;
-      await page.click(target);
-      await until(() => page.box(target + '[aria-pressed="true"]'));
-      const rest = await resting(page, view);
-      await drag(page, stage);
-      await sample(page, view, rest);
-      await page.click(".observatory-reset");
-      await sample(page, view, rest, false);
-    }
-    const baseline = await sample(page, view);
-    await page.click(".observatory-zoom-in");
-    assert.ok(await page.box(".observatory-zoom output", "120%"));
-    await sample(page, view, baseline);
-    await page.key("0");
-    await sample(page, view, baseline, false);
-    assert.ok(await page.box(".observatory-zoom output", "100%"));
-    for (const [direction, limit, presses] of [
-      ["in", "240%", 5],
-      ["out", "60%", 3],
-    ]) {
-      for (let i = 0; i < presses; i++) await page.click(".observatory-zoom-" + direction);
-      assert.ok(await page.box(".observatory-zoom output", limit));
-      assert.ok(await page.run('document.activeElement.closest("dialog.observatory") !== null'));
-      await page.key("0");
-      assert.ok(await page.box(".observatory-zoom output", "100%"));
-      await sample(page, view, baseline, false);
-    }
-    await page.click(".observatory-orbit");
-    await sample(page, view, baseline);
+    assert.equal(await page.box("dialog[open]"), null);
+    assert.ok(await page.run('document.activeElement.matches(".orbit-target")'));
     await page.key("ArrowLeft");
-    assert.ok(await page.box('.observatory-orbit[aria-pressed="false"]'));
-    await page.key("Escape");
-    await until(() => page.run('!document.querySelector("dialog.observatory")'));
-    assert.ok(await page.box(".sky-choice", "Deep"));
+    const turned = await sample(page, horizon, home);
+    await page.key("ArrowUp");
+    await sample(page, horizon, turned);
+    await page.key("0");
     await sample(page, horizon, home, false);
+    await page.key("ArrowRight");
+    await sample(page, horizon, home);
+    await page.key("Tab");
+    await sample(page, horizon, home, false);
+    assert.ok(await page.box(".sky-choice", "Deep"));
   },
 );
 
@@ -298,22 +268,16 @@ test("Disabling WebGL still allows interactive previews and camera controls", li
     await sample(page, canvas, rest, false);
   }
   await page.click(scene("max"));
-  await page.click(banner);
-  const view = stage + " canvas";
-  await until(() => page.box("dialog.observatory"));
-  await page.point(".observatory-reset");
-  const rest = await resting(page, view);
-  await drag(page, stage);
-  await sample(page, view, rest);
-  await page.click(".observatory-reset");
-  await sample(page, view, rest, false);
-  await page.click(".observatory-close");
+  await page.move(1, 1, 1);
   await until(() => page.box(".sky-choice", "Maximum"));
-  await until(() => page.run('!document.querySelector("dialog.observatory")'));
+  const rest = await resting(page, horizon);
+  await drag(page, banner, () => sample(page, horizon, rest));
+  await page.move(1, 1, 1);
+  await sample(page, horizon, rest, false);
 });
 
 test(
-  "Exploring the enlarged scenes loops only during hover and leaves the draft unchanged",
+  "Using the banner keeps the draft intact and the graph button reachable in a narrow window",
   live,
   async (t) => {
     const page = await workspace(t);
@@ -330,22 +294,11 @@ test(
     ]`);
     const before = await draft();
     await page.click(banner);
-    await until(() => page.box("dialog.observatory"));
-    for (const level of levels) {
-      await page.click(`.observatory-levels [data-effort="${level}"]`);
-      const view = stage + " canvas";
-      const reference = await resting(page, view);
-      await page.point(stage);
-      const changed = await sample(page, view, reference);
-      await pause(280);
-      await sample(page, view, changed);
-      await page.point(".observatory-reset");
-      await sample(page, view, reference, false);
-    }
-    await page.key("Escape");
-    await until(() => page.run('!document.querySelector("dialog.observatory")'));
+    assert.equal(await page.box("dialog[open]"), null);
+    assert.equal(await page.box(".start-title [aria-haspopup=dialog]"), null);
+    await drag(page, banner);
+    await page.move(1, 1, 1);
     assert.deepEqual(await draft(), before);
-    assert.ok(await page.run('document.activeElement.matches(".orbit-target")'));
     await page.send("Emulation.setDeviceMetricsOverride", {
       width: 640,
       height: 480,
@@ -359,5 +312,10 @@ test(
     return flow.contains(document.elementFromPoint(rect.right-5,rect.y+rect.height/2));
   })()`);
     assert.equal(clickable, true);
+    const { x, y } = await page.point(banner);
+    const top = () => page.run('document.querySelector(".page.start").scrollTop');
+    const initial = await top();
+    await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: 160 });
+    await until(async () => (await top()) > initial, 3000);
   },
 );

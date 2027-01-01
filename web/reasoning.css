@@ -140,59 +140,25 @@
   right: 20%;
   mask-image: linear-gradient(90deg, transparent 8%, #0004 31%, black 46%);
 }
-.start-title > .orbit-target,
-.start-title > .orbit-target:is(:hover, :active) {
+.start-title > .orbit-target {
   position: absolute;
   inset: 0 0 0 auto;
   width: 46%;
-  height: 100%;
   cursor: grab;
-  border: none;
-  border-radius: 0;
-  padding: 0;
-  background: none;
-  box-shadow: none;
-  transform: none;
   touch-action: none;
   user-select: none;
-  color: #f3f7ff;
 }
 .start-title > .orbit-target:focus-visible {
-  outline: none;
+  outline: 2px solid #d3fcff;
+  outline-offset: -5px;
+  border-radius: 20px;
 }
 .start-title > .orbit-target.dragging {
   cursor: grabbing;
 }
-.orbit-target > span {
-  position: absolute;
-  top: 13px;
-  right: 15px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 9px;
-  border-radius: 10px;
-  font-size: 11.5px;
-  line-height: 1.4;
-  font-weight: 540;
-  background: #0b112d9c;
-  box-shadow: inset 0 0 0 1px #e6f3ff30;
-}
-.orbit-target:is(:hover, :focus-visible) > span {
-  background: #0a1030d9;
-  box-shadow: inset 0 0 0 1px #e6f3ff70;
-}
-.orbit-target:focus-visible > span {
-  outline: 2px solid #d3fcff;
-  outline-offset: 2px;
-}
 @container (max-width: 585px) {
   .horizon .sky-frame {
     right: 26%;
-  }
-  .orbit-target > span {
-    font-size: 11px;
-    padding: 4px 7px;
   }
 }
 .sky {
