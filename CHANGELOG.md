@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 (Mac, local build)
+## 1.2.0 (2026-12-31)
 
 - Create a workflow from ordered steps and use the graph to branch, connect or insert steps.
   Assign providers and models individually or in bulk. Search the workflow library and larger graphs.
