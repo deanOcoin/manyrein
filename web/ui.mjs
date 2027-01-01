@@ -348,7 +348,11 @@ export function Dialog({ title, onClose, children, wide, keeps }) {
       ref=${dialog}
       class=${wide ? "wide" : ""}
       aria-label=${title}
-      onClose=${onClose}
+      onClose=${(event) => {
+        // close() during unmount queues a native event. By the time it
+        // arrives another dialog may already own the same piece of state.
+        if (event.currentTarget.isConnected) onClose?.(event);
+      }}
       closedby=${keeps ? "closerequest" : "any"}
     >
       <div class="dialog-body">

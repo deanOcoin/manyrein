@@ -30,14 +30,30 @@ async function setup(t, small = false) {
     assert.equal(host.requests.length, 0);
     assert.deepEqual(page.errors, []);
   };
-  return { ...page, verify };
+  // The switch is shared between both views. Wait for the destination as well,
+  // otherwise the next action can still hit the previous view on a busy Mac.
+  const switchTo = async (name) => {
+    await page.click(".switch-view button", name);
+    const target = name === "Simple" ? search : ".topbar .mode-picker";
+    await until(() =>
+      page.run(`document.querySelector(".switch-view [aria-checked=true]")?.textContent.trim() === "${name}"
+        && !!document.querySelector("${target}") && !!document.querySelector("${text}")`),
+    );
+  };
+  const category = async (name) => {
+    await page.click(tabs, name);
+    await until(() =>
+      page.run(`document.querySelector("${tabs}[aria-pressed=true]")?.textContent === "${name}"`),
+    );
+  };
+  return { ...page, verify, switchTo, category };
 }
 
 test(
   "Library categories, step and example search, and editable examples preserve the request",
   live,
   async (t) => {
-    const { click, run, key, type, verify } = await setup(t);
+    const { click, run, key, type, verify, category } = await setup(t);
     const ids = () =>
       run('[...document.querySelectorAll(".library .choice[data-mode]")].map(button=>button.dataset.mode)');
     const all = await ids();
@@ -46,7 +62,7 @@ test(
       ["Research", agenda],
       ["Security", "defense-backups"],
     ]) {
-      await click(tabs, tab);
+      await category(tab);
       const filtered = await ids();
       assert.ok(filtered.includes("flow:" + expected), tab);
       assert.equal(filtered.includes("flow:" + agenda), tab === "Research");
@@ -56,9 +72,9 @@ test(
         filtered.length,
       );
     }
-    await click(tabs, "Yours");
+    await category("Yours");
     assert.deepEqual(await ids(), []);
-    await click(tabs, "Research");
+    await category("Research");
     await click(search);
     // The name, a step and a word from the example are indexed together.
     await type("PRÍORITIZE allocate documentation");
@@ -76,7 +92,7 @@ test(
     await type(" Edited.");
     const edited = await draft();
     assert.match(edited, /Edited/);
-    await click(tabs, "Coding");
+    await category("Coding");
     await click(".library .empty button", "Clear filters");
     await click(card("code-feature"));
     assert.ok(
@@ -92,7 +108,7 @@ test(
   "A deep library card keeps its actions and filters reachable in a 640 by 480 window",
   live,
   async (t) => {
-    const { click, run, box, move, send, verify } = await setup(t, true);
+    const { click, run, box, move, send, verify, switchTo, category } = await setup(t, true);
     const target = card(agenda);
     // Send a real wheel gesture down to a late entry in the full library.
     const [x, y, deltaY] = await run(`(()=>{
@@ -122,8 +138,8 @@ test(
         '[...document.querySelectorAll(".work,.topbar,.composer-area,.composer")].every(el=>el.scrollWidth<=el.clientWidth+1)',
       ),
     );
-    await click(".switch-view button", "Simple");
-    await click(tabs, "Security");
+    await switchTo("Simple");
+    await category("Security");
     await click(card("defense-backups"));
     await click(".choice-actions button", "Go to request");
     await until(() => run('document.querySelector(".page.start").scrollTop===0'), 4000);
@@ -137,11 +153,12 @@ test(
   "Graph search clears on Escape and opens the matching recipe with its inspector example",
   live,
   async (t) => {
-    const { click, type, run, key, box, verify } = await setup(t, true);
+    const { click, type, run, key, box, verify, switchTo } = await setup(t, true);
     await click(".composer textarea");
     await type("Keep this unsent request.");
-    await click(".switch-view button", "Graph");
+    await switchTo("Graph");
     await click(".topbar .menu-button");
+    await until(() => box(menu + " input[data-menu-search]"));
     await click(menu + " input[data-menu-search]");
     await type("none-of-these-words-xyz");
     await until(() => box(menu + " .empty", "No matching workflows"), 4000);
@@ -174,23 +191,26 @@ test("A starter adds to a draft and brings the request back into view", live, as
 });
 
 test("Previewing a graph preserves the library search and category in Simple", live, async (t) => {
-  const { run, click, type, verify } = await setup(t);
-  await click(tabs, "Research");
+  const { run, click, type, box, verify, switchTo, category } = await setup(t);
+  await category("Research");
   await click(search);
   await type("prioritize allocate");
   await until(() => run('document.querySelectorAll(".library .choice[data-mode]").length===1'));
   await click(card(agenda));
   await click(".choice-actions button", "View graph");
-  await click(".switch-view button", "Simple");
+  await until(() => box(".topbar .menu-button", "Prioritize research"));
+  await switchTo("Simple");
   assert.equal(await run(`document.querySelector("${search}").value`), "prioritize allocate");
   assert.equal(await run(`document.querySelector('${tabs}[aria-pressed=true]').textContent`), "Research");
   assert.ok(await run(`document.querySelector('${card(agenda)}[aria-pressed=true]') !== null`));
 
   // Choosing a different workflow in Graph should not leave the new selection hidden.
-  await click(".switch-view button", "Graph");
+  await switchTo("Graph");
   await click(".topbar .menu-button");
+  await until(() => box(menu + " .option", "Solo"));
   await click(menu + " .option", "Solo");
-  await click(".switch-view button", "Simple");
+  await until(() => box(".topbar .menu-button", "Solo"));
+  await switchTo("Simple");
   assert.ok(
     await run('document.querySelector(".library .choice[aria-pressed=true]")?.dataset.mode==="solo"'),
   );
@@ -198,7 +218,7 @@ test("Previewing a graph preserves the library search and category in Simple", l
 });
 
 test("Switching between Simple and Graph keeps the editing position in a request", live, async (t) => {
-  const { run, click, type, verify } = await setup(t);
+  const { run, click, type, verify, switchTo } = await setup(t);
   await click(text);
   await type("Change these words in the request.");
   await run(`document.querySelector("${text}").setSelectionRange(7, 18, 'backward')`);
@@ -209,19 +229,20 @@ test("Switching between Simple and Graph keeps the editing position in a request
   })()`);
   const expected = [7, 18, "backward"];
   assert.deepEqual(await selection(), expected);
-  await click(".switch-view button", "Graph");
+  await switchTo("Graph");
   assert.deepEqual(await selection(), expected);
-  await click(".switch-view button", "Simple");
+  await switchTo("Simple");
   assert.deepEqual(await selection(), expected);
   await verify();
 });
 
 test("Find anything matches library terms and reveals a selection hidden by old filters", live, async (t) => {
-  const { run, click, type, key, verify } = await setup(t);
-  await click(tabs, "Coding");
+  const { run, click, type, key, box, verify, category } = await setup(t);
+  await category("Coding");
   await click(search);
   await type("feature from a brief");
   await click(".brand .icon-button");
+  await until(() => box(".palette[open] input"));
   await click(".palette input");
   await type("PRÍORITIZE allocate documentation");
   const result = () => run('document.querySelector(".palette-list [aria-selected=true]")?.textContent');
@@ -231,6 +252,7 @@ test("Find anything matches library terms and reveals a selection hidden by old 
   await until(() =>
     run('document.querySelector(".current-flow").textContent.includes("Prioritize research")'),
   );
+  await until(() => run(`!!document.querySelector('${card(agenda)}[aria-pressed=true]')`));
   assert.ok(await run(`document.querySelector('${card(agenda)}[aria-pressed=true]') !== null`));
   await verify();
 });

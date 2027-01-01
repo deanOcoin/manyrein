@@ -61,30 +61,45 @@ test("explanations go away with the mouse and never cover what they explain", li
   assert.deepEqual(page.errors, []);
 });
 
-test("every preset has a graph, and one switch leads there and back", live, async (t) => {
-  const { page, look } = await start(t);
-  const place = await page.box(".switch-view button", "Graph");
-  const presets = await look(`state.modes.filter((mode) => !mode.hidden && mode.id !== "verify")
+// One loop exercises every round trip, including all 100 example workflows.
+test(
+  "every preset has a graph, and one switch leads there and back",
+  { ...live, timeout: 600_000 },
+  async (t) => {
+    const { page, look } = await start(t);
+    const place = await page.box(".switch-view button", "Graph");
+    const presets = await look(`state.modes.filter((mode) => !mode.hidden && mode.id !== "verify")
     .map(({ id, name, tagline }) => ({ id, name, tagline }))`);
-  assert.ok(presets.length >= 17);
-  for (const { id, name, tagline } of presets) {
-    await page.click(".choice", name + tagline);
-    await page.click(".switch-view button", "Graph");
-    const { drawn, wanted, label } = await look(`({
+    assert.ok(presets.length >= 17);
+    for (const { id, name, tagline } of presets) {
+      await page.click(".choice", name + tagline);
+      await until(async () => (await look("options.mode")) === id);
+      await page.click(".switch-view button", "Graph");
+      await until(() =>
+        page.run(
+          '!!document.querySelector(".topbar .menu-button") && !!document.querySelector(".fnode .ftitle b")',
+        ),
+      );
+      const { drawn, wanted, label } = await look(`({
       drawn: [...document.querySelectorAll(".fnode .ftitle b")].map((title) => title.textContent),
       wanted: flow.nodes.map((node) => node.name),
       label: document.querySelector(".topbar .menu-button").textContent.trim(),
     })`);
-    assert.deepEqual([label, drawn], [name, wanted]);
-    assert.ok(await page.box(".send.runs", "Run"), "it can be started from here");
-    assert.deepEqual(await page.box(".switch-view button", "Graph"), place, "the switch stays in place");
-    await page.click(".switch-view button", "Simple");
-    assert.ok(await page.box(".send.runs", "Run"));
-    assert.equal(await page.run(`document.querySelector(".choice[aria-pressed=true] b").textContent`), name);
-    assert.equal(await look("options.mode"), id);
-  }
-  assert.deepEqual(page.errors, []);
-});
+      assert.deepEqual([label, drawn], [name, wanted]);
+      assert.ok(await page.box(".send.runs", "Run"), "it can be started from here");
+      assert.deepEqual(await page.box(".switch-view button", "Graph"), place, "the switch stays in place");
+      await page.click(".switch-view button", "Simple");
+      await until(() => page.run('!!document.querySelector(".choice[aria-pressed=true] b")'));
+      assert.ok(await page.box(".send.runs", "Run"));
+      assert.equal(
+        await page.run(`document.querySelector(".choice[aria-pressed=true] b").textContent`),
+        name,
+      );
+      assert.equal(await look("options.mode"), id);
+    }
+    assert.deepEqual(page.errors, []);
+  },
+);
 
 test("a changed graph becomes your own version, and undoing it the preset again", live, async (t) => {
   const { page, look, api } = await start(t);

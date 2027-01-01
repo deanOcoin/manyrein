@@ -100,11 +100,27 @@ export async function openPage(t, { url }) {
     }
   };
   const point = async (selector, text) => {
-    const place = await box(selector, text);
+    let place;
+    const deadline = Date.now() + 5000;
+    do {
+      place = await box(selector, text);
+      if (place) break;
+      await pause(30);
+    } while (Date.now() < deadline);
     if (!place) throw new Error(`The page has no ${selector} with "${text ?? ""}".`);
     await move(place.x, place.y);
     return place;
   };
+  // A click can schedule a store update for the next frame. Wait for that
+  // frame and the resulting layout before measuring the next target.
+  const painted = () =>
+    run(`(async () => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      // The side panel moves the transcript and its Latest button horizontally.
+      const layout = document.querySelector(".app")?.getAnimations() ?? [];
+      await Promise.allSettled(layout.filter(a => a.transitionProperty === "grid-template-columns")
+        .map(a => a.finished));
+    })()`);
   const press = { button: "left", clickCount: 1 };
   return {
     errors,
@@ -113,18 +129,19 @@ export async function openPage(t, { url }) {
     box,
     move,
     point,
+    painted,
     async click(selector, text) {
       await point(selector, text);
       await mouse("mousePressed", { ...press, buttons: 1 });
       await mouse("mouseReleased", press);
-      await pause(60);
+      await painted();
     },
     /** `with`: 4 for Cmd, 8 for Shift */
     async key(key, modifiers = 0) {
       const code = KEYS[key] ?? key.toUpperCase().charCodeAt(0);
       for (const type of ["rawKeyDown", "keyUp"])
         await send("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode: code, modifiers });
-      await pause(60);
+      await painted();
     },
     type: (text) => send("Input.insertText", { text }),
   };

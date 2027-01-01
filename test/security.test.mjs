@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -504,6 +505,15 @@ test("the app replays a proof itself, and a dead server never counts as fixed", 
 });
 
 test("the engagement's scope is enforced and its evidence log shows tampering", live, async (t) => {
+  // Keep DNS deterministic. A public wildcard service can return only the
+  // address explicitly allowed in this test, or be unavailable altogether.
+  const alias = "unlisted-address.test";
+  const lookup = dns.lookup;
+  t.mock.method(dns, "lookup", (name, options) => {
+    if (name !== alias) return lookup(name, options);
+    const record = { address: "127.0.0.2", family: 4 };
+    return Promise.resolve(options?.all ? [record] : record);
+  });
   const open = net.createServer().listen(0, "127.0.0.1");
   t.after(() => open.close());
   await new Promise((resolve) => open.once("listening", resolve));
@@ -512,14 +522,14 @@ test("the engagement's scope is enforced and its evidence log shows tampering", 
     call("check_ports", { host: "127.0.0.1", ports: `${open.address().port}` }),
     call("check_ports", { host: "192.0.2.1", ports: "80" }),
     call("check_ports", { host: "example.org\u0000.example.com", ports: "80" }),
-    call("check_ports", { host: "localtest.me", ports: `${open.address().port}` }),
+    call("check_ports", { host: alias, ports: `${open.address().port}` }),
     run("git init -q repo && git -C repo status --short --branch"),
     run(`echo 'Network access to "made-up.example" was blocked: add it'`),
     say("Finished."),
   ];
   const host = await mockHost((_body, n) => script[n - 1]);
   const { start, send, api, app, events, cwd, dataDir } = await testApp(t, { one: host });
-  const lab = { ...ENGAGEMENT, scope: [...ENGAGEMENT.scope, "localtest.me"], check: "off" };
+  const lab = { ...ENGAGEMENT, scope: [...ENGAGEMENT.scope, alias], check: "off" };
   const engagement = await api.saveEngagement(lab);
   assert.deepEqual(await api.testScope(lab), { locked: true, hosts: 3 });
   const task = await start({ prompt: "Try", engagementId: engagement.id });
@@ -537,8 +547,7 @@ test("the engagement's scope is enforced and its evidence log shows tampering", 
     /is not in scope|is not a host name/,
     "a hidden character must not turn one host into another",
   );
-  // A public name that points at this computer; offline, it does not resolve at all.
-  assert.match(said[4], /private address that the scope does not list|ENOTFOUND|EAI_AGAIN/);
+  assert.match(said[4], /127\.0\.0\.2, a private address that the scope does not list/);
   assert.match(said[5], /No commits yet/, "git works without your own settings, which stay out of reach");
   await assert.rejects(
     app.tasks.helper(cwd, ["head", "-c", "1", import.meta.filename]),

@@ -55,22 +55,36 @@ test(
       return event.defaultPrevented;
     })()`);
       assert.equal(handled, true);
-      await until(() => box("dialog[open] h2", flow.name), 5000);
+      await until(() => box("dialog[open] h2", flow.name));
     };
     await click(".composer textarea");
     await type("Keep my draft");
     await drop();
+    // Delay delivery of the first close until the next preview is on screen.
+    await run(`{
+      window.previousPreview = document.querySelector("dialog[open]");
+      previousPreview.addEventListener("close", event => {
+        event.stopImmediatePropagation();
+        window.previewClosed = true;
+      }, { once: true, capture: true });
+    }`);
     await click("dialog[open] .dialog-actions button", "Cancel");
-    await until(() => run('!document.querySelector("dialog[open]")'));
+    await until(() => run('window.previewClosed && !document.querySelector("dialog")'));
     assert.equal((await api.state()).flows.filter((f) => f.own).length, 0);
     await horizon(main, "high");
 
     await drop();
+    await run("previousPreview.dispatchEvent(new Event('close'))");
+    assert.ok(
+      await run('import("/store.mjs").then(({state}) => Boolean(state.setup))'),
+      "the new preview stays open",
+    );
     await click("dialog[open] .dialog-actions button", "Import and use");
-    await until(() => box(".composer .effort-control", "By step"), 5000);
+    await until(() => box(".composer .effort-control", "By step"));
     assert.equal(await run('document.querySelector(".composer textarea").value'), "Keep my draft");
     await horizon(second, "low");
     await click(".composer .effort-control");
+    await until(() => box(".step-efforts .row", "Editor"));
     assert.ok(await box(".step-efforts .row", "Editor"));
     assert.ok(await box(".step-efforts .row", "Quick"));
     assert.equal(await run('document.querySelectorAll(".reason-scene").length'), 0);
@@ -92,6 +106,7 @@ test(
     await click(".choice", flow.name);
     await horizon(second, "high");
     await click(".composer .effort-control");
+    await until(() => box(".reason-head", "claude-two"));
     assert.ok(await box(".reason-head", "claude-two"));
     assert.ok(await box(".reason-foot", "1 step"));
     assert.equal(
@@ -119,6 +134,7 @@ test(
     await horizon(second, "high");
 
     await click(".composer .effort-control");
+    await until(() => box('.reason-scene[data-effort="max"]'));
     await click('.reason-scene[data-effort="max"]');
     await horizon(second, "max");
     await click(".composer textarea");
@@ -158,7 +174,9 @@ test(
     await key("Escape");
     await horizon(main, "low");
     await click(".composer .effort-control");
+    await until(() => box(".step-level", "Review"));
     await click(".step-level", "Review");
+    await until(() => box(".reason-scene", "Maximum"));
     await click(".reason-scene", "Maximum");
     const levels = async () =>
       (await api.state()).flows
@@ -169,6 +187,7 @@ test(
     assert.deepEqual(await levels(), ["low", "max"]);
     assert.equal(await run("document.querySelector('.composer textarea').value"), "Do not send");
     await click(".switch-view button", "Graph");
+    await until(() => box(".flow-bar [aria-label='Undo']:enabled"));
     await click(".flow-bar [aria-label='Undo']");
     await until(async () => (await levels())[1] === "high", 4000);
     assert.deepEqual(await levels(), ["low", "high"]);

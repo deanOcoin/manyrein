@@ -44,7 +44,7 @@ const setup = async (t) => {
   await run(
     `import('/store.mjs').then(({set})=>set({draft:{cwd:${JSON.stringify(lab.cwd)},models:{main:"one/mock-1",planner:"one/mock-1",checker:"one/mock-1"}}}))`,
   );
-  await pause(100);
+  await page.painted();
   return { ...lab, page, run, one, two };
 };
 test("build and run across providers, inspect, restore and delete", live, async (t) => {
@@ -52,12 +52,11 @@ test("build and run across providers, inspect, restore and delete", live, async 
   const click = page.click;
   await click(".library .button", "New workflow");
   await click(".builder-row:nth-child(2) .row-model");
-  assert.ok(await page.box("dialog .provider-filter"));
+  await until(() => page.box("dialog .provider-filter"));
   await run(
     `{const filter=document.querySelector("dialog .provider-filter");filter.value="two";filter.dispatchEvent(new Event("change",{bubbles:true}));}`,
   );
-  await pause(100);
-  assert.equal(await run('document.querySelectorAll("dialog .models tbody tr").length'), 1);
+  await until(() => run('document.querySelectorAll("dialog .models tbody tr").length === 1'));
   assert.ok(await page.box("dialog .models tr", "Text only"));
   await click("dialog .models tbody .button", "Choose");
   assert.ok(await page.box(".builder-row:nth-child(2) .row-model", "two"));
@@ -114,6 +113,7 @@ test("the page, graph inspector and model list stay reachable in a small window"
   await check(".page.start");
   await page.click(".choice", "Plan, build, check");
   await page.click(".switch-view button", "Graph");
+  await until(() => page.box(".outline-open", "Plan"));
   await page.click(".outline-open", "Plan");
   await check(".flow-side");
   await page.click(".canvas-panel button");
@@ -151,7 +151,7 @@ test("reading position survives switching to the graph and Latest resumes follow
     215,
   );
   await click(".switch-view button", "Chat");
-  await pause(350);
+  await until(() => run('document.querySelector(".scroll")?.scrollTop === 215'));
   assert.equal(await run('document.querySelector(".scroll").scrollTop'), 215);
   await click(".jump");
   await until(() =>
@@ -161,6 +161,7 @@ test("reading position survives switching to the graph and Latest resumes follow
   );
   await click(".composer textarea");
   await page.type("An extended draft.\n".repeat(100));
+  await page.painted();
   assert.ok(
     await run(
       '(()=>{const e=document.querySelector(".composer textarea");return e.scrollHeight>e.clientHeight && e.scrollTop>0 && e.clientHeight<innerHeight/2})()',
