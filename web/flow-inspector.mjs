@@ -16,7 +16,7 @@ import {
   talkOf,
 } from "./flow-rules.mjs";
 import { nameOf, StepIcon } from "./flow-view.mjs";
-import { Planet, ReasoningMenu } from "./reasoning.mjs";
+import { Planet, PlanetInfo, ReasoningMenu } from "./reasoning.mjs";
 import { toolOf } from "./results.mjs";
 import { hostName, modelName, modelOf, StepRows } from "./transcript.mjs";
 import { set, state, toast } from "./store.mjs";
@@ -99,6 +99,7 @@ export function Overview({ work, outline, origin, problems, show, edit, takePlai
       <ul>
         <li>Pull a line from the dot below a step to the next one. Let go in the open, or just click the dot, to add a step.</li>
         <li>Press <kbd>N</kbd> to append a step, or double-click the background to place it yourself.</li>
+        <li>Click a model’s planet or focus its step and press <kbd>R</kbd> to choose reasoning.</li>
         <li>Hold <kbd>Shift</kbd> and drag to choose several steps.</li>
         <li>A line that leads back makes a loop. Click it to set how often.</li>
       </ul>
@@ -280,7 +281,7 @@ export function RunSide({ run, node, toChat, show, clear, edit }) {
             onClick=${()=>focus.lane==="main"?toChat():set({laneKey:focus.lane})}>Open chat <${Icon} name="right" size=${13}/></button>`}
         </div>
         <div class="row">
-          ${focus?.model && focus.model !== "mix" && html`<${Planet} slug=${focus.model} size=${28} />`}
+          ${focus?.model && focus.model !== "mix" && html`<${PlanetInfo} slug=${focus.model} size=${28} />`}
           <div><h3>${node?.name??focus?.name}</h3>
           ${focus?.model && html`<small class="muted">${modelName(focus.model)}${focus.model!=="mix"?" · "+hostName(focus.model.split("/")[0]):""}</small>`}</div>
         </div>
@@ -501,7 +502,7 @@ export function Inspector({ node, flow, patch, connect, addAfter, cut, remove, c
   );
   return html`
     <div class="row inspector-title">
-      <${StepIcon} node=${node} main=${main} effort=${options.effort} />
+      <${StepIcon} node=${node} main=${main} effort=${options.effort} info=${true} />
       <div><h2>${kind.name}</h2><p class="muted small">${kind.about}</p></div>
     </div>
     ${problems.map((problem) => html`
@@ -622,7 +623,7 @@ export function Inspector({ node, flow, patch, connect, addAfter, cut, remove, c
     ${has("effort") && html`
       <div class="field step-thinking">
         <span>Thinking</span>
-        <${ReasoningMenu} slug=${node.model ?? main} value=${node.effort} inherit=${true}
+        <${ReasoningMenu} slug=${node.model ?? main} value=${node.effort} inherit=${true} inheritedEffort=${options.effort}
           onPick=${effort => patch({ effort })} />
       </div>
     `}

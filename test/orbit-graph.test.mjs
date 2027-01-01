@@ -32,11 +32,16 @@ test("the live canvas supports inspection, panning and resuming follow", live, a
     await until(() => box(".fnode.running", "Build"), 35000);
     await pause(350);
     assert.equal(await following(), "true");
-    await click(".fnode", "Plan");
+    assert.equal(await run('document.querySelector(".flow .horizon") === null'), true);
+    await click(".fnode.k-model .planet");
+    assert.equal(await box(".reasoning-menu:popover-open"), null);
     assert.deepEqual(page.errors, []);
     assert.equal(await following(), "false");
     assert.ok(await box(".fnode.chosen", "Plan"));
     assert.ok(await box(".live-preview", "Step 1"));
+    await click(".live-preview .planet-info");
+    await until(() => box(".model-details:popover-open .model-id", "mock-1"));
+    await page.key("Escape");
     await click(".follow-live");
     assert.equal(await following(), "true");
     assert.equal(await box(".fnode.chosen"), null);
@@ -87,6 +92,53 @@ test("the live canvas supports inspection, panning and resuming follow", live, a
 });
 
 test(
+  "node planets open reasoning by pointer or keyboard without changing the step or blocking drags",
+  live,
+  async (t) => {
+    const page = await graph(t);
+    const { run, click, box, key, send } = page;
+    const open = () => box(".step-thinking .reasoning-menu:popover-open .use-task[aria-checked=true]");
+    const planet = ".fnode.k-model .planet";
+    assert.equal(await run(`document.querySelectorAll(".flow .horizon, .flow .sky").length`), 0);
+    assert.ok(
+      await run(
+        `["::before","::after"].every(pseudo => getComputedStyle(document.querySelector(".flow"), pseudo).content === "none")`,
+      ),
+    );
+    assert.equal(await run(`document.querySelectorAll("${planet}").length`), 3);
+    await click(".canvas-panel button");
+    await pause(350);
+    await click(planet);
+    await until(open, 3000);
+    assert.ok(await box(".fnode.chosen", "Plan"));
+    await key("Escape");
+    assert.ok(await run(`document.activeElement.matches(".step-thinking .effort-control")`));
+    await run(`document.querySelectorAll(".fnode.k-model")[1].focus({preventScroll:true})`);
+    await key("r");
+    await until(open, 3000);
+    assert.ok(await box(".fnode.chosen", "Build"));
+    await key("Escape");
+    assert.equal(await run(`document.querySelectorAll(".fnode .planet[data-level='2']").length`), 3);
+    const before = await page.point(".fnode.chosen .planet");
+    const drag = (type, delta, buttons) =>
+      send("Input.dispatchMouseEvent", {
+        type,
+        button: "left",
+        buttons,
+        x: before.x + delta,
+        y: before.y,
+      });
+    await drag("mousePressed", 0, 1);
+    await drag("mouseMoved", 70, 1);
+    await drag("mouseReleased", 70, 0);
+    await pause(350);
+    assert.ok((await box(".fnode.chosen .planet")).x > before.x + 40);
+    assert.equal(await box(".reasoning-menu:popover-open"), null);
+    assert.deepEqual(page.errors, []);
+  },
+);
+
+test(
   "reasoning is scoped to a step, zoom resets mid-animation and add stays on the canvas",
   live,
   async (t) => {
@@ -106,6 +158,9 @@ test(
       inner.top >= outer.top &&
       inner.bottom <= outer.bottom;
     await click(".outline-open", "Build");
+    await click(".inspector-title .planet-info");
+    await until(() => box(".model-details:popover-open .model-id", "mock-1"));
+    await key("Escape");
     await click(".step-thinking .effort-control");
     await waitFor('.reasoning-menu [data-effort="max"]');
     await click('.reasoning-menu [data-effort="max"]');

@@ -1,5 +1,5 @@
 // The conversation: what was asked, what the models did, and what it cost.
-import { Planet } from "./reasoning.mjs";
+import { PlanetInfo } from "./reasoning.mjs";
 import { diffLines } from "./approvals.mjs";
 import { plainCommand as unwrapped, visible } from "./command.mjs";
 import { Diff, Prose, markdown, parseDiff } from "./markdown.mjs";
@@ -626,7 +626,7 @@ const Turn = memo(
       <div class="turn assistant-turn">
         ${slug && html`
           <div class="answer-by">
-            <${Planet} slug=${slug} size=${28}/>
+            <${PlanetInfo} slug=${slug} size=${28}/>
             <b class="clip">${modelName(slug)}</b>
             ${slug.includes("/") && html`<span class="clip">${hostName(slug.split("/")[0])}</span>`}
           </div>`}

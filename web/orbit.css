@@ -828,8 +828,8 @@
   letter-spacing: -0.02em;
   font-weight: 640;
 }
-.answer-by .planet {
-  margin-left: -2px;
+.answer-by .planet-info {
+  margin: 2px 1px 2px 4px;
 }
 .answer-by > span.clip {
   color: var(--muted);

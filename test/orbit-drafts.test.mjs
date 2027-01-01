@@ -132,3 +132,47 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+
+test(
+  "the home artwork previews and edits only the selected saved step, with keyboard back and undo",
+  live,
+  async (t) => {
+    const flow = chainOf("level-edit", "Individual levels", [
+      { id: "A", name: "Plan", model: main, prompt: "Read README", files: "read" },
+      { id: "B", name: "Review", model: second, prompt: "Review plan", files: "read" },
+    ]);
+    flow.nodes[1].effort = "low";
+    flow.nodes[2].effort = "high";
+    const { run, click, type, box, point, key, horizon, one, two, api, errors } = await prepare(t, flow);
+    await click(".choice", flow.name);
+    await click(".composer textarea");
+    await type("Do not send");
+    await click(".start-title .sky-choice");
+    await until(() => box(".step-level", "Review"));
+    await point(".step-level", "Review");
+    await horizon(second, "high");
+    await click(".step-level", "Review");
+    await until(() => box(".reason-scene", "Maximum"));
+    await key("Escape");
+    await until(() => run("document.activeElement.matches('.step-level[data-step=B]')"), 3000);
+    await key("Escape");
+    await horizon(main, "low");
+    await click(".composer .effort-control");
+    await click(".step-level", "Review");
+    await click(".reason-scene", "Maximum");
+    const levels = async () =>
+      (await api.state()).flows
+        .find((f) => f.id === flow.id)
+        .nodes.slice(1)
+        .map((n) => n.effort);
+    await until(async () => (await levels())[1] === "max", 4000);
+    assert.deepEqual(await levels(), ["low", "max"]);
+    assert.equal(await run("document.querySelector('.composer textarea').value"), "Do not send");
+    await click(".switch-view button", "Graph");
+    await click(".flow-bar [aria-label='Undo']");
+    await until(async () => (await levels())[1] === "high", 4000);
+    assert.deepEqual(await levels(), ["low", "high"]);
+    assert.equal(one.requests.length + two.requests.length, 0);
+    assert.deepEqual(errors, []);
+  },
+);

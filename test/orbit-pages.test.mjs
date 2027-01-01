@@ -189,3 +189,80 @@ test("Activity handles keyboard navigation, stale filters and live matches", liv
   await fit(page);
   assert.deepEqual(page.errors, []);
 });
+
+test(
+  "Provider planets filter the catalog, reset stale searches and open setup without submitting a key",
+  live,
+  async (t) => {
+    const lab = await testApp(t, {
+      Atlas: await mockHost(() => say("Hello"), { models: ["Slate", "Cobalt"] }),
+      Lumen: await mockHost(() => say("Hello"), { models: ["Slate"] }),
+    });
+    const page = await openPage(t, lab);
+    const { click, run } = page;
+    await click(".nav-item", "Models and keys");
+    await click('.provider-planet[aria-label="Browse Atlas models"]');
+    await until(() => run('document.activeElement.matches(".catalog input[type=search]")'));
+    assert.equal(await run('document.querySelector(".provider-filter").value'), "Atlas");
+    assert.equal(await run('document.querySelectorAll(".catalog tbody tr").length'), 2);
+    await page.type("does not exist");
+    await until(() => page.box(".catalog .empty", "No models"));
+    await run("document.querySelector('.provider-planet[aria-label=\"Browse Lumen models\"]').focus()");
+    await page.key(" ");
+    await until(() => run('document.activeElement.matches(".catalog input[type=search]")'));
+    assert.equal(await run('document.querySelector(".provider-filter").value'), "Lumen");
+    assert.equal(await run('document.querySelectorAll(".catalog tbody tr").length'), 1);
+    assert.ok(await page.box(".catalog tbody tr", "Slate"));
+    await click(".provider-page button", "Browse");
+    await until(() => run('document.querySelectorAll(".catalog tbody tr").length === 3'));
+    await click(".provider-search");
+    await page.type("Anthropic");
+    await until(() => page.box(".host-card h3", "Anthropic"));
+    await click(".provider-planet");
+    await until(() => page.box("dialog h2", "Anthropic"));
+    assert.ok(await page.box('dialog input[type="password"]'));
+    assert.equal(await run('document.querySelector("dialog input[type=password]").spellcheck'), false);
+    await page.key("Escape");
+    await until(() => run('!document.querySelector("dialog")'));
+    await size(page, 640, 480);
+    await fit(page);
+    assert.deepEqual(page.errors, []);
+  },
+);
+
+test(
+  "Suggested models respond to the pointer, respect reduced motion and still select by keyboard",
+  live,
+  async (t) => {
+    const { api, page } = await setup(t, ["Slate"]);
+    const { click, run, send, move } = page;
+    await click(".nav-item", "Settings");
+    await click(".settings-page .collection-tabs button", "Models");
+    await click(".settings-page .menu-button");
+    await until(() => page.box("dialog .suggested .choice"));
+    await send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+    });
+    await pause(250);
+    const tile = await page.box("dialog .suggested .choice");
+    const offset = () =>
+      run('document.querySelector(".suggested .choice").style.getPropertyValue("--sky-x")');
+    await move(tile.right - 15, tile.y);
+    await until(async () => parseFloat(await offset()) > 1);
+    await move(1, 1);
+    await until(async () => !(await offset()));
+    await send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    await until(() => run('matchMedia("(prefers-reduced-motion: reduce)").matches'));
+    await move(tile.left + 10, tile.y);
+    await pause(100);
+    assert.equal(await offset(), "");
+    assert.equal(await run('getComputedStyle(document.querySelector(".pick-sky")).translate'), "none");
+    await run('document.querySelector(".suggested .choice").focus()');
+    await page.key(" ");
+    await until(async () => (await api.state()).settings.expert === "Atlas/Slate");
+    await until(() => run('!document.querySelector("dialog")'));
+    assert.deepEqual(page.errors, []);
+  },
+);
