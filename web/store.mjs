@@ -159,7 +159,8 @@ export async function api(name, params = {}, { keepalive } = {}) {
     method: "POST",
     headers: { "content-type": "application/json", authorization },
     body,
-    keepalive: Boolean(keepalive) && body.length < 50_000,
+    // The browser measures the request in bytes, not JavaScript string units.
+    keepalive: Boolean(keepalive) && body.length < 50_000 && new TextEncoder().encode(body).length < 50_000,
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
@@ -215,7 +216,9 @@ export async function connect() {
 
 // ---------------------------------------------------------- own versions
 
-const unsaved = new Map(); // id -> the newest version of a flow, while the server does not have it
+// A removal (null) and a save for the same id must stay in order. Undo can
+// remove a graph and redo can bring it back before the first save returns.
+const unsaved = new Map(); // id -> the newest version of a flow, or null
 let saving;
 let saveTimer;
 
@@ -229,7 +232,12 @@ export function keepFlow(flow) {
 }
 
 function placeFlows() {
-  for (const flow of unsaved.values()) {
+  for (const [id, flow] of unsaved) {
+    if (flow === null) {
+      state.flows = state.flows.filter((entry) => entry.id !== id);
+      state.modes = state.modes.filter((mode) => mode.id !== `flow:${id}`);
+      continue;
+    }
     const entry = { ...flow, own: true, group: OWN };
     const replace = (list, one) =>
       list.some(({ id }) => id === one.id) ? list.map((old) => (old.id === one.id ? one : old)) : undefined;
@@ -248,7 +256,8 @@ export async function saveFlows() {
     try {
       while (unsaved.size) {
         const [[id, flow]] = unsaved;
-        await api("saveFlow", flow, { keepalive: true });
+        if (flow === null) await api("removeFlow", { id }, { keepalive: true });
+        else await api("saveFlow", flow, { keepalive: true });
         if (unsaved.get(id) === flow) unsaved.delete(id);
       }
       set({ saving: "Saved" });
@@ -263,13 +272,11 @@ export async function saveFlows() {
 }
 addEventListener("pagehide", () => unsaved.size && saveFlows());
 
-export async function removeFlow(id) {
-  unsaved.delete(id);
-  state.flows = state.flows.filter((flow) => flow.id !== id);
-  state.modes = state.modes.filter((mode) => mode.id !== `flow:${id}`);
-  changed();
-  await saving; // it may be on its way to the server right now
-  if (!unsaved.has(id)) await attempt("removeFlow", { id }); // or a redo has brought it back
+export function removeFlow(id) {
+  unsaved.set(id, null);
+  placeFlows();
+  set({ saving: "Saving…" });
+  return saveFlows();
 }
 
 /** Also runs after every reconnect, to catch up on missed events. */

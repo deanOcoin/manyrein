@@ -394,7 +394,7 @@ const READ = {
   answers: (value) =>
     Array.isArray(value)
       ? value
-          .map((answer) => text(answer, 60).trim())
+          .map((answer) => text(answer, 60)?.trim())
           .filter(Boolean)
           .slice(0, 6)
       : undefined,
@@ -445,9 +445,18 @@ export function readFlow(given) {
   const edges = given.edges.flatMap((edge) => {
     const start = byId.get(edge?.from);
     const end = byId.get(edge?.to);
-    const out = start && (outsOf(start).includes(edge.out) ? edge.out : outsOf(start)[0]);
-    const key = `${edge?.from} ${out} ${edge?.to}`;
-    if (!start || !end || !out || ["start", "note"].includes(end.kind) || seen.has(key)) return [];
+    if (!start || !end || ["start", "note"].includes(end.kind)) return [];
+    const outputs = outsOf(start);
+    if (!outputs.length) return [];
+    // Older graphs omit "done" on ordinary steps. Never guess which branch
+    // was intended for a question or a check when an answer is missing.
+    const out = outputs.includes(edge.out)
+      ? edge.out
+      : outputs.length === 1 && outputs[0] === "done" ? "done" : undefined;
+    if (!out)
+      throw new Error(`The step "${start.name}" needs a valid output. Choose one of ${outputs.join(", ")}.`);
+    const key = JSON.stringify([start.id, out, end.id]);
+    if (seen.has(key)) return [];
     seen.add(key);
     const max = whole(edge.max, 1, LIMITS.rounds);
     return [{ from: start.id, out, to: end.id, ...(max && { max }) }];

@@ -84,3 +84,48 @@ test("live events reach the page without a reload", async (t) => {
   assert.deepEqual(state.flows, [preset]);
   assert.deepEqual(state.modes, [{ id: "solo" }, bundled]);
 });
+
+test("redo during a save keeps the newest copy of a personal workflow on disk", async (t) => {
+  const { keepFlow, saveFlows, removeFlow } = await import("../web/store.mjs");
+  const first = { id: "redo", name: "Draft", nodes: [], edges: [] };
+  const latest = { ...first, name: "Finished" };
+  const delay = Promise.withResolvers();
+  let saved;
+  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+    const entry = JSON.parse(body);
+    if (entry.name === first.name) await delay.promise;
+    saved = url === "/api/removeFlow" ? undefined : entry;
+    return Response.json(saved ?? {});
+  });
+
+  keepFlow(first);
+  const inFlight = saveFlows();
+  const undo = removeFlow(first.id);
+  keepFlow(latest);
+  delay.resolve();
+  await Promise.all([inFlight, undo, saveFlows()]);
+  assert.deepEqual(saved, latest);
+  assert.equal(state.flows.find((f) => f.id === first.id).name, latest.name);
+  await removeFlow(first.id);
+  assert.equal(saved, undefined);
+  assert.ok(!state.modes.some((m) => m.id === "flow:redo"));
+});
+
+test("workflow saves count the bytes of a prompt when choosing keepalive", async (t) => {
+  const { keepFlow, saveFlows, removeFlow } = await import("../web/store.mjs");
+  const seen = [];
+  t.mock.method(globalThis, "fetch", async (url, { body, keepalive }) => {
+    seen.push({ bytes: Buffer.byteLength(body), keepalive });
+    return Response.json({});
+  });
+  const small = { id: "multi", name: "Translation", nodes: [], edges: [] };
+  keepFlow(small);
+  assert.ok(await saveFlows());
+  const nodes = [1, 2, 3].map((id) => ({ id: String(id), kind: "model", prompt: "文".repeat(7800) }));
+  keepFlow({ ...small, nodes });
+  assert.ok(await saveFlows());
+  await removeFlow(small.id);
+  assert.ok(seen[0].keepalive);
+  assert.ok(seen[1].bytes > 65536);
+  assert.equal(seen[1].keepalive, false);
+});
