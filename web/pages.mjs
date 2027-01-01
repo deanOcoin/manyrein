@@ -12,6 +12,7 @@ import {
   startOptions,
   withMode,
 } from "./composer.mjs";
+import { collections, matching, profile, section } from "./workflow-library.mjs";
 import { Horizon, Planet } from "./reasoning.mjs";
 import { Builder } from "./flow-builder.mjs";
 import { GraphView } from "./flow-editor.mjs";
@@ -205,14 +206,6 @@ export function StartPage() {
 
 /** All ways of working by what matters most, to pick from. The graph view shows the picked one. */
 const symbols = {solo:"bolt", lead:"layers", loop:"refresh", relay:"graph", tests:"check", race:"flag", council:"copies", mix:"swap", "flow:research":"search","flow:careful":"steps","flow:bug":"target","flow:panel":"eye"};
-const collections = [
-  ["All",()=>true],
-  ["Coding",mode=>!mode.security && !mode.own && !["council","mix","flow:research"].includes(mode.id)],
-  ["Research",mode=>["council","mix","flow:research"].includes(mode.id)],
-  ["Security",mode=>mode.security],
-  ["Yours",mode=>mode.own],
-];
-
 // The library includes a preview of each graph. Typing in the request does not change these.
 const WorkflowLibrary = memo(Ways, (a,b) =>
   a.options === b.options && a.world === b.world && a.modes === b.modes && a.flows === b.flows);
@@ -241,38 +234,75 @@ function Ways({ options, change }) {
     showView("graph");
   };
   const all = groupsFor(options).flatMap(([,modes])=>modes);
-  const test=collections.find(([name])=>name===filter)[1];
-  const list=all.filter(mode=>test(mode) && (mode.name+" "+mode.tagline+" "+mode.group).toLowerCase().includes(query.toLowerCase().trim()));
+  const list = all.filter(matching(query, filter));
+  const grouped = Map.groupBy(list, section);
+  const filters = useRef();
+  // A filter change deep in the library should show its first result.
+  const rewind = () => {
+    const bar = filters.current;
+    const page = bar.closest(".page");
+    const header = bar.previousElementSibling;
+    const offset = header.getBoundingClientRect().top - page.getBoundingClientRect().top;
+    if (offset < 0) page.scrollTop += offset - 12;
+  };
+  const backToDraft = () => {
+    const page = filters.current.closest(".page");
+    page.querySelector(".composer textarea")?.focus({preventScroll:true});
+    page.scrollTop = 0;
+  };
   return html`
     <section class="stack library">
       <div class="row wrap">
         <h2>Workflows</h2>
-        <span class="muted num">${list.length}</span>
+        <span class="muted num" role="status" aria-label="Matching workflows">${list.length}</span>
         <button type="button" class="button push" onClick=${()=>build(true)} ...${tip("buildFlow")}><${Icon} name="plus" />New workflow</button>
       </div>
-      <div class="row wrap filter-bar">
+      <div ref=${filters} class="row wrap filter-bar">
         <div class="collection-tabs" aria-label="Workflow categories">
-          ${collections.map(([name])=>html`
-            <button type="button" key=${name} aria-pressed=${filter===name} onClick=${()=>setFilter(name)}>${name}</button>
+          ${collections.map(name=>html`
+            <button type="button" key=${name} aria-pressed=${filter===name} onClick=${()=>{rewind();setFilter(name)}}>${name}</button>
           `)}
         </div>
         <label class="workflow-search row">
           <${Icon} name="search" size=${15} />
           <input type="search" aria-label="Search workflows" placeholder="Find a workflow" value=${query}
-            onInput=${event=>search(event.target.value)} />
+            onInput=${event=>{rewind();search(event.target.value)}}
+            onKeyDown=${event=>{
+              if(["Enter","ArrowDown"].includes(event.key)){
+                event.preventDefault();
+                filters.current.parentElement.querySelector(".choices .choice")?.focus();
+              }
+            }} />
         </label>
       </div>
-      <div class="choices">
-        ${list.map(mode=>html`
-          <button type="button" key=${mode.id} class="choice" data-mode=${mode.id} data-group=${mode.group}
-            aria-pressed=${mode.id===options.mode} onClick=${pick(mode.id)} ...${modeTip(mode, options)}>
-            <span class="choice-glyph"><${Icon} name=${symbols[mode.id]??(mode.security?"shield":"graph")} size=${17}/></span>
-            <div><b>${mode.name}</b><p>${mode.tagline || (mode.base ? "Made from "+modeOf(mode.base)?.name+"." : "Your own graph.")}</p></div>
-            ${mode.id===options.mode && html`<span class="selected-check"><${Icon} name="check" size=${12}/></span>`}
-          </button>
-        `)}
-        ${!query && ["Yours","All"].includes(filter) && html`<${DrawOwn} onClick=${draw} />`}
-      </div>
+      ${[...grouped].map(([group,modes])=>html`
+        <div key=${group} class="workflow-section">
+          ${group!=="Essentials" && html`<h3>${group}<span>${modes.length}</span></h3>`}
+          <div class="choices">
+            ${modes.map(mode=>{
+              const selected=mode.id===options.mode;
+              const info=profile(mode);
+              return html`
+                <article class="library-card" key=${mode.id}>
+                  <button type="button" class="choice" data-mode=${mode.id} data-group=${mode.group}
+                    aria-pressed=${selected} onClick=${pick(mode.id)} ...${modeTip(mode, options)}>
+                    <span class="choice-glyph"><${Icon} name=${symbols[mode.id]??(mode.security?"shield":info.icon)} size=${17}/></span>
+                    <div><b>${mode.name}</b><p>${mode.tagline || (mode.base ? "Made from "+modeOf(mode.base)?.name+"." : "Your own graph.")}</p></div>
+                    ${mode.example && !selected && html`<small class="choice-facts">${info.labels.join(" · ")}</small>`}
+                    ${selected && html`<span class="selected-check"><${Icon} name="check" size=${12}/></span>`}
+                  </button>
+                  ${mode.example && selected && html`
+                    <div class="choice-actions">
+                      <button type="button" onClick=${backToDraft}>Go to request</button>
+                      <button type="button" onClick=${()=>showView("graph")}>View graph <${Icon} name="right" size=${12}/></button>
+                    </div>`}
+                </article>`;
+            })}
+            ${group==="Yours" && !query && html`<${DrawOwn} onClick=${draw} />`}
+          </div>
+        </div>
+      `)}
+      ${!query && !grouped.has("Yours") && ["Yours","All"].includes(filter) && html`<div class="choices"><${DrawOwn} onClick=${draw} /></div>`}
       ${!list.length && query && html`<div class="empty">No matching workflows. <button type="button" class="link" onClick=${()=>{search("");setFilter("All");}}>Clear filters</button></div>`}
       ${building && html`<${Builder} options=${options} change=${patch=>{change(patch);showView("graph");}} close=${()=>build(false)} />`}
     </section>

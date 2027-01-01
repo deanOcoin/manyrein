@@ -352,6 +352,16 @@ const HANDLERS = {
     state.requests = state.requests.filter((request) => request.key !== key);
   },
   patch({ patch }) {
+    if ("ownFlows" in patch) {
+      const own = patch.ownFlows.map(flow => ({ ...flow, own: true, group: OWN }));
+      const modes = state.modes.filter(mode => !mode.own);
+      const first = modes.findIndex(mode => mode.id.startsWith("flow:"));
+      state.modes = modes.toSpliced(first < 0 ? modes.length : first, 0, ...own.map(asMode));
+      state.flows = [...own, ...state.flows.filter(flow => !flow.own)];
+      state.world++;
+      placeFlows(); // an edit still being saved takes priority over the server copy
+      delete patch.ownFlows;
+    }
     // Tools report after every use. Rendering a long conversation again each time would make it
     // stutter.
     if (WORLD.some((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(state[key])))

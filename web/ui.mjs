@@ -187,7 +187,7 @@ export const SidebarButton = () => html`
 /** The popover itself scrolls. Keep keyboard focus inside it without moving the page behind it. */
 function menuItems(panel) {
   return [...panel.querySelectorAll("button:enabled, input:enabled, select:enabled, a[href]")].filter(
-    (item) => item.checkVisibility() && item.closest(".menu") === panel,
+    (item) => !item.hasAttribute("data-menu-search") && item.checkVisibility() && item.closest(".menu") === panel,
   );
 }
 
@@ -266,6 +266,11 @@ export function Menu({
     if (key === "Tab" && panelRole === "menu") return close();
     // In particular, the custom spending cap is a numeric field with its own arrow keys.
     if (target.closest("input, select, textarea, [contenteditable]")) return;
+    if(key === "/" && panel.current.querySelector("[data-menu-search]")){
+      event.preventDefault();
+      panel.current.querySelector("[data-menu-search]").focus({preventScroll:true});
+      return;
+    }
     const step = { ArrowDown: 1, ArrowUp: -1 }[key];
     const typing = key.length === 1 && key !== " ";
     if (!step && key !== "Home" && key !== "End" && !typing) return;

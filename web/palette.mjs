@@ -1,4 +1,5 @@
 // The command palette. Finds tasks, pages, modes, tools, models and commands.
+import { profile } from "./workflow-library.mjs";
 import { suggestions } from "./choices.mjs";
 import { keys } from "./native.mjs";
 import { attempt, openTask, set, state, taskNow } from "./store.mjs";
@@ -81,7 +82,7 @@ function entries(run) {
         kind: "Work like this",
         icon: mode.flow ? "graph" : "steps",
         title: mode.name,
-        words: `${mode.tagline} ${mode.group} flow graph`,
+        words: `${profile(mode).words} flow graph`,
         note: mode.tagline || mode.group,
         act: start({ mode: mode.id }),
       })),

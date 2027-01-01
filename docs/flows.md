@@ -1,8 +1,12 @@
 # Ways of working and graphs
 
-A single model answering a single prompt is only one way to get work done. The start page groups the
-others by what you care about. Rest the mouse on one to read what it does, what it costs and which
-steps it has.
+The Mac library has 117 presets. Browse the [100 new workflow examples](workflow-library.md)
+for coding, research and defensive security. The 17 original presets are listed below.
+
+On Simple, search for a goal or step and select a card. **Go to request** takes you to the
+composer. **Use example** fills an empty request and leaves it ready for editing. In Graph,
+press **/** in the workflow menu to search. Press Enter to select a match. The inspector shows
+the example and the steps in that workflow. Every model call can add to the cost of a run.
 
 ![The start page](images/start.png)
 
@@ -67,13 +71,9 @@ offers no levels, the provider controls reasoning.
 ![Previewing Maximum with an OpenAI model](images/reasoning.png)
 
 Hover over any level to move the camera. Move away to return to the original view.
-On Simple, drag the planet or galaxy to look around, or click **Explore 3D** for a larger view.
-Preview all four levels there without changing the task. Drag or press the arrow keys to orbit,
-scroll or use **+** and **−** to zoom, and press **0** to reset. **Auto orbit** keeps the camera
-turning until you stop it. **Escape** takes you back to the task. Reduce Motion in macOS pauses
+On Simple, drag the planet or galaxy to look around in the banner. With the keyboard, focus the
+artwork, press the arrow keys to orbit, and press **0** to reset. Reduce Motion in macOS pauses
 automatic hover movement. Manual controls still work.
-
-![Exploring the Binary Spiral in the 3D viewer](images/observatory.png)
 
 In Graph, click a model step’s planet or focus the step and press **R** to choose its reasoning level.
 Drag from the same spot to move the step.

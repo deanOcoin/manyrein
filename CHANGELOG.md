@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0 (2027-01-01)
+
+- Choose from 117 Mac presets. The [100 new examples](docs/workflow-library.md) cover
+  34 coding tasks, 33 research questions and 33 defensive security reviews and exercises.
+- Filter by category and search by goal, step or example in Simple and Graph. New cards show
+  step counts, read-only work, approval stops and required checks. Use an example to fill an
+  empty request, then edit it before starting.
+- Review branches that rejoin before a decision without false warnings about concurrent edits.
+  Saving a personal graph sends only the updated personal library back to the window.
+- Keep the interactive 3D scene inside Simple. Drag or use the arrow keys to orbit and press
+  **0** to reset. The separate viewer has been removed.
+
 ## 1.3.2
 
 - Explore 12 new 3D scenes across Quick, Balanced, Deep and Maximum. Terrain, rings, moons and

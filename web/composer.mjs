@@ -1,5 +1,6 @@
 // The input for requests, with all the options that control how they run.
 import { fillRoles, readyModels, suggestModel, suggestions } from "./choices.mjs";
+import { matching, profile } from "./workflow-library.mjs";
 import { visible } from "./command.mjs";
 import { assignModel, usesModel } from "./flow-compose.mjs";
 import { OWN, inWords } from "./flow-presets.mjs";
@@ -268,6 +269,17 @@ export function Composer({ task, work, options, change, text, setText, runs = !t
         onKeyDown=${onKey}
         onPaste=${(event) => event.clipboardData.files.length && (event.preventDefault(), addImages(event.clipboardData.files))}
       ></textarea>
+      ${!task && mode?.example && !text.trim() && html`
+        <button type="button" class="example-prompt" ...${customTip("Use example", mode.example, "You can edit the request before running it.")}
+          onClick=${()=>{
+            setEmpty(false);
+            setText(mode.example);
+            input.current.focus();
+          }}>
+          <${Icon} name="edit" size=${14} />
+          <span>Use example</span><span class="clip">${mode.example}</span>
+        </button>
+      `}
       ${(mode?.needsCheck || mode?.takesCheck) &&
       html`
         <label class="row task-check" ...${tip("check")}>
@@ -452,12 +464,14 @@ const Option = ({ on, icon, name, text, note, onClick, disabled, words }) => htm
   </button>
 `;
 
-const ORDER = ["Just do it", "Spend less", "Find out", "Be sure", "Get more ideas", "Build", OWN, "Security"];
+const ORDER = ["Just do it", "Spend less", "Find out", "Be sure", "Get more ideas", "Build", OWN, "Coding workflows", "Research workflows", "Defense", "Security"];
 
 /** The ways of working by group: [["Spend less", [mode, …]], …]. Verifying needs a finding to verify. */
 export function groupsFor({ findingId }) {
   const shown = state.modes.filter((mode) => !mode.hidden && (mode.id !== "verify" || findingId));
-  return [...Map.groupBy(shown, (mode) => mode.group)].sort(
+  return [...Map.groupBy(shown, mode => mode.example && mode.group !== "Defense"
+    ? (mode.group === "Build" ? "Coding workflows" : "Research workflows")
+    : mode.group)].sort(
     ([a], [b]) => ORDER.indexOf(a) - ORDER.indexOf(b),
   );
 }
@@ -483,6 +497,7 @@ export function chooseMode(id, options, change) {
 export function modeTip(mode, options) {
   const flow = flowOf(mode.id, options.models);
   const facts = [
+    mode.example && profile(mode).labels.join(" · "),
     mode.cost && `Costs ${mode.cost}.`,
     flow && flow.nodes.length > 2 && inWords(flow),
     mode.needsCheck && "Needs a check command.",
@@ -491,39 +506,65 @@ export function modeTip(mode, options) {
   return customTip(mode.name, mode.tip, facts.filter(Boolean).join("\n"));
 }
 
-/** The menu with all ways of working. In a task, some of them are not possible any more. */
-export function ModeMenu({ task, options, change }) {
-  const mode = modeOf(options.mode);
-  const main = task?.lanes.find((lane) => lane.key === "main");
+function ModeChoices({task, options, change, close}) {
+  const [query, search] = useState("");
+  const main = task?.lanes.find(lane => lane.key === "main");
   const reasonFor = ({ id, security }) =>
     id === "lead" && main && !main.hasHelper
-      ? "new tasks only" // tools are fixed once a conversation starts
+      ? "new tasks only"
       : security && task && !task.engagementId
         ? "needs an engagement"
         : undefined;
+  const select = id => { chooseMode(id, options, change); close(); };
+  const match = matching(query);
+  const groups = groupsFor(options).map(([group,modes])=>[group,modes.filter(match)]).filter(([,modes])=>modes.length);
+  const onKey = event => {
+    if (event.isComposing) return;
+    const panel = event.currentTarget.closest(".menu");
+    if (event.key === "Escape" && query) {
+      event.preventDefault();
+      event.stopPropagation();
+      search("");
+    } else if (["ArrowDown","ArrowUp","Enter"].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const items = panel.querySelectorAll(".option:enabled");
+      const next = items[event.key === "ArrowUp" ? items.length-1 : 0];
+      if (event.key === "Enter") next?.click();
+      else next?.focus();
+    }
+  };
   return html`
-    <${Menu} panelRole="menu" width=${360} label=${html`<${Icon} name="steps" /><span class="clip">${mode?.name}</span>`} ...${tip("mode")}>
-      ${(close) =>
-        groupsFor(options).map(
-          ([group, modes]) => html`
-            <div key=${group} role="group" aria-label=${group}>
-              <div class="nav-heading">${group}</div>
-              ${modes.map((entry) => html`
-                <${Option}
-                  key=${entry.id}
-                  on=${entry.id === options.mode}
-                  disabled=${Boolean(reasonFor(entry))}
-                  name=${entry.name}
-                  text=${entry.tagline}
-                  words=${modeTip(entry, options)}
-                  note=${reasonFor(entry)}
-                  onClick=${() => (chooseMode(entry.id, options, change), close())}
-                />
-              `)}
-            </div>
-          `,
-        )}
-    </ />
+    <label class="workflow-search row">
+      <${Icon} name="search" size=${15} />
+      <input type="search" aria-label="Filter workflows" data-menu-search placeholder="Find a workflow or step"
+        value=${query} onInput=${event=>{
+          event.currentTarget.closest(".menu").scrollTop = 0;
+          search(event.currentTarget.value);
+        }} onKeyDown=${onKey} />
+    </label>
+    ${groups.map(([group,modes])=>html`
+      <div key=${group} role="group" aria-label=${group}>
+        <div class="nav-heading">${group}</div>
+        ${modes.map(entry=>html`
+          <${Option} key=${entry.id} on=${entry.id===options.mode} disabled=${Boolean(reasonFor(entry))}
+            name=${entry.name} text=${entry.tagline} words=${modeTip(entry,options)}
+            note=${reasonFor(entry)} onClick=${()=>select(entry.id)} />
+        `)}
+      </div>
+    `)}
+    ${!groups.length && html`<p class="empty" role="status">No matching workflows</p>`}
+  `;
+}
+
+/** The menu with all ways of working. In a task, some of them are not possible any more. */
+export function ModeMenu({ task, options, change }) {
+  const mode = modeOf(options.mode);
+  return html`
+    <${Menu} panelRole="menu" panelClass="mode-picker" width=${372}
+      label=${html`<${Icon} name="steps" /><span class="clip">${mode?.name}</span>`} ...${tip("mode")}>
+      ${close=>html`<${ModeChoices} task=${task} options=${options} change=${change} close=${close} />`}
+    <//>
   `;
 }
 

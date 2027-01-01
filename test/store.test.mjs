@@ -59,4 +59,28 @@ test("live events reach the page without a reload", async (t) => {
   assert.deepEqual([turn.items[0].id, turn.checks.c1.reason], ["c1", "No."]);
   assert.equal(document.title, "(1) Manyrein");
   assert.equal(state.said, "One: needs an answer from you.");
+
+  // Save events carry personal graphs only. Keep the built-ins in their
+  // original order and preserve their cached details across remote edits.
+  const preset = { id: "sample", name: "Sample", nodes: [], edges: [] };
+  const bundled = { id: "flow:sample", name: "Sample" };
+  state.flows = [preset];
+  state.modes = [{ id: "solo" }, bundled];
+  const saved = { id: "mine", name: "Mine", nodes: [], edges: [] };
+  push("patch", { patch: { ownFlows: [saved] } });
+  await settle();
+  assert.deepEqual(
+    state.modes.map((m) => m.id),
+    ["solo", "flow:mine", "flow:sample"],
+  );
+  assert.equal(state.flows[0].own, true);
+  assert.equal(state.flows[1], preset);
+  assert.equal(state.modes[2], bundled);
+  push("patch", { patch: { ownFlows: [{ ...saved, name: "Renamed" }] } });
+  await settle();
+  assert.equal(state.modes[1].name, "Renamed");
+  push("patch", { patch: { ownFlows: [] } });
+  await settle();
+  assert.deepEqual(state.flows, [preset]);
+  assert.deepEqual(state.modes, [{ id: "solo" }, bundled]);
 });

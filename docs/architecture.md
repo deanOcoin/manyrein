@@ -30,7 +30,7 @@ the requested level so a model change can use the new model’s capabilities. Fo
 Manyrein reads the [model catalog](https://platform.claude.com/docs/en/api/models/list) and uses
 [output_config.effort](https://platform.claude.com/docs/en/build-with-claude/effort) when available.
 The interface displays local WebP posters while the 3D renderer starts. `web/space.mjs` shares
-one WebGL 2 context across the previews and enlarged viewer. Each scene uses the model ID and
+one WebGL 2 context across the inline previews. Each scene uses the model ID and
 level to generate the same terrain, orbits and star fields on each visit. A Canvas 2D renderer
 projects the scene when WebGL is unavailable. Camera state stays in the view. Previewing levels
 never sends a model request.

@@ -158,3 +158,21 @@
   margin: -9px -7px -7px;
   background: linear-gradient(transparent, var(--raised) 84%);
 }
+
+.menu.mode-picker {
+  scroll-padding-block-start: 53px;
+}
+.mode-picker .workflow-search {
+  position: sticky;
+  background: var(--raised);
+  width: 100%;
+  top: -7px;
+  padding: 6px 2px 9px;
+  z-index: 1;
+  border-bottom: 1px solid var(--line);
+}
+.mode-picker .workflow-search input[type="search"] {
+  min-width: 0;
+  flex: 1;
+  cursor: text;
+}

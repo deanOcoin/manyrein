@@ -15,7 +15,7 @@ function path(seconds, level) {
 
 // Share this controller between the four small rows, model info and Simple.
 // A menu hover can also drive the larger preview. A drag always takes priority.
-export function attachPreview(container, slug, level, preview, paused) {
+export function attachPreview(container, slug, level, preview) {
   const hero = container.closest(".start-title");
   const target =
     container.closest(".reason-scene, .model-card > header") ?? hero?.querySelector(".orbit-target");
@@ -26,7 +26,6 @@ export function attachPreview(container, slug, level, preview, paused) {
   const opts = { signal: lifetime.signal };
   let frame, start, pointer;
   let hover = target.matches(":hover"),
-    moved = false,
     visible = true;
   let camera = {},
     origin = {};
@@ -37,7 +36,7 @@ export function attachPreview(container, slug, level, preview, paused) {
   function paint(now) {
     frame = 0;
     if (!visible || document.hidden || !container.isConnected) return;
-    const animate = !paused && !calm.matches && !pointer && (hover || preview);
+    const animate = !calm.matches && !pointer && (hover || preview);
     if (animate) {
       start ??= now;
       const delta = path((now - start) / 1000, level);
@@ -80,7 +79,6 @@ export function attachPreview(container, slug, level, preview, paused) {
       "pointerdown",
       (e) => {
         if (pointer || e.button !== 0 || !e.isPrimary) return;
-        moved = false;
         pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, camera };
         target.setPointerCapture(pointer.id);
       },
@@ -92,8 +90,7 @@ export function attachPreview(container, slug, level, preview, paused) {
         if (pointer?.id !== e.pointerId) return;
         const x = e.clientX - pointer.x,
           y = pointer.y - e.clientY;
-        if (!moved && Math.hypot(x, y) < 4) return;
-        moved = true;
+        if (Math.hypot(x, y) < 4 && !target.classList.contains("dragging")) return;
         target.classList.add("dragging");
         const speed = 2.5 / Math.max(110, target.clientHeight);
         camera = {
@@ -117,16 +114,30 @@ export function attachPreview(container, slug, level, preview, paused) {
       opts,
     );
     target.addEventListener(
-      "click",
+      "keydown",
       (e) => {
-        if (e.detail && moved) {
+        if (pointer || e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.key === "0") {
           e.preventDefault();
-          e.stopImmediatePropagation();
+          reset();
+          return;
         }
-        moved = false;
+        const dx = Number(e.key === "ArrowRight") - Number(e.key === "ArrowLeft");
+        const dy = Number(e.key === "ArrowUp") - Number(e.key === "ArrowDown");
+        if (!dx && !dy) return;
+        e.preventDefault();
+        // Hold the angle until the next pointer entry or a keyboard reset.
+        hover = false;
+        start = undefined;
+        origin = camera = {
+          yaw: (camera.yaw ?? 0) + dx * 0.16,
+          pitch: Math.max(-1.35, Math.min(1.35, (camera.pitch ?? 0) + dy * 0.16)),
+        };
+        request();
       },
-      { ...opts, capture: true },
+      opts,
     );
+    target.addEventListener("blur", reset, opts);
     target.addEventListener(
       "lostpointercapture",
       (e) => {
