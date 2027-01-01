@@ -108,6 +108,7 @@ export async function openPage(t, { url }) {
   const press = { button: "left", clickCount: 1 };
   return {
     errors,
+    send,
     run,
     box,
     move,

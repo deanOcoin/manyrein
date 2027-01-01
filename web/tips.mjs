@@ -46,7 +46,7 @@ const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
 export function place(element, anchor, gap = 8) {
   const box = anchor.getBoundingClientRect();
   // At most as tall as the larger side, so it does not cover its anchor.
-  element.style.maxHeight = `min(560px, ${Math.max(240, box.top - gap - 8, innerHeight - box.bottom - gap - 8)}px)`;
+  element.style.maxHeight = `min(560px, calc(100dvh - 16px), ${Math.max(144, box.top - gap - 8, innerHeight - box.bottom - gap - 8)}px)`;
   const { offsetWidth: width, offsetHeight: height } = element;
   const below = box.bottom + gap + height <= innerHeight || box.top < height + gap;
   element.style.top = `${clamp(below ? box.bottom + gap : box.top - gap - height, 8, innerHeight - height - 8)}px`;

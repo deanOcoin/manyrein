@@ -17,7 +17,7 @@ import {
 import { calm } from "./ui.mjs";
 
 const [CLOSEST, FARTHEST] = [2, 0.18];
-const READABLE = 0.62; // smaller than this, the text of a step is hard to read
+const READABLE = 0.79; // smaller than this, the text of a step is hard to read
 const FAR = [0.48, 0.54]; // below the first zoom, cards only show their names, until above the second
 const FRICTION = 0.93;
 const ROUND = 10; // radius of the corners of a line
@@ -282,14 +282,14 @@ export class Stage {
     const box = this.#bounds();
     const { width, height } = this.#size;
     if (!box || !width) return;
-    const [wide, high] = [width - 64, height - 56 - 58]; // below is the bar with the buttons
+    const [wide, high] = [width - 64, height - 60 - 68]; // below is the bar with the buttons
     const k = clamp(Math.min(wide / box.width, high / box.height), least, 1);
     const isWhole = box.height * k <= high + 1;
     this.#show(
       {
         k,
         x: (width - box.width * k) / 2 - box.left * k,
-        y: (isWhole ? 28 + (high - box.height * k) / 2 : 28) - box.top * k,
+        y: (isWhole ? 60 + (high - box.height * k) / 2 : 60) - box.top * k,
       },
       glide,
     );
@@ -331,7 +331,7 @@ export class Stage {
       from < low || to - from > high - low ? low - from : Math.min(0, high - to);
     const [left, top] = [x * view.k + view.x, y * view.k + view.y];
     const dx = push(left, left + WIDTH * view.k, 24, width - 24);
-    const dy = push(top, top + heightOf(node) * view.k, 24, height - 78);
+    const dy = push(top, top + heightOf(node) * view.k, 56, height - 68);
     if (!dx && !dy) return;
     this.#show({ ...view, x: view.x + dx, y: view.y + dy }, true);
     this.#isYours = isYours;

@@ -177,7 +177,20 @@ export function Menu({ label, children, class: extra = "", width = 340, ...rest 
     const grown = new ResizeObserver(fit); // the content may still be loading
     grown.observe(panel.current);
     addEventListener("resize", fit);
-    return () => (grown.disconnect(), removeEventListener("resize", fit));
+    const anchor=button.current;
+    const onScroll = event => {
+      if (!panel.current || panel.current.contains(event.target)) return;
+      const box=anchor.getBoundingClientRect();
+      const clip=anchor.closest(".page,.flow-side,.composer-area,.panel-body,dialog")?.getBoundingClientRect();
+      if (clip && (box.bottom<=clip.top || box.top>=clip.bottom)) panel.current.hidePopover();
+      else fit();
+    };
+    document.addEventListener("scroll",onScroll,true);
+    return () => {
+      grown.disconnect();
+      removeEventListener("resize", fit);
+      document.removeEventListener("scroll",onScroll,true);
+    };
   }, [open]);
   const close = () => panel.current.hidePopover();
   const onKeyDown = (event) => {
@@ -185,6 +198,7 @@ export function Menu({ label, children, class: extra = "", width = 340, ...rest 
     if (!step) return;
     event.preventDefault();
     const items = [...panel.current.querySelectorAll("button:not(:disabled), input")];
+    if (!items.length) return;
     items.at((items.indexOf(document.activeElement) + step) % items.length)?.focus();
   };
   return html`

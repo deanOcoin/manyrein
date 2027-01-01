@@ -3,7 +3,13 @@
 import { state } from "./store.mjs";
 
 export const isUsable = (model) => model.plan || state.hosts.find((host) => host.id === model.host)?.usable;
-export const readyModels = () => state.models.filter((model) => model.tools !== false && isUsable(model));
+export const readyModels = () => state.models.filter(isUsable);
+// Prefer models that can take actions, but let a text-only host handle writing steps.
+const preferred = () => {
+  const available = readyModels();
+  const agents = available.filter(model => model.tools !== false);
+  return agents.length ? agents : available;
+};
 
 /** Estimated cost of a typical agent step: mostly cached input, some new input, little output. */
 export const load = ({ price, plan }) =>
@@ -25,7 +31,7 @@ const best = (list, value) =>
 
 /** -> [{ id, name, about, model }], a short list to pick from instead of searching through hundreds */
 export function suggestions() {
-  const ready = readyModels();
+  const ready = preferred();
   const rated = ready.filter((model) => model.scores?.coding || model.plan);
   const list = [
     [
@@ -64,7 +70,7 @@ export function suggestions() {
 
 /** Picks a default from the models that are ready to use. */
 export function suggestModel() {
-  const ready = readyModels();
+  const ready = preferred();
   return (
     ready.find((model) => state.settings.favorites?.includes(model.slug)) ??
     suggestions()[0]?.model ??
@@ -89,7 +95,7 @@ export function fillRoles(modeId, models, { fresh = false } = {}) {
     : { ...models };
   const main = state.models.find((model) => model.slug === models.main);
   const limit = main?.price ? load(main) * 1.6 : Infinity;
-  const fair = readyModels().filter((model) => load(model) <= limit || model.slug === main?.slug);
+  const fair = preferred().filter((model) => load(model) <= limit || model.slug === main?.slug);
   for (const role of roles) {
     if (filled[role.id] || role.optional || role.id === "stronger") continue;
     const used = roles.map((other) => fair.find((model) => model.slug === filled[other.id])).filter(Boolean); // ignores roles of other modes

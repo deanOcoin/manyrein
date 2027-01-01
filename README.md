@@ -45,7 +45,7 @@
 I wanted Codex's agent loop and sandbox with whatever model fits the job: Claude for one step, a cheap
 DeepSeek for the next, a security-tuned model for a pentest, or something local through Ollama. So
 Manyrein puts a small gateway between the unmodified [Codex](https://github.com/openai/codex) engine
-and 21 model hosts, and builds a desktop app around it. You use your own API keys and pay the hosts
+and 23 built-in model hosts, with support for custom endpoints. You use your own API keys and pay the hosts
 directly.
 
 ## What it does
@@ -91,7 +91,7 @@ edited yourself in the meantime and offers them separately.
 | ![Start page](docs/images/start.png) **Start** by what matters most: get it done, spend less, be sure, or get more ideas | ![A finished task](docs/images/task.png) **A task**: what the model did, the change, and the proof that the tests pass |
 | ![A preset as a graph, in dark mode](docs/images/flow-dark.png) **Graph**: who does what, in which order, and what happens when something fails | ![The Tools page](docs/images/tools.png) **Tools**: 116 in 16 packs. "Check all" runs them on a sample project |
 | ![Findings](docs/images/security.png) **Security work**: findings with replayed proof, a site map, coverage, checklists and reports | ![The activity log](docs/images/activity.png) **Activity**: every command, file change, tool call and approval, in a hash-chained log |
-| ![Models and keys](docs/images/models.png) **Models**: about 1,500 models from 21 hosts, with live prices | |
+| ![Models and keys](docs/images/models.png) **Models** from connected providers, with prices where available | |
 
 ## Install
 
@@ -153,6 +153,19 @@ The browser and desktop app share the same data on your computer.
 npm ci --prefix desktop
 npm run build --prefix desktop -- --install
 ```
+
+## Build a workflow on Mac
+
+Select **New workflow**, give each step a name and instructions, and choose the model and provider for
+that step. You can reorder steps and set file access before opening the canvas. In **Graph**, select
+a line to insert a step or use the step list to change several model assignments together.
+
+[See the workflow guide](docs/flows.md#build-a-workflow) for custom providers, run history, automatic
+continuation, and the difference between archiving and permanently deleting a task.
+
+| Build and reorder steps | Follow the run |
+|---|---|
+| ![Workflow builder](docs/images/workflow-builder.png) | ![Run monitor](docs/images/workflow-run.png) |
 
 ## First steps
 

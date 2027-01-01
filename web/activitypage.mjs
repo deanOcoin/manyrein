@@ -99,7 +99,7 @@ export function ActivityPage() {
             Every command, file change, tool and permission, taken from what ran and not from what a model says. Passwords and keys are blanked out.
           </p>
         </header>
-        <div class="row wrap">
+        <div class="row wrap page-search">
           <input
             type="search"
             style=${{ flex: "1 1 220px", width: "auto" }}

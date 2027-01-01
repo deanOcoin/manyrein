@@ -14,9 +14,16 @@ The engine is OpenAI's open-source `codex-app-server`. It runs the agent loop, a
 sandboxes commands. Manyrein downloads the released binary, checks it against the checksum in
 [`engine.json`](../engine.json) and talks to it over JSON-RPC.
 
-Codex speaks only OpenAI's Responses API, while most hosts speak Chat Completions. The gateway
-translates. Because all model traffic passes through it, it is also where keys, budgets, secret
-masking, loop detection and cost tracking live.
+The gateway speaks the Responses protocol to the engine. It translates API requests for each host
+and manages keys, spending limits, secret masking, loop detection and cost accounting. Native
+ChatGPT plan requests go directly from the engine to OpenAI.
+
+Each API answer can span multiple provider requests. The gateway forwards text, withholds proposed
+calls until a successful finish, and retains one message across length cutoffs. Each part releases its
+concurrency slot and budget reservation before starting the next part. Compaction requests reuse
+one summary collector. Provider handling follows the [Messages streaming format](https://platform.claude.com/docs/en/build-with-claude/streaming),
+[Messages request format](https://platform.claude.com/docs/en/api/messages/create) and
+[Gemini compatibility endpoint](https://ai.google.dev/gemini-api/docs/openai).
 
 | File | Job |
 |---|---|
@@ -24,7 +31,7 @@ masking, loop detection and cost tracking live.
 | `server/app.mjs` | Wires everything together, and defines every action the page may call |
 | `server/web.mjs` | Local web server and its defences |
 | `server/engine.mjs`, `engine-home.mjs`, `engine-binary.mjs` | Run, configure and find the engine |
-| `server/gateway.mjs`, `translate.mjs`, `recall.mjs` | Route, translate and meter model requests, shorten old results |
+| `server/gateway.mjs`, `translate.mjs`, `messages.mjs`, `continuation.mjs`, `recall.mjs` | Route, translate and meter model requests, shorten old results |
 | `server/tuning.mjs` | What each model family needs to work well, with sources |
 | `server/guards.mjs` | Secrets, planted instructions, loops, the context view |
 | `server/hosts.mjs`, `toolcheck.mjs` | Hosts, keys, live catalogs, prices, fallbacks, and which basic tools really work with a model |
@@ -32,7 +39,7 @@ masking, loop detection and cost tracking live.
 | `server/tasks.mjs`, `modes.mjs`, `snapshots.mjs` | Tasks and their conversations, the ways of working, checkpoints |
 | `server/flows.mjs`, `flow-library.mjs` | Run a graph, and the bigger presets |
 | `web/flow-presets.mjs`, `flow-rules.mjs`, `flow-layout.mjs`, `flow-run.mjs` | The graphs of the modes, what makes a valid graph, where steps and lines go, what a run has done. Shared by the server and the page |
-| `web/work.mjs`, `flow-editor.mjs`, `flow-inspector.mjs`, `flow-stage.mjs` | The state behind both views, the graph view, its side panel, the drawing |
+| `web/work.mjs`, `flow-builder.mjs`, `flow-compose.mjs`, `flow-editor.mjs`, `flow-inspector.mjs`, `flow-stage.mjs` | The state behind both views, the graph view, its side panel, the drawing |
 | `server/tools/` | The tools, roughly one file per pack |
 | `server/browser.mjs`, `gate.mjs`, `computer.mjs`, `linux.mjs`, `lsp.mjs` | The models' browser and its network gate, computer use, Linux machines, language servers |
 | `server/security.mjs`, `checks.mjs`, `cvss.mjs`, `cwe.mjs`, `practice.mjs` | Engagements, findings, evidence and reports, the command check, the practice target |

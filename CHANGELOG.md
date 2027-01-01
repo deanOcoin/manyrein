@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0 (Mac, local build)
+
+- Create a workflow from ordered steps and use the graph to branch, connect or insert steps.
+  Assign providers and models individually or in bulk. Search the workflow library and larger graphs.
+- Follow active steps, inspect earlier attempts, see time and cost, and switch to chat for the full output.
+- Manage custom endpoints and model IDs in Models and keys. The gateway supports Chat Completions,
+  Responses and Anthropic Messages. Google Gemini and Anthropic are available as built-in providers.
+- Continue answers across output limits, including summaries. Discard interrupted tool calls and
+  account for each request. Explicit stops, refusals and spending caps still apply.
+- Archive and restore tasks or permanently delete their conversations and task-specific data.
+- Update light and dark themes, improve keyboard focus and scrolling, and filter spending by date or model.
+- Recover from an engine initialization timeout with one fresh startup attempt.
+
 ## 1.1.1 (2026-12-30)
 
 Found by letting a model use the tools one by one.

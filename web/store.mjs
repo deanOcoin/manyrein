@@ -13,6 +13,7 @@ export const state = {
   graphRun: undefined, // id of an earlier run whose graph it is, to look back at
   laneKey: "main",
   tasks: [],
+  archived: [],
   views: {}, // taskId -> what the transcript shows
   requests: [], // approvals waiting for an answer
   models: [],
@@ -246,7 +247,7 @@ async function load() {
   placeFlows();
   if (!state.tasks.some((task) => task.id === state.taskId)) state.taskId = null;
   changed();
-  if (state.taskId) openTask(state.taskId, state.laneKey);
+  if (state.taskId) openTask(state.taskId, state.laneKey, {graph:state.graphOf===state.taskId});
 }
 
 function receive(data) {
@@ -280,7 +281,25 @@ function tell(task) {
 const WORLD = ["models", "hosts", "modes", "settings", "engagements", "account", "packs"];
 
 const HANDLERS = {
+  taskDeleted({ taskId }) {
+    state.tasks = state.tasks.filter(task => task.id !== taskId);
+    state.archived = state.archived.filter(task => task.id !== taskId);
+    state.requests = state.requests.filter(request => request.taskId !== taskId);
+    graphTasks.delete(taskId);
+    delete state.views[taskId];
+    delete state.browsing[taskId];
+    delete drafts[taskId];
+    delete drafts[`pictures of ${taskId}`];
+    try { sessionStorage.setItem("drafts", JSON.stringify(drafts)); } catch {}
+    if (state.taskId === taskId) Object.assign(state, { taskId: null, laneKey: "main", graphOf: undefined, graphRun: undefined, picking: undefined });
+    if (state.refill?.taskId === taskId) state.refill = undefined;
+    if (state.deleting === taskId) state.deleting = undefined;
+  },
   task({ task }) {
+    if (task.exact) return;
+    const archived = state.archived.filter(other => other.id !== task.id);
+    state.archived = task.archived ? [task, ...archived] : archived;
+    if (task.archived && state.taskId === task.id) state.taskId = null;
     const before = state.tasks.find((other) => other.id === task.id);
     if (before && before.status !== task.status) tell(task);
     const others = state.tasks.filter((other) => other.id !== task.id);
@@ -323,14 +342,30 @@ export const taskNow = (id) => state.tasks.find((task) => task.id === id);
 
 // -------------------------------------------------------------- transcript
 
-/** `graph`: shows its graph first, for a task that was started from one. */
+// Preserve the view of each task for this session.
+const graphTasks=new Set();
+export function rememberGraph(taskId,graph) {
+  if (graph) graphTasks.add(taskId);
+  else graphTasks.delete(taskId);
+}
+
 export async function openTask(taskId, laneKey = "main", { graph } = {}) {
+  graph ??= graphTasks.has(taskId);
+  rememberGraph(taskId,graph);
   set({ page: "task", taskId, laneKey, graphOf: graph ? taskId : undefined, graphRun: undefined });
   if (state.views[taskId]) return;
   const view = { lanes: {}, runs: {}, context: {} };
   const early = []; // events that arrive while the history loads
   state.views[taskId] = { loading: true, early };
-  const { events, upTo } = await api("conversation", { taskId });
+  const history = await api("conversation", { taskId }).catch(error => {
+    if (state.views[taskId]?.early === early) {
+      delete state.views[taskId];
+      if (state.taskId === taskId) state.taskId = null;
+      toast(error.message, "bad");
+    }
+  });
+  if (!history || state.views[taskId]?.early !== early) return;
+  const { events, upTo } = history;
   for (const event of [...events, ...early.filter(({ n }) => n > upTo)]) apply(view, event);
   state.views[taskId] = view;
   changed();
@@ -401,7 +436,9 @@ function apply(view, event) {
     case "run/step":
     case "run/finished": {
       const known = lane.turns.some((t) => t.id === `${params.runId}-end`);
-      view.runs[params.runId] = { ...view.runs[params.runId], ...params };
+      view.runs[params.runId] = { ...view.runs[params.runId], ...params,
+        ...(method==="run/started" && {startedAt: params.startedAt ?? at}),
+        ...(method==="run/finished" && {finishedAt:params.finishedAt ?? at}) };
       // The request and its result are shown before and after the turns it caused.
       if (method === "run/started")
         lane.turns.push({ id: params.runId, kind: "run", runId: params.runId, items: [] });

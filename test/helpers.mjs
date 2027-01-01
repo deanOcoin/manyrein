@@ -204,13 +204,13 @@ export async function testApp(t, hosts, settings = {}) {
     await running.ready;
     return running;
   };
-  await restart();
   t.after(async () => {
-    running.close();
+    running.close?.();
     for (const host of Object.values(hosts)) host.close();
     await new Promise((resolve) => setTimeout(resolve, 200));
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
+  await restart();
   const { api, app } = running;
   const idle = async (id) => {
     for (let i = 0; i < 2000; i++) {

@@ -1,6 +1,7 @@
 // The input for requests, with all the options that control how they run.
 import { fillRoles, readyModels, suggestModel, suggestions } from "./choices.mjs";
 import { visible } from "./command.mjs";
+import { assignModel, usesModel } from "./flow-compose.mjs";
 import { OWN, inWords } from "./flow-presets.mjs";
 import { ACCESS, EFFORTS } from "./levels.mjs";
 import { api, attempt, openTask, saveFlows, set, state, toast, useDraft } from "./store.mjs";
@@ -78,21 +79,21 @@ export const remember = ({ mode, effort, access, cap, private: isPrivate, models
 
 /** What is missing before a request can start with these options, or undefined */
 function missingFor(options, mode, task) {
-  if (!options.models.main) return "Choose a model first.";
+  if (!options.models.main && !mode?.flow) return "Choose a model first.";
   const role = mode?.roles.find(({ id, optional }) => !optional && id !== "stronger" && !options.models[id]);
   if (role) return `Choose a model for "${role.name}".`;
   if (mode?.security && !options.engagementId) return `${mode.name} needs an engagement first`;
   if (mode?.needsCheck && !options.check) return "Add a check command first.";
   if (!task && !options.cwd) return "Choose a folder first.";
-  if (!mode?.flow) return undefined;
   const flow = flowOf(options.mode, options.models);
+  if(!flow) return;
   const problem = problemsIn(flow, options).find(({ stops }) => stops);
   const step = flow.nodes.find((node) => node.id === problem?.id);
   return problem && `${step ? `"${step.name}": ` : ""}${problem.text}`;
 }
 
 /** `task` is undefined on the start screen. `runs`: the button starts work and says so. */
-export function Composer({ task, options, change, text, setText, runs = !task }) {
+export function Composer({ task, work, options, change, text, setText, runs = !task }) {
   const [images, setImages] = useDraft(`pictures of ${task?.id ?? "a new task"}`, NONE);
   const [busy, setBusy] = useState(false);
   const [isEmpty, setEmpty] = useState(false); // somebody pressed Run without a request
@@ -102,10 +103,14 @@ export function Composer({ task, options, change, text, setText, runs = !task })
   const blocked = missingFor(options, mode, task);
 
   // Before the page is shown: later it could take the cursor from someone who has clicked elsewhere.
-  useLayoutEffect(() => input.current.focus(), [task?.id]);
+  useLayoutEffect(() => input.current.focus({preventScroll:true}), [task?.id]);
   useLayoutEffect(() => {
-    input.current.style.height = "auto";
-    input.current.style.height = `${input.current.scrollHeight + 2}px`;
+    const el=input.current;
+    const top=el.scrollTop;
+    const end=el.selectionEnd===el.value.length;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+    el.scrollTop = end ? el.scrollHeight : top;
   }, [text]);
 
   const addImages = (files) => {
@@ -264,10 +269,12 @@ export function Composer({ task, options, change, text, setText, runs = !task })
         </label>
       `}
       <div class="composer-tools">
+        ${running ? html`<span class="steering clip" role="status"><span class="dot running"></span>${mode?.name ?? "Running"}</span>` : html`
         ${task && html`<${ModeMenu} task=${task} options=${options} change=${change} />`}
-        <${ModelsMenu} mode=${mode} options=${options} change=${change} />
+        <${ModelsMenu} work=${work} mode=${mode} options=${options} change=${change} />
         <${ToolsMenu} task=${task} options=${options} change=${change} roles=${mode?.roles ?? []} />
         <${EffortMenu} options=${options} change=${change} />
+        `}
         <${AccessMenu} options=${options} change=${change} />
         <${CapMenu} options=${options} change=${change} spent=${task?.spent} />
         <span class="push row">
@@ -376,7 +383,7 @@ function Hint({ task, options, blocked, runs, change }) {
   };
   return html`
     <p class="composer-hint">
-      ${blocked ? html`
+      ${task && task.status!=="idle" ? html`<span ...${tip("queue")}>Enter to steer · ${navigator.platform.includes("Mac")?"⌘":"Ctrl+"}Enter to queue</span>` : blocked ? html`
         <span style=${{ color: "var(--warn)" }}>${blocked}</span>
         ${isUnbound && html`
           <span>
@@ -399,7 +406,7 @@ function Hint({ task, options, blocked, runs, change }) {
           Private routing
         </span>
       `}
-      <span class="push">Enter to ${runs ? "run" : "send"}, Shift+Enter for a new line</span>
+      <span class="push">${task && task.status!=="idle" ? "" : runs ? "Enter to run, " : "Enter to send, "}Shift+Enter for a new line</span>
     </p>
   `;
 }
@@ -498,7 +505,7 @@ export function ModeMenu({ task, options, change }) {
   `;
 }
 
-function ModelsMenu({ mode, options, change }) {
+function ModelsMenu({ work, mode, options, change }) {
   const roles = mode?.roles ?? [];
   const chosen = roles.filter((role) => options.models[role.id]).length;
   const needed = roles.filter((role) => !role.optional && role.id !== "stronger").length;
@@ -511,6 +518,31 @@ function ModelsMenu({ mode, options, change }) {
         onPick: (slug) => change({ models: { ...options.models, [role.id]: slug } }),
       },
     });
+  if(work?.isOwn) {
+    const nodes=work.flow.nodes.filter(usesModel);
+    const main=options.models.main;
+    const slugs=new Set(nodes.map(node=>node.model??main).filter(Boolean));
+    const label=slug=>slug ? modelName(slug)+" · "+hostName(slug.split("/")[0]) : "Choose a model";
+    const assign=node=>set({picking:{
+      title:node.name, current:node.model??main, optional:Boolean(node.model),
+      onPick:slug=>work.edit(before=>assignModel(before,new Set([node.id]),slug)),
+    }});
+    if(nodes.length) return html`
+      <${Menu} width=${380} label=${html`<${Icon} name="layers" />${slugs.size===1 ? modelName([...slugs][0]) : slugs.size+" models"}`} ...${tip("models")}>
+        ${close=>html`
+          ${nodes.map(node=>html`
+            <button class="option" type="button" key=${node.id} onClick=${()=>{close();assign(node);}}>
+              <${Icon} name="layers" size=${14}/><b>${node.name}</b>
+              <span class="small muted">${label(node.model??main)}</span>
+            </button>
+          `)}
+          ${roles[0] && html`<button type="button" class="option" onClick=${()=>{close();pick(roles[0]);}}>
+            <${Icon} name="gear" size=${14}/><b>Default</b><span class="small muted">${label(main)}</span>
+          </button>`}
+        `}
+      </${Menu}>
+    `;
+  }
   if (roles.length === 1) {
     return html`
       <button type="button" class="menu-button" onClick=${() => pick(roles[0])} ...${tip("models")}>

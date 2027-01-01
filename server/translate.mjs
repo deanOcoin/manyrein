@@ -270,9 +270,11 @@ export class ChatStream {
   #pending = ""; // text held back because it might be the start of a tag
   #thinking = false;
   #spoke = false;
+  #continuing;
 
   /** `history` is the request that was sent, to tell a leaked call from a quoted one. */
-  constructor(emit, { tools = new Map(), model, history = "" } = {}) {
+  constructor(emit, { tools = new Map(), model, history = "", continuing = false } = {}) {
+    this.#continuing = continuing;
     this.#emit = emit;
     this.#tools = tools;
     this.#model = model;
@@ -328,7 +330,7 @@ export class ChatStream {
     this.#flushText();
     const calls = [...this.#calls.values()].filter(
       // A call from an answer that was cut off or broken is not safe to run.
-      (call) => this.finishReason === "stop" || (this.finishReason === "length" && isJson(call.arguments)),
+      () => this.finishReason === "stop",
     );
     this.#close(calls.length ? "commentary" : "final_answer");
     const signed = this.#details.filter((part) => part?.signature || part?.data);
@@ -427,7 +429,7 @@ export class ChatStream {
   #write(kind, delta) {
     if (!delta) return;
     if (this.#open?.kind !== kind) {
-      if (kind === "message" && !delta.trim()) return; // stray newline
+      if (kind === "message" && !this.#continuing && !delta.trim()) return; // stray newline
       this.#close("commentary");
       this.#open = { kind, id: newId(kind === "message" ? "msg" : "rs"), text: "" };
       if (kind === "message") this.#spoke = true;

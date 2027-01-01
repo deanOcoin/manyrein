@@ -253,12 +253,15 @@ export function problemsOf(flow, world = {}) {
         false,
       );
     names.set(name, node);
-    const models = [node.model, node.helper, node.partner, node.judge, ...(node.models ?? [])].filter(
-      Boolean,
-    );
-    for (const slug of models)
+    const needs = kind.fields.includes("model") || (node.kind==="race" && node.pick!=="first");
+    const primary = (node.kind==="race" ? node.judge : node.model) ?? world.main;
+    if (needs && !primary && "main" in world) say(node,"Choose a model for this step.");
+    const models = [needs && primary, node.helper, node.partner, ...(node.models ?? [])].filter(Boolean);
+    for (const slug of new Set(models)) {
       if (world.model && !world.model(slug))
         say(node, `"${slug}" is not available. Add a key for its host or choose another model.`);
+      else for (const issue of world.compatibility?.(slug) ?? []) say(node,issue.text,issue.stops);
+    }
     if (node.kind === "race" && (node.models ?? []).filter(Boolean).length < 2)
       say(node, "Choose at least two models for the race.");
     if (node.kind === "race" && node.pick === "first" && "check" in world && !world.check)

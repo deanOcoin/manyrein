@@ -24,8 +24,13 @@ export const nameOf = (slug) =>
  * The second line of a card: who does it, and any special settings. `main` is the task's main
  * model, and `check` its check command.
  */
+export const modelLabel = slug => {
+  if(!slug) return;
+  const provider=slug.split("/")[0];
+  return `${nameOf(slug)} · ${provider==="chatgpt"?"ChatGPT":state.hosts.find(host=>host.id===provider)?.name??provider}`;
+};
 export function lineOf(node, main, check) {
-  const who = nameOf(node.model ?? main) ?? "Main model";
+  const who = modelLabel(node.model ?? main) ?? "Main model";
   switch (node.kind) {
     case "start":
       return "What you write below";
@@ -78,9 +83,12 @@ const doneBy = ({ times, ms, cost }) =>
 export const Card = memo(
   ({ node, main, check, request, chosen, live, problem, attach, editable }) => {
     const line = (node.kind === "start" && request) || lineOf(node, main, check);
-    const said = (live?.status && live.status !== "waiting" && doneBy(live)) || line;
+    const stats=live && doneBy(live);
+    const said=live && ["model","each","decide"].includes(node.kind) ?
+      modelLabel(node.model ?? main) ?? line : line;
     const text = [
       node.kind !== "note" && KINDS[node.kind].about,
+      stats,
       problem?.text,
       node.optional && "If it fails, the flow goes on.",
     ];
@@ -92,6 +100,7 @@ export const Card = memo(
         data-node=${node.id}
         tabindex="0"
         role="button"
+        aria-pressed=${chosen}
         aria-label=${`${KINDS[node.kind].name}: ${node.name}. ${line}${problem ? `. ${problem.text}` : ""}`}
         ...${node.kind === "note" ? {} : customTip(node.name, text.filter(Boolean).join("\n"), line)}
       >
@@ -104,12 +113,17 @@ export const Card = memo(
                   name=${node.kind === "tool" ? (toolOf(node.tool)?.pack.icon ?? "gear") : KINDS[node.kind].icon}
                 />
               </span>
-              <span class="ftitle"><b>${node.name}</b><small>${said}</small></span>
+              <span class="ftitle">
+                <span class="node-line"><b>${node.name}</b>
+                  ${stats && html`<span class="node-time num">${live.times>1 ? live.times+"×" : duration(live.ms ?? 0)}</span>`}
+                </span>
+                <small>${said}</small>
+              </span>
               ${live?.status ? html`<span class="fstate">${LOOKS[live.status]}</span>` : problem && html`<span class="fstate"><${Icon} name="alert" size=${14} /></span>`}
             </div>
             ${racersOf(node).map((slug, n) => html`
               <div key=${n} class="fracer" style=${{ height: `${RACER}px` }}>
-                <i>${"ABCDE"[n]}</i><span>${nameOf(slug)}</span>
+                <i>${"ABCDE"[n]}</i><span>${modelLabel(slug)}</span>
               </div>
             `)}
             ${namesOuts(node) && html`
@@ -140,6 +154,7 @@ export const Card = memo(
     a.problem?.text === b.problem?.text &&
     a.live?.status === b.live?.status &&
     a.live?.ms === b.live?.ms &&
+    a.live?.cost === b.live?.cost &&
     a.live?.times === b.live?.times,
 );
 

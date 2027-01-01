@@ -257,9 +257,13 @@ const bare = (text) => text.replace(/&(?:\w+|#\w+);|\\+(?:u[0-9a-f]{4}|[nrt])|[^
 
 /** Normalizes the finish reason, for which hosts use many different words. */
 export function readFinish(reason) {
-  if (/^(?:length|max_tokens|model_length)$/.test(reason)) return "length";
-  if (/^(?:content_filter|sensitive)$/.test(reason)) return "filter";
-  if (reason === "model_context_window_exceeded") return "overflow";
+  if (
+    /^(?:length|max_tokens|max_output_tokens|max_completion_tokens|model_length|token_limit|model_context_window_exceeded|context_length_exceeded)$/i.test(
+      reason,
+    )
+  )
+    return "length";
+  if (/^(?:content_filter|sensitive|refusal|safety|blocked|recitation)$/i.test(reason)) return "filter";
   if (/^(?:repeat|repetition|error|network_error|aborted|insufficient_system_resource)/.test(reason))
     return "broken";
   return "stop";

@@ -38,8 +38,12 @@ export const WORDS = {
     "Details panel",
     "Shows or hides changed files, what fills the context, and costs for this task.",
   ],
+  deleteTask: ["Delete task", "Permanently removes this task and its local conversation after confirmation. Your project files stay in place."],
+  taskFilter: ["Filter tasks", "Find a task by name or project folder. Archived tasks are listed separately."],
+  archives: ["Archived tasks", "Show tasks you put away. Restore one to continue it or delete it permanently."],
+  restoreTask: ["Restore task", "Bring this task back to the active list."],
   archive: [
-    "Remove task",
+    "Archive task",
     "Takes the task off the list, and stops it if it is still working. The project's files stay exactly as they are.",
   ],
   taskName: ["Task name", "Click to rename it."],
@@ -467,7 +471,11 @@ export const WORDS = {
   ],
   wire: [
     "API type",
-    "Chat Completions works almost everywhere. Choose Responses only if the host says it supports it.",
+    "Choose the format your host expects. Manyrein translates each step and its results automatically.",
+  ],
+  manualModels: [
+    "Model IDs",
+    "For hosts without a model catalog, enter the exact model IDs. Leave blank to ask the provider for the list.",
   ],
 
   // Security
@@ -638,6 +646,16 @@ export const WORDS = {
 
   // Flows
   removeFlow: ["Delete", "Removes this version of yours. The presets cannot be deleted."],
+  buildFlow: ["New workflow", "Start a separate workflow. Set the order, instructions, model and file access for each step together."],
+  allModels: ["Assign models", "Select one model for these steps. Helpers, partners and race entries keep their own models."],
+  moveUp: ["Move up", "Run this step before the previous step."],
+  moveDown: ["Move down", "Run this step after the next step."],
+  flowPanel: ["Step details", "Show or hide the workflow details to make room on the canvas."],
+  flowOverview: ["Workflow overview", "Return to all steps and review any problems."],
+  previousStep: ["Previous step", "Show the previous step in the inspector."],
+  nextStep: ["Next step", "Show the next step in the inspector."],
+  followLive: ["Follow live", "Keep the current step visible as work moves through the graph. Pan or select a step to pause."],
+  editNext: ["Edit workflow", "Switch to the editable workflow for the next request. Earlier runs keep their graph."],
   flowName: ["Name", "How it is called in the list of ways of working."],
   flowOrigin: [
     "Closest preset",
@@ -687,7 +705,7 @@ export const WORDS = {
     "Who does this step. Empty means the task's main model, which you choose when you start.",
   ],
   flow_helper: ["Cheaper helper", "The step's model can hand simple work to this one."],
-  flow_partner: ["Takes turns with", "Two models work in turn on the same conversation. Good for hard bugs."],
+  flow_partner: ["Takes turns with", "Models alternate after tool calls. With a ChatGPT plan, each model takes a full turn and the second reviews the first."],
   flow_judge: [
     "Judge",
     "Compares the results without knowing who made them. Best a model that does not take part.",
