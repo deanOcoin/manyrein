@@ -1,6 +1,8 @@
 // Adjustments that each model family needs to work well as an agent. Codex is tuned for GPT
 // models only.
 
+import { pickEffort } from "../web/levels.mjs";
+export { pickEffort };
 import { createHash } from "node:crypto";
 
 // Security models often do not say which model they are based on, so the base that the host
@@ -128,17 +130,6 @@ export function portableSchema(schema) {
         if (key === "items" || key === "additionalProperties") return [key, portableSchema(value)];
         return [key, value];
       }),
-  );
-}
-
-const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
-
-/** The lowest effort level the model offers at or above the wanted one, else its highest. */
-export function pickEffort(wanted = "high", offered = []) {
-  if (!offered.length || offered.includes(wanted)) return offered.length ? wanted : undefined;
-  const steps = EFFORTS.filter((step) => offered.includes(step));
-  return (
-    steps.find((step) => EFFORTS.indexOf(step) >= EFFORTS.indexOf(wanted)) ?? steps.at(-1) ?? offered.at(-1)
   );
 }
 

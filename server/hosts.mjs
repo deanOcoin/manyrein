@@ -337,6 +337,16 @@ Reply with JSON only: {"weakness": "its common name", "test": "one harmless valu
 
 const tokenLimit = (n) => (Number.isFinite(Number(n)) && Number(n) >= 1 ? Math.floor(Number(n)) : undefined);
 
+// Messages catalogs may declare the capability without enumerating its levels.
+// In that case keep looking for advertised values in the other metadata.
+function messageEfforts(ability) {
+  if (ability === false || ability?.supported === false) return [];
+  if (!ability || typeof ability !== "object") return undefined;
+  const levels = ["low", "medium", "high", "xhigh", "max"].filter((level) => Object.hasOwn(ability, level));
+  if (!levels.length) return undefined;
+  return levels.filter((level) => ability[level] === true || ability[level]?.supported === true);
+}
+
 /** Reads one catalog entry, whatever the host calls its fields. `dev` is the entry from models.dev. */
 export function readModel(entry, host, dev = {}) {
   const spec = entry.model_spec ?? {};
@@ -360,6 +370,7 @@ export function readModel(entry, host, dev = {}) {
     entry.reasoning_efforts ??
     behavior.supported_reasoning_efforts ??
     spec.capabilities?.reasoningEffortOptions ??
+    (host.wire === "messages" ? messageEfforts(abilities.effort) : undefined) ??
     steps ??
     (can("reasoning_effort") ? ["low", "medium", "high"] : []);
   const id = entry.id;
@@ -411,8 +422,10 @@ export function readModel(entry, host, dev = {}) {
       host.id === "anthropic" ||
       (Array.isArray(inputs) && inputs.includes("image")) ||
       can("vision", "supportsVision"),
-    efforts: [...new Set(Array.isArray(efforts) ? efforts : [])].filter((effort) =>
-      ["minimal", "low", "medium", "high", "xhigh", "max"].includes(effort),
+    efforts: [...new Set(Array.isArray(efforts) ? efforts : [])].filter(
+      (effort) =>
+        (host.wire !== "messages" || effort !== "minimal") &&
+        ["minimal", "low", "medium", "high", "xhigh", "max"].includes(effort),
     ),
     privacy: host.local
       ? "on this computer"
@@ -770,7 +783,14 @@ export class Hosts {
   }
 
   effortFor(slug, wanted) {
-    return pickEffort(wanted, (slug === MIX.slug ? MIX : this.#models.get(slug))?.efforts);
+    // Plan models come from the signed-in account, outside the API host catalog.
+    const model =
+      slug === MIX.slug
+        ? MIX
+        : slug?.startsWith("chatgpt/")
+          ? this.#app.allModels().find((entry) => entry.slug === slug)
+          : this.#models.get(slug);
+    return pickEffort(wanted, model?.efforts);
   }
 
   /** Waits for a free slot on hosts that only allow a few requests at once. */

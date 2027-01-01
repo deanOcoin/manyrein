@@ -59,6 +59,7 @@ export class Stage {
   #states = new Map(); // step id -> "running", "waiting", "done" or "failed", during and after a run
   #trail = { used: new Set(), now: new Set() }; // the lines that the run has taken, see trailOf()
   #routes = new Map(); // edge -> its corner points
+  #frameBounds; // stable across panning, zooming and minimap repaints
   #paths = new Map(); // edge -> Path2D
   #sparks = new Map(); // edge -> the dot that runs along it
   #elements = new Map(); // step id -> DOM element
@@ -79,7 +80,7 @@ export class Stage {
   #forget;
 
   /** `onDraw` is called after every frame, for things that follow the view, such as the minimap. */
-  constructor(root, { onDraw } = {}) {
+  constructor(root, { onDraw, onResize } = {}) {
     this.#root = root;
     this.#canvas = root.querySelector("canvas");
     this.#world = root.querySelector(".flow-world");
@@ -95,11 +96,25 @@ export class Stage {
       if (width === this.#size.width && height === this.#size.height) return;
       this.#size = { width, height };
       if (!this.#isYours && width) this.home(glide); // show the flow until the user moves the view
+      if (width && height) onResize?.(this);
       if (this.#isSeen) this.#step(performance.now()); // now, or the lines would be stretched for a frame
     });
     resized.observe(root);
     const colors = matchMedia("(prefers-color-scheme: dark)");
     const recolor = () => ((this.#colors = this.#dots = undefined), this.draw());
+    const motion = () => {
+      if (calm.matches) {
+        this.#speed = undefined;
+        if (this.#goal) {
+          this.view = this.#goal;
+          this.#goal = undefined;
+        }
+        if (this.#travel) this.#travel.at = -300;
+        this.draw();
+      }
+      this.#spark();
+    };
+    calm.addEventListener?.("change", motion);
     colors.addEventListener("change", recolor);
     const themed = new MutationObserver(recolor);
     themed.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -122,6 +137,7 @@ export class Stage {
       () => this.#forget(),
       () => resized.disconnect(),
       () => colors.removeEventListener("change", recolor),
+      () => calm.removeEventListener?.("change", motion),
       () => themed.disconnect(),
     );
   }
@@ -209,6 +225,7 @@ export class Stage {
   }
 
   #route(kept) {
+    this.#frameBounds = undefined;
     const before = this.#routes;
     this.#routes = routesOf({ nodes: this.#flow.nodes.map(this.at), edges: this.#flow.edges }, kept);
     const paths = new Map();
@@ -258,15 +275,23 @@ export class Stage {
   /** Zooms around the point `at`, which stays in place. */
   zoom(factor, at = { x: this.#size.width / 2, y: this.#size.height / 2 }, { glide = false } = {}) {
     const start = this.#goal ?? this.view;
-    const k = clamp(start.k * factor, FARTHEST, CLOSEST);
+    // A large graph can fit below the usual 18% minimum. Zoom back in from there
+    // progressively, instead of jumping to a different point on the first wheel tick.
+    const k = clamp(start.k * factor, Math.min(start.k, FARTHEST), CLOSEST);
     this.#show(
       { k, x: at.x - ((at.x - start.x) * k) / start.k, y: at.y - ((at.y - start.y) * k) / start.k },
       glide,
     );
   }
 
+  /** Zoom buttons and keyboard shortcuts may be pressed while a zoom is still in flight. */
+  resetZoom() {
+    this.zoom(1 / (this.#goal ?? this.view).k, undefined, { glide: true });
+  }
+
   /** The steps and everything their lines need. */
   #bounds() {
+    if (this.#frameBounds) return this.#frameBounds;
     const { to, routes } = this.#travel ?? { to: this.places, routes: this.#routes };
     const box = boundsOf(this.#flow.nodes.map((node) => ({ ...node, ...to.get(node.id) })));
     if (!box) return undefined;
@@ -274,22 +299,25 @@ export class Stage {
     const left = Math.min(box.left, ...corners.map(({ x }) => x));
     const right = Math.max(box.left + box.width, ...corners.map(({ x }) => x));
     const bottom = Math.max(box.top + box.height, ...corners.map(({ y }) => y));
-    return { left, top: box.top, width: right - left, height: bottom - box.top };
+    this.#frameBounds = { left, top: box.top, width: right - left, height: bottom - box.top };
+    return this.#frameBounds;
   }
 
   /** Fits the whole flow into the view. `least`: rather leaves out the end than gets smaller. */
-  fit(glide = true, { least = FARTHEST } = {}) {
+  fit(glide = true, { least = 0.0001 } = {}) {
     const box = this.#bounds();
     const { width, height } = this.#size;
-    if (!box || !width) return;
-    const [wide, high] = [width - 64, height - 60 - 68]; // below is the bar with the buttons
+    if (!box || !width || !height) return;
+    // Leave room for both toolbars, including in the minimum Mac window.
+    const [top, bottom] = height < 340 ? [48, 58] : [60, 68];
+    const [wide, high] = [Math.max(1, width - 64), Math.max(1, height - top - bottom)];
     const k = clamp(Math.min(wide / box.width, high / box.height), least, 1);
     const isWhole = box.height * k <= high + 1;
     this.#show(
       {
         k,
         x: (width - box.width * k) / 2 - box.left * k,
-        y: (isWhole ? 60 + (high - box.height * k) / 2 : 60) - box.top * k,
+        y: (isWhole ? top + (high - box.height * k) / 2 : top) - box.top * k,
       },
       glide,
     );
@@ -297,8 +325,15 @@ export class Stage {
 
   /** The view to start with: the whole flow, or as much of it as can be read. */
   home(glide = false) {
-    this.fit(glide, { least: READABLE });
+    // Small workflows can fit above the controls even in a short window.
+    // For long chains prefer readable steps and let the user zoom out.
+    const compact = this.#size.height < 450 && this.#flow.nodes.length <= 4;
+    this.fit(glide, { least: compact ? 0.5 : READABLE });
     this.#isYours = false;
+  }
+
+  get farOverview() {
+    return this.view.k < FARTHEST;
   }
 
   /** The view as the user has set it, or undefined. Setting it brings that view back. */
@@ -327,6 +362,15 @@ export class Stage {
     const view = this.#goal ?? this.view;
     const { x, y } = (this.#travel?.to ?? this.places).get(node.id) ?? node;
     const { width, height } = this.#size;
+    if (view.k < FARTHEST) {
+      // Recover a readable card when selecting a step from an overview of a very large graph.
+      this.#show({
+        k: READABLE,
+        x: width / 2 - (x + WIDTH / 2) * READABLE,
+        y: height / 2 - (y + heightOf(node) / 2) * READABLE,
+      }, true);
+      return;
+    }
     const push = (from, to, low, high) =>
       from < low || to - from > high - low ? low - from : Math.min(0, high - to);
     const [left, top] = [x * view.k + view.x, y * view.k + view.y];
@@ -401,6 +445,7 @@ export class Stage {
     this.#aim();
     const isFar = this.view.k < FAR[this.#isFar ? 1 : 0];
     if (this.#isFar !== isFar) this.#root.classList.toggle("far", (this.#isFar = isFar));
+    this.#root.classList.toggle("distant", this.farOverview);
     this.#paint();
     this.#drawPull();
     this.#onDraw?.();
@@ -480,9 +525,9 @@ export class Stage {
       const tile = new OffscreenCanvas(SIZE, SIZE);
       const pen = tile.getContext("2d");
       pen.fillStyle = colors["line-strong"];
-      pen.globalAlpha = 0.34;
+      pen.globalAlpha = 0.28;
       pen.beginPath();
-      pen.arc(SIZE / 2, SIZE / 2, 1.9, 0, Math.PI * 2);
+      pen.arc(SIZE / 2, SIZE / 2, 1.65, 0, Math.PI * 2);
       pen.fill();
       this.#dots = context.createPattern(tile, "repeat");
     }
@@ -599,7 +644,9 @@ export class Stage {
     const { clientWidth: width, clientHeight: height } = canvas;
     if (!box || !width) return;
     const ratio = devicePixelRatio;
-    if (canvas.width !== width * ratio) [canvas.width, canvas.height] = [width * ratio, height * ratio];
+    const wide = Math.round(width * ratio);
+    const high = Math.round(height * ratio);
+    if (canvas.width !== wide || canvas.height !== high) [canvas.width, canvas.height] = [wide, high];
     const context = canvas.getContext("2d");
     const colors = this.#colors ?? this.#read();
     const k = Math.min((width - 16) / box.width, (height - 16) / box.height, 0.14);
@@ -653,7 +700,7 @@ export class Stage {
       x: this.#size.width / 2 - fx * this.view.k,
       y: this.#size.height / 2 - fy * this.view.k,
     };
-    this.#goal = undefined;
+    this.#goal = this.#speed = undefined;
     this.#moving();
   }
 }
@@ -661,17 +708,26 @@ export class Stage {
 /** Handles wheel, trackpad and pinch. Returns a function that removes the listener. */
 export function wheelMoves(root, stage) {
   const onWheel = (event) => {
-    if (event.target.closest(".quick-add, .flow-over")) return; // menus and buttons on top of the canvas
+    const picker = event.target.closest(".quick-add");
+    if (picker && !event.target.closest(".quick-list")) {
+      // Keep scrolling over the search field and the gaps, without moving the graph behind it.
+      const list = picker.querySelector(".quick-list");
+      const scale = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? list.clientHeight : 1;
+      list.scrollBy({ top: event.deltaY * scale });
+      event.preventDefault();
+      return;
+    }
+    if (picker || event.target.closest(".flow-over")) return;
     event.preventDefault();
-    const { left, top } = root.getBoundingClientRect();
-    const scale = event.deltaMode === 1 ? 18 : 1;
+    const scale = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? root.clientHeight : 1;
     // Browsers report a pinch on a trackpad as a wheel event with Ctrl.
-    if (event.ctrlKey || event.metaKey)
+    if (event.ctrlKey || event.metaKey) {
+      const { left, top } = root.getBoundingClientRect();
       stage.zoom(Math.exp(-clamp(event.deltaY * scale, -60, 60) * 0.011), {
         x: event.clientX - left,
         y: event.clientY - top,
       });
-    else
+    } else
       stage.pan(
         -(event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * scale,
         event.shiftKey && !event.deltaX ? 0 : -event.deltaY * scale,

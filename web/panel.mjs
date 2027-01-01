@@ -5,6 +5,7 @@ import { api, attempt, set, state } from "./store.mjs";
 import { FindingCard, findingsOf } from "./security.mjs";
 import { Changed, StepRows, modelName, modelOf } from "./transcript.mjs";
 import {
+  Icon,
   IconButton,
   count,
   customTip,
@@ -61,7 +62,7 @@ export function Panel({ task, close }) {
           <${IconButton} icon="close" tipKey="panelToggle" onClick=${close} />
         </span>
       </div>
-      <div class="panel-body">
+      <div class="panel-body" key=${tab}>
         ${tab === "changes" && html`<${Changes} task=${task} view=${view} />`}
         ${tab === "flow" && html`<${LiveFlow} task=${task} run=${run} />`}
         ${tab === "browser" && html`<${LiveBrowser} key=${task.id} task=${task} page=${page} />`}
@@ -113,16 +114,17 @@ function LiveBrowser({ task, page }) {
   useEffect(() => {
     if (desktop) return;
     let timer;
+    let disposed = false;
     const look = async () => {
       if (!document.hidden)
         await api("browserPicture", { taskId: task.id }).then(
           ({ url }) => url && setPicture(url),
           () => {},
         );
-      timer = setTimeout(look, PICTURE_EVERY);
+      if (!disposed) timer = setTimeout(look, PICTURE_EVERY);
     };
     look();
-    return () => clearTimeout(timer);
+    return () => {disposed=true;clearTimeout(timer)};
   }, [task.id]);
   return html`
     <div class="row">
@@ -158,8 +160,10 @@ function Changes({ task, view }) {
   );
   if (!runs.length)
     return html`
-      <div class="empty">
-        No files changed yet. Every request gets a checkpoint first, so changes can always be undone here.
+      <div class="panel-blank">
+        <span class="empty-orbit"><${Icon} name="copies" size=${22}/></span>
+        <h3>No file changes yet</h3>
+        <p>Edits and available checkpoints will appear here.</p>
       </div>
     `;
   return runs.reverse().map(
@@ -187,14 +191,15 @@ function Context({ view, task }) {
   const total = entries.reduce((sum, [, tokens]) => sum + tokens, 0);
   const share = context.window ? total / context.window : 0;
   return html`
-    <div class="stack" ...${tip("context")}>
-      <p>
-        <b class="num">${count(total)}</b> <span class="muted">
-          of ${count(context.window)} tokens (
-          ${(share * 100).toFixed(share < 0.1 ? 1 : 0)}
-          %)
+    <div class="stack context-breakdown" ...${tip("context")}>
+      <div class="row">
+        <span class="capacity" style=${{"--fill":Math.min(100,share*100)+"%"}}>
+          <b>${(share*100).toFixed(share < 0.1 ? 1 : 0)}%</b>
         </span>
-      </p>
+        <p><b class="num">${count(total)} tokens</b>
+          <span class="muted small">${context.window ? "of "+count(context.window)+" available" : "Context used"}</span>
+        </p>
+      </div>
       <div class="meter" style=${{ height: "10px" }}>
         ${entries.map(([id, tokens]) => html`
           <i key=${id} style=${{ width: `${(tokens / total) * 100}%`, background: PARTS[id][1] }}></i>
@@ -301,7 +306,7 @@ function Cost({ view, task }) {
   const unknown = receipts.some((receipt) => receipt.requests && receipt.cost == null);
   const used = task.cap ? Math.min(1, task.spent / task.cap) : 0;
   return html`
-    <div class="stack" ...${tip("cost")}>
+    <div class="stack task-cost" ...${tip("cost")}>
       <div class="stat">
         <b>${money(task.spent)}</b>
         <span>${task.cap == null ? "No cap set" : `of ${money(task.cap)} allowed`}</span>

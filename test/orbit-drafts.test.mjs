@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chainOf } from "../web/flow-compose.mjs";
+import { skyFor } from "../web/sky.mjs";
+import { ENGINE, mockHost, say, testApp, until } from "./helpers.mjs";
+import { CHROME, openPage } from "./page.mjs";
+
+const live = { skip: ENGINE && CHROME ? false : "needs Chrome and the engine" };
+const main = "one/gpt-one";
+const second = "two/claude-two";
+
+async function prepare(t, flow) {
+  const one = await mockHost(() => say("ok"), { models: ["gpt-one"] });
+  const two = await mockHost(() => say("ok"), { models: ["claude-two"] });
+  two.model = { efforts: ["low", "medium", "high", "xhigh"] };
+  const lab = await testApp(t, { one, two });
+  if (flow) await lab.api.saveFlow(flow);
+  const page = await openPage(t, lab);
+  const draft = { cwd: lab.cwd, models: { main }, effort: "high" };
+  await page.run(`import('/store.mjs').then(({set})=>set({draft:${JSON.stringify(draft)}}))`);
+  await until(() => page.box(".composer .menu-button", "gpt-one"));
+  const horizon = (model, level) =>
+    until(
+      () =>
+        page.run(
+          `document.querySelector('.horizon img[src="${skyFor(model, level).src}"]')?.naturalWidth > 0`,
+        ),
+      5000,
+    );
+  return { ...page, api: lab.api, horizon, one, two };
+}
+
+test(
+  "Dropping a .manyrein setup on the draft previews it before importing and shows fixed step reasoning",
+  live,
+  async (t) => {
+    const { run, click, type, box, horizon, one, two, api, errors } = await prepare(t);
+    const flow = chainOf("fixedcase", "Fixed effort", [
+      { id: "A", name: "Editor", model: second, prompt: "Review README", files: "read" },
+    ]);
+    flow.nodes[1].effort = "low";
+    const setup = {
+      manyrein: "setup",
+      version: 1,
+      name: flow.name,
+      options: { models: { main }, effort: "high" },
+      flow,
+    };
+    const drop = async () => {
+      const handled = await run(`(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([${JSON.stringify(JSON.stringify(setup))}], "review.manyrein", { type: "application/json" }));
+      const event = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer });
+      document.querySelector(".composer textarea").dispatchEvent(event);
+      return event.defaultPrevented;
+    })()`);
+      assert.equal(handled, true);
+      await until(() => box("dialog[open] h2", flow.name), 5000);
+    };
+    await click(".composer textarea");
+    await type("Keep my draft");
+    await drop();
+    await click("dialog[open] .dialog-actions button", "Cancel");
+    await until(() => run('!document.querySelector("dialog[open]")'));
+    assert.equal((await api.state()).flows.filter((f) => f.own).length, 0);
+    await horizon(main, "high");
+
+    await drop();
+    await click("dialog[open] .dialog-actions button", "Import and use");
+    await until(() => box(".composer .effort-control", "By step"), 5000);
+    assert.equal(await run('document.querySelector(".composer textarea").value'), "Keep my draft");
+    await horizon(second, "low");
+    await click(".composer .effort-control");
+    assert.ok(await box(".step-efforts .row", "Editor"));
+    assert.ok(await box(".step-efforts .row", "Quick"));
+    assert.equal(await run('document.querySelectorAll(".reason-scene").length'), 0);
+    assert.equal(one.requests.length + two.requests.length, 0);
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "Reasoning preview and task effort follow the inheriting model while a fixed step keeps its override",
+  live,
+  async (t) => {
+    const flow = chainOf("mixedcase", "Mixed effort", [
+      { id: "A", name: "Editor", model: main, prompt: "Review README", files: "read" },
+      { id: "B", name: "Reviewer", model: second, prompt: "Summarize the review", files: "read" },
+    ]);
+    flow.nodes[1].effort = "low";
+    const { run, click, type, box, point, key, horizon, one, two, api, errors } = await prepare(t, flow);
+    await click(".choice", flow.name);
+    await horizon(second, "high");
+    await click(".composer .effort-control");
+    assert.ok(await box(".reason-head", "claude-two"));
+    assert.ok(await box(".reason-foot", "1 step"));
+    assert.equal(
+      await run('document.querySelector(".reason-scene[aria-checked=true] img").getAttribute("src")'),
+      skyFor(second, "high").src,
+    );
+    const levels = ["low", "medium", "high", "max"];
+    await until(() =>
+      run(
+        'document.querySelectorAll(".reason-scene img").length === 4 && Array.from(document.querySelectorAll(".reason-scene img")).every(img => img.naturalWidth > 0)',
+      ),
+    );
+    assert.deepEqual(
+      await run('Array.from(document.querySelectorAll(".reason-scene img"), img => img.getAttribute("src"))'),
+      levels.map((level) => skyFor(second, level).src),
+    );
+    assert.ok(await box('.reason-scene[data-effort="max"]', "Uses extra high"));
+    await point('.reason-scene[data-effort="max"]');
+    await horizon(second, "max");
+    assert.equal(
+      await run('document.querySelector(".reason-scene[aria-checked=true]").dataset.effort'),
+      "high",
+    );
+    await key("Escape");
+    await horizon(second, "high");
+
+    await click(".composer .effort-control");
+    await click('.reason-scene[data-effort="max"]');
+    await horizon(second, "max");
+    await click(".composer textarea");
+    await type("Check README");
+    await click(".composer .send.runs");
+    await until(() => two.requests.length, 30000);
+    await until(async () => (await api.state()).tasks[0]?.status === "idle");
+    assert.equal(one.requests[0].body.reasoning_effort, "low");
+    assert.equal(two.requests[0].body.reasoning_effort, "xhigh");
+    assert.equal((await api.state()).tasks[0].effort, "max");
+    assert.deepEqual(errors, []);
+  },
+);

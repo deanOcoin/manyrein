@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0 (2027-01-01)
+
+- Scroll anywhere in the Mac workflow menu, including its headings and the empty space around
+  the options. Type to jump to an option, use arrow keys to move, and press Escape to go back.
+- Preview reasoning levels as planets and galaxies. Each model family has its own artwork.
+  See which level the model supports and which steps have their own settings.
+- Build and inspect workflows in the new light and dark themes. Follow a running step, pan to
+  inspect another one and resume following. Fit large graphs and reset zoom during a transition.
+- Keep unsent text and images when a send fails, including after switching views. Import a
+  workflow by dropping it over the composer without losing the request.
+- Find models more easily, preview themes in Settings, explore costs by period and use the
+  keyboard to inspect spending. Activity now keeps events that share a timestamp across pages.
+- Respect reasoning capabilities on signed-in models and compatible Messages providers. Retry
+  without the optional effort field when a provider explicitly rejects it.
+
 ## 1.2.0 (2026-12-31)
 
 - Create a workflow from ordered steps and use the graph to branch, connect or insert steps.

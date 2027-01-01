@@ -69,28 +69,64 @@ export function set(patch) {
   changed();
 }
 
-const drafts = (() => {
+// Keep images separate so each keystroke only serializes text. Preserve older
+// drafts (which bundled the images) until the first write in this session.
+function readDrafts(name) {
   try {
-    return JSON.parse(sessionStorage.getItem("drafts")) ?? {};
+    const raw = JSON.parse(sessionStorage.getItem(name));
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+  } catch {}
+  return {};
+}
+const drafts = {...readDrafts("drafts"), ...readDrafts("draft-pictures")};
+const draftViews = new Map();
+let split = false;
+function saveDrafts(picturesChanged) {
+  const entries = Object.entries(drafts);
+  const pictures = entries.filter(([key]) => key.startsWith("pictures of "));
+  const writePictures = () => {
+    try {
+      sessionStorage.removeItem("draft-pictures");
+      if (pictures.length) sessionStorage.setItem("draft-pictures", JSON.stringify(Object.fromEntries(pictures)));
+    } catch { /* Large attachments can survive navigation only in memory. */ }
+  };
+  const text = entries.filter(([key]) => !key.startsWith("pictures of "));
+  const writeText = () => sessionStorage.setItem("drafts",JSON.stringify(Object.fromEntries(text)));
+  try {
+    writeText();
   } catch {
-    return {};
+    // When storage is full, prioritize unsent text over attachment previews.
+    try {
+      sessionStorage.removeItem("draft-pictures");
+      writeText();
+    } catch {}
   }
-})();
-/** useState for unsent input. The value survives navigation and a reload of the page. */
-export function useDraft(key, empty = "") {
-  const [value, setValue] = useState(drafts[key] ?? empty);
+  if (picturesChanged || !split) writePictures();
+  split = true;
+}
+
+/** A request can resolve after its editor has unmounted. Notify the current editor for this key. */
+export function useDraft(key, empty = "", taskId) {
+  const [, redraw] = useState(0);
+  useLayoutEffect(() => {
+    const views = draftViews.get(key) ?? new Set();
+    draftViews.set(key, views);
+    views.add(redraw);
+    return () => {
+      views.delete(redraw);
+      if (!views.size) draftViews.delete(key);
+    };
+  }, [key]);
   const change = (next) => {
+    // A late FileReader callback or rejected send must not recreate deleted drafts.
+    if (taskId && !state.tasks.some(t => t.id === taskId) && !state.archived.some(t => t.id === taskId)) return;
     const now = typeof next === "function" ? next(drafts[key] ?? empty) : next;
     if (now === empty || now?.length === 0) delete drafts[key];
     else drafts[key] = now;
-    setValue(now);
-    try {
-      sessionStorage.setItem("drafts", JSON.stringify(drafts));
-    } catch {
-      // Images can be too large for sessionStorage. Then they are only kept until the next reload.
-    }
+    for (const refresh of draftViews.get(key) ?? []) refresh(n => n + 1);
+    saveDrafts(key.startsWith("pictures of "));
   };
-  return [value, change];
+  return [drafts[key] ?? empty, change];
 }
 
 // ----------------------------------------------------------------- server
@@ -290,7 +326,7 @@ const HANDLERS = {
     delete state.browsing[taskId];
     delete drafts[taskId];
     delete drafts[`pictures of ${taskId}`];
-    try { sessionStorage.setItem("drafts", JSON.stringify(drafts)); } catch {}
+    saveDrafts(true);
     if (state.taskId === taskId) Object.assign(state, { taskId: null, laneKey: "main", graphOf: undefined, graphRun: undefined, picking: undefined });
     if (state.refill?.taskId === taskId) state.refill = undefined;
     if (state.deleting === taskId) state.deleting = undefined;

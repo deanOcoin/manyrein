@@ -1235,7 +1235,7 @@ dialog.wide:has(.builder) {
     flex-wrap: wrap;
   }
 }
-@media (max-width: 720px) {
+@media (max-width: 860px) {
   .show-sidebar .nav-shade {
     display: block;
     position: fixed;

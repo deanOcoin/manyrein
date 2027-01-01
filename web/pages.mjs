@@ -6,10 +6,12 @@ import {
   chooseMode,
   groupsFor,
   keepOptions,
+  reasoningOf,
   modeTip,
   startOptions,
   withMode,
 } from "./composer.mjs";
+import { Horizon, Planet } from "./reasoning.mjs";
 import { Builder } from "./flow-builder.mjs";
 import { GraphView } from "./flow-editor.mjs";
 import { Origin } from "./flow-inspector.mjs";
@@ -30,9 +32,11 @@ import {
   customTip,
   html,
   money,
+  memo,
   tip,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "./ui.mjs";
@@ -82,7 +86,7 @@ const SECURITY_STARTERS = [
  */
 const changed = (options, patch) => ({
   ...options,
-  ...(patch.cwd && patch.cwd !== options.cwd && { trusted: false, check: "" }),
+  ...(Object.hasOwn(patch,"cwd") && patch.cwd !== options.cwd && { trusted: false, check: "", settledFor: undefined }),
   ...patch,
 });
 
@@ -118,7 +122,8 @@ export function StartPage() {
   }, [state.models, state.hosts]);
   useEffect(() => {
     const { cwd } = options;
-    if (!cwd) return setInfo(undefined);
+    setInfo(undefined);
+    if (!cwd) return;
     let current = true;
     api("folderInfo", { cwd }).then(
       (result) => {
@@ -166,15 +171,17 @@ export function StartPage() {
         <div class="page start">
           <div class=${`welcome ${work.isOwn ? "roomy" : ""}`}>
             <header class="start-title">
+              <${Horizon} ...${reasoningOf(work, options)} />
               <h1>What should we work on?</h1>
               <button type="button" class="current-flow" onClick=${()=>showView("graph")} ...${tip("viewGraph")}>
-                <${Icon} name="graph" /><span class="clip">${work.mode?.name}</span><${Icon} name="right" size=${13}/>
+                <${Icon} name="graph" /><span class="clip">${work.mode?.name}</span><span class="see-graph">View graph</span><${Icon} name="right" size=${13}/>
               </button>
             </header>
             ${!ready && html`<${FirstKey} />`} ${where}
             <div>${composer}</div>
             ${work.isOwn && html`<${OwnVersion} work=${work} options=${options} change=${change} />`}
-            <${Ways} options=${options} change=${change} />
+            <${WorkflowLibrary} options=${options} change=${change}
+              modes=${state.modes} flows=${state.flows} world=${state.world} />
             <section class="row wrap starters">
               <span class="muted small">Try a prompt</span>
               ${(options.engagementId ? SECURITY_STARTERS : STARTERS).map(([name, prompt]) => html`
@@ -203,6 +210,10 @@ const collections = [
   ["Security",mode=>mode.security],
   ["Yours",mode=>mode.own],
 ];
+
+// The library includes a preview of each graph. Typing in the request does not change these.
+const WorkflowLibrary = memo(Ways, (a,b) =>
+  a.options === b.options && a.world === b.world && a.modes === b.modes && a.flows === b.flows);
 
 function Ways({ options, change }) {
   const [filter,setFilter]=useState("All");
@@ -251,7 +262,7 @@ function Ways({ options, change }) {
       </div>
       <div class="choices">
         ${list.map(mode=>html`
-          <button type="button" key=${mode.id} class="choice" data-group=${mode.group}
+          <button type="button" key=${mode.id} class="choice" data-mode=${mode.id} data-group=${mode.group}
             aria-pressed=${mode.id===options.mode} onClick=${pick(mode.id)} ...${modeTip(mode, options)}>
             <span class="choice-glyph"><${Icon} name=${symbols[mode.id]??(mode.security?"shield":"graph")} size=${17}/></span>
             <div><b>${mode.name}</b><p>${mode.tagline || (mode.base ? "Made from "+modeOf(mode.base)?.name+"." : "Your own graph.")}</p></div>
@@ -413,7 +424,7 @@ function FolderPicker({ cwd, change, missing }) {
         ${recent.map((folder) => html`<option key=${folder} value=${folder} />`)}
       </datalist>
     </label>
-    <button type="button" class="button" onClick=${pick} ...${tip("folder")}>Choose…</button>
+    <button type="button" class="button choose-project" onClick=${pick} ...${tip("folder")}>Choose…</button>
     ${missing && html`<span class="chip bad">No such folder</span>`}
   `;
 }
@@ -429,7 +440,7 @@ const FirstKey = () => html`
       ${["openai","anthropic","gemini","openrouter","nanogpt"]
         .map(id=>state.hosts.find(host=>host.id===id)).filter(Boolean)
         .map(host=>html`<button type="button" key=${host.id} class="button" onClick=${()=>set({keyFor:host.id})}
-          ...${customTip(host.name,host.note??"")}>${host.name}</button>`)}
+          ...${customTip(host.name,host.note??"")}><${Planet} slug=${host.id} size=${20}/>${host.name}</button>`)}
       <button type="button" class="button" onClick=${signIn} ...${tip("chatgpt")}>ChatGPT plan</button>
       <button type="button" class="quiet" onClick=${()=>set({page:"models"})} ...${tip("navModels")}>All providers <${Icon} name="right" size=${12}/></button>
     </div>
@@ -445,59 +456,143 @@ async function signIn() {
 
 // --------------------------------------------------------------- spending
 
-export function SpendingPage() {
-  const [days,period]=useState(0);
-  const [query,search]=useState("");
-  const [data, setData] = useState();
-  useEffect(() => void attempt("insights").then(setData), []);
-  if (!data) return html`<div class="page"><div class="page-body"><p class="muted">Loading…</p></div></div>`;
-  const { ledger, swaps, ratings } = data;
-  const day = 24 * 60 * 60_000;
-  const since = (days) =>
-    ledger
-      .filter((entry) => entry.at > Date.now() - days * day)
-      .reduce((sum, entry) => sum + (entry.cost ?? 0), 0);
-  const inPeriod = entry=>!days || entry.at>Date.now()-days*day;
-  const filtered=ledger.filter(entry=>inPeriod(entry) &&
-    [modelName(entry.model),entry.model,hostName(entry.host)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
-  const unpriced=filtered.filter(entry=>entry.cost==null).length;
-  const total=filtered.reduce((sum,entry)=>sum+(entry.cost??0),0);
-  const models = [...Map.groupBy(filtered, (entry) => entry.model)]
+const day = 24 * 60 * 60_000;
+
+function spendingReport({ ledger, ratings, now }, days, query) {
+  // A large ledger often has thousands of requests for the same few models.
+  // Resolve each name once, and compute the overview and table for the same snapshot.
+  const term = query.toLowerCase().trim();
+  const match = new Map();
+  const matching = term ? ledger.filter(({ model, host }) => {
+    if (!match.has(model))
+      match.set(model, [modelName(model), model, hostName(host)].join(" ").toLowerCase().includes(term));
+    return match.get(model);
+  }) : ledger;
+  const since = n => matching.reduce((sum, e) => !n || e.at > now - n * day ? sum + (e.cost ?? 0) : sum, 0);
+  const inPeriod = e => !days || e.at > now - days * day;
+  const filtered = matching.filter(inPeriod);
+  const unpriced = filtered.filter(e => e.cost == null).length;
+  const rated = Map.groupBy(ratings.filter(inPeriod), e => e.model);
+  const models = [...Map.groupBy(filtered, e => e.model)]
     .map(([slug, entries]) => {
-      const sum = (key) => entries.reduce((total, entry) => total + (entry[key] ?? 0), 0);
-      const mine = ratings.filter((rating) => rating.model === slug && inPeriod(rating));
+      const sum = key => entries.reduce((total, e) => total + (e[key] ?? 0), 0);
+      const mine = rated.get(slug) ?? [];
       return {
         slug,
         host: entries[0].host,
-        tasks: new Set(entries.map((entry) => entry.taskId)).size,
+        tasks: new Set(entries.map(e => e.taskId).filter(Boolean)).size,
         requests: entries.length,
         cost: sum("cost"),
-        priced:entries.every(entry=>entry.cost!=null),
-        cached: sum("cached") / (sum("input") || 1),
-        speed: sum("output") / (sum("ms") / 1000 || 1),
-        good: mine.filter((rating) => rating.good).length,
+        unpriced: entries.filter(e => e.cost == null).length,
+        cached: sum("input") ? sum("cached") / sum("input") : null,
+        speed: sum("ms") ? sum("output") / (sum("ms") / 1000) : null,
+        good: mine.filter(e => e.good).length,
         rated: mine.length,
       };
     })
     .sort((a, b) => b.cost - a.cost);
+  const summary = [["Last 24 hours", since(1), "clock"], ["Last 30 days", since(30), "chart"], ["All time", since(0), "coin"]];
+  return { summary, total: since(days), models, unpriced, filtered };
+}
+
+// Equal time intervals measured backwards from the last refresh, like the period filters.
+function SpendingChart({ entries, now, days }) {
+  const [inspected, inspect] = useState();
+  const series = useMemo(() => {
+    const start = days ? now - days * day : entries.reduce((first, e) => Math.min(first, e.at), now - day);
+    const slots = days === 1 ? 24 : days || Math.min(48, Math.max(8, Math.ceil((now - start) / day)));
+    const width = (now - start) / slots;
+    const fmt = new Intl.DateTimeFormat(undefined, {
+      month: "short", day: "numeric", ...(width < day && { hour: "numeric", minute: "2-digit" }),
+      ...(now - start > 365 * day && { year: "numeric" }),
+    });
+    const bars = Array.from({ length: slots }, (_, i) => ({
+      range: fmt.formatRange(start + i * width, start + (i + 1) * width), cost: 0, requests: 0, unpriced: 0,
+    }));
+    for (const entry of entries) {
+      const bin = bars[Math.min(slots - 1, Math.floor((entry.at - start) / width))];
+      if (!bin) continue;
+      bin.cost += entry.cost ?? 0;
+      bin.requests++;
+      if (entry.cost == null) bin.unpriced++;
+    }
+    return { bars, peak: Math.max(...bars.map(b => b.cost)), from: fmt.format(start), to: fmt.format(now) };
+  }, [entries, now, days]);
+  const last = series.bars.length - 1;
+  const active = Math.min(inspected ?? last, last);
+  const { range, requests, cost, unpriced } = series.bars[active];
+  const readout = range + " · " + money(cost) + " · " + requests + (requests === 1 ? " request" : " requests")
+    + (unpriced ? " · " + unpriced + " unpriced" : "");
+  const move = event => {
+    const keys = { Home: 0, End: last, ArrowLeft: active-1, ArrowRight: active+1, ArrowUp: active+1, ArrowDown: active-1 };
+    if (!Object.hasOwn(keys, event.key)) return;
+    event.preventDefault();
+    inspect(Math.min(last, Math.max(0, keys[event.key])));
+  };
+  return html`
+    <figure class="cost-plot">
+      <div class="cost-bars" role="slider" tabIndex="0" aria-label="Inspect costs by time" aria-valuemin="0"
+        aria-valuemax=${last} aria-valuenow=${active} aria-valuetext=${readout}
+        onKeyDown=${move} onFocus=${() => inspect(active)} onBlur=${()=>inspect()}
+        onPointerLeave=${event=>{if (!event.currentTarget.matches(":focus-visible")) inspect();}}>
+        ${series.bars.map(({ cost }, i) => html`
+          <span key=${i} data-focus=${inspected != null && active === i}
+            onPointerEnter=${()=>inspect(i)} onClick=${()=>inspect(i)}>
+            <i style=${{ height: series.peak ? (cost / series.peak) * 100 + "%" : "0%" }} data-paid=${cost > 0}></i>
+          </span>`)}
+      </div>
+      <figcaption class="row muted small">
+        ${inspected == null ? html`<span>${series.from}</span>
+          <b>Peak ${money(series.peak)}</b><span>${series.to}</span>` : html`<strong>${readout}</strong>`}
+      </figcaption>
+    </figure>
+  `;
+}
+
+export function SpendingPage() {
+  const [days,period] = useState(0);
+  const [query,search] = useState("");
+  const [data, setData] = useState();
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => {
+    setBusy(true);
+    try {
+      setData({ ...await api("insights"), now: Date.now() });
+    } catch (error) {
+      toast(error.message, "bad");
+      setData(before => before ?? null);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => void refresh(), []);
+  const report = useMemo(() => data && spendingReport(data, days, query), [data, days, query, state.models, state.hosts]);
+  if (!report) return html`<div class="page"><div class="page-body">
+    <header><h1>Spending</h1></header>
+    ${data === null ? html`<button type="button" class="button" onClick=${refresh}>Retry loading costs</button>` : "Loading…"}
+  </div></div>`;
+  const { ledger, swaps } = data;
+  const { summary, total, models, unpriced, filtered } = report;
   return html`
     <div class="page">
-      <div class="page-body">
+      <div class="page-body spending-page">
         <header>
-          <h1>Spending</h1>
-          <p>
-            Costs recorded on this Mac. Totals include known API prices and estimates. Plan usage and unpriced calls are excluded.
-          </p>
+          <div class="row">
+            <h1>Spending</h1>
+            <button class="button push" type="button" onClick=${refresh} disabled=${busy}>
+              <${Icon} name="refresh" />${busy ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+          <p>Known API costs and estimates on this Mac. Totals exclude plan usage and unpriced requests.</p>
         </header>
         <div class="cost-summary" ...${tip("spent")}>
-          ${[
-            ["Last 24 hours", since(1)],
-            ["Last 30 days", since(30)],
-            ["All time", since(1e5)],
-          ].map(
-            ([name, value]) =>
-              html`<div key=${name} class="card stat"><b>${money(value)}</b><span>${name}</span></div>`,
-          )}
+          ${summary.map(([name, value, icon]) => html`
+            <div key=${name} class="card stat">
+              <b>${money(value)}</b>
+              <span>${name}</span>
+              <${Icon} name=${icon} size=${17} />
+            </div>
+          `)}
         </div>
         <div class="row wrap filter-bar">
           <div class="collection-tabs" aria-label="Spending period">
@@ -507,11 +602,14 @@ export function SpendingPage() {
           <input class="cost-search" type="search" placeholder="Find a model or provider" aria-label="Filter spending" value=${query} onInput=${e=>search(e.target.value)} />
         </div>
         <div class="row wrap">
-          <h2>By model</h2>
-          <span class="muted small push">${filtered.length} requests · ${money(total)}${unpriced ? " · "+unpriced+" without a price" : ""}</span>
+          <h2>${days === 1 ? "Last 24 hours" : days ? "Last " + days + " days" : "All time"}</h2>
+          <span class="muted small">${filtered.length} ${filtered.length === 1 ? "request" : "requests"}${unpriced ? " · "+unpriced+" without a price" : ""}</span>
+          <strong class="push num">${money(total)}</strong>
         </div>
         ${models.length
           ? html`
+            <${SpendingChart} entries=${filtered} days=${days} now=${data.now} />
+            <h2>By model</h2>
             <div class="table-scroll">
               <table>
                 <thead>
@@ -529,17 +627,18 @@ export function SpendingPage() {
                 <tbody>
                   ${models.map((row) => html`
                     <tr key=${row.slug}>
-                      <td><b>${modelName(row.slug)}</b> <span class="muted">${hostName(row.host)}</span></td>
+                      <td><b>${modelName(row.slug)}</b><div class="muted small">${hostName(row.host)}</div></td>
                       <td class="num">${row.tasks}</td>
                       <td class="num">${row.requests}</td>
-                      <td class="num">${row.priced?money(row.cost):"—"}
+                      <td class="num">${row.unpriced < row.requests ? money(row.cost) : "—"}
+                        ${row.unpriced > 0 && html`<div class="muted small">${row.unpriced} unpriced</div>`}
                         ${row.cost>0 && html`<span class="cost-share" style=${{width:(row.cost/total)*100+"%"}}></span>`}
                       </td>
-                      <td class="num">${row.priced?money(row.cost / row.tasks):"—"}</td>
-                      <td class="num">${Math.round(row.cached * 100)}%</td>
-                      <td class="num">${Math.round(row.speed)}</td>
+                      <td class="num">${!row.unpriced && row.tasks ? money(row.cost / row.tasks) : "—"}</td>
+                      <td class="num">${row.cached == null ? "—" : Math.round(row.cached * 100) + "%"}</td>
+                      <td class="num">${row.speed == null ? "—" : Math.round(row.speed)}</td>
                       <td class="num">
-                        ${row.rated ? `${Math.round((row.good / row.rated) * 100)}% of ${row.rated}` : ""}
+                        ${row.rated ? `${Math.round((row.good / row.rated) * 100)}% of ${row.rated}` : "—"}
                       </td>
                     </tr>
                   `)}
@@ -547,14 +646,16 @@ export function SpendingPage() {
               </table>
             </div>
           `
-          : html`<div class="empty">${ledger.length?"No requests match these filters.":"Costs will appear after your first metered request."}</div>`}
+          : html`<div class="empty">
+              <${Icon} name="chart" size=${24} />
+              ${ledger.length?"No requests match these filters.":"Costs will appear after your first metered request."}
+              ${ledger.length>0 && html`<button type="button" class="link" onClick=${() => {search(""); period(0);}}>Clear filters</button>`}
+            </div>`}
         <section class="stack" ...${tip("swaps")}>
-          <h2>Silent model changes</h2>
+          <h2><${Icon} name="swap" /> Silent model changes</h2>
           ${swaps.length ? swaps.toReversed().map((swap) => html`
             <p key=${swap.at}>
-              <b>${swap.name}</b> changed from ${swap.from} to ${swap.to}
-              , noticed ${ago(swap.at)}
-              .
+              <b>${swap.name}</b> changed from ${swap.from} to ${swap.to}, noticed ${ago(swap.at)}.
             </p>
           `) : html`
             <p class="muted">
@@ -594,23 +695,23 @@ export function SettingsPage() {
         </div>
         ${show("General") && html`<section class="card">
           <h2><${Icon} name="sun" />Appearance and notifications</h2>
-          <label class="row" ...${tip("theme")}>
-            <span>Theme</span>
-            <select
-              style=${{ width: "auto" }}
-              value=${settings.theme}
-              onChange=${(event) => save({ theme: event.target.value })}
-            >
-              <option value="system">Same as my computer</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </label>
+          <div class="theme-picker" role="radiogroup" aria-label="Theme" ...${tip("theme")}>
+            ${[["system","System"], ["light","Light"], ["dark","Dark"]].map(([id,label]) => html`
+              <label key=${id} class="theme-tile" data-swatch=${id}>
+                <span class="sky-preview" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="row">
+                  <input type="radio" name="theme" value=${id} checked=${settings.theme===id} onChange=${()=>save({theme:id})} />
+                  ${label}
+                </span>
+              </label>
+            `)}
+          </div>
           <label class="check" ...${tip("notify")}>
             <input
               type="checkbox"
-              checked=${settings.notify}
-              onChange=${(event) => (event.target.checked ? askToNotify() : save({ notify: false }))}
+              checked=${!!settings.notify}
+              disabled=${!("Notification" in window) && !settings.notify}
+              onChange=${(event) => (event.target.checked ? askToNotify().catch(error=>toast(error.message, "bad")) : save({ notify: false }))}
             />
             <span>Tell me when a task finishes or needs me</span>
           </label>
@@ -645,9 +746,9 @@ export function SettingsPage() {
         </section>`}
         ${show("Training") && html`<${TrainingCard} />`}
         ${show("Models") && html`<section class="card" ...${tip("chatgpt")}>
-          <h2>ChatGPT plan</h2>
+          <h2><${Icon} name="globe" />ChatGPT plan</h2>
           <p class="muted">
-            Use GPT models through your subscription. This sign-in belongs to this app only; your existing Codex sign-in is not touched.
+            Use GPT models through your subscription. Your Manyrein sign-in is separate from Codex.
           </p>
           <div class="row">
             ${account ? html`
@@ -659,10 +760,9 @@ export function SettingsPage() {
           </div>
         </section>`}
         ${show("About") && html`<section class="card">
-          <h2>About Manyrein</h2>
+          <h2><${Icon} name="book" />About Manyrein</h2>
           <p>
-            Open source under the Apache 2.0 licence. The engine is OpenAI's open-source Codex ${state.engineVersion}
-            , unmodified. Manyrein is not made or endorsed by OpenAI.
+            Open source under the Apache 2.0 licence. Runs the unmodified Codex ${state.engineVersion} engine. Manyrein is not made or endorsed by OpenAI.
           </p>
           <p class="row" ...${tip("dataFolder")}>
             <span class="muted">Data folder</span>
@@ -679,20 +779,25 @@ function TrainingCard() {
   const { training } = state.settings;
   const [data, setData] = useState();
   const [thinking, setThinking] = useState(false);
-  useEffect(() => void (training && api("training").then(setData, () => {})), [training]);
+  useEffect(() => {
+    let current = true;
+    if (training) api("training").then(result => { if (current) setData(result); }, error => toast(error.message, "bad"));
+    else setData(undefined);
+    return () => { current = false; };
+  }, [training]);
   const save = async () => {
-    const { text } = await api("trainingText", { thinking });
-    if (text) await saveFile("training-examples.jsonl", text, "application/x-ndjson");
+    const result = await attempt("trainingText", { thinking });
+    if (result?.text) await saveFile("training-examples.jsonl", result.text, "application/x-ndjson");
   };
   const clear = async () => {
     if (!confirm("Delete all collected examples from this computer?")) return;
     await attempt("clearTraining");
-    setData(await api("training"));
+    setData(await attempt("training"));
   };
   const terms = Object.entries(data?.terms ?? {});
   return html`
     <section class="card">
-      <h2 ...${tip("training")}>Training examples</h2>
+      <h2 ...${tip("training")}><${Icon} name="box" />Training examples</h2>
       <label class="check" ...${tip("training")}>
         <input
           type="checkbox"

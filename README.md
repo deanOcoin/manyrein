@@ -22,9 +22,9 @@
       <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows">Release notes</a>
     </td>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.2.0/Manyrein-1.2.0-mac-arm64.zip"><strong>Download 1.2.0 (.zip)</strong></a><br>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.3.0/Manyrein-1.3.0-mac-arm64.zip"><strong>Download 1.3.0 (.zip)</strong></a><br>
       <a href="https://github.com/deanOcoin/manyrein/tree/main">macOS branch</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.2.0">Release notes</a>
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.3.0">Release notes</a>
     </td>
   </tr>
 </table>
@@ -38,7 +38,7 @@
   <a href="docs/architecture.md">How it is built</a>
 </p>
 
-![The graph of a web app test after its run, every step with its time and cost](docs/images/run-dark.png)
+![A documentation review across two model providers, with time, cost and the final answer](docs/images/workflow-result.png)
 
 ## Why
 
@@ -52,12 +52,16 @@ directly.
 
 The Mac app has 17 presets and 116 tools. The [Windows app](https://github.com/deanOcoin/manyrein/tree/windows#windows-app)
 has 12 presets and 77 tools, including desktop control and its own Linux machine. The pictures below
-show the Mac app.
+show the Mac app with example projects and simulated providers.
 
 **Checks claims against the command log.** If a model writes "all tests pass", the app looks for a
 test run after the last file change and labels the claim as backed up, out of date, not true or without
 proof. In security work, a finding needs a quote that a command really printed. If it comes with a
 proof command, the app runs the attack three times and the normal request once, and compares the output.
+
+**Reasoning by model and step.** Preview a planet or galaxy for each level, from Quick to Maximum.
+Choose a default for the task or set a different level on a particular step. The
+[reasoning guide](docs/flows.md#choose-a-reasoning-level) shows how to check which level each model supports.
 
 **Multi-model workflows as cards or as a graph.** 17 presets come with the Mac app, from one model working
 alone to a complete web app test. One switch turns the preset you picked into its graph and back. Steps
@@ -88,10 +92,10 @@ edited yourself in the meantime and offers them separately.
 
 | | |
 |---|---|
-| ![Start page](docs/images/start.png) **Start** by what matters most: get it done, spend less, be sure, or get more ideas | ![A finished task](docs/images/task.png) **A task**: what the model did, the change, and the proof that the tests pass |
+| ![Reasoning menu](docs/images/reasoning.png) **Reasoning** previews for each model family | ![A finished task](docs/images/task.png) **A task**: what the model did, the change, and the proof that the tests pass |
 | ![A preset as a graph, in dark mode](docs/images/flow-dark.png) **Graph**: who does what, in which order, and what happens when something fails | ![The Tools page](docs/images/tools.png) **Tools**: 116 in 16 packs. "Check all" runs them on a sample project |
 | ![Findings](docs/images/security.png) **Security work**: findings with replayed proof, a site map, coverage, checklists and reports | ![The activity log](docs/images/activity.png) **Activity**: every command, file change, tool call and approval, in a hash-chained log |
-| ![Models and keys](docs/images/models.png) **Models** from connected providers, with prices where available | |
+| ![Models and keys](docs/images/models.png) **Models** from connected providers, with prices where available | ![Appearance preferences](docs/images/settings.png) **Settings** with System, Light and Dark previews |
 
 ## Install
 
@@ -118,16 +122,16 @@ report. Windows leaves out engagements, scanners, proof replay and key recovery.
 
 ### Mac app
 
-1. Download [`Manyrein-1.2.0-mac-arm64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.2.0/Manyrein-1.2.0-mac-arm64.zip)
+1. Download [`Manyrein-1.3.0-mac-arm64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.3.0/Manyrein-1.3.0-mac-arm64.zip)
    for a Mac with an Apple chip, unpack it, and move Manyrein to your Applications folder.
 2. Open it. The app is not notarized by Apple, so macOS blocks it the first time. Go to
    **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
 
 To check the download, compare the result of this command with the SHA-256 in the
-[Mac release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.2.0).
+[Mac release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.3.0).
 
 ```bash
-shasum -a 256 ~/Downloads/Manyrein-1.2.0-mac-arm64.zip
+shasum -a 256 ~/Downloads/Manyrein-1.3.0-mac-arm64.zip
 ```
 
 You also need git (`xcode-select --install`). On the first start, the app downloads the Codex engine

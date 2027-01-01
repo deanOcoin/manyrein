@@ -4,7 +4,8 @@ import { visible } from "./command.mjs";
 import { assignModel, usesModel } from "./flow-compose.mjs";
 import { OWN, inWords } from "./flow-presets.mjs";
 import { ACCESS, EFFORTS } from "./levels.mjs";
-import { api, attempt, openTask, saveFlows, set, state, toast, useDraft } from "./store.mjs";
+import { Planet, ReasoningMenu } from "./reasoning.mjs";
+import { api, attempt, changed, openTask, saveFlows, set, state, toast, useDraft } from "./store.mjs";
 import { ToolsMenu } from "./tools.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
 import {
@@ -25,6 +26,7 @@ import { flowOf, modeOf, problemsIn } from "./work.mjs";
 
 const CAPS = [null, 0.25, 1, 5, 20];
 const NONE = [];
+const submitting = new Set();
 const LAST = "last-choices";
 
 let unsent; // options of a new task that was not started yet
@@ -36,7 +38,12 @@ export const withMode = (options) => (modeOf(options.mode) ? options : { ...opti
 /** Options for a new task: the ones that are set already, or else the ones used last. */
 export function startOptions() {
   if (unsent) return withMode(unsent);
-  const last = JSON.parse(localStorage.getItem(LAST) ?? "{}");
+  let last;
+  try {
+    last = JSON.parse(localStorage.getItem(LAST));
+  } catch { /* A corrupt preference must not block new tasks. */ }
+  if (!last || typeof last !== "object" || Array.isArray(last)) last = {};
+  if (!Object.hasOwn(ACCESS, last.access) || ["full", "bypass"].includes(last.access)) delete last.access;
   const ready = readyModels();
   const models = Object.fromEntries(
     Object.entries(last.models ?? {}).filter(([, slug]) => ready.some((model) => model.slug === slug)),
@@ -94,8 +101,9 @@ function missingFor(options, mode, task) {
 
 /** `task` is undefined on the start screen. `runs`: the button starts work and says so. */
 export function Composer({ task, work, options, change, text, setText, runs = !task }) {
-  const [images, setImages] = useDraft(`pictures of ${task?.id ?? "a new task"}`, NONE);
-  const [busy, setBusy] = useState(false);
+  const [images, setImages] = useDraft(`pictures of ${task?.id ?? "a new task"}`, NONE, task?.id);
+  const draftId = task?.id ?? "new";
+  const busy = submitting.has(draftId);
   const [isEmpty, setEmpty] = useState(false); // somebody pressed Run without a request
   const input = useRef();
   const mode = modeOf(options.mode);
@@ -108,9 +116,13 @@ export function Composer({ task, work, options, change, text, setText, runs = !t
     const el=input.current;
     const top=el.scrollTop;
     const end=el.selectionEnd===el.value.length;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight + 2}px`;
-    el.scrollTop = end ? el.scrollHeight : top;
+    // Chromium grows this field natively, including on resize and font changes.
+    if (!CSS.supports("field-sizing", "content")) {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight + 2}px`;
+    }
+    if (end) el.scrollTop = el.scrollHeight;
+    else el.scrollTop = top;
   }, [text]);
 
   const addImages = (files) => {
@@ -123,36 +135,41 @@ export function Composer({ task, work, options, change, text, setText, runs = !t
   };
   const send = async () => {
     const optionalText = mode?.security; // the instructions come from the engagement or the finding
-    if (busy) return;
+    if (submitting.has(draftId)) return;
     if (!text.trim() && !images.length && !optionalText) return (setEmpty(true), input.current.focus());
     if (blocked && !running) return toast(blocked, "warn");
-    setBusy(true);
+    submitting.add(draftId);
+    changed();
     setText(""); // sending can take seconds, and the user may keep typing
     setImages(NONE);
     try {
       if (mode?.own && !(await saveFlows())) throw new Error("The graph could not be saved, so nothing was started.");
       if (task) await api("send", { taskId: task.id, text, images, options: running ? undefined : options });
       else {
-        remember(options);
         const { lent, settledFor, ...given } = options; // only of use to this page
         const created = await api("newTask", { ...given, prompt: text || mode.name, images });
-        unsent = undefined;
-        openTask(created.id, "main", { graph: state.view === "graph" });
+        try { remember(options); } catch { /* Local storage can be disabled. */ }
+        if (state.page === "task" && !state.taskId) {
+          unsent = undefined;
+          openTask(created.id, "main", { graph: state.view === "graph" });
+        }
       }
     } catch (error) {
-      setText([text, input.current?.value].filter(Boolean).join("\n"));
-      setImages(images);
+      setText(current => [text, current].filter(Boolean).join("\n"));
+      setImages(current => [...images, ...current]);
       toast(error.message, "bad");
+    } finally {
+      submitting.delete(draftId);
+      changed();
     }
-    setBusy(false);
   };
   const queue = async () => {
     if (!text.trim() && !images.length) return;
     setText("");
     setImages(NONE);
     if (await attempt("queue", { taskId: task.id, text, images })) return;
-    setText([text, input.current?.value].filter(Boolean).join("\n"));
-    setImages(images);
+    setText(current => [text, current].filter(Boolean).join("\n"));
+    setImages(current => [...images, ...current]);
   };
   const onKey = (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -190,7 +207,12 @@ export function Composer({ task, work, options, change, text, setText, runs = !t
     <div
       class="composer"
       onDragOver=${(event) => event.preventDefault()}
-      onDrop=${(event) => (event.preventDefault(), addImages(event.dataTransfer.files))}
+      onDrop=${(event) => {
+        const files = [...event.dataTransfer.files];
+        if (files.some(file => /\.manyrein$/i.test(file.name))) return;
+        event.preventDefault();
+        addImages(files);
+      }}
     >
       ${task?.queue?.length > 0 &&
       html`
@@ -248,8 +270,8 @@ export function Composer({ task, work, options, change, text, setText, runs = !t
       ></textarea>
       ${(mode?.needsCheck || mode?.takesCheck) &&
       html`
-        <label class="row" style=${{ padding: "0 14px 4px" }} ...${tip("check")}>
-          <span class="small muted" style=${{ whiteSpace: "nowrap" }}>Done when this passes</span>
+        <label class="row task-check" ...${tip("check")}>
+          <span class="small muted">Done when this passes</span>
           <${TextField}
             class="mono"
             placeholder=${mode.needsCheck ? "npm test" : "npm test (optional)"}
@@ -273,7 +295,7 @@ export function Composer({ task, work, options, change, text, setText, runs = !t
         ${task && html`<${ModeMenu} task=${task} options=${options} change=${change} />`}
         <${ModelsMenu} work=${work} mode=${mode} options=${options} change=${change} />
         <${ToolsMenu} task=${task} options=${options} change=${change} roles=${mode?.roles ?? []} />
-        <${EffortMenu} options=${options} change=${change} />
+        <${EffortMenu} work=${work} options=${options} change=${change} />
         `}
         <${AccessMenu} options=${options} change=${change} />
         <${CapMenu} options=${options} change=${change} spent=${task?.spent} />
@@ -480,7 +502,7 @@ export function ModeMenu({ task, options, change }) {
         ? "needs an engagement"
         : undefined;
   return html`
-    <${Menu} width=${360} label=${html`<${Icon} name="steps" /><span class="clip">${mode?.name}</span>`} ...${tip("mode")}>
+    <${Menu} panelRole="menu" width=${360} label=${html`<${Icon} name="steps" /><span class="clip">${mode?.name}</span>`} ...${tip("mode")}>
       ${(close) =>
         groupsFor(options).map(
           ([group, modes]) => html`
@@ -528,7 +550,7 @@ function ModelsMenu({ work, mode, options, change }) {
       onPick:slug=>work.edit(before=>assignModel(before,new Set([node.id]),slug)),
     }});
     if(nodes.length) return html`
-      <${Menu} width=${380} label=${html`<${Icon} name="layers" />${slugs.size===1 ? modelName([...slugs][0]) : slugs.size+" models"}`} ...${tip("models")}>
+      <${Menu} width=${380} label=${html`<${Icon} name="layers" /><span class="clip">${slugs.size===1 ? modelName([...slugs][0]) : slugs.size+" models"}</span>`} ...${tip("models")}>
         ${close=>html`
           ${nodes.map(node=>html`
             <button class="option" type="button" key=${node.id} onClick=${()=>{close();assign(node);}}>
@@ -546,7 +568,7 @@ function ModelsMenu({ work, mode, options, change }) {
   if (roles.length === 1) {
     return html`
       <button type="button" class="menu-button" onClick=${() => pick(roles[0])} ...${tip("models")}>
-        <${Icon} name="layers" />
+        <${Planet} slug=${options.models.main} size=${21} effort="low" />
         <span class="clip">${options.models.main ? modelName(options.models.main) : "Choose a model"}</span>
         <${Icon} name="down" size=${13} />
       </button>
@@ -590,31 +612,43 @@ function ModelsMenu({ work, mode, options, change }) {
   `;
 }
 
-const EffortMenu = ({ options, change }) => {
-  const efforts = modelOf(options.models.main)?.efforts ?? [];
-  if (!efforts.length) return null;
-  return html`
-    <${Menu}
-      width=${300}
-      label=${EFFORTS[options.effort] ?? "Thinking"}
-      ...${tip("effort", `This model offers: ${efforts.join(", ")}.`)}
-    >
-      ${(close) =>
-        Object.entries(EFFORTS).map(
-          ([id, name]) =>
-            html`
-              <${Option}
-                key=${id}
-                on=${id === options.effort}
-                name=${name}
-                text=${{ low: "Fast and cheap. Good for small, clear jobs.", medium: "A bit of thinking before acting.", high: "Thinks problems through. A good default for real work.", max: "As long as it needs. Slow and dear; for the hardest problems." }[id]}
-                onClick=${() => (change({ effort: id }), close())}
-              />
-            `,
-        )}
-    </ />
-  `;
-};
+// A saved graph can assign every step to a different model. Use a step that
+// actually inherits the task setting for previews and capability hints.
+export function reasoningOf(work, options) {
+  const main = options.models.main;
+  const steps = work?.isOwn ? work.flow.nodes.filter(step => usesModel(step) || step.kind === "race") : [];
+  const inherited = steps.filter(step => !step.effort);
+  // A race inherits the task preference even when all other steps have an override.
+  const slugFor = step => step?.model ?? step?.models?.find(Boolean) ?? main;
+  const sample = inherited.find(step => modelOf(slugFor(step))?.efforts?.length) ?? inherited[0] ?? steps[0];
+  return {
+    slug: slugFor(sample),
+    effort: sample?.effort ?? options.effort,
+    fixed: steps.length > 0 && !inherited.length,
+    overrides: steps.length - inherited.length,
+    steps,
+  };
+}
+
+function EffortMenu({work, options, change}) {
+  const {slug, effort, fixed, overrides, steps} = reasoningOf(work, options);
+  if (!slug) return null;
+  if (fixed) return html`
+    <${Menu} width=${336} class="effort-control"
+      ...${customTip("Reasoning by step","Each step has a saved reasoning level. Select a step in Graph to change it.")}
+      label=${html`<${Planet} slug=${slug} effort=${effort} size=${22}/>By step`}>
+      ${() => html`
+        <div class="step-efforts stack">
+          <strong>Reasoning by step</strong>
+          ${steps.map(step=>html`<div class="row" key=${step.id}>
+            <${Planet} slug=${step.model ?? slug} effort=${step.effort} />
+            <span class="clip">${step.name}</span><b class="push">${EFFORTS[step.effort]}</b>
+          </div>`)}
+          <p class="muted small">Select a step in Graph to change its reasoning level.</p>
+        </div>`}
+    <//>`;
+  return html`<${ReasoningMenu} slug=${slug} value=${effort} overrides=${overrides} onPick=${effort=>change({effort})}/>`;
+}
 
 const BYPASS =
   "Turn on Bypass for this task?\n\nThe model can then run any command, change any of your files and use your programs without asking. A mistake, or a page that tricks it, can do real damage. Passwords and keys in protected folders are no longer walled off either.\n\nStop ends it at any time, and the Activity page lists everything it did.";
@@ -633,7 +667,7 @@ function AccessMenu({ options, change }) {
   return html`
     <${Menu}
       width=${380}
-      class=${options.access === "bypass" ? "alarm" : ""}
+      panelRole="menu" class=${options.access === "bypass" ? "alarm" : ""}
       label=${html`<${Icon} name=${current.icon} />${current.name}`}
       ...${tip("access")}
     >

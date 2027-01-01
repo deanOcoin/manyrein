@@ -2,22 +2,22 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="content-security-policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'" />
+    <meta http-equiv="content-security-policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'self'" />
     <title>Manyrein</title>
     <style>
-      :root { color-scheme: light dark; font: 13.5px/1.55 system-ui, sans-serif; color: light-dark(#1b1e20, #e7e9ea); }
+      :root { color-scheme: light dark; font: 13.5px/1.55 system-ui, sans-serif; color: light-dark(#1c2034, #f2f4ff); }
       body { margin: 0; height: 100vh; display: grid; place-content: center; justify-items: center; gap: 14px; -webkit-app-region: drag; user-select: none; }
-      svg { width: 46px; height: 46px; fill: none; stroke: light-dark(#17705a, #74cbb0); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-      path { stroke-dasharray: 60; animation: draw 1.6s cubic-bezier(0.6, 0, 0.2, 1) infinite alternate; }
-      @keyframes draw { from { stroke-dashoffset: 60; } to { stroke-dashoffset: 0; } }
-      p { margin: 0; max-width: 420px; text-align: center; white-space: pre-line; color: light-dark(#5a6167, #9ba4ab); min-height: 1.6em; }
-      progress { width: 240px; height: 4px; accent-color: light-dark(#17705a, #74cbb0); opacity: 0; transition: opacity 0.3s; }
+      body { background:radial-gradient(ellipse at 50% 38%,light-dark(#eceaff,#222445),light-dark(#f8f9fc,#11141f) 64%); }
+      h1 {font-weight:600;font-size:24px;letter-spacing:-.045em;margin:0}
+      img {filter:drop-shadow(0 8px 18px #34398922)}
+      p { margin: 0; max-width: 420px; text-align: center; white-space: pre-line; color: light-dark(#5c647b, #a7b1ca); min-height: 1.6em; }
+      progress { width: 240px; height: 4px; accent-color: light-dark(#5146c8, #b1afff); opacity: 0; transition: opacity 0.3s; }
       progress.on { opacity: 1; }
-      @media (prefers-reduced-motion: reduce) { path { animation: none; stroke-dasharray: none; } }
     </style>
   </head>
   <body>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3.5h8a4.5 4.5 0 0 1 0 9H8a4 4 0 0 0 0 8h9" /></svg>
+    <img src="../web/icon.svg" height="100" width="100" alt="" />
+    <h1>Manyrein</h1>
     <p role="status"></p>
     <progress max="1" value="0" aria-label="Download"></progress>
     <script src="starting.js"></script>

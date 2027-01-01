@@ -1,4 +1,5 @@
 // The conversation: what was asked, what the models did, and what it cost.
+import { Planet } from "./reasoning.mjs";
 import { diffLines } from "./approvals.mjs";
 import { plainCommand as unwrapped, visible } from "./command.mjs";
 import { Diff, Prose, markdown, parseDiff } from "./markdown.mjs";
@@ -620,8 +621,15 @@ function Candidates({ task, run }) {
 
 const Turn = memo(
   ({ task, turn, isMain, isLast }) => {
+    const slug = turn.receipt?.model ?? task.lanes.find(lane=>lane.key===state.laneKey)?.model;
     return html`
-      <div class="turn">
+      <div class="turn assistant-turn">
+        ${slug && html`
+          <div class="answer-by">
+            <${Planet} slug=${slug} size=${28}/>
+            <b class="clip">${modelName(slug)}</b>
+            ${slug.includes("/") && html`<span class="clip">${hostName(slug.split("/")[0])}</span>`}
+          </div>`}
         ${turn.plan?.length > 0 && html`<${Plan} steps=${turn.plan} live=${turn.status === "running"} />`}
         ${grouped(turn.items).map((entry) =>
           entry.group
@@ -995,8 +1003,8 @@ function Receipt({ turn, task, isMain, isLast }) {
     <div class="receipt">
       ${receipt.estimated && html`<span class="chip" ...${tip("estimated")}>Estimate</span>`}
       <span ...${tip("receipt")}>
-        ${receipt.requests ? `${receipt.cost == null ? "Price unknown" : money(receipt.cost)} · ${count(receipt.input + receipt.output)} tokens${receipt.cached ? `, ${Math.round((receipt.cached / receipt.input) * 100)}% cached` : ""} · ` : ""}
-        ${duration(receipt.ms)} · ${modelName(receipt.model)}
+        ${receipt.requests ? `${receipt.cost == null ? "Price unknown" : money(receipt.cost)} · ${count(receipt.input + receipt.output)} tokens${receipt.cached && receipt.input ? `, ${Math.round((receipt.cached / receipt.input) * 100)}% cached` : ""} · ` : ""}
+        ${duration(receipt.ms)}
       </span>
       ${failed > 0 && html`
         <span
@@ -1008,9 +1016,9 @@ function Receipt({ turn, task, isMain, isLast }) {
           <button
             type="button"
             class="quiet"
-            onClick=${() => navigator.clipboard.writeText(answer).then(() => toast("Copied."))}
+            onClick=${() => navigator.clipboard.writeText(answer).then(() => toast("Copied."), () => toast("The clipboard is unavailable. Select the text to copy it.", "warn"))}
             ...${tip("copyAnswer")}
-          >Copy</button>
+          ><${Icon} name="copy" size=${13}/>Copy</button>
         `}
         ${last && html`
           <button

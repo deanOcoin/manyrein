@@ -171,8 +171,14 @@ export function startTips() {
     const target = tabbed && tipped(event);
     if (!target) return;
     hide();
-    byKeyboard = true;
-    show(target);
+    // Dismissing a popover can briefly restore focus to its trigger during Tab.
+    // Opening another popover synchronously then throws, and the final focus
+    // may be on the next control. Use the same cancelable timer as pointer tips.
+    timer = setTimeout(() => {
+      if (!tabbed || document.activeElement !== event.target) return;
+      byKeyboard = true;
+      show(target);
+    }, 0);
   });
   document.addEventListener("focusout", () => byKeyboard && hide());
 

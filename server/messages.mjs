@@ -2,7 +2,7 @@
 // argument repair, finish handling and receipt pipeline as a Chat Completions host.
 import { parse } from "./tuning.mjs";
 
-export function toMessages({ model, messages, tools, max_tokens }) {
+export function toMessages({ model, messages, tools, max_tokens, reasoning_effort }) {
   const turns = [];
   const system = [];
   const ids = new Map();
@@ -44,6 +44,8 @@ export function toMessages({ model, messages, tools, max_tokens }) {
     messages: turns,
     stream: true,
     max_tokens,
+    ...(reasoning_effort &&
+      reasoning_effort !== "minimal" && { output_config: { effort: reasoning_effort } }),
     ...(system.length && { system: system.join("\n\n") }),
     ...(tools?.length && {
       tools: tools.map(({ function: fn }) => ({

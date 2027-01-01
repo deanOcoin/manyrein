@@ -1,5 +1,7 @@
 // The model list, used both to pick a model and to manage hosts and prices.
-import { load, suggestions, worth } from "./choices.mjs";
+import { isUsable, load, suggestions, worth } from "./choices.mjs";
+import { Planet } from "./reasoning.mjs";
+import { skyFor } from "./sky.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
 import { ToolChip, checkTools } from "./tools.mjs";
 import { hostName } from "./transcript.mjs";
@@ -12,16 +14,21 @@ import {
   customTip,
   html,
   money,
+  memo,
   tip,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "./ui.mjs";
 
 const SHOWN = 120;
+const EMPTY = [];
+const quote = model => model.plan ? "In your plan" : !model.price ? "Price not listed"
+  : perMillion(model.price.in) + " in · " + perMillion(model.price.out) + " out";
 const perMillion = (value) =>
   value == null ? "" : value === 0 ? "free" : `$${value < 0.1 ? value.toFixed(3) : value.toFixed(2)}`;
-const isUsable = (model) => model.plan || state.hosts.find((host) => host.id === model.host)?.usable;
 const SORTS = {
   best: ["Suggested", (a, b, on) => worth(b, on) - worth(a, on) || (b.created ?? 0) - (a.created ?? 0)],
   price: ["Cheapest", (a, b) => load(a) - load(b)],
@@ -42,10 +49,17 @@ export function ModelTable({ onPick, current, startReady, security }) {
   const [on, setOn] = useState({ ready: startReady, security });
   const [provider, setProvider] = useState("");
   const [limit,setLimit] = useState(SHOWN);
+  const results = useRef();
+  const records = useMemo(() => trackRecords(state.runs), [state.runs]);
   const providers = useMemo(() => [...new Set(state.models.map(model=>model.host))].sort((a,b)=>hostName(a).localeCompare(hostName(b))), [state.hosts,state.models]);
   const [sort, setSort] = useState("best");
-  useEffect(()=>setLimit(SHOWN),[query,provider,on,sort]);
-  const favorites = state.settings.favorites ?? [];
+  useLayoutEffect(() => {
+    setLimit(SHOWN);
+    results.current.scrollTo(0, 0);
+  }, [query,provider,on,sort]);
+  // A provider can disappear on refresh while the catalog is open.
+  useEffect(() => { if (provider && !providers.includes(provider)) setProvider(""); }, [provider, providers]);
+  const favorites = state.settings.favorites ?? EMPTY;
   const list = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return state.models
@@ -64,7 +78,7 @@ export function ModelTable({ onPick, current, startReady, security }) {
           SORTS[sort][1](a, b, on) ||
           a.name.localeCompare(b.name),
       );
-  }, [query, provider, on, sort, state.models, state.hosts, favorites]);
+  }, [query, provider, on, sort, state.models, state.hosts, state.toolbox, favorites]);
   const star = (slug) =>
     attempt("saveSettings", {
       favorites: favorites.includes(slug)
@@ -73,8 +87,8 @@ export function ModelTable({ onPick, current, startReady, security }) {
     });
 
   return html`
-    <div class="stack">
-      <div class="row wrap">
+    <div class="stack catalog">
+      <div class="row wrap catalog-filters">
         <input
           type="search"
           autofocus=${Boolean(onPick)}
@@ -102,13 +116,13 @@ export function ModelTable({ onPick, current, startReady, security }) {
       <div class="row wrap">
         ${FILTERS.map(([id, name, words]) => html`
           <label key=${id} class="chip" style=${{ height: "26px", cursor: "pointer" }} ...${tip(words)}>
-            <input type="checkbox" checked=${on[id]} onChange=${() => setOn({ ...on, [id]: !on[id] })} />
+            <input type="checkbox" checked=${Boolean(on[id])} onChange=${() => setOn({ ...on, [id]: !on[id] })} />
             ${name}
           </label>
         `)}
         <span class="muted small push">${list.length} ${list.length === 1 ? "model" : "models"}</span>
       </div>
-      <div class="table-scroll" style=${{ maxHeight: onPick ? "52vh" : "none", overflowY: "auto" }}>
+      <div class="table-scroll" ref=${results} style=${{ maxHeight: onPick ? "52vh" : "none", overflowY: "auto" }}>
         <table class="models">
           <thead>
             <tr>
@@ -124,9 +138,14 @@ export function ModelTable({ onPick, current, startReady, security }) {
           </thead>
           <tbody>
             ${list.slice(0, limit).map((model) => html`
-              <${ModelRow}
+              <${CatalogRow}
                 key=${model.slug}
+                hosts=${state.hosts}
+                tools=${state.toolbox[model.slug]}
+                testing=${state.checking.includes(model.slug)}
+                favorites=${favorites}
                 model=${model}
+                record=${records.get(model.slug)}
                 starred=${favorites.includes(model.slug)}
                 star=${star}
                 onPick=${onPick}
@@ -139,7 +158,9 @@ export function ModelTable({ onPick, current, startReady, security }) {
       </div>
       ${!list.length && html`
         <div class="empty">
-          ${on.ready && !state.hosts.some((host) => host.usable) ? "Add a key for a host to use its models." : "Nothing matches. Try fewer words or filters."}
+          ${on.ready && !state.account && !state.hosts.some((host) => host.usable) ? "Add a key for a provider to use its models." : "No models match these filters."}
+          ${(query || provider || Object.values(on).some(Boolean)) && html`
+            <button type="button" class="link" onClick=${()=>{setQuery(""); setProvider(""); setOn({});}}>Clear filters</button>`}
         </div>
       `}
     </div>
@@ -151,10 +172,16 @@ const TESTED = [
   ["security", "Does security work", "Declines security work"],
 ];
 /** How this model has done on your own requests. */
-function trackRecord(slug) {
-  const runs = state.runs.filter((run) => run.model === slug);
-  const paid = runs.reduce((sum, run) => sum + (run.cost ?? 0), 0);
-  return { total: runs.length, kept: runs.filter((run) => run.kept).length, each: paid / runs.length };
+function trackRecords(runs) {
+  const records = new Map();
+  for (const run of runs) {
+    if (!records.has(run.model)) records.set(run.model, { total: 0, paid: 0, kept: 0 });
+    const record = records.get(run.model);
+    record.total++;
+    record.paid += run.cost ?? 0;
+    if (run.kept) record.kept++;
+  }
+  return records;
 }
 
 const PRIVACY_NAMES = {
@@ -164,12 +191,18 @@ const PRIVACY_NAMES = {
   "on this computer": "On this computer",
 };
 
-function ModelRow({ model, starred, star, onPick, current }) {
+// Keep unrelated streaming updates from repainting hundreds of model rows.
+// Favorites are an input too, because the star action writes the entire list.
+const CatalogRow = memo(ModelRow, (a,b) =>
+  a.model === b.model && a.record === b.record && a.current === b.current &&
+  a.hosts === b.hosts && a.tools === b.tools && a.testing === b.testing &&
+  a.favorites === b.favorites && a.onPick === b.onPick
+);
+
+function ModelRow({ model, record, starred, star, onPick, current, testing }) {
   const usable = isUsable(model);
-  const record = trackRecord(model.slug);
-  const testing = state.checking.includes(model.slug);
   return html`
-    <tr>
+    <tr class=${current ? "current-model" : undefined}>
       <td>
         <button
           type="button"
@@ -183,7 +216,7 @@ function ModelRow({ model, starred, star, onPick, current }) {
       <td>
         <div
           ...${customTip(model.name, [model.id, model.basis && `Runs ${model.basis}.`, model.efforts?.length && `Thinking steps: ${model.efforts.join(", ")}.`, model.maxOutput && `Longest answer: ${count(model.maxOutput)} tokens.`].filter(Boolean).join(" "))}
-        ><b>${model.name}</b> <span class="muted">${hostName(model.host)}</span></div>
+        ><b>${model.name}</b> <span class="muted small">${hostName(model.host)}</span></div>
         <div class="row wrap" style=${{ gap: "4px" }}>
           ${model.plan && html`<span class="chip accent" ...${tip("chatgpt")}>In your plan</span>`}
           ${model.security && html`<span class="chip accent" ...${tip("tagSecurity")}>Security</span>`}
@@ -192,8 +225,8 @@ function ModelRow({ model, starred, star, onPick, current }) {
           ${model.tools === false && html`<span class="chip warn" ...${customTip("Text only","This step can write an answer using its input. It cannot run tools.")}>Text only</span>`}
           ${model.tools === undefined && !state.toolbox[model.slug]?.exec_command?.ok && html`<span class="chip warn" ...${tip("tagUnknownTools")}>Tools not confirmed</span>`}
           <${ToolChip} slug=${model.slug} />
-          ${record.total >= 3 && html`
-            <span class="chip" ...${tip("trackRecord", `About ${money(record.each)} each.`)}>
+          ${record?.total >= 3 && html`
+            <span class="chip" ...${tip("trackRecord", `About ${money(record.paid / record.total)} each.`)}>
               You kept ${record.kept} of ${record.total}
             </span>
           `}
@@ -257,6 +290,15 @@ function ModelRow({ model, starred, star, onPick, current }) {
 export function ModelPicker() {
   const { title, current, onPick, optional, security } = state.picking;
   const close = () => set({ picking: undefined });
+  const picks = useMemo(() => {
+    // A small catalog can produce the same recommendation in every category.
+    const byModel = Map.groupBy(suggestions(), pick => pick.model.slug);
+    return [...byModel.values()].map(group => ({
+      ...group[0],
+      name: group.map(pick => pick.name).join(" · "),
+      about: group.map(pick => pick.about).join(" "),
+    }));
+  }, [state.hosts, state.models, state.toolbox]);
   return html`
     <${Dialog} title=${title} wide onClose=${close}>
       ${optional && current && html`
@@ -269,9 +311,9 @@ export function ModelPicker() {
           >Leave this role empty</button>
         </div>
       `}
-      ${suggestions().length > 0 && html`
+      ${picks.length > 0 && html`
         <div class="suggested">
-          ${suggestions().map(({ id, name, about, model }) => html`
+          ${picks.map(({ id, name, about, model }) => html`
             <button
               type="button"
               key=${id}
@@ -280,11 +322,10 @@ export function ModelPicker() {
               onClick=${() => (onPick(model.slug), close())}
               ...${customTip(name, `${about} Worked out from today's prices and scores.`)}
             >
-              <span class="muted small">${name}</span>
+              <img class="pick-sky" src=${skyFor(model.slug, "high").src} alt="" draggable="false" />
+              <span class="row"><${Planet} slug=${model.slug} size=${26} /><span class="clip">${name}</span></span>
               <b class="clip">${model.name}</b>
-              <span class="muted small num">
-                ${model.price ? `$${model.price.in} in, $${model.price.out} out` : "In your plan"}
-              </span>
+              <span class="muted small clip">${hostName(model.host)} · ${quote(model)}</span>
             </button>
           `)}
         </div>
@@ -312,11 +353,14 @@ export function KeyDialog() {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState();
-  const close = () => set({ keyFor: undefined });
-  const isOpen = () => state.keyFor === host.id; // the user may have closed the dialog while the host was being asked
+  const active = useRef(true);
+  useLayoutEffect(() => () => { active.current = false; }, []);
+  const close = () => { active.current = false; set({ keyFor: undefined }); };
+  const isOpen = () => active.current && state.keyFor === host.id; // the user may have closed the dialog while the host was being asked
   if (!host) return null;
   const save = async (event) => {
     event.preventDefault();
+    if (busy || !key.trim()) return;
     setBusy(true);
     try {
       const saved = await api("saveKey", { host: host.id, key });
@@ -337,7 +381,7 @@ export function KeyDialog() {
   };
   return html`
     <${Dialog} title=${`${host.keyFrom ? "Change" : "Add"} the key for ${host.name}`} keeps onClose=${close}>
-      <form class="stack" onSubmit=${save}>
+      <form class="stack provider-form" onSubmit=${save}>
         ${host.note && html`<p class="muted">${host.note}</p>`}
         ${host.keyFrom && html`
           <p>In use now: ${keyInUse(host)}. A new one takes over at once, also in tasks that are running.</p>
@@ -349,8 +393,7 @@ export function KeyDialog() {
               target="_blank"
               rel="noopener noreferrer"
               ...${customTip(host.name, `Opens ${host.site} in a new tab.`)}
-            >${host.site.replace("https://", "")}</a>
-            , then paste it here.
+            >${host.site.replace("https://", "")}</a>, then paste it here.
           ` : "Paste the new key here."}
         </p>
         <label class="field" ...${tip("hostKey")}>
@@ -360,6 +403,7 @@ export function KeyDialog() {
             autofocus
             autocomplete="off"
             spellcheck="false"
+            disabled=${busy}
             aria-invalid=${Boolean(problem)}
             value=${key}
             onInput=${(event) => (setKey(event.target.value), setProblem())}
@@ -374,6 +418,7 @@ export function KeyDialog() {
             <button
               type="button"
               class="button danger"
+              disabled=${busy}
               onClick=${() => (attempt("saveKey", { host: host.id }), close())}
               ...${tip("removeKey")}
             >Remove saved key</button>
@@ -406,15 +451,19 @@ export function ModelsPage() {
   useEffect(() => void api("balances").catch(() => {}), []);
   return html`
     <div class="page">
-      <div class="page-body">
+      <div class="page-body provider-page">
         <header>
           <h1>Models and keys</h1>
-          <p>Connect a provider once, then choose any of its models for a workflow step. Each provider bills you directly.</p>
+          <p>Connect providers here, then choose a model for each workflow step. Providers bill you directly.</p>
         </header>
         <section class="stack">
           <div class="row wrap">
             <h2>Providers</h2>
-            <button class="quiet" type="button" onClick=${event=>event.currentTarget.closest(".page").querySelector(".model-library input").focus()}>Browse ${state.models.length} models <${Icon} name="down" size=${13}/></button>
+            <button class="quiet" type="button" onClick=${event=>{
+              const catalog = event.currentTarget.closest(".page").querySelector(".model-library");
+              catalog.scrollIntoView({block:"start"});
+              catalog.querySelector("input").focus({preventScroll:true});
+            }}>Browse ${state.models.length} models <${Icon} name="down" size=${13}/></button>
             <button
               type="button"
               class="button push"
@@ -428,8 +477,8 @@ export function ModelsPage() {
             </button>
           </div>
           <div class="row wrap filter-bar">
-            <input type="search" class="grow" placeholder="Search by provider, address or API type" aria-label="Search providers" value=${query} onInput=${e=>search(e.target.value)} />
-            <div class="collection-tabs">
+            <input type="search" class="provider-search" placeholder="Search by provider, address or API type" aria-label="Search providers" value=${query} onInput=${e=>search(e.target.value)} />
+            <div class="collection-tabs" aria-label="Provider connection">
               <button type="button" aria-pressed=${!connected} onClick=${()=>setConnected(false)}>All ${ready.length+rest.length}</button>
               <button type="button" aria-pressed=${connected} onClick=${()=>setConnected(true)}>Connected ${ready.length}</button>
             </div>
@@ -444,7 +493,13 @@ export function ModelsPage() {
             </button>
           `}
         </section>
-        <section class="stack model-library"><h2>All models</h2><${ModelTable} startReady=${ready.length > 0} /></section>
+        <section class="stack model-library">
+          <div class="row wrap">
+            <h2>All models</h2>
+            <span class="muted small push">Prices per million tokens</span>
+          </div>
+          <${ModelTable} startReady=${ready.length > 0 || Boolean(state.account)} />
+        </section>
       </div>
     </div>
     ${custom && html`<${CustomHost} host=${custom===true?undefined:custom} close=${() => setCustom(false)} />`}
@@ -453,10 +508,10 @@ export function ModelsPage() {
 
 const formatName = host=>({messages:"Messages",responses:"Responses",chat:"Chat Completions"}[host.wire] ?? "Chat Completions");
 const HostCard = ({ host,edit }) => html`
-  <article class="card host-card">
+  <article class="card host-card" data-connected=${!!host.usable}>
     <header class="row">
-      <span class="host-monogram" aria-hidden="true">${host.name[0]?.toUpperCase()}</span>
-      <h3>${host.name}</h3>
+      <${Planet} slug=${host.id + "/" + host.name} size=${34} />
+      <div><h3>${host.name}</h3><div class="muted small">${formatName(host)}</div></div>
       ${host.id === "nanogpt" && !host.usable && html`<span class="chip accent" ...${tip("nanogpt")}>Recommended</span>`}
       ${host.usable && html`
         <span class="chip ok push" ...${tip(host.keyFrom === "environment" ? "hostEnvironment" : "hostKey")}>
@@ -465,11 +520,11 @@ const HostCard = ({ host,edit }) => html`
         </span>
       `}
     </header>
-    <p class="muted small">${host.custom ? formatName(host)+" · "+host.base : host.note || formatName(host)}</p>
+    ${(host.custom || host.note) && html`<p class="muted small">${host.custom ? host.base : host.note}</p>`}
     ${host.error && (host.usable || host.custom) && html`<p class="small" style=${{ color: "var(--bad)" }}>${host.error}</p>`}
     <div class="row wrap">
       <div class="host-facts muted small">
-        ${host.count > 0 && html`<span>${host.count} models</span>`}
+        ${host.count > 0 && html`<span>${host.count} ${host.count === 1 ? "model" : "models"}</span>`}
         ${host.balance != null && html`<span ...${tip("hostBalance")}>${money(host.balance)} left</span>`}
         ${host.keyEnd && html`
           <span ...${customTip("Key in use", `This host gets ${keyInUse(host)}.`)}>Key …${host.keyEnd}</span>
@@ -505,14 +560,14 @@ function CustomHost({ host,close }) {
   });
   const save = async (event) => {
     event.preventDefault();
-    if(saving) return;
+    if (saving || !form.name.trim() || !form.base.trim()) return;
     setSaving(true);
     if (await attempt("saveHost", form)) close();
     else setSaving(false);
   };
   return html`
     <${Dialog} title=${host?"Edit provider":"Add a provider"} keeps onClose=${close}>
-      <form class="stack" onSubmit=${save}>
+      <form class="stack provider-form" onSubmit=${save}>
         <p class="muted">
           ${host ? "The provider keeps its key and address. Add a separate provider to use another address." : "Connect a local model, a company gateway or another provider. Use the base URL without the operation name."}
         </p>
@@ -540,7 +595,7 @@ function CustomHost({ host,close }) {
           <span>Model IDs <span class="muted">· optional</span></span>
           <textarea rows="2" placeholder="One per line, or leave blank for automatic discovery" ...${field("manual")}></textarea>
         </label>
-        <div class="row"><button class="button primary" disabled=${saving} ...${tip("customHost")}>${saving?"Saving…":host?"Save changes":"Add provider"}</button></div>
+        <div class="row"><button class="button primary" disabled=${saving || !form.name.trim() || !form.base.trim()} ...${tip("customHost")}>${saving?"Saving…":host?"Save changes":"Add provider"}</button></div>
       </form>
     </ />
   `;
