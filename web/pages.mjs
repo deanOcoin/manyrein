@@ -12,7 +12,7 @@ import {
   startOptions,
   withMode,
 } from "./composer.mjs";
-import { Horizon, Planet, skyMotion } from "./reasoning.mjs";
+import { Horizon, Planet } from "./reasoning.mjs";
 import { Builder } from "./flow-builder.mjs";
 import { GraphView } from "./flow-editor.mjs";
 import { Origin } from "./flow-inspector.mjs";
@@ -171,7 +171,7 @@ export function StartPage() {
       ` : html`
         <div class="page start">
           <div class=${`welcome ${work.isOwn ? "roomy" : ""}`}>
-            <header class="start-title" ...${skyMotion}>
+            <header class="start-title">
               <${Horizon} ...${reasoningOf(work, options)} />
               <h1>What should we work on?</h1>
               <button type="button" class="current-flow" onClick=${()=>showView("graph")} ...${tip("viewGraph")}>
