@@ -57,14 +57,23 @@ Native ChatGPT plan requests go directly through the engine, outside gateway met
 
 ## Choose a reasoning level
 
-Click the artwork on the start page or the planet next to the model controls. Point to a level
-or use the arrow keys to preview
+On Simple, click the level in the lower right of the banner or the reasoning control next to the
+model. Point to a level or use the arrow keys to preview
 **Quick**, **Balanced**, **Deep** or **Maximum**. Press Enter to choose it or Escape to leave the
 selection alone. A label such as **Uses extra high** shows the closest supported setting for the
 displayed model. The same preference can map to a different level on another provider. If a model
 offers no levels, the provider controls reasoning.
 
 ![Previewing Maximum with an OpenAI model](images/reasoning.png)
+
+Hover over any level to move the camera. Move away to return to the original view.
+On Simple, drag the planet or galaxy to look around, or click **Explore 3D** for a larger view.
+Preview all four levels there without changing the task. Drag or press the arrow keys to orbit,
+scroll or use **+** and **−** to zoom, and press **0** to reset. **Auto orbit** keeps the camera
+turning until you stop it. **Escape** takes you back to the task. Reduce Motion in macOS pauses
+automatic hover movement. Manual controls still work.
+
+![Exploring the Binary Spiral in the 3D viewer](images/observatory.png)
 
 In Graph, click a model step’s planet or focus the step and press **R** to choose its reasoning level.
 Drag from the same spot to move the step.

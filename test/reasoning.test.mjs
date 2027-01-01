@@ -6,13 +6,14 @@ import { ENGINE, mockHost, say, testApp, until } from "./helpers.mjs";
 import { CHROME, openPage, pause } from "./page.mjs";
 import { Hosts, readModel } from "../server/hosts.mjs";
 import { toMessages } from "../server/messages.mjs";
-import { skyFor } from "../web/sky.mjs";
+import { sceneName, skyFor } from "../web/sky.mjs";
 import { pickEffort } from "../web/levels.mjs";
 
 const live = { skip: ENGINE && CHROME ? false : "needs Chrome and engine" };
 const choices = ["low", "medium", "high", "max"];
 test("all scene variants are local, distinct, deterministic and small", () => {
   const all = new Set();
+  const titles = new Set();
   let bytes = 0;
   for (const [family, slug] of ["Local/Meteor", "router/openai/gpt-5", "vendor/Claude Opus"].entries()) {
     for (const [level, effort] of choices.entries()) {
@@ -25,9 +26,12 @@ test("all scene variants are local, distinct, deterministic and small", () => {
       assert.equal(file.toString("ascii", 8, 12), "WEBP");
       bytes += file.length;
       all.add(art.src);
+      titles.add(sceneName(slug, effort));
     }
   }
   assert.equal(all.size, 12);
+  assert.equal(titles.size, 12);
+  assert.ok(Math.abs(skyFor("local/Model-1.1").seed - skyFor("local/Model-1.2").seed) > 0.1);
   assert.ok(bytes < 1100 * 1024);
   assert.notDeepEqual(skyFor("local/Artemis"), skyFor("local/Apollo"));
   assert.equal(skyFor("chatgpt/o3").family, 1);
@@ -242,21 +246,10 @@ test("a race still inherits the task preference beside a fixed model step", live
 });
 
 test(
-  "home artwork responds to pointer and keyboard, honors reduced motion, keeps choices in sync",
+  "keyboard selection at the home artwork keeps the composer and reasoning meter in sync",
   live,
   async (t) => {
-    const { click, run, point, move, send, key, host, errors } = await workspace(t);
-    const position = () => run("document.querySelector('.start-title').style.getPropertyValue('--sky-x')");
-    await point(".sky-choice");
-    await until(async () => parseFloat(await position()) > 0);
-    await move(1, 1);
-    await until(async () => (await position()) === "");
-    await send("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
-    });
-    await point(".sky-choice");
-    await pause(60);
-    assert.equal(await position(), "");
+    const { click, run, key, host, errors } = await workspace(t);
     await click(".sky-choice");
     await until(() => run("document.activeElement.matches('.reason-scene[data-effort=high]')"));
     await key("ArrowUp");

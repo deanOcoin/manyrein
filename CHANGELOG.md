@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.2
+
+- Explore 12 new 3D scenes across Quick, Balanced, Deep and Maximum. Terrain, rings, moons and
+  galaxy structure vary by model. Hover to move the camera and move away to reset the view.
+- Drag the artwork on Simple or open **Explore 3D** for orbit, zoom and keyboard controls.
+  Try every level in the viewer while keeping your task’s reasoning setting.
+- Respect Reduce Motion, pause hidden previews and keep manual camera controls available when
+  WebGL is unavailable.
+
 ## 1.3.1
 
 - Clear the upper-right corner of the graph. Click a step’s planet or press R on a focused

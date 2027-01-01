@@ -1,5 +1,7 @@
 import { EFFORTS, pickEffort } from "./levels.mjs";
-import { skyFor } from "./sky.mjs";
+import { attachPreview } from "./sky-camera.mjs";
+import { Observatory } from "./observatory.mjs";
+import { sceneName, skyFor } from "./sky.mjs";
 import { state, toast } from "./store.mjs";
 import { Icon, Menu, calm, customTip, html, memo, tip, useLayoutEffect, useRef, useState } from "./ui.mjs";
 
@@ -15,7 +17,7 @@ function resetSky({currentTarget: el}) {
   el.style.removeProperty("--sky-y");
 }
 function moveSky(event) {
-  if (calm.matches || event.pointerType === "touch" || event.buttons || (event.currentTarget.matches(".start-title") && event.target.closest(".menu"))) return resetSky(event);
+  if (calm.matches || event.pointerType === "touch" || event.buttons) return resetSky(event);
   const el = event.currentTarget;
   const move = motions.get(el) ?? {};
   move.x = event.clientX;
@@ -43,9 +45,15 @@ export const Planet = memo(({slug, size = 22, effort = "high"}) => {
   }}></span>`;
 }, (a,b) => a.slug === b.slug && a.size === b.size && a.effort === b.effort);
 
-function Sky({slug, effort}) {
-  const {src, tint} = skyFor(slug, effort);
-  return html`<img class="sky" src=${src} alt="" draggable="false" style=${{filter: "hue-rotate("+tint+"deg)"}} />`;
+function Sky({slug, effort, preview = false, paused = false}) {
+  const {src} = skyFor(slug, effort);
+  const surface = useRef();
+  useLayoutEffect(() => attachPreview(surface.current, slug, effort, preview, paused),
+    [slug, effort, preview, paused]);
+  return html`<span class="sky-frame" aria-hidden="true">
+    <img class="sky" src=${src} alt="" draggable="false" />
+    <span class="sky-render" ref=${surface}></span>
+  </span>`;
 }
 
 // Resolve metadata only while the card is open, even in a long conversation.
@@ -71,7 +79,7 @@ function ModelCard({slug, effort}) {
   ].filter(([, n]) => n > 0);
   return html`
     <div class="model-card">
-      <header ...${skyMotion}>
+      <header>
         <${Sky} slug=${slug} effort=${effort} />
         <span>${provider}</span>
         <strong>${model?.name ?? id}</strong>
@@ -102,15 +110,26 @@ export function PlanetInfo({slug, size=28, effort}) {
 }
 
 // Preview only the artwork. Hovering must never mutate an unsent draft or a saved workflow.
-const preview = (effort, slug) => document.dispatchEvent(new CustomEvent("sky-preview", {detail: {effort, slug}}));
+const preview = (effort, slug, animate = false) => document.dispatchEvent(new CustomEvent("sky-preview", {detail: {effort, slug, animate}}));
 export function Horizon({slug, effort}) {
   const [peek, show] = useState();
+  const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
     const listen = event => show(event.detail);
     document.addEventListener("sky-preview", listen);
     return () => document.removeEventListener("sky-preview", listen);
   }, []);
-  return html`<span class="horizon" aria-hidden="true"><${Sky} slug=${peek?.slug ?? slug} effort=${peek?.effort ?? effort} /></span>`;
+  return html`
+    <span class="horizon" aria-hidden="true">
+      <${Sky} slug=${peek?.slug ?? slug} effort=${peek?.effort ?? effort} preview=${peek?.animate} paused=${open} />
+    </span>
+    <button type="button" class="orbit-target" aria-haspopup="dialog"
+      aria-label=${"Explore " + sceneName(slug,effort) + " in 3D. Drag to orbit."}
+      onClick=${()=>setOpen(true)}>
+      <span><${Icon} name="fit" size=${13}/>Explore 3D</span>
+    </button>
+    ${open && html`<${Observatory} slug=${slug} effort=${effort} onClose=${()=>setOpen(false)} />`}
+  `;
 }
 
 const about = {
@@ -139,9 +158,10 @@ function Scenes({slug, value, onPick, inherit, close, model, overrides, stepName
     ${Object.entries(EFFORTS).map(([id,name]) => {
       const actual = pickEffort(id, offers);
       return html`
-        <button type="button" class="reason-scene" ...${skyMotion} data-effort=${id} key=${id}
+        <button type="button" class="reason-scene" data-effort=${id} key=${id}
           role="menuitemradio" aria-checked=${value === id} onClick=${()=>choose(id)}
-          onPointerEnter=${()=>preview(id, slug)} onFocus=${()=>preview(id, slug)}>
+          onPointerEnter=${()=>preview(id, slug, true)} onPointerLeave=${()=>preview(null)}
+          onFocus=${e=>preview(id, slug, e.currentTarget.matches(":hover"))}>
           <${Sky} slug=${slug} effort=${id} />
           <span class="reason-copy">
             <strong>${name}${actual && actual !== id && html`<small>Uses ${actual === "xhigh" ? "extra high" : actual}</small>`}</strong>
@@ -214,7 +234,7 @@ function StepLevels({steps, main, onPick, close, inheritedEffort}) {
         <strong>Reasoning by step</strong>
         ${steps.map(item=>html`
           <button type="button" class="step-level row" data-step=${item.id} key=${item.id}
-            onPointerEnter=${()=>preview(item.effort,item.model??main)}
+            onPointerEnter=${()=>preview(item.effort,item.model??main,true)} onPointerLeave=${()=>preview(null)}
             onFocus=${()=>preview(item.effort,item.model??main)}
             onClick=${()=>select(item.id)}>
             <${Planet} slug=${item.model ?? main} effort=${item.effort}/>
