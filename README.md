@@ -2,12 +2,11 @@
   <img src="docs/images/logo.svg" width="96" alt="">
 </p>
 
-<h1 align="center">Manyrein</h1>
+<h1 align="center">Manyrein for Windows</h1>
 
 <p align="center">
-  Run the Codex agent engine with any model on Windows or macOS.<br>
-  Give each model a copy of your project, chain them in a graph,<br>
-  and see which of their test results really hold up.
+  Run the Codex agent engine with models from different providers.<br>
+  Compare changes in separate copies of a project and check the tests each model ran.
 </p>
 
 <table align="center">
@@ -17,20 +16,21 @@
   </tr>
   <tr>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip"><strong>Download 1.4.0 (.zip)</strong></a><br>
-      <a href="https://github.com/deanOcoin/manyrein/tree/windows">Windows branch</a> ·
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip"><strong>Download Windows 1.4.0 (.zip)</strong></a><br>
+      <a href="#windows-app">Install</a> ·
       <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows">Release notes</a>
     </td>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.1.0/Manyrein-1.1.0-mac-arm64.zip"><strong>Download 1.1.0 (.zip)</strong></a><br>
-      <a href="https://github.com/deanOcoin/manyrein/tree/main">macOS branch</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.1.0">Release notes</a>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.1/Manyrein-1.4.1-mac-arm64.zip"><strong>Download Mac 1.4.1 (.zip)</strong></a><br>
+      <a href="https://github.com/deanOcoin/manyrein/tree/main#mac-app">Install</a> ·
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1">Release notes</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="#install">Install</a> ·
+  <a href="#windows-140">Compare versions</a> ·
+  <a href="#a-look-around">Windows screenshots</a> ·
   <a href="#first-steps">First steps</a> ·
   <a href="docs/flows.md">Presets and graphs</a> ·
   <a href="docs/tools.md">Tools</a> ·
@@ -38,7 +38,30 @@
   <a href="docs/architecture.md">How it is built</a>
 </p>
 
-![A finished run in Manyrein on Windows with the time of each step](docs/images/windows/run-dark.jpg)
+## Windows 1.4.0
+
+The `windows` branch builds the **x64 Windows app**. The latest Windows release is
+[1.4.0 from December 30, 2026](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows).
+The two platforms ship separately. GitHub's **Latest** label can point to the Mac download.
+[Windows changelog](CHANGELOG.md) · [Compare the two apps](https://github.com/deanOcoin/manyrein/tree/main#which-version-do-i-need)
+
+| | Windows 1.4.0 | [Mac 1.4.1](https://github.com/deanOcoin/manyrein/tree/main) |
+|---|---|---|
+| Source | [windows](https://github.com/deanOcoin/manyrein/tree/windows) | [main](https://github.com/deanOcoin/manyrein/tree/main) |
+| Workflows | [12 presets](docs/flows.md), editable in Graph | [117 presets](https://github.com/deanOcoin/manyrein/blob/main/docs/flows.md), including 100 examples |
+| Tools | [77 in 13 packs](docs/tools.md) | [116 in 16 packs](https://github.com/deanOcoin/manyrein/blob/main/docs/tools.md) |
+| Built-in model hosts | 21 | 23 |
+| Custom endpoints | Chat Completions and Responses | Chat Completions, Responses and Messages |
+| Optional Linux | [Offline Alpine via QEMU](docs/tools.md#linux-inside-the-app) | [Apple container on macOS 26](https://github.com/deanOcoin/manyrein/blob/main/docs/tools.md#linux-inside-the-app) |
+
+**New in Windows 1.4.0** · Under **Tools → Security know-how**, choose **Plan against threats**.
+Describe the app you want to build to get questions about its design. It runs offline and needs
+neither a model nor a project folder. [Try an offline check](docs/tools.md#offline-checks)
+
+![Windows 1.4.0 showing design questions for a sample web shop](docs/images/windows/threat-model.jpg)
+
+The larger example library, interactive reasoning scenes and the January 1 fixes in
+[Mac 1.4.1](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1) are specific to the Mac branch.
 
 ## Why
 
@@ -85,9 +108,11 @@ edited yourself in the meantime and offers them separately.
 
 **Windows 10 · December 30, 2026**
 
-The Tools page is from 1.4.0 and the other pictures are from 1.3.0. *Field notes* is a small
-example project. The replies come from a scripted model on this computer.
-The app made the changes and ran the tests. The findings are examples too.
+The Tools page and the design questions above are from 1.4.0. The run below and the other
+pictures are from 1.3.0. *Field notes* is a sample project. A scripted model supplied the
+replies. The app made the changes and ran the tests. The findings are examples too.
+
+![The steps and times for a finished run in Manyrein 1.3.0 on Windows](docs/images/windows/run-dark.jpg)
 
 | | |
 |---|---|
@@ -102,16 +127,18 @@ The app made the changes and ran the tests. The findings are examples too.
 
 1. Install [Git for Windows](https://git-scm.com/downloads/win) if you do not have it yet.
 2. Download [`Manyrein-1.4.0-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip).
-   Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
-3. The first start downloads the Codex engine (167 MB) and checks it. If **Set up sandbox** appears,
-   click it before the first task. Windows asks for an administrator. It can ask again when
-   the sandbox changes its network rules.
+   The app is unsigned. Compare the SHA-256 from PowerShell below with the
+   [Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows).
+3. Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
+4. The first start downloads and verifies the Codex engine (about 167 MB). If prompted, choose
+   **Set up sandbox**. Windows can ask for administrator approval when setting up the sandbox
+   or changing its network rules.
 
-The app is unsigned. Run this in PowerShell and compare the result with the SHA-256 in the
-[Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows).
+When upgrading, quit Manyrein and extract the new version into its own folder. Tasks, workflows,
+keys and settings stay under `%USERPROFILE%\.manyrein` by default. Keep that folder private.
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Manyrein-1.4.0-windows-x64.zip"
+Get-FileHash "$HOME\Downloads\Manyrein-1.4.0-windows-x64.zip" -Algorithm SHA256
 ```
 
 Under **Tools**, open [Your computer](docs/tools.md#your-computer) to use other programs or
@@ -143,16 +170,15 @@ The zip is in `desktop/out`.
 
 ## First steps
 
-1. **Add a key** under *Models and keys*. [NanoGPT](https://nano-gpt.com/api) has one prepaid
-   balance for about 600 models, including web search and pictures. OpenRouter, OpenAI,
-   Audn.ai, Moonshot, DeepSeek, xAI, Mistral and others work too, and so do Ollama and LM Studio on
-   your own computer. Keys in your shell, such as `OPENROUTER_API_KEY`, are found by themselves.
+1. **Connect a provider** in *Models and keys*. Use a hosted model with your own key or a local
+   server such as Ollama or LM Studio. Choose **Your own host** for a compatible Chat Completions
+   or Responses endpoint.
 2. **Choose a folder** and write what should be done. In a browser, type the full path to the folder.
-   Pick a model, or take one of the suggestions, which are worked out from today's prices and scores.
+   Pick a model with tool support if you want it to change files or run tests.
 3. **Pick a way of working.** Solo is fine for most things. Try *Tests first* when it has to be right.
-   Switch to **Graph** at the top to see its steps, or to change them.
-4. **Press Run** and look at the panel on the right for the changes, the cost and the steps. Not what
-   you wanted? Press *Undo*.
+   Press **Ctrl+G** to switch to **Graph** and inspect the steps or change them.
+4. **Press Run** and check the changes, cost and steps on the right. **Ctrl+.** stops the task.
+   **Undo** lets you go back to the checkpoint.
 
 **Ctrl+K** finds tasks, pages, tools and suggested models. To search the catalog, open **Models and
 keys**. Clear **Ready to use** to include hosts you have yet to set up. The **?** at the top
@@ -168,7 +194,8 @@ flowchart LR
     UI["Desktop app or browser"] <--> Server["Local server"]
     Server <--> Engine["Codex engine<br/>agent loop, sandbox"]
     Engine --> Gateway["Gateway<br/>translates, meters,<br/>hides secrets"]
-    Gateway --> Hosts["Any model host"]
+    Gateway --> Hosts["Local or hosted models"]
+    Engine --> Plan["OpenAI via ChatGPT plan"]
     Server --> Tools["Tools, browser,<br/>Linux machines"]
 ```
 
@@ -183,7 +210,7 @@ The server and the interface are plain JavaScript without dependencies or a buil
 
 - Commands run in the Windows sandbox. By default they can change files in the project and in
   temporary folders and have no internet access.
-- Passwords and keys that the app recognizes become placeholders before text leaves your computer.
+- The gateway masks recognized passwords and keys. Review what you send, as it can miss secrets.
 - Keys you save in the app stay in a file under your Windows profile. Each goes only to its own host.
 - Two access levels switch the sandbox off. They are never remembered, and everything still lands in
   the activity log.
@@ -195,8 +222,8 @@ allowed to test.
 
 - Tested on Windows 10 Home 21H2, build 19044.2130, Intel Core i7-12700K, 32 GB of RAM,
   Git for Windows 2.47.0.
-- The Windows app has 12 presets and 77 tools. The [Mac app](https://github.com/deanOcoin/manyrein/tree/main)
-  has 17 and 116. Windows leaves out engagements, scanners, automatic proof replay and key recovery.
+- Windows supports manual findings, scoring and reports. It leaves out engagements, scanners,
+  automatic proof replay and key recovery.
 - Linux commands run offline, in a copy of up to 30,000 files and 128 MB.
 - With a ChatGPT plan, traffic goes straight from the engine to OpenAI. The budget cap, secret
   masking and a few other features do not apply there.
