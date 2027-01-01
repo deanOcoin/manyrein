@@ -193,6 +193,12 @@ export class Tasks {
     return task;
   }
 
+  #active(id) {
+    const task = this.get(id);
+    if (task.archived) throw new Error("Restore this archived task first.");
+    return task;
+  }
+
   log(id) {
     const live = this.get(id).lanes.flatMap((lane) => {
       const params = this.#contexts.get(lane.threadId);
@@ -250,8 +256,10 @@ export class Tasks {
       status: "idle",
       id: newId(),
     };
+    // A later save writes the whole list, so never add a task whose first write failed.
+    this.#app.store.write("tasks.json", [...this.#tasks.values(), task]);
     this.#tasks.set(task.id, task);
-    this.save(task);
+    this.#app.emit("task", { task });
     if (["full", "bypass"].includes(task.access))
       this.#app.activity.add(task, undefined, {
         kind: "change",
@@ -284,8 +292,9 @@ export class Tasks {
       "firstWins",
       "packs",
     ];
-    for (const key of allowed) if (key in patch) task[key] = patch[key];
-    this.save(task);
+    const changes = {};
+    for (const key of allowed) if (key in patch) changes[key] = patch[key];
+    this.save(task, changes);
     if (patch.archived)
       (this.stop(id), this.#app.browsers.close(task), this.#app.linux.forget(task).catch(() => {})); // an archived task must not keep spending
     else if ("access" in patch && task.status !== "idle")
@@ -300,9 +309,14 @@ export class Tasks {
     return task;
   }
 
-  save(task) {
+  /** Apply user edits only after the write succeeds. A later save may include every task. */
+  save(task, patch) {
     if (!this.#tasks.has(task.id) && !task.exact) return;
-    this.#app.store.write("tasks.json", [...this.#tasks.values()]);
+    const entries = Array.from(this.#tasks.values(), (entry) =>
+      patch && entry === task ? { ...task, ...patch } : entry,
+    );
+    this.#app.store.write("tasks.json", entries);
+    if (patch) Object.assign(task, patch);
     this.#app.emit("task", { task });
   }
 
@@ -660,15 +674,13 @@ export class Tasks {
 
   /** Summarizes the main conversation now, instead of when the context is nearly full. */
   async compact(id) {
-    const task = this.get(id);
+    const task = this.#active(id);
     const main = task.lanes.find((lane) => lane.key === "main");
     if (!main || task.status !== "idle")
       throw new Error("Wait until the task has finished its current work.");
-    try {
-      return await this.#summarize(task, main);
-    } finally {
-      this.sendNext(task);
-    }
+    // Stop and Archive must also work while the engine is reopening the thread.
+    const completed = await this.alone(task, (signal) => this.#summarize(task, main, signal));
+    if (completed) this.sendNext(task);
   }
 
   async #summarize(task, main, signal) {
@@ -695,6 +707,7 @@ export class Tasks {
       const result = await finished;
       if (result.status === "failed" && !isOutputLimit(result.error))
         throw new Error(result.error ?? "Could not summarize this conversation.");
+      return result.status === "completed" && !signal?.aborted;
     } finally {
       signal?.removeEventListener("abort", stop);
       this.#turns.delete(main.threadId);
@@ -719,7 +732,7 @@ export class Tasks {
 
   /** Handles a message from the user: starts the chosen mode, or steers the running turn. */
   async send(id, { text, images = [], mode }) {
-    const task = this.get(id);
+    const task = this.#active(id);
     const mainLane = () => task.lanes.find((lane) => lane.key === "main");
     const mainTurn = () => this.#turns.get(mainLane()?.threadId);
     const busy = this.#runs.get(id);
@@ -728,7 +741,7 @@ export class Tasks {
     // conversations cannot be steered.
     const starting = () => !mainTurn()?.id && (mainTurn() || !this.parallel(task));
     for (let i = 0; i < 50 && this.#runs.has(id) && (next || starting()); i++) await sleep(100);
-    this.get(id);
+    this.#active(id);
     if (busy?.signal.aborted && !next) throw new Error("The task was stopped, so this message was not sent.");
     this.#app.tools.learn(task, text); // URLs in the message may be read, even without internet access
     const main = mainLane();
@@ -751,9 +764,7 @@ export class Tasks {
       return this.queue(id, { text, images });
     }
     this.#app.modes.assertCanRun(task, mode);
-    const run = new AbortController();
-    this.#runs.set(id, run);
-    this.#setStatus(task);
+    const run = this.#begin(task);
     this.#app.modes
       .run(task, { text, images, mode, signal: run.signal })
       .catch((error) => {
@@ -771,7 +782,7 @@ export class Tasks {
 
   /** Sends the first queued message. */
   sendNext(task) {
-    if (!task.queue?.length || task.status !== "idle" || task.yourTurn) return; // the user has to make a choice first
+    if (task.archived || !task.queue?.length || task.status !== "idle" || task.yourTurn) return;
     this.sendWaiting(task.id, task.queue[0].id).catch((error) =>
       this.note(task, undefined, "run/failed", {
         message: `Your next message still waits, because it could not be sent. ${error.message}`,
@@ -781,11 +792,11 @@ export class Tasks {
 
   /** Sends a queued message, and puts it back into the queue if that fails. */
   async sendWaiting(id, messageId) {
-    const task = this.get(id);
+    const task = this.#active(id);
     const at = task.queue?.findIndex((message) => message.id === messageId) ?? -1;
     if (at < 0) return; // already sent, such as after a double click
-    const [message] = task.queue.splice(at, 1);
-    this.save(task);
+    const message = task.queue[at];
+    this.save(task, { queue: task.queue.toSpliced(at, 1) });
     try {
       await this.send(id, message);
     } catch (error) {
@@ -805,7 +816,10 @@ export class Tasks {
    * underneath it.
    */
   assertFolderFree(task) {
-    const other = this.list().find((entry) => entry.cwd === task.cwd && entry.status !== "idle");
+    // An archived task may still be finishing work after the stop request.
+    const other = this.list({ includeArchived: true }).find(
+      (entry) => entry.cwd === task.cwd && entry.status !== "idle",
+    );
     if (other)
       throw new Error(
         other === task
@@ -816,17 +830,15 @@ export class Tasks {
 
   /** Queues a message until the current work is done. */
   queue(id, message) {
-    const task = this.get(id);
+    const task = this.#active(id);
     if (task.status === "idle") return this.send(id, message);
-    task.queue = [...(task.queue ?? []), { id: newId(), ...message }];
-    this.save(task);
+    this.save(task, { queue: [...(task.queue ?? []), { id: newId(), ...message }] });
   }
 
   unqueue(id, messageId) {
-    const task = this.get(id);
+    const task = this.#active(id);
     const message = task.queue?.find((entry) => entry.id === messageId);
-    task.queue = task.queue?.filter((entry) => entry !== message);
-    this.save(task);
+    if (message) this.save(task, { queue: task.queue.filter((entry) => entry !== message) });
     return message;
   }
 
@@ -893,6 +905,22 @@ export class Tasks {
     this.#findBackground(task);
     for (const [key, request] of this.#requests) {
       if (request.view.taskId === id) this.answer(key, "cancel");
+    }
+  }
+
+  /** A failed start has no job to clean up the busy flag in its finally block. */
+  #begin(task) {
+    const run = new AbortController();
+    const { status, updatedAt } = task;
+    this.#runs.set(task.id, run);
+    try {
+      this.#setStatus(task);
+      return run;
+    } catch (error) {
+      this.#runs.delete(task.id);
+      task.status = status;
+      task.updatedAt = updatedAt;
+      throw error;
     }
   }
 
@@ -1478,10 +1506,9 @@ export class Tasks {
    * state with the restored one.
    */
   async alone(task, job) {
-    this.#runs.set(task.id, new AbortController());
-    this.#setStatus(task);
+    const run = this.#begin(task);
     try {
-      await job();
+      return await job(run.signal);
     } finally {
       this.#runs.delete(task.id);
       this.#setStatus(task);

@@ -41,9 +41,15 @@ export class Store {
     if (!this.#whole.has(file)) {
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
       if (this.#isCut(file)) start = "\n";
-      this.#whole.add(file);
     }
-    fs.appendFileSync(file, `${start}${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    try {
+      fs.appendFileSync(file, `${start}${JSON.stringify(entry)}\n`, { mode: 0o600 });
+      this.#whole.add(file);
+    } catch (error) {
+      // A full disk can leave half a line even without restarting the app.
+      this.#whole.delete(file);
+      throw error;
+    }
   }
 
   /** Whether the last line is incomplete. Reads only the last byte, because a log can be large. */
@@ -52,9 +58,12 @@ export class Store {
     if (!size) return false;
     const handle = fs.openSync(file, "r");
     const last = Buffer.alloc(1);
-    fs.readSync(handle, last, 0, 1, size - 1);
-    fs.closeSync(handle);
-    return last[0] !== 10;
+    try {
+      fs.readSync(handle, last, 0, 1, size - 1);
+      return last[0] !== 10;
+    } finally {
+      fs.closeSync(handle);
+    }
   }
 
   names(dir) {
