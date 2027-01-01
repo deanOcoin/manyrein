@@ -92,10 +92,10 @@ export function ToolsPage() {
         <header>
           <h1>Tools</h1>
           <p>
-            What models can do here besides running commands. Each tool is one small step with a short, exact answer, which saves money and helps smaller models. You can use every one of them yourself, too.
+            Choose which tools models can use. Open a group to inspect its tools and change their availability.
           </p>
         </header>
-        <div class="row wrap">
+        <div class="row wrap page-search">
           <input
             type="search"
             style=${{ flex: "1 1 240px", width: "auto" }}

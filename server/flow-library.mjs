@@ -314,7 +314,9 @@ export class Flows {
   assertRuns(entry, task) {
     const { hosts, tools } = this.#app;
     const world = {
-      model: (slug) => slug.startsWith("chatgpt/") || hosts.model(slug),
+      main: task.models?.main,
+      model: (slug) =>
+        slug.startsWith("chatgpt/") ? this.#app.signedIn() : hosts.routes(slug, task).length > 0,
       tool: (id) => tools.get(id),
       check: task.check,
       engagement: task.engagementId,

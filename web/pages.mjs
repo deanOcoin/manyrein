@@ -10,9 +10,9 @@ import {
   startOptions,
   withMode,
 } from "./composer.mjs";
+import { Builder } from "./flow-builder.mjs";
 import { GraphView } from "./flow-editor.mjs";
 import { Origin } from "./flow-inspector.mjs";
-import { OWN } from "./flow-presets.mjs";
 import { KINDS } from "./flow-rules.mjs";
 import { lineOf } from "./flow-view.mjs";
 import { pickFolder, saveFile } from "./native.mjs";
@@ -137,7 +137,7 @@ export function StartPage() {
   const isGraph = state.view === "graph";
   const ready = state.account || state.hosts.some((host) => host.usable);
   const where = html`<${Where} options=${options} change=${change} info=${info} />`;
-  const composer = html`<${Composer} options=${options} change=${change} text=${text} setText=${setText} />`;
+  const composer = html`<${Composer} work=${work} options=${options} change=${change} text=${text} setText=${setText} />`;
   return html`
     <div class=${`work ${isGraph ? "as-graph" : ""}`}>
       <header class="topbar">
@@ -165,13 +165,18 @@ export function StartPage() {
       ` : html`
         <div class="page start">
           <div class=${`welcome ${work.isOwn ? "roomy" : ""}`}>
-            <h1>What should we work on?</h1>
+            <header class="start-title">
+              <h1>What should we work on?</h1>
+              <button type="button" class="current-flow" onClick=${()=>showView("graph")} ...${tip("viewGraph")}>
+                <${Icon} name="graph" /><span class="clip">${work.mode?.name}</span><${Icon} name="right" size=${13}/>
+              </button>
+            </header>
             ${!ready && html`<${FirstKey} />`} ${where}
             <div>${composer}</div>
             ${work.isOwn && html`<${OwnVersion} work=${work} options=${options} change=${change} />`}
             <${Ways} options=${options} change=${change} />
-            <section class="row wrap">
-              <span class="muted small">Try:</span>
+            <section class="row wrap starters">
+              <span class="muted small">Try a prompt</span>
               ${(options.engagementId ? SECURITY_STARTERS : STARTERS).map(([name, prompt]) => html`
                 <button
                   type="button"
@@ -190,7 +195,19 @@ export function StartPage() {
 }
 
 /** All ways of working by what matters most, to pick from. The graph view shows the picked one. */
+const symbols = {solo:"bolt", lead:"layers", loop:"refresh", relay:"graph", tests:"check", race:"flag", council:"copies", mix:"swap", "flow:research":"search","flow:careful":"steps","flow:bug":"target","flow:panel":"eye"};
+const collections = [
+  ["All",()=>true],
+  ["Coding",mode=>!mode.security && !mode.own && !["council","mix","flow:research"].includes(mode.id)],
+  ["Research",mode=>["council","mix","flow:research"].includes(mode.id)],
+  ["Security",mode=>mode.security],
+  ["Yours",mode=>mode.own],
+];
+
 function Ways({ options, change }) {
+  const [filter,setFilter]=useState("All");
+  const [query,search]=useState("");
+  const [building,build]=useState(false);
   // Some choices need more room above, for a check command or the user's changes. The page then
   // scrolls by as much, so that the card stays under the pointer.
   const clicked = useRef();
@@ -198,7 +215,8 @@ function Ways({ options, change }) {
     if (!clicked.current) return;
     const { card, top } = clicked.current;
     clicked.current = undefined;
-    card.closest(".page").scrollTop += card.getBoundingClientRect().top - top;
+    const page = card.closest(".page");
+    if(page && card.isConnected) page.scrollTop += card.getBoundingClientRect().top - top;
   }, [options.mode]);
   const pick = (id) => (event) => {
     const card = event.currentTarget;
@@ -209,31 +227,41 @@ function Ways({ options, change }) {
     if (options.mode !== "solo") chooseMode("solo", options, change);
     showView("graph");
   };
-  const groups = groupsFor(options);
-  if (!groups.some(([group]) => group === OWN)) groups.splice(-1, 0, [OWN, []]);
+  const all = groupsFor(options).flatMap(([,modes])=>modes);
+  const test=collections.find(([name])=>name===filter)[1];
+  const list=all.filter(mode=>test(mode) && (mode.name+" "+mode.tagline+" "+mode.group).toLowerCase().includes(query.toLowerCase().trim()));
   return html`
-    <section class="stack">
-      <h2>What matters most?</h2>
-      <div class="choices">
-        ${groups.map(
-          ([group, modes]) => html`
-            <div key=${group} role="group" aria-label=${group}>
-              <h3>${group}</h3>
-              ${group === OWN && html`<${DrawOwn} onClick=${draw} />`}
-              ${modes.map((mode) => html`
-                <button
-                  type="button"
-                  key=${mode.id}
-                  class="choice"
-                  aria-pressed=${mode.id === options.mode}
-                  onClick=${pick(mode.id)}
-                  ...${modeTip(mode, options)}
-                ><b>${mode.name}</b><p>${mode.tagline || (mode.base ? `Made from ${modeOf(mode.base)?.name}.` : "Your own graph.")}</p></button>
-              `)}
-            </div>
-          `,
-        )}
+    <section class="stack library">
+      <div class="row wrap">
+        <h2>Workflows</h2>
+        <span class="muted num">${list.length}</span>
+        <button type="button" class="button push" onClick=${()=>build(true)} ...${tip("buildFlow")}><${Icon} name="plus" />New workflow</button>
       </div>
+      <div class="row wrap filter-bar">
+        <div class="collection-tabs" aria-label="Workflow categories">
+          ${collections.map(([name])=>html`
+            <button type="button" key=${name} aria-pressed=${filter===name} onClick=${()=>setFilter(name)}>${name}</button>
+          `)}
+        </div>
+        <label class="workflow-search row">
+          <${Icon} name="search" size=${15} />
+          <input type="search" aria-label="Search workflows" placeholder="Find a workflow" value=${query}
+            onInput=${event=>search(event.target.value)} />
+        </label>
+      </div>
+      <div class="choices">
+        ${list.map(mode=>html`
+          <button type="button" key=${mode.id} class="choice" data-group=${mode.group}
+            aria-pressed=${mode.id===options.mode} onClick=${pick(mode.id)} ...${modeTip(mode, options)}>
+            <span class="choice-glyph"><${Icon} name=${symbols[mode.id]??(mode.security?"shield":"graph")} size=${17}/></span>
+            <div><b>${mode.name}</b><p>${mode.tagline || (mode.base ? "Made from "+modeOf(mode.base)?.name+"." : "Your own graph.")}</p></div>
+            ${mode.id===options.mode && html`<span class="selected-check"><${Icon} name="check" size=${12}/></span>`}
+          </button>
+        `)}
+        ${!query && ["Yours","All"].includes(filter) && html`<${DrawOwn} onClick=${draw} />`}
+      </div>
+      ${!list.length && query && html`<div class="empty">No matching workflows. <button type="button" class="link" onClick=${()=>{search("");setFilter("All");}}>Clear filters</button></div>`}
+      ${building && html`<${Builder} options=${options} change=${patch=>{change(patch);showView("graph");}} close=${()=>build(false)} />`}
     </section>
   `;
 }
@@ -326,7 +354,7 @@ function OwnVersion({ work, options, change }) {
         <b class="clip">${flow.name}</b>
         <${IconButton} icon="trash" tipKey="removeFlow" class="push" onClick=${remove} />
       </div>
-      <${Origin} origin=${origin} takePlain=${(mode) => change({ mode })} />
+      ${flow.base && html`<${Origin} origin=${origin} takePlain=${(mode) => change({ mode })} />`}
       <details class="step">
         <summary ...${tip("ownSteps")}>
           <${Icon} name="steps" />
@@ -391,46 +419,19 @@ function FolderPicker({ cwd, change, missing }) {
 }
 
 const FirstKey = () => html`
-  <section class="card">
-    <h2>First, connect a model</h2>
-    <p>
-      The easiest start is <b>NanoGPT</b>
-      : one small prepaid balance for about 600 models from every maker, web search included. Most of this app was tested with it.
-    </p>
-    <div class="row wrap">
-      <button
-        type="button"
-        class="button primary"
-        onClick=${() => set({ keyFor: "nanogpt" })}
-        ...${tip("nanogpt")}
-      >Use NanoGPT</button>
-      <a
-        class="button"
-        href="https://nano-gpt.com/api"
-        target="_blank"
-        rel="noopener noreferrer"
-        ...${customTip("Create a key", "Opens nano-gpt.com, where you add a few dollars and create the key.")}
-      >Get a key</a>
+  <section class="card connect-host">
+    <div class="row">
+      <span class="ficon"><${Icon} name="layers" /></span>
+      <div><h2>Connect your first model</h2>
+        <p class="muted">Choose a provider, sign in with a plan, or connect your own server. Keys stay on this Mac.</p></div>
     </div>
-    <p class="muted">Or something you already pay for. Keys stay on this computer.</p>
     <div class="row wrap">
-      ${["openrouter", "audn", "openai"]
-        .map((id) => state.hosts.find((host) => host.id === id))
-        .filter(Boolean)
-        .map(
-          (host) =>
-            html`
-              <button
-                type="button"
-                key=${host.id}
-                class="button"
-                onClick=${() => set({ keyFor: host.id })}
-                ...${customTip(host.name, host.note ?? "")}
-              >${host.name}</button>
-            `,
-        )}
+      ${["openai","anthropic","gemini","openrouter","nanogpt"]
+        .map(id=>state.hosts.find(host=>host.id===id)).filter(Boolean)
+        .map(host=>html`<button type="button" key=${host.id} class="button" onClick=${()=>set({keyFor:host.id})}
+          ...${customTip(host.name,host.note??"")}>${host.name}</button>`)}
       <button type="button" class="button" onClick=${signIn} ...${tip("chatgpt")}>ChatGPT plan</button>
-      <button type="button" class="quiet" onClick=${() => set({ page: "models" })}>All hosts</button>
+      <button type="button" class="quiet" onClick=${()=>set({page:"models"})} ...${tip("navModels")}>All providers <${Icon} name="right" size=${12}/></button>
     </div>
   </section>
 `;
@@ -445,6 +446,8 @@ async function signIn() {
 // --------------------------------------------------------------- spending
 
 export function SpendingPage() {
+  const [days,period]=useState(0);
+  const [query,search]=useState("");
   const [data, setData] = useState();
   useEffect(() => void attempt("insights").then(setData), []);
   if (!data) return html`<div class="page"><div class="page-body"><p class="muted">Loading…</p></div></div>`;
@@ -454,16 +457,22 @@ export function SpendingPage() {
     ledger
       .filter((entry) => entry.at > Date.now() - days * day)
       .reduce((sum, entry) => sum + (entry.cost ?? 0), 0);
-  const models = [...Map.groupBy(ledger, (entry) => entry.model)]
+  const inPeriod = entry=>!days || entry.at>Date.now()-days*day;
+  const filtered=ledger.filter(entry=>inPeriod(entry) &&
+    [modelName(entry.model),entry.model,hostName(entry.host)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const unpriced=filtered.filter(entry=>entry.cost==null).length;
+  const total=filtered.reduce((sum,entry)=>sum+(entry.cost??0),0);
+  const models = [...Map.groupBy(filtered, (entry) => entry.model)]
     .map(([slug, entries]) => {
       const sum = (key) => entries.reduce((total, entry) => total + (entry[key] ?? 0), 0);
-      const mine = ratings.filter((rating) => rating.model === slug);
+      const mine = ratings.filter((rating) => rating.model === slug && inPeriod(rating));
       return {
         slug,
         host: entries[0].host,
         tasks: new Set(entries.map((entry) => entry.taskId)).size,
         requests: entries.length,
         cost: sum("cost"),
+        priced:entries.every(entry=>entry.cost!=null),
         cached: sum("cached") / (sum("input") || 1),
         speed: sum("output") / (sum("ms") / 1000 || 1),
         good: mine.filter((rating) => rating.good).length,
@@ -477,10 +486,10 @@ export function SpendingPage() {
         <header>
           <h1>Spending</h1>
           <p>
-            What your own work has cost, and which models earned it. Everything here is counted on this computer.
+            Costs recorded on this Mac. Totals include known API prices and estimates. Plan usage and unpriced calls are excluded.
           </p>
         </header>
-        <div class="grid-2" ...${tip("spent")}>
+        <div class="cost-summary" ...${tip("spent")}>
           ${[
             ["Last 24 hours", since(1)],
             ["Last 30 days", since(30)],
@@ -489,6 +498,17 @@ export function SpendingPage() {
             ([name, value]) =>
               html`<div key=${name} class="card stat"><b>${money(value)}</b><span>${name}</span></div>`,
           )}
+        </div>
+        <div class="row wrap filter-bar">
+          <div class="collection-tabs" aria-label="Spending period">
+            ${[[1,"24 hours"],[7,"7 days"],[30,"30 days"],[0,"All time"]].map(([n,label])=>html`
+              <button key=${n} type="button" aria-pressed=${days===n} onClick=${()=>period(n)}>${label}</button>`)}
+          </div>
+          <input class="cost-search" type="search" placeholder="Find a model or provider" aria-label="Filter spending" value=${query} onInput=${e=>search(e.target.value)} />
+        </div>
+        <div class="row wrap">
+          <h2>By model</h2>
+          <span class="muted small push">${filtered.length} requests · ${money(total)}${unpriced ? " · "+unpriced+" without a price" : ""}</span>
         </div>
         ${models.length
           ? html`
@@ -512,8 +532,10 @@ export function SpendingPage() {
                       <td><b>${modelName(row.slug)}</b> <span class="muted">${hostName(row.host)}</span></td>
                       <td class="num">${row.tasks}</td>
                       <td class="num">${row.requests}</td>
-                      <td class="num">${money(row.cost)}</td>
-                      <td class="num">${money(row.cost / row.tasks)}</td>
+                      <td class="num">${row.priced?money(row.cost):"—"}
+                        ${row.cost>0 && html`<span class="cost-share" style=${{width:(row.cost/total)*100+"%"}}></span>`}
+                      </td>
+                      <td class="num">${row.priced?money(row.cost / row.tasks):"—"}</td>
                       <td class="num">${Math.round(row.cached * 100)}%</td>
                       <td class="num">${Math.round(row.speed)}</td>
                       <td class="num">
@@ -525,7 +547,7 @@ export function SpendingPage() {
               </table>
             </div>
           `
-          : html`<div class="empty">No requests yet. Costs appear here after your first task.</div>`}
+          : html`<div class="empty">${ledger.length?"No requests match these filters.":"Costs will appear after your first metered request."}</div>`}
         <section class="stack" ...${tip("swaps")}>
           <h2>Silent model changes</h2>
           ${swaps.length ? swaps.toReversed().map((swap) => html`
@@ -549,6 +571,9 @@ export function SpendingPage() {
 
 export function SettingsPage() {
   const { settings, account } = state;
+  const [section,select]=useState("All");
+  const sections=["All","General","Models","Training","About"];
+  const show=name=>section==="All" || section===name;
   const save = (patch) => attempt("saveSettings", patch);
   const toggle = (key, name, words) => html`
     <label class="check" ...${tip(words)}>
@@ -562,10 +587,13 @@ export function SettingsPage() {
   `;
   return html`
     <div class="page">
-      <div class="page-body" style=${{ maxWidth: "720px" }}>
+      <div class="page-body settings-page">
         <header><h1>Settings</h1></header>
-        <section class="card">
-          <h2>Look</h2>
+        <div class="collection-tabs" aria-label="Settings sections">
+          ${sections.map(name=>html`<button type="button" key=${name} aria-pressed=${section===name} onClick=${event=>{select(name);event.currentTarget.closest(".page").scrollTop=0;}}>${name}</button>`)}
+        </div>
+        ${show("General") && html`<section class="card">
+          <h2><${Icon} name="sun" />Appearance and notifications</h2>
           <label class="row" ...${tip("theme")}>
             <span>Theme</span>
             <select
@@ -588,12 +616,12 @@ export function SettingsPage() {
           </label>
         </section>
         <section class="card">
-          <h2>Protection</h2>
+          <h2><${Icon} name="shield" />Protection</h2>
           ${toggle("maskSecrets", "Hide passwords and keys from model hosts", "maskSecrets")}
           ${toggle("failover", "Continue on another host when one fails", "failover")}
-        </section>
-        <section class="card">
-          <h2>Quality and cost</h2>
+        </section>`}
+        ${show("Models") && html`<section class="card">
+          <h2><${Icon} name="layers" />Models and cost</h2>
           <div class="row" ...${tip("expert")}>
             <span style=${{ flex: 1 }}>Expert that other models may ask when they are stuck</span>
             <button
@@ -614,9 +642,9 @@ export function SettingsPage() {
             <span>Shorten old results in long conversations</span>
           </label>
           ${toggle("economy", "Take the cheapest route on NanoGPT", "economy")}
-        </section>
-        <${TrainingCard} />
-        <section class="card" ...${tip("chatgpt")}>
+        </section>`}
+        ${show("Training") && html`<${TrainingCard} />`}
+        ${show("Models") && html`<section class="card" ...${tip("chatgpt")}>
           <h2>ChatGPT plan</h2>
           <p class="muted">
             Use GPT models through your subscription. This sign-in belongs to this app only; your existing Codex sign-in is not touched.
@@ -629,9 +657,9 @@ export function SettingsPage() {
               <button type="button" class="button primary" onClick=${signIn}>Continue with ChatGPT</button>
             `}
           </div>
-        </section>
-        <section class="card">
-          <h2>About</h2>
+        </section>`}
+        ${show("About") && html`<section class="card">
+          <h2>About Manyrein</h2>
           <p>
             Open source under the Apache 2.0 licence. The engine is OpenAI's open-source Codex ${state.engineVersion}
             , unmodified. Manyrein is not made or endorsed by OpenAI.
@@ -640,7 +668,7 @@ export function SettingsPage() {
             <span class="muted">Data folder</span>
             <code>${state.dataDir}</code>
           </p>
-        </section>
+        </section>`}
       </div>
     </div>
   `;

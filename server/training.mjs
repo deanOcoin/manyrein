@@ -74,7 +74,7 @@ export class Training {
     const { settings, tasks, shield, store } = this.#app;
     const task = settings.training && tasks.taskFor(threadId);
     if (!task || task.exact || task.engagementId || task.private) return;
-    if (!(await this.terms(model)).allowed) return;
+    if (!(await this.terms(model)).allowed || tasks.taskFor(threadId) !== task) return;
     const seen = shield.maskInput([...input, ...items]);
     // The conversation starts over after a summary, so store that part as a separate example.
     const summary = input.find((item) => item.type === "compaction")?.encrypted_content;

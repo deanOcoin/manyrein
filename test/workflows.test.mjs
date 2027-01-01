@@ -541,10 +541,14 @@ test("closing the app in the middle unlocks tests and keeps an undo", live, asyn
   await api.startBuild({ taskId: task.id, runId: events(task.id, "run/finished")[0].runId });
   for (
     let i = 0;
-    i < 600 && !events(task.id, "item/started").some(({ item }) => item.command?.includes("lf.txt"));
+    // Starting the engine item can precede the shell write, especially under parallel load.
+    i < 600 &&
+    (!fs.existsSync(path.join(cwd, "half.txt")) ||
+      !events(task.id, "item/started").some(({ item }) => item.command?.includes("lf.txt")));
     i++
   )
     await wait(50);
+  assert.ok(fs.existsSync(path.join(cwd, "half.txt")));
   const again = await restart();
   const saved = again.app.tasks.get(task.id);
   assert.deepEqual([saved.status, saved.locked], ["idle", []]);

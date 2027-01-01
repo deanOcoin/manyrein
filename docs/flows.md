@@ -16,7 +16,7 @@ steps it has.
 | | Tests first | One model writes failing tests and you approve them. The sandbox locks them while another model makes them pass |
 | | Race | Models work in private copies. Each result is checked, a judge compares them blind and in both orders, and you pick |
 | Get more ideas | Council | Several models answer alone. One combines them and lists the disagreements |
-| | Take turns | Two models share one conversation and alternate every step |
+| | Take turns | Two API models alternate after tool steps. A pair using a ChatGPT plan works in complete turns. |
 | Build | Careful change | Three readers explore side by side, one plans, you approve, then it is built and reviewed twice |
 | | Bug hunt | First a test that shows the bug, then the fix, then someone who tries to break it |
 | | Review panel | Three reviewers with different eyes read your uncommitted changes |
@@ -32,6 +32,29 @@ model, transcript and all, recovers less than half of the quality gap and costs 
 between models did not beat plain sampling with the same budget
 ([PACE](https://arxiv.org/abs/2611.17610)), so there is no debate mode.
 
+## Build a workflow
+
+1. Open **Models and keys**. Search for a provider and add its key, or choose **Add provider** for
+   a compatible base URL. Choose Chat Completions, OpenAI Responses or Anthropic Messages. The app
+   adds the operation path. Use a local server or an HTTPS address you trust.
+2. If the provider has no catalog, enter the exact model IDs, one per line. Keep any vendor prefix.
+   Use **Edit** to change the list later. An empty list enables discovery again.
+3. Select **New workflow** from the task page or the graph. Start with Plan, Build and Review,
+   or rename, reorder, remove and add steps. The names of both the model and the provider appear
+   in the picker. The examples below use simulated providers.
+4. Choose **Read only** or **Can edit** for each step. These choices respect task permissions.
+   Text-only steps can reason about supplied context. Choose a tool-capable step for project changes.
+5. Choose **Create workflow**. Your new graph is saved under **Yours**. You can use **Set all models**
+   to update the primary model on every model step, or Shift-drag a selection to change only those steps.
+   Check the separate assignments for helpers, partners and races. The graph flags missing models,
+   incompatible privacy settings and prices missing for a spending cap.
+
+![Building a documentation review with two model providers](images/workflow-builder.png)
+
+A model ID belongs to a provider. Two providers with identically named models can have different
+prices, context windows or tools. Check each provider before sending it a shared conversation.
+Native ChatGPT plan requests go directly through the engine, outside gateway metering and masking.
+
 ## The two views
 
 **Simple | Graph** at the top switches between two views of the same thing. Your request, the models
@@ -44,8 +67,8 @@ and the **Run** button stay where they are.
   changes listed below it. From there you can change the model of any step, or go back to the plain
   preset.
 
-Moving steps around or choosing models for a preset keeps it a preset. Any other change makes it a
-version of your own. It is saved by itself under **Yours**, and the preset stays as it was. Undo
+Moving steps or updating a single preset role preserves the preset. Changing a shared role for just
+one step or changing the graph structure creates a version of your own. It is saved by itself under **Yours**, and the preset stays as it was. Undo
 everything, and it is the preset again.
 
 ![A preset as a graph](images/flow-light.png)
@@ -56,7 +79,36 @@ Tasks have the same switch, between **Chat** and **Graph**. Each step lights up 
 a dot runs along the line that led to it, and a step that waits for you turns yellow. Click a step to
 read its conversation. Earlier requests in a task keep the graph they ran with.
 
-![A web app test after its run](images/run-dark.png)
+**Following** keeps the active step visible. Pan to pause, or select a step to examine its output.
+Choose **Follow live** to resume. The details panel lists attempts and shows elapsed time, recorded
+cost and recent output. You can still steer, queue a message, approve requests or stop the task.
+Afterward, **Read the answer** opens chat and **Edit workflow** returns to the editor. When multiple
+requests have graphs, use the request history menu to review one.
+
+![A workflow running with two providers](images/workflow-run.png)
+
+## When a model reaches its output limit
+
+Manyrein keeps the answer open and asks for the next part. It sends a smaller copy of the context with
+the beginning and end of long answers, shortens old results and preserves user and developer instructions.
+The saved transcript keeps the original work. A tool call from a cut-off reply is discarded so the model
+can issue a complete call. Each new API request can cost money. A ChatGPT plan uses the engine's own
+compaction and can resume when the engine reports a length error.
+
+This recovers explicit length limits. A provider may end normally without indicating truncation or
+refuse a request. Stop, approvals, budget checks and error handling still apply. Three consecutive
+cutoffs with no new text end the attempt to prevent an unbounded charge. A provider can also fail
+if its context cannot hold the required instructions.
+
+## Archive or delete a task
+
+Use the trash icon in the task header or sidebar. **Archive instead** keeps the task under **Archived**.
+Select an archived task to restore it. To delete a running task, stop it and wait for it to finish.
+
+**Delete task** permanently removes the conversation, drafts, queue, saved task training examples
+and unchosen race copies. The app also requests deletion of known engine threads. Project files,
+workflow definitions, shared checkpoints, activity, spending records and findings are retained.
+Deletion is local and does not change a provider's retention policy.
 
 ## Drawing
 

@@ -50,11 +50,25 @@ export class Engine extends EventEmitter {
     child.on("error", (error) => gone(error.message));
     child.on("exit", (code, signal) => gone(signal ?? `exit code ${code}`));
 
-    const info = await this.call("initialize", {
-      clientInfo: { name: "manyrein", title: "Manyrein", version: "1.0.0" },
-      // The full diff after every single edit is not needed; checkpoints show changes better.
-      capabilities: { experimentalApi: true, optOutNotificationMethods: ["turn/diff/updated"] },
-    });
+    // Initialization has no task side effects. Discard a child that never became
+    // ready before the app retries, including any late replies on its pipes.
+    let info;
+    try {
+      info = await this.call("initialize", {
+        clientInfo: { name: "manyrein", title: "Manyrein", version: "1.0.0" },
+        // The full diff after every single edit is not needed; checkpoints show changes better.
+        capabilities: { experimentalApi: true, optOutNotificationMethods: ["turn/diff/updated"] },
+      });
+    } catch (error) {
+      if (this.#child === child) {
+        this.#child = undefined;
+        child.kill();
+        const force = setTimeout(() => child.kill("SIGKILL"), 2000);
+        force.unref();
+        child.once("exit", () => clearTimeout(force));
+      }
+      throw error;
+    }
     this.#send({ method: "initialized" });
     return info;
   }
@@ -78,8 +92,9 @@ export class Engine extends EventEmitter {
           () => {
             this.#pending.delete(id);
             reject(
-              new Error(
-                "The engine did not answer for a minute. Try again; if that does not help, close the app with Ctrl+C and start it again.",
+              Object.assign(
+                new Error("The engine did not answer for a minute. Try again or restart Manyrein."),
+                { code: "ENGINE_TIMEOUT", method },
               ),
             );
           },
@@ -114,6 +129,7 @@ export class Engine extends EventEmitter {
   }
 
   #receive(line, child) {
+    if (child !== this.#child) return;
     let message;
     try {
       message = JSON.parse(line);

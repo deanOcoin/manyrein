@@ -16,7 +16,6 @@ import { flowOf, modeOf, newId } from "./work.mjs";
 const last = (slug) => slug.split("/").at(-1).toLowerCase();
 const isReady = (model) =>
   model &&
-  model.tools !== false &&
   (model.plan || state.hosts.find((host) => host.id === model.host)?.usable);
 
 /** -> the text of the file. A preset is saved by its name, a graph of the user's own completely. */
