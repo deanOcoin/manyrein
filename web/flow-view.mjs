@@ -15,7 +15,7 @@ import { KINDS, filesOf, talkOf } from "./flow-rules.mjs";
 import { liveOf, trailOf } from "./flow-run.mjs";
 import { toolOf } from "./results.mjs";
 import { state } from "./store.mjs";
-import { Planet } from "./reasoning.mjs";
+import { Planet, PlanetInfo } from "./reasoning.mjs";
 import { Icon, customTip, duration, html, memo, money, useMemo } from "./ui.mjs";
 
 export const nameOf = (slug) =>
@@ -67,12 +67,13 @@ export function lineOf(node, main, check) {
 }
 
 /** The same planet follows a model through the builder, canvas and inspector. */
-export function StepIcon({ node, main, effort }) {
+export function StepIcon({ node, main, effort, info, hint }) {
   const model = node.kind === "model" && (node.model ?? main);
   const icon = node.kind === "tool" ? (toolOf(node.tool)?.pack.icon ?? "gear") : KINDS[node.kind].icon;
   return html`
-    <span class=${"ficon k-" + node.kind + (model ? " model-icon" : "")}>
-      ${model ? html`<${Planet} slug=${model} size=${30} effort=${node.effort ?? effort} />` : html`<${Icon} name=${icon} />`}
+    <span class=${"ficon k-" + node.kind + (model ? " model-icon" : "")}
+      ...${hint && model ? customTip(hint, "Click the planet or focus this step and press R.") : {}}>
+      ${model ? html`<${info ? PlanetInfo : Planet} slug=${model} size=${30} effort=${node.effort ?? effort} />` : html`<${Icon} name=${icon} />`}
     </span>
   `;
 }
@@ -115,6 +116,7 @@ export const Card = memo(
         tabindex="0"
         role="button"
         aria-pressed=${chosen}
+        aria-keyshortcuts=${node.kind === "model" && (node.model ?? main) ? "R" : undefined}
         aria-label=${[KINDS[node.kind].name, node.name, line, live?.status, stats, problem?.text].filter(Boolean).join(". ")}
         ...${node.kind === "note" ? {} : customTip(node.name, text.filter(Boolean).join("\n"), line)}
       >
@@ -122,7 +124,8 @@ export const Card = memo(
           ? html`<p class="fnote">${node.prompt || "Write a note…"}</p>`
           : html`
             <div class="fhead">
-              <${StepIcon} node=${node} main=${main} effort=${effort} />
+              <${StepIcon} node=${node} main=${main} effort=${effort}
+                hint=${editable ? "Choose reasoning" : "Inspect this step"} />
               <span class="ftitle">
                 <span class="node-line"><b>${node.name}</b>
                   ${!live && node.kind === "model" && html`

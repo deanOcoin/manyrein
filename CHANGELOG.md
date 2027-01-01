@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.1
+
+- Clear the upper-right corner of the graph. Click a step’s planet or press R on a focused
+  model card to choose its reasoning level or inspect its live output.
+- Open reasoning from the start artwork and edit saved levels directly from By step.
+- Check model details and copy the provider’s model ID from the inspector, chat or run monitor.
+- Use provider icons to open a filtered catalog or connection setup. Preview model art and
+  themes with the pointer or keyboard. Motion respects the system accessibility preference.
+
 ## 1.3.0 (2027-01-01)
 
 - Scroll anywhere in the Mac workflow menu, including its headings and the empty space around

@@ -1,6 +1,6 @@
 // The model list, used both to pick a model and to manage hosts and prices.
 import { isUsable, load, suggestions, worth } from "./choices.mjs";
-import { Planet } from "./reasoning.mjs";
+import { Planet, skyMotion } from "./reasoning.mjs";
 import { skyFor } from "./sky.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
 import { ToolChip, checkTools } from "./tools.mjs";
@@ -44,12 +44,27 @@ const FILTERS = [
   ["vision", "Sees images", "filterVision", (model) => model.vision],
 ];
 
-export function ModelTable({ onPick, current, startReady, security }) {
+export function ModelTable({ onPick, current, startReady, security, browse }) {
   const [query, setQuery] = useState("");
   const [on, setOn] = useState({ ready: startReady, security });
   const [provider, setProvider] = useState("");
   const [limit,setLimit] = useState(SHOWN);
   const results = useRef();
+  const searchField = useRef();
+  // A directory shortcut is an explicit request for this provider’s whole catalog.
+  // Remove any previous query or readiness filters before scrolling to the results.
+  useLayoutEffect(() => {
+    if (!browse) return;
+    setQuery("");
+    setOn({});
+    setProvider(browse.id);
+    const frame = requestAnimationFrame(() => {
+      const input = searchField.current;
+      input?.closest(".model-library")?.scrollIntoView({ block: "start" });
+      input?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [browse]);
   const records = useMemo(() => trackRecords(state.runs), [state.runs]);
   const providers = useMemo(() => [...new Set(state.models.map(model=>model.host))].sort((a,b)=>hostName(a).localeCompare(hostName(b))), [state.hosts,state.models]);
   const [sort, setSort] = useState("best");
@@ -91,9 +106,10 @@ export function ModelTable({ onPick, current, startReady, security }) {
       <div class="row wrap catalog-filters">
         <input
           type="search"
+          ref=${searchField}
           autofocus=${Boolean(onPick)}
           style=${{ flex: "1 1 220px", width: "auto" }}
-          placeholder="Search models and hosts"
+          placeholder=${provider ? "Search " + hostName(provider) + " models" : "Search models and providers"}
           aria-label="Search models"
           value=${query}
           onInput=${(event) => setQuery(event.target.value)}
@@ -120,7 +136,7 @@ export function ModelTable({ onPick, current, startReady, security }) {
             ${name}
           </label>
         `)}
-        <span class="muted small push">${list.length} ${list.length === 1 ? "model" : "models"}</span>
+        <span class="muted small push" role="status">${list.length} ${list.length === 1 ? "model" : "models"}</span>
       </div>
       <div class="table-scroll" ref=${results} style=${{ maxHeight: onPick ? "52vh" : "none", overflowY: "auto" }}>
         <table class="models">
@@ -319,6 +335,7 @@ export function ModelPicker() {
               key=${id}
               class="choice"
               aria-pressed=${model.slug === current}
+              ...${skyMotion}
               onClick=${() => (onPick(model.slug), close())}
               ...${customTip(name, `${about} Worked out from today's prices and scores.`)}
             >
@@ -402,7 +419,7 @@ export function KeyDialog() {
             type="password"
             autofocus
             autocomplete="off"
-            spellcheck="false"
+            spellcheck=${false}
             disabled=${busy}
             aria-invalid=${Boolean(problem)}
             value=${key}
@@ -434,6 +451,8 @@ const keyInUse = ({ keyEnd, keyFrom, env }) =>
 
 export function ModelsPage() {
   const [custom, setCustom] = useState(false);
+  const [browse, setBrowse] = useState();
+  const listed = useMemo(() => new Set(state.models.map(model => model.host)), [state.models]);
   const [query,search] = useState("");
   const [all, setAll] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -459,11 +478,7 @@ export function ModelsPage() {
         <section class="stack">
           <div class="row wrap">
             <h2>Providers</h2>
-            <button class="quiet" type="button" onClick=${event=>{
-              const catalog = event.currentTarget.closest(".page").querySelector(".model-library");
-              catalog.scrollIntoView({block:"start"});
-              catalog.querySelector("input").focus({preventScroll:true});
-            }}>Browse ${state.models.length} models <${Icon} name="down" size=${13}/></button>
+            <button class="quiet" type="button" onClick=${()=>setBrowse({id:""})}>Browse ${state.models.length} models <${Icon} name="down" size=${13}/></button>
             <button
               type="button"
               class="button push"
@@ -484,7 +499,8 @@ export function ModelsPage() {
             </div>
           </div>
           <div class="grid-2">
-            ${visible.map(host=>html`<${HostCard} key=${host.id} host=${host} edit=${setCustom} />`)}
+            ${visible.map(host=>html`<${HostCard} key=${host.id} host=${host} edit=${setCustom}
+              browse=${listed.has(host.id) ? () => setBrowse({id: host.id}) : undefined} />`)}
           </div>
           ${!visible.length && html`<div class="empty">No matching providers. <button class="link" type="button" onClick=${()=>{setConnected(false);search("");}}>Clear filters</button></div>`}
           ${!term && shown.length>count && html`
@@ -498,7 +514,7 @@ export function ModelsPage() {
             <h2>All models</h2>
             <span class="muted small push">Prices per million tokens</span>
           </div>
-          <${ModelTable} startReady=${ready.length > 0 || Boolean(state.account)} />
+          <${ModelTable} browse=${browse} startReady=${ready.length > 0 || Boolean(state.account)} />
         </section>
       </div>
     </div>
@@ -507,10 +523,19 @@ export function ModelsPage() {
 }
 
 const formatName = host=>({messages:"Messages",responses:"Responses",chat:"Chat Completions"}[host.wire] ?? "Chat Completions");
-const HostCard = ({ host,edit }) => html`
+function HostCard({ host, edit, browse }) {
+  const key = () => set({ keyFor: host.id });
+  const label = browse ? "Browse " + host.name + " models" : host.custom ? "Edit " + host.name :
+    (host.keyFrom ? "Change key for " : "Add key for ") + host.name;
+  return html`
   <article class="card host-card" data-connected=${!!host.usable}>
     <header class="row">
-      <${Planet} slug=${host.id + "/" + host.name} size=${34} />
+      <button type="button" class="provider-planet" aria-label=${label}
+        ...${customTip(label, browse ? "Show this provider’s full model list and clear catalog filters." :
+          host.custom ? "Review the provider’s settings and model IDs." : "Manage the connection for this provider.")}
+        onClick=${browse ?? (host.custom ? () => edit(host) : key)}>
+        <${Planet} slug=${host.id + "/" + host.name} size=${34} />
+      </button>
       <div><h3>${host.name}</h3><div class="muted small">${formatName(host)}</div></div>
       ${host.id === "nanogpt" && !host.usable && html`<span class="chip accent" ...${tip("nanogpt")}>Recommended</span>`}
       ${host.usable && html`
@@ -534,7 +559,7 @@ const HostCard = ({ host,edit }) => html`
         <button
           type="button"
           class=${`button push ${host.usable ? "" : "primary"}`}
-          onClick=${() => set({ keyFor: host.id })}
+          onClick=${key}
           ...${tip("hostKey")}
         >${host.keyFrom ? "Change key" : "Add key"}</button>
       `}
@@ -550,6 +575,7 @@ const HostCard = ({ host,edit }) => html`
     </div>
   </article>
 `;
+}
 
 function CustomHost({ host,close }) {
   const [form, setForm] = useState(host ? {id:host.id,name:host.name,base:host.base,wire:host.wire,manual:host.manual?.join("\n") ?? ""} : { name: "", base: "", key: "", wire: "chat",manual:"" });
@@ -581,7 +607,7 @@ function CustomHost({ host,close }) {
         </label>
         ${!host && html`<label class="field" ...${tip("hostKey")}>
           <span>API key, if it needs one</span>
-          <input type="password" autocomplete="off" ...${field("key")} />
+          <input type="password" autocomplete="off" spellcheck=${false} ...${field("key")} />
         </label>`}
         <label class="field" ...${tip("wire")}>
           <span>API type</span>
@@ -593,7 +619,7 @@ function CustomHost({ host,close }) {
         </label>
         <label class="field" ...${tip("manualModels")}>
           <span>Model IDs <span class="muted">· optional</span></span>
-          <textarea rows="2" placeholder="One per line, or leave blank for automatic discovery" ...${field("manual")}></textarea>
+          <textarea rows="2" spellcheck=${false} placeholder="One per line, or leave blank for automatic discovery" ...${field("manual")}></textarea>
         </label>
         <div class="row"><button class="button primary" disabled=${saving || !form.name.trim() || !form.base.trim()} ...${tip("customHost")}>${saving?"Saving…":host?"Save changes":"Add provider"}</button></div>
       </form>

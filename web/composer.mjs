@@ -3,8 +3,8 @@ import { fillRoles, readyModels, suggestModel, suggestions } from "./choices.mjs
 import { visible } from "./command.mjs";
 import { assignModel, usesModel } from "./flow-compose.mjs";
 import { OWN, inWords } from "./flow-presets.mjs";
-import { ACCESS, EFFORTS } from "./levels.mjs";
-import { Planet, ReasoningMenu } from "./reasoning.mjs";
+import { ACCESS } from "./levels.mjs";
+import { Planet, ReasoningMenu, StepReasoningMenu } from "./reasoning.mjs";
 import { api, attempt, changed, openTask, saveFlows, set, state, toast, useDraft } from "./store.mjs";
 import { ToolsMenu } from "./tools.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
@@ -630,24 +630,20 @@ export function reasoningOf(work, options) {
   };
 }
 
-function EffortMenu({work, options, change}) {
+export function EffortMenu({work, options, change, banner = false}) {
   const {slug, effort, fixed, overrides, steps} = reasoningOf(work, options);
-  if (!slug) return null;
-  if (fixed) return html`
-    <${Menu} width=${336} class="effort-control"
-      ...${customTip("Reasoning by step","Each step has a saved reasoning level. Select a step in Graph to change it.")}
-      label=${html`<${Planet} slug=${slug} effort=${effort} size=${22}/>By step`}>
-      ${() => html`
-        <div class="step-efforts stack">
-          <strong>Reasoning by step</strong>
-          ${steps.map(step=>html`<div class="row" key=${step.id}>
-            <${Planet} slug=${step.model ?? slug} effort=${step.effort} />
-            <span class="clip">${step.name}</span><b class="push">${EFFORTS[step.effort]}</b>
-          </div>`)}
-          <p class="muted small">Select a step in Graph to change its reasoning level.</p>
-        </div>`}
-    <//>`;
-  return html`<${ReasoningMenu} slug=${slug} value=${effort} overrides=${overrides} onPick=${effort=>change({effort})}/>`;
+  if (!slug) return banner ? html`
+    <button type="button" class="sky-choice" onClick=${()=>set({page:"models"})}>
+      <span class="sky-label">Choose a model <${Icon} name="right" size=${12}/></span>
+    </button>` : null;
+  if (fixed) return html`<${StepReasoningMenu} slug=${slug} effort=${effort} main=${options.models.main}
+    steps=${steps} banner=${banner} inheritedEffort=${options.effort} onPick=${(step, level) => {
+      if (step.effort === level) return;
+      work.edit(flow => ({...flow, nodes: flow.nodes.map(node =>
+        node.id === step.id ? {...node, effort: level} : node)}));
+    }}/>`;
+  return html`<${ReasoningMenu} slug=${slug} value=${effort} overrides=${overrides}
+    banner=${banner} onPick=${effort=>change({effort})}/>`;
 }
 
 const BYPASS =

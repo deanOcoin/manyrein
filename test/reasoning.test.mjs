@@ -240,3 +240,64 @@ test("a race still inherits the task preference beside a fixed model step", live
   assert.equal(result.slug, "one/Claude Sonnet");
   assert.equal(result.effort, "low");
 });
+
+test(
+  "home artwork responds to pointer and keyboard, honors reduced motion, keeps choices in sync",
+  live,
+  async (t) => {
+    const { click, run, point, move, send, key, host, errors } = await workspace(t);
+    const position = () => run("document.querySelector('.start-title').style.getPropertyValue('--sky-x')");
+    await point(".sky-choice");
+    await until(async () => parseFloat(await position()) > 0);
+    await move(1, 1);
+    await until(async () => (await position()) === "");
+    await send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    await point(".sky-choice");
+    await pause(60);
+    assert.equal(await position(), "");
+    await click(".sky-choice");
+    await until(() => run("document.activeElement.matches('.reason-scene[data-effort=high]')"));
+    await key("ArrowUp");
+    await key(" ");
+    await until(() =>
+      run("document.querySelector('.composer .effort-control').textContent.includes('Balanced')"),
+    );
+    assert.ok(await run("document.querySelector('.sky-choice').textContent.includes('Balanced')"));
+    assert.equal(await run("document.querySelectorAll('.sky-meter .lit').length"), 2);
+    assert.equal(host.requests.length, 0);
+    assert.deepEqual(errors, []);
+  },
+);
+
+test("the chat planet opens a model card and copies just the provider ID", live, async (t) => {
+  const { click, run, send, key, type, box, host, errors } = await workspace(t);
+  await run(
+    "Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedId=text;}}});true",
+  );
+  await click(".composer textarea");
+  await type("Say done.");
+  await click(".send.runs");
+  await until(() => box(".receipt"));
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 640,
+    height: 480,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  await pause(350);
+  await click(".answer-by .planet-info");
+  await until(() => box(".model-card"));
+  assert.ok(await box(".model-card", "GPT-5"));
+  assert.ok(await box(".model-card", "extra high"));
+  const rect = await box(".menu.model-details");
+  assert.ok(rect.left >= 0 && rect.right <= 640 && rect.top >= 0 && rect.bottom <= 480);
+  await click(".copy-id");
+  await until(() => box(".copy-id", "Copied"));
+  assert.equal(await run("window.copiedId"), "GPT-5");
+  await key("Escape");
+  await until(() => run("document.activeElement.matches('.answer-by .planet-info')"));
+  assert.equal(host.requests.length, 1);
+  assert.deepEqual(errors, []);
+});

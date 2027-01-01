@@ -2,6 +2,7 @@
 import { fillRoles, suggestModel } from "./choices.mjs";
 import {
   Composer,
+  EffortMenu,
   ModeMenu,
   chooseMode,
   groupsFor,
@@ -11,7 +12,7 @@ import {
   startOptions,
   withMode,
 } from "./composer.mjs";
-import { Horizon, Planet } from "./reasoning.mjs";
+import { Horizon, Planet, skyMotion } from "./reasoning.mjs";
 import { Builder } from "./flow-builder.mjs";
 import { GraphView } from "./flow-editor.mjs";
 import { Origin } from "./flow-inspector.mjs";
@@ -170,12 +171,13 @@ export function StartPage() {
       ` : html`
         <div class="page start">
           <div class=${`welcome ${work.isOwn ? "roomy" : ""}`}>
-            <header class="start-title">
+            <header class="start-title" ...${skyMotion}>
               <${Horizon} ...${reasoningOf(work, options)} />
               <h1>What should we work on?</h1>
               <button type="button" class="current-flow" onClick=${()=>showView("graph")} ...${tip("viewGraph")}>
                 <${Icon} name="graph" /><span class="clip">${work.mode?.name}</span><span class="see-graph">View graph</span><${Icon} name="right" size=${13}/>
               </button>
+              <${EffortMenu} work=${work} options=${options} change=${change} banner=${true} />
             </header>
             ${!ready && html`<${FirstKey} />`} ${where}
             <div>${composer}</div>

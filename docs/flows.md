@@ -57,7 +57,8 @@ Native ChatGPT plan requests go directly through the engine, outside gateway met
 
 ## Choose a reasoning level
 
-Open the planet next to the model controls. Point to a level or use the arrow keys to preview
+Click the artwork on the start page or the planet next to the model controls. Point to a level
+or use the arrow keys to preview
 **Quick**, **Balanced**, **Deep** or **Maximum**. Press Enter to choose it or Escape to leave the
 selection alone. A label such as **Uses extra high** shows the closest supported setting for the
 displayed model. The same preference can map to a different level on another provider. If a model
@@ -65,9 +66,13 @@ offers no levels, the provider controls reasoning.
 
 ![Previewing Maximum with an OpenAI model](images/reasoning.png)
 
-To give a model step its own level, select the step in Graph and choose its reasoning setting.
+In Graph, click a model step’s planet or focus the step and press **R** to choose its reasoning level.
+Drag from the same spot to move the step.
 Select **As the task is set** to inherit the default again. If every model step has its own
-setting, **By step** lists them. Race participants inherit the task preference.
+setting, **By step** lets you change one directly. Press Escape once to return to the step list,
+and again to close it. Race participants inherit the task preference.
+
+![Opening a step’s reasoning controls in Graph](images/step-reasoning.png)
 
 ![A Claude model with Deep selected in the light theme](images/reasoning-light.png)
 
@@ -98,6 +103,10 @@ overview, then select a step to bring it back to a readable size.
 Tasks have the same switch, between **Chat** and **Graph**. Each step lights up with its time and cost,
 a dot runs along the line that led to it, and a step that waits for you turns yellow. Click a step to
 read its conversation. Earlier requests in a task keep the graph they ran with.
+
+Click a planet on the live graph to inspect the step, or focus its card and press **R**. Click
+the planet in the inspector or beside a chat answer to see the model’s provider, advertised
+limits and supported reasoning levels. **Copy** copies the provider’s model ID.
 
 **Following** keeps the active step visible. Pan to pause, or select a step to examine its output.
 Choose **Follow live** to resume. The details panel lists attempts and shows elapsed time, recorded

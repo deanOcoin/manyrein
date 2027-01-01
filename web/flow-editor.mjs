@@ -9,7 +9,6 @@ import { Builder, Outline } from "./flow-builder.mjs";
 import { appendPoint, assignModel, copySteps, usesModel } from "./flow-compose.mjs";
 import { liveOf, trailOf } from "./flow-run.mjs";
 import { Card } from "./flow-view.mjs";
-import { Horizon } from "./reasoning.mjs";
 import { sameWork } from "./flow-presets.mjs";
 import { toolOf } from "./results.mjs";
 import { removeFlow, set, state, toast } from "./store.mjs";
@@ -221,6 +220,19 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
   const show = (id) => {
     choose([id]);
     stage.current.reveal(now().nodes.find((node) => node.id === id));
+  };
+  const openReasoning = (id) => {
+    show(id);
+    if (isLive) return follow(false);
+    // Wait for the inspector to mount and reset its scroll position for this step.
+    requestAnimationFrame(() => {
+      if (chosenNow.current.size !== 1 || !chosenNow.current.has(id)) return;
+      const control = side.current?.querySelector(".step-thinking .effort-control");
+      if (!control) return;
+      control.scrollIntoView({ block: "nearest", behavior: "instant", container: "nearest" });
+      control.focus({ preventScroll: true });
+      control.click();
+    });
   };
   /** Changes the graph. As long as nobody has moved a step by hand, the others make room by themselves. */
   const edit = (how, merge) =>
@@ -484,9 +496,11 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
           new Map([...from].map(([one, was]) => [one, { x: was.x + to.x - x, y: was.y + to.y - y }])),
         );
       };
-      onUp = () => {
+      const planet = event.target.closest(".model-icon");
+      onUp = (at) => {
         now_.guides = [];
         now_.lift(ids, false);
+        if (!moved && !many && planet && at.type === "pointerup") return openReasoning(id);
         if (!moved && !many && now_.farOverview) now_.reveal(own);
         if (!moved)
           return before.has(id) && many
@@ -623,7 +637,7 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
     });
   };
   const onDoubleClick = (event) => {
-    if (isLive || event.target.closest(".flow-over, .quick-add")) return;
+    if (isLive || event.target.closest(".flow-over, .quick-add, .model-icon")) return;
     if (event.target.closest("[data-node]")) return side.current?.querySelector("input,textarea")?.select();
     setAdding({ ...place(event), at: stage.current.toFlow(event) });
   };
@@ -640,6 +654,8 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
     const view = {
       escape: () => (adding ? setAdding() : choose([])),
       " ": () => focused ? show(focused) : false,
+      r: () => !mod && !event.altKey && focused && event.target.querySelector(".model-icon")
+        ? openReasoning(focused) : false,
       enter: () =>
         focused
           ? (choose([focused]),
@@ -697,7 +713,6 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
   };
 
   const only = chosen.size === 1 && flow.nodes.find((node) => chosen.has(node.id));
-  const highlighted = only || (active && flow.nodes.find(node => node.id === active));
   const edge = !isLive && line && flow.edges.find((entry) => keyOf(entry) === line);
   /** The first result of a step that leads nowhere yet, or else its first one. */
   const freeOut = (node) =>
@@ -734,7 +749,6 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
         onPaste=${onPaste}
       >
         <canvas></canvas>
-        <${Horizon} slug=${highlighted?.model ?? main} effort=${highlighted?.effort ?? options.effort} />
         <div class="canvas-controls flow-over">
           ${!isLive && html`<button class="button" type="button" onClick=${()=>build(true)} ...${tip("buildFlow")}><${Icon} name="graph" />New workflow</button>`}
           ${isLive && run.status==="running" && html`
