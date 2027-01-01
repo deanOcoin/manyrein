@@ -15,7 +15,8 @@ import {
   outsOf,
   talkOf,
 } from "./flow-rules.mjs";
-import { nameOf } from "./flow-view.mjs";
+import { nameOf, StepIcon } from "./flow-view.mjs";
+import { Planet, ReasoningMenu } from "./reasoning.mjs";
 import { toolOf } from "./results.mjs";
 import { hostName, modelName, modelOf, StepRows } from "./transcript.mjs";
 import { set, state, toast } from "./store.mjs";
@@ -29,6 +30,7 @@ import {
   money,
   tip,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "./ui.mjs";
@@ -55,13 +57,15 @@ export function Overview({ work, outline, origin, problems, show, edit, takePlai
         <span>What is it good for?</span>
         <textarea
           rows="2"
+          placeholder="Optional description"
+          maxLength="300"
           value=${flow.about}
           onInput=${(event) => edit((before) => ({ ...before, about: event.target.value }), "about")}
         ></textarea>
       </label>
       ${flow.base && html`<${Origin} origin=${origin} show=${show} takePlain=${takePlain} />`}
     ` : html`
-      <div class="stack" style=${{ gap: "5px" }}>
+      <div class="stack flow-summary">
         <h2>${mode?.name}</h2>
         <p>${mode?.tip}</p>
         <p class="muted small">${count}${mode?.cost ? ` · costs ${mode.cost}` : ""}</p>
@@ -178,6 +182,33 @@ function detailFor(step) {
   return item?.text || item?.tool || turn.notice?.message || step.note;
 }
 
+/** Keep the latest lines visible unless the reader scrolled back in this step. */
+function OutputPreview({ sample, active }) {
+  const box = useRef();
+  const follow = useRef(active);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (follow.current) element.scrollTop = element.scrollHeight;
+  }, [sample]);
+  return html`
+    <pre class="live-text" ref=${box} tabindex="0" aria-label="Output preview"
+      onScroll=${({ currentTarget: el }) => {
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4;
+      }}
+    >${sample.length > 1200 ? "…" + sample.slice(-1200) : sample}</pre>
+  `;
+}
+
+/** This indicator describes the current state, not a percentage. Branches and loops can still start. */
+function StatusMark({ status }) {
+  const icon = { done: "check", failed: "alert", stopped: "stop", running: "play" }[status] ?? "hand";
+  return html`
+    <span class=${"run-mark mark-" + status} aria-hidden="true">
+      <${Icon} name=${icon} size=${17} />
+    </span>
+  `;
+}
+
 /** Keep the clock local to the monitor so a tick never rebuilds the canvas. */
 export function RunSide({ run, node, toChat, show, clear, edit }) {
   const [now,tick] = useState(Date.now());
@@ -217,9 +248,12 @@ export function RunSide({ run, node, toChat, show, clear, edit }) {
           ${all.map((entry,n)=>html`<option value=${entry.runId} key=${entry.runId}>${n+1} · ${entry.text?.slice(0,65) || entry.flow.name}</option>`)}
         </select>
       `}
-      <div class="row">
-        <span class=${"dot "+(pending?"waiting":running?"running":run.status==="done"?"good":run.status==="failed"?"bad":"")}></span>
-        <h2 role="status">${status}</h2>
+      <div class="row run-title">
+        <${StatusMark} status=${pending ? "waiting" : run.status} />
+        <div class="run-name">
+          <h2 role="status">${status}</h2>
+          <div class="clip small muted">${run.flow?.name}</div>
+        </div>
         ${first && html`<span class="num push muted">${duration(Math.max(0,end-first))}</span>`}
       </div>
       <div class="run-stats">
@@ -245,9 +279,12 @@ export function RunSide({ run, node, toChat, show, clear, edit }) {
           ${focus?.lane && html`<button class="quiet push" type="button" ...${tip("runStep")}
             onClick=${()=>focus.lane==="main"?toChat():set({laneKey:focus.lane})}>Open chat <${Icon} name="right" size=${13}/></button>`}
         </div>
-        <div><h3>${node?.name??focus?.name}</h3>
-        ${focus?.model && html`<small class="muted">${modelName(focus.model)}${focus.model!=="mix"?" · "+hostName(focus.model.split("/")[0]):""}</small>`}</div>
-        ${sample ? html`<pre class="live-text">${sample.length>1200?"…"+sample.slice(-1200):sample}</pre>` :
+        <div class="row">
+          ${focus?.model && focus.model !== "mix" && html`<${Planet} slug=${focus.model} size=${28} />`}
+          <div><h3>${node?.name??focus?.name}</h3>
+          ${focus?.model && html`<small class="muted">${modelName(focus.model)}${focus.model!=="mix"?" · "+hostName(focus.model.split("/")[0]):""}</small>`}</div>
+        </div>
+        ${sample ? html`<${OutputPreview} key=${run.runId + ":" + focus?.at + ":" + focus?.node} sample=${String(sample)} active=${running && focus?.status === "running"} />` :
           html`<p class="muted small">${focus ? (focus.status==="running"?"Waiting for output…":"No text output.") : running?"This step hasn’t started.":"This step didn’t run."}</p>`}
       </section>
     `}
@@ -306,7 +343,9 @@ function ModelField({ name, node, patch, main, roles = [] }) {
     <div class="field" ...${role ? customTip(role.name, role.tip) : tip(`flow_${name}`)}>
       <span>${LABELS[name]}${role && html`<span class="muted small"> · ${role.name}</span>`}</span>
       <button type="button" class="menu-button field" onClick=${pick}>
-        <${Icon} name="layers" />
+        ${node[name] || (isMain && main)
+          ? html`<${Planet} slug=${node[name] || main} size=${26} />`
+          : html`<${Icon} name="layers" />`}
         <span class="clip" style=${{ flex: 1, textAlign: "left" }}>
           ${node[name] ? nameOf(node[name]) : isMain ? (nameOf(main) ?? "The main model") : "Nobody"}
           ${(node[name] || (isMain && main)) && html`<small class="model-provider">${hostName((node[name]||main).split("/")[0])}${isMain && !role?" · default":""}</small>`}
@@ -351,9 +390,10 @@ function PromptField({ node, flow, patch, label, placeholder, rows = 7 }) {
   const insert = (name) => {
     const { selectionStart: from, selectionEnd: to, value } = box.current;
     const text = `{{${name}}}`;
+    if (value.length + text.length - (to - from) > LIMITS.text) return toast(`Instructions are limited to ${LIMITS.text} characters.`, "warn");
     patch({ prompt: value.slice(0, from) + text + value.slice(to) });
     requestAnimationFrame(
-      () => (box.current.focus(), box.current.setSelectionRange(from + text.length, from + text.length)),
+      () => (box.current?.focus(), box.current?.setSelectionRange(from + text.length, from + text.length)),
     );
   };
   return html`
@@ -363,6 +403,7 @@ function PromptField({ node, flow, patch, label, placeholder, rows = 7 }) {
         <textarea
           ref=${box}
           rows=${rows}
+          maxlength=${LIMITS.text}
           placeholder=${placeholder}
           value=${node.prompt ?? ""}
           onInput=${(event) => patch({ prompt: event.target.value })}
@@ -459,8 +500,8 @@ export function Inspector({ node, flow, patch, connect, addAfter, cut, remove, c
     (name) => has(name) && !(name === "clean" && talkOf(node) !== "main"),
   );
   return html`
-    <div class="row">
-      <span class="ficon"><${Icon} name=${tool?.pack.icon ?? kind.icon} /></span>
+    <div class="row inspector-title">
+      <${StepIcon} node=${node} main=${main} effort=${options.effort} />
       <div><h2>${kind.name}</h2><p class="muted small">${kind.about}</p></div>
     </div>
     ${problems.map((problem) => html`
@@ -507,6 +548,7 @@ export function Inspector({ node, flow, patch, connect, addAfter, cut, remove, c
         <span>The items, one per line</span>
         <textarea
           rows="4"
+          maxlength=${LIMITS.text}
           value=${node.lines ?? ""}
           onInput=${(event) => patch({ lines: event.target.value })}
         ></textarea>
@@ -527,6 +569,7 @@ export function Inspector({ node, flow, patch, connect, addAfter, cut, remove, c
         <span>Command</span>
         <input
           class="mono"
+          maxlength="2000"
           placeholder=${options.check || "The task's check command"}
           value=${node.command ?? ""}
           onInput=${(event) => patch({ command: event.target.value })}
@@ -577,19 +620,11 @@ export function Inspector({ node, flow, patch, connect, addAfter, cut, remove, c
       </label>
     `}
     ${has("effort") && html`
-      <label class="field" ...${tip("effort")}>
+      <div class="field step-thinking">
         <span>Thinking</span>
-        <select
-          value=${node.effort ?? ""}
-          onChange=${(event) => patch({ effort: event.target.value || undefined })}
-        >
-          <option value="">As the task is set</option>
-          <option value="low">Quick</option>
-          <option value="medium">Balanced</option>
-          <option value="high">Deep</option>
-          <option value="max">Maximum</option>
-        </select>
-      </label>
+        <${ReasoningMenu} slug=${node.model ?? main} value=${node.effort} inherit=${true}
+          onPick=${effort => patch({ effort })} />
+      </div>
     `}
     ${(has("helper") || has("partner")) && html`
       <details class="step" open=${Boolean(node.helper || node.partner)}>

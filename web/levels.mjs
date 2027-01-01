@@ -24,3 +24,14 @@ export const ACCESS = {
   },
 };
 export const EFFORTS = { low: "Quick", medium: "Balanced", high: "Deep", max: "Maximum" };
+
+const OFFERED = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** The lowest effort level the model offers at or above the wanted one, else its highest. */
+export function pickEffort(wanted = "high", offered = []) {
+  if (!offered.length || offered.includes(wanted)) return offered.length ? wanted : undefined;
+  const steps = OFFERED.filter((step) => offered.includes(step));
+  return (
+    steps.find((step) => OFFERED.indexOf(step) >= OFFERED.indexOf(wanted)) ?? steps.at(-1) ?? offered.at(-1)
+  );
+}

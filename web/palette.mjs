@@ -143,9 +143,10 @@ export function Palette({ run }) {
     entry?.act();
   };
   const onKeyDown = (event) => {
+    if (event.isComposing) return;
     const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (move && found.length) setAt((at + move + found.length) % found.length);
-    else if (event.key === "Enter") act(found[at]);
+    else if (event.key === "Enter" && found[at]) act(found[at]);
     else return;
     event.preventDefault();
   };

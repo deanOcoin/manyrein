@@ -95,7 +95,7 @@ function openWindow() {
             color: "#00000000",
             symbolColor: nativeTheme.shouldUseDarkColors ? "#e7e9ea" : "#1b1e20",
           },
-          backgroundColor: nativeTheme.shouldUseDarkColors ? "#101214" : "#f3f3ef",
+          backgroundColor: nativeTheme.shouldUseDarkColors ? "#11141f" : "#f8f9fc",
         }),
     webPreferences: {
       preload: path.join(import.meta.dirname, "preload.cjs"),

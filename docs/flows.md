@@ -55,6 +55,22 @@ A model ID belongs to a provider. Two providers with identically named models ca
 prices, context windows or tools. Check each provider before sending it a shared conversation.
 Native ChatGPT plan requests go directly through the engine, outside gateway metering and masking.
 
+## Choose a reasoning level
+
+Open the planet next to the model controls. Point to a level or use the arrow keys to preview
+**Quick**, **Balanced**, **Deep** or **Maximum**. Press Enter to choose it or Escape to leave the
+selection alone. A label such as **Uses extra high** shows the closest supported setting for the
+displayed model. The same preference can map to a different level on another provider. If a model
+offers no levels, the provider controls reasoning.
+
+![Previewing Maximum with an OpenAI model](images/reasoning.png)
+
+To give a model step its own level, select the step in Graph and choose its reasoning setting.
+Select **As the task is set** to inherit the default again. If every model step has its own
+setting, **By step** lists them. Race participants inherit the task preference.
+
+![A Claude model with Deep selected in the light theme](images/reasoning-light.png)
+
 ## The two views
 
 **Simple | Graph** at the top switches between two views of the same thing. Your request, the models
@@ -73,6 +89,10 @@ everything, and it is the preset again.
 
 ![A preset as a graph](images/flow-light.png)
 
+You can scroll over the entire workflow menu, including its headings and margins. Type part of a
+name from the beginning to jump to an option. When the graph is large, use **Show all** for an
+overview, then select a step to bring it back to a readable size.
+
 ## While it runs
 
 Tasks have the same switch, between **Chat** and **Graph**. Each step lights up with its time and cost,
@@ -86,6 +106,8 @@ Afterward, **Read the answer** opens chat and **Edit workflow** returns to the e
 requests have graphs, use the request history menu to review one.
 
 ![A workflow running with two providers](images/workflow-run.png)
+
+![Finished steps and the final review from a simulated run](images/workflow-result.png)
 
 ## When a model reaches its output limit
 

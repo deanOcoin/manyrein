@@ -42,6 +42,7 @@ import {
   render,
   tip,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "./ui.mjs";
@@ -117,14 +118,17 @@ function App() {
   useStore();
   const [panel, setPanel] = useState(innerWidth > 1240);
   const [narrowMenu, setNarrowMenu] = useState(false); // sidebar on top of the page, on narrow screens
+  useLayoutEffect(() => setNarrowMenu(false), [state.page, state.taskId, state.palette, state.view, state.graphOf]);
   const [sidebar, setSidebar] = useState(localStorage.getItem("sidebar") !== "off");
   const [wide, setWide] = useState(false); // a wider panel, for example to show the browser
   useEffect(() => {
     // Open the panel by default only if there is room for it beside the conversation.
     const roomy = matchMedia("(min-width: 1101px)");
     const adapt = () => setPanel(roomy.matches);
+    const compact = matchMedia("(max-width: 860px)");
+    const resetDrawer = () => setNarrowMenu(false);
     const flipSidebar = () =>
-      innerWidth <= 720
+      compact.matches
         ? setNarrowMenu((on) => !on)
         : setSidebar((on) => (localStorage.setItem("sidebar", on ? "off" : "on"), !on));
     const flipPanel = () => setPanel((on) => !on);
@@ -134,12 +138,14 @@ function App() {
     };
     document.addEventListener("keydown",escape);
     roomy.addEventListener("change", adapt);
+    compact.addEventListener("change", resetDrawer);
     document.addEventListener("flip-sidebar", flipSidebar);
     document.addEventListener("flip-panel", flipPanel);
     document.addEventListener("widen-panel", flipWidth);
     return () => (
       document.removeEventListener("keydown",escape),
       roomy.removeEventListener("change", adapt),
+      compact.removeEventListener("change", resetDrawer),
       document.removeEventListener("flip-sidebar", flipSidebar),
       document.removeEventListener("flip-panel", flipPanel),
       document.removeEventListener("widen-panel", flipWidth)
@@ -180,7 +186,7 @@ function App() {
     >
       ${narrowMenu && html`<button class="nav-shade" aria-label="Close sidebar" type="button" onClick=${()=>setNarrowMenu(false)}></button>`}
       <${Sidebar} close=${() => setNarrowMenu(false)} />
-      <main class="main" data-page=${state.page}>
+      <main class="main" inert=${narrowMenu} data-page=${state.page}>
         ${!state.connected && html`
           <div class="offline" role="status">
             ${desktop ? "The app's engine room is starting again. This takes a moment." : "The app's server is not running. Start it again and this page reconnects by itself."}
@@ -335,7 +341,7 @@ function Sidebar({ close }) {
   return html`
     <nav class="sidebar" aria-label="Main">
       <div class="brand">
-        <span class="brand-mark"><${Logo} /></span>
+        <span class="brand-mark"><img src="/icon.svg" width="34" height="34" alt=""/></span>
         <span class="brand-name">${NAME}</span>
         <span class="push row" style=${{ gap: "2px" }}>
           <${IconButton} icon="search" tipKey="palette" onClick=${() => run("palette")} />
@@ -379,13 +385,6 @@ function Sidebar({ close }) {
   `;
 }
 
-const Logo = () =>
-  html`
-    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" stroke-width="2.2">
-      <path d="M8 3.5h8a4.500 4.500 0 0 1 0 9H8a4 4 0 0 0 0 8h9" />
-    </svg>
-  `;
-
 /** -> the mode to select. The graph that a task was started with may have been deleted since. */
 function modeNow(id) {
   if (id === "flow:hardening") return "fix"; // until version 1.0 there were two of the same
@@ -398,18 +397,20 @@ async function changeTask({ id }, patch) {
   const put = (values) =>
     set({ tasks: state.tasks.map((task) => (task.id === id ? { ...task, ...values } : task)) });
   const task = taskNow(id);
+  if (!task) return;
   const before = Object.fromEntries(Object.keys(patch).map((key) => [key, task[key]]));
   put(patch);
   try {
     await api("updateTask", { taskId: id, patch });
   } catch (error) {
-    put(before);
+    const now = taskNow(id);
+    if (now) put(Object.fromEntries(Object.entries(before).filter(([key])=>now[key]===patch[key])));
     toast(error.message, "bad");
   }
 }
 
 function TaskView({ task, panel, togglePanel }) {
-  const [text, setText] = useDraft(task.id);
+  const [text, setText] = useDraft(task.id, "", task.id);
   const change = (patch) => changeTask(task, patch);
   const options = { ...task, mode: modeNow(task.mode) };
   const work = useWork(options, change);
@@ -420,6 +421,7 @@ function TaskView({ task, panel, togglePanel }) {
   const run = lastRun?.status==="running" ? lastRun : runs[state.graphRun] ?? lastRun;
   const lane = task.lanes.find((entry) => entry.key === state.laneKey);
   const [title, setTitle] = useState(task.title);
+  useEffect(()=>setTitle(task.title),[task.title]);
   useEffect(() => {
     // After an undo, put the request back into the input so it can be edited and sent again.
     if (state.refill?.taskId !== task.id) return;
@@ -456,8 +458,16 @@ function TaskView({ task, panel, togglePanel }) {
           ...${tip("taskName")}
           value=${title}
           onInput=${(event) => setTitle(event.target.value)}
-          onBlur=${() => title.trim() && title !== task.title && change({ title: title.trim() })}
-          onKeyDown=${(event) => event.key === "Enter" && event.target.blur()}
+          onBlur=${(event) => {
+            const next=event.currentTarget.value.trim() || task.title;
+            setTitle(next);
+            if(next!==task.title) change({title:next});
+          }}
+          onKeyDown=${(event) => {
+            if(event.isComposing) return;
+            if(event.key==="Escape") event.currentTarget.value=task.title;
+            if(["Escape","Enter"].includes(event.key)) event.currentTarget.blur();
+          }}
         />
       `}
       <span class="push row">

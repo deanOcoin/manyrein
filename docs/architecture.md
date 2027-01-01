@@ -25,6 +25,12 @@ one summary collector. Provider handling follows the [Messages streaming format]
 [Messages request format](https://platform.claude.com/docs/en/api/messages/create) and
 [Gemini compatibility endpoint](https://ai.google.dev/gemini-api/docs/openai).
 
+The reasoning selector and gateway share the level mapping in `web/levels.mjs`. The client saves
+the requested level so a model change can use the new model’s capabilities. For Messages,
+Manyrein reads the [model catalog](https://platform.claude.com/docs/en/api/models/list) and uses
+[output_config.effort](https://platform.claude.com/docs/en/build-with-claude/effort) when available.
+The artwork comes from local WebP files. Previewing levels never sends a model request.
+
 | File | Job |
 |---|---|
 | `desktop/main.mjs`, `browse.mjs`, `build.mjs` | The Mac app: window, menus, the models' browser, packaging. The server runs in its own process |

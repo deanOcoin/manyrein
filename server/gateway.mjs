@@ -417,6 +417,7 @@ async function answerPart(ctx, { body, threadId, send, signal, joined, compatibl
     );
     if (flags.has("stream_options")) delete request.payload.stream_options;
     if (flags.has("reasoning_effort")) delete request.payload.reasoning_effort;
+    if (flags.has("output_config")) delete request.payload.output_config;
     if (flags.has("max_completion_tokens")) {
       request.payload.max_completion_tokens = request.payload.max_tokens;
       delete request.payload.max_tokens;
@@ -498,6 +499,7 @@ async function answerPart(ctx, { body, threadId, send, signal, joined, compatibl
         ) {
           const payload = request.payload;
           const adjust = [
+            [payload.output_config?.effort && /output_config|\beffort\b/i.test(said), "output_config"],
             [payload.stream_options && /stream_options/i.test(said), "stream_options"],
             [payload.reasoning_effort && /reasoning_effort/i.test(said), "reasoning_effort"],
             [
