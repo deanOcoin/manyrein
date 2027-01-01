@@ -1,5 +1,5 @@
 // The command palette. Finds tasks, pages, modes, tools, models and commands.
-import { profile } from "./workflow-library.mjs";
+import { profile, workflowTerms } from "./workflow-library.mjs";
 import { suggestions } from "./choices.mjs";
 import { keys } from "./native.mjs";
 import { attempt, openTask, set, state, taskNow } from "./store.mjs";
@@ -82,7 +82,7 @@ function entries(run) {
         kind: "Work like this",
         icon: mode.flow ? "graph" : "steps",
         title: mode.name,
-        words: `${profile(mode).words} flow graph`,
+        workflowIndex: `${profile(mode).index} flow graph`,
         note: mode.tagline || mode.group,
         act: start({ mode: mode.id }),
       })),
@@ -124,9 +124,15 @@ export function Palette({ run }) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const found = useMemo(() => {
     if (!words.length) return all.filter((entry) => FIRST.includes(entry.kind)).slice(0, 24);
+    const terms = workflowTerms(query);
     return all
       .map((entry) => [
-        Math.max(fit(entry.title, words) * 2, fit(`${entry.title} ${entry.words ?? ""}`, words)),
+        Math.max(
+          fit(entry.title, words) * 2,
+          entry.workflowIndex && terms.length
+            ? fit(entry.workflowIndex, terms)
+            : fit(`${entry.title} ${entry.words ?? ""}`, words),
+        ),
         entry,
       ])
       .filter(([points]) => points > 0)

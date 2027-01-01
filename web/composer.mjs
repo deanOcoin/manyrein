@@ -101,7 +101,7 @@ function missingFor(options, mode, task) {
 }
 
 /** `task` is undefined on the start screen. `runs`: the button starts work and says so. */
-export function Composer({ task, work, options, change, text, setText, runs = !task }) {
+export function Composer({ task, work, options, change, text, setText, position, runs = !task }) {
   const [images, setImages] = useDraft(`pictures of ${task?.id ?? "a new task"}`, NONE, task?.id);
   const draftId = task?.id ?? "new";
   const busy = submitting.has(draftId);
@@ -112,7 +112,25 @@ export function Composer({ task, work, options, change, text, setText, runs = !t
   const blocked = missingFor(options, mode, task);
 
   // Before the page is shown: later it could take the cursor from someone who has clicked elsewhere.
-  useLayoutEffect(() => input.current.focus({preventScroll:true}), [task?.id]);
+  useLayoutEffect(() => {
+    const field = input.current;
+    field.focus({ preventScroll: true });
+    if (!position) return;
+    const saved = position.current;
+    if (saved?.value === field.value) {
+      field.setSelectionRange(saved.start, saved.end, saved.direction);
+      field.scrollTop = saved.scroll;
+    }
+    return () => {
+      position.current = {
+        value: field.value,
+        start: field.selectionStart,
+        end: field.selectionEnd,
+        direction: field.selectionDirection,
+        scroll: field.scrollTop,
+      };
+    };
+  }, [task?.id, position]);
   useLayoutEffect(() => {
     const el=input.current;
     const top=el.scrollTop;
@@ -363,7 +381,7 @@ export function Composer({ task, work, options, change, text, setText, runs = !t
     <${Hint}
       task=${task}
       options=${options}
-      blocked=${running ? undefined : isEmpty ? "Say what should be done, then press Run." : blocked}
+      blocked=${running ? undefined : isEmpty && !text.trim() && !images.length ? "Say what should be done, then press Run." : blocked}
       runs=${runs && !running}
       change=${change}
     />

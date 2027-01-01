@@ -62,7 +62,7 @@ export function profile(mode) {
   ]
     .filter(Boolean)
     .join(" ");
-  const result = { labels, icon, words, index: normalize(words) };
+  const result = { labels, icon, index: normalize(words) };
   details.set(mode, result);
   return result;
 }
@@ -75,8 +75,10 @@ const normalize = (value) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
+export const workflowTerms = (query) => normalize(query).split(" ").filter(Boolean);
+
 export function matching(query, filter = "All") {
-  const terms = normalize(query).split(" ").filter(Boolean);
+  const terms = workflowTerms(query);
   return (mode) =>
     (filter === "All" || category(mode) === filter) &&
     terms.every((term) => profile(mode).index.includes(term));

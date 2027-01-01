@@ -103,11 +103,21 @@ const merged = (options, draft) => {
   return { ...next, models: fillRoles(next.mode, next.models) };
 };
 
+function backToDraft(event) {
+  const page = event.currentTarget.closest(".page");
+  page.querySelector(".composer textarea")?.focus({ preventScroll: true });
+  page.scrollTop = 0;
+}
+
 export function StartPage() {
   const [given, setOptions] = useState(() => merged(startOptions(), state.draft));
   const options = withMode(given);
   keepOptions(options);
   const [text, setText] = useDraft("new");
+  const hasText = Boolean(text.trim());
+  // Simple and Graph replace each other's DOM, but they share one draft.
+  const position = useRef();
+  const browsing = useRef();
   const [info, setInfo] = useState();
   const change = (patch) => setOptions((now) => changed(now, patch));
   useEffect(() => {
@@ -144,7 +154,7 @@ export function StartPage() {
   const isGraph = state.view === "graph";
   const ready = state.account || state.hosts.some((host) => host.usable);
   const where = html`<${Where} options=${options} change=${change} info=${info} />`;
-  const composer = html`<${Composer} work=${work} options=${options} change=${change} text=${text} setText=${setText} />`;
+  const composer = html`<${Composer} work=${work} options=${options} change=${change} text=${text} setText=${setText} position=${position} />`;
   return html`
     <div class=${`work ${isGraph ? "as-graph" : ""}`}>
       <header class="topbar">
@@ -183,17 +193,20 @@ export function StartPage() {
             ${!ready && html`<${FirstKey} />`} ${where}
             <div>${composer}</div>
             ${work.isOwn && html`<${OwnVersion} work=${work} options=${options} change=${change} />`}
-            <${WorkflowLibrary} options=${options} change=${change}
+            <${WorkflowLibrary} options=${options} change=${change} browsing=${browsing}
               modes=${state.modes} flows=${state.flows} world=${state.world} />
             <section class="row wrap starters">
-              <span class="muted small">Try a prompt</span>
+              <span class="muted small">${hasText ? "Add to request" : "Try a prompt"}</span>
               ${(options.engagementId ? SECURITY_STARTERS : STARTERS).map(([name, prompt]) => html`
                 <button
                   type="button"
                   key=${name}
                   class="button"
-                  onClick=${() => setText(prompt)}
-                  ...${tip("starter")}
+                  onClick=${(event) => {
+                    setText((current) => (current.trim() ? current + "\n\n" + prompt : prompt));
+                    backToDraft(event);
+                  }}
+                  ...${hasText ? customTip("Add to request", prompt) : tip("starter")}
                 >${name}</button>
               `)}
             </section>
@@ -210,9 +223,9 @@ const symbols = {solo:"bolt", lead:"layers", loop:"refresh", relay:"graph", test
 const WorkflowLibrary = memo(Ways, (a,b) =>
   a.options === b.options && a.world === b.world && a.modes === b.modes && a.flows === b.flows);
 
-function Ways({ options, change }) {
-  const [filter,setFilter]=useState("All");
-  const [query,search]=useState("");
+function Ways({ options, change, browsing }) {
+  const [filter, setFilter] = useState(browsing.current?.filter ?? "All");
+  const [query, search] = useState(browsing.current?.query ?? "");
   const [building,build]=useState(false);
   // Some choices need more room above, for a check command or the user's changes. The page then
   // scrolls by as much, so that the card stays under the pointer.
@@ -235,6 +248,15 @@ function Ways({ options, change }) {
   };
   const all = groupsFor(options).flatMap(([,modes])=>modes);
   const list = all.filter(matching(query, filter));
+  // Keep the search on a round trip through Graph. A selection made in Graph or
+  // Find anything can fall outside that search. Reveal it when that happens.
+  useLayoutEffect(() => {
+    if (browsing.current?.mode !== options.mode && !list.some((mode) => mode.id === options.mode)) {
+      setFilter("All");
+      search("");
+    }
+    browsing.current = { mode: options.mode, filter, query };
+  }, [options.mode, filter, query]);
   const grouped = Map.groupBy(list, section);
   const filters = useRef();
   // A filter change deep in the library should show its first result.
@@ -244,11 +266,6 @@ function Ways({ options, change }) {
     const header = bar.previousElementSibling;
     const offset = header.getBoundingClientRect().top - page.getBoundingClientRect().top;
     if (offset < 0) page.scrollTop += offset - 12;
-  };
-  const backToDraft = () => {
-    const page = filters.current.closest(".page");
-    page.querySelector(".composer textarea")?.focus({preventScroll:true});
-    page.scrollTop = 0;
   };
   return html`
     <section class="stack library">

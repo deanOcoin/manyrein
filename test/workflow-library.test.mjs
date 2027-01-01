@@ -160,3 +160,77 @@ test(
     await verify();
   },
 );
+
+test("A starter adds to a draft and brings the request back into view", live, async (t) => {
+  const { run, click, type, verify } = await setup(t, true);
+  await click(text);
+  await type("Keep the interface unchanged.");
+  await click(".starters button", "Write missing tests");
+  const draft = await run(`document.querySelector("${text}").value`);
+  assert.match(draft, /^Keep the interface unchanged\.\n\nFind the most important/);
+  assert.ok(await run(`document.activeElement.matches("${text}")`));
+  assert.ok(await run('document.querySelector(".page.start").scrollTop === 0'));
+  await verify();
+});
+
+test("Previewing a graph preserves the library search and category in Simple", live, async (t) => {
+  const { run, click, type, verify } = await setup(t);
+  await click(tabs, "Research");
+  await click(search);
+  await type("prioritize allocate");
+  await until(() => run('document.querySelectorAll(".library .choice[data-mode]").length===1'));
+  await click(card(agenda));
+  await click(".choice-actions button", "View graph");
+  await click(".switch-view button", "Simple");
+  assert.equal(await run(`document.querySelector("${search}").value`), "prioritize allocate");
+  assert.equal(await run(`document.querySelector('${tabs}[aria-pressed=true]').textContent`), "Research");
+  assert.ok(await run(`document.querySelector('${card(agenda)}[aria-pressed=true]') !== null`));
+
+  // Choosing a different workflow in Graph should not leave the new selection hidden.
+  await click(".switch-view button", "Graph");
+  await click(".topbar .menu-button");
+  await click(menu + " .option", "Solo");
+  await click(".switch-view button", "Simple");
+  assert.ok(
+    await run('document.querySelector(".library .choice[aria-pressed=true]")?.dataset.mode==="solo"'),
+  );
+  await verify();
+});
+
+test("Switching between Simple and Graph keeps the editing position in a request", live, async (t) => {
+  const { run, click, type, verify } = await setup(t);
+  await click(text);
+  await type("Change these words in the request.");
+  await run(`document.querySelector("${text}").setSelectionRange(7, 18, 'backward')`);
+  const selection = () =>
+    run(`(() => {
+    const input = document.querySelector("${text}");
+    return [input.selectionStart, input.selectionEnd, input.selectionDirection];
+  })()`);
+  const expected = [7, 18, "backward"];
+  assert.deepEqual(await selection(), expected);
+  await click(".switch-view button", "Graph");
+  assert.deepEqual(await selection(), expected);
+  await click(".switch-view button", "Simple");
+  assert.deepEqual(await selection(), expected);
+  await verify();
+});
+
+test("Find anything matches library terms and reveals a selection hidden by old filters", live, async (t) => {
+  const { run, click, type, key, verify } = await setup(t);
+  await click(tabs, "Coding");
+  await click(search);
+  await type("feature from a brief");
+  await click(".brand .icon-button");
+  await click(".palette input");
+  await type("PRÍORITIZE allocate documentation");
+  const result = () => run('document.querySelector(".palette-list [aria-selected=true]")?.textContent');
+  await until(() => run('document.querySelector(".palette input").value.includes("allocate")'));
+  assert.ok((await result())?.includes("Prioritize research"));
+  await key("Enter");
+  await until(() =>
+    run('document.querySelector(".current-flow").textContent.includes("Prioritize research")'),
+  );
+  assert.ok(await run(`document.querySelector('${card(agenda)}[aria-pressed=true]') !== null`));
+  await verify();
+});
