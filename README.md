@@ -5,251 +5,273 @@
 <h1 align="center">Manyrein</h1>
 
 <p align="center">
-  Run the Codex agent engine with any model on Windows or macOS.<br>
-  Give each model a copy of your project, chain them in a graph,<br>
-  and see which of their test results really hold up.
+  Run the Codex agent engine with models from different providers.<br>
+  Have one plan the change, another write it and a third run the tests.
 </p>
 
 <table align="center">
   <tr>
-    <th align="center" width="360">Windows · x64</th>
-    <th align="center" width="360">macOS · Apple silicon</th>
+    <th width="370">Mac · Apple silicon</th>
+    <th width="370">Windows · x64</th>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip"><strong>Download 1.4.0 (.zip)</strong></a><br>
-      <a href="https://github.com/deanOcoin/manyrein/tree/windows">Windows branch</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows">Release notes</a>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.1/Manyrein-1.4.1-mac-arm64.zip"><strong>Download Mac 1.4.1 (.zip)</strong></a><br>
+      <a href="#mac-app">Install</a> ·
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1">Release notes</a> ·
+      <a href="https://github.com/deanOcoin/manyrein/tree/main">main</a>
     </td>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.0/Manyrein-1.4.0-mac-arm64.zip"><strong>Download 1.4.0 (.zip)</strong></a><br>
-      <a href="https://github.com/deanOcoin/manyrein/tree/main">macOS branch</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0">Release notes</a>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip"><strong>Download Windows 1.4.0 (.zip)</strong></a><br>
+      <a href="#windows-app">Install</a> ·
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows">Release notes</a> ·
+      <a href="https://github.com/deanOcoin/manyrein/tree/windows">windows branch</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="#install">Install</a> ·
+  <a href="#which-version-do-i-need">Compare versions</a> ·
   <a href="#first-steps">First steps</a> ·
-  <a href="docs/flows.md">Presets and graphs</a> ·
-  <a href="docs/workflow-library.md">100 workflow examples</a> ·
-  <a href="docs/tools.md">Tools</a> ·
-  <a href="docs/security-work.md">Security work</a> ·
-  <a href="docs/architecture.md">How it is built</a>
+  <a href="docs/workflow-library.md">100 Mac examples</a> ·
+  <a href="#build-a-workflow-on-mac">Build a graph</a> ·
+  <a href="#a-look-around">Screenshots</a> ·
+  <a href="#development">Development</a>
 </p>
 
-![A documentation review across two model providers, with time, cost and the final answer](docs/images/workflow-result.png)
+![Manyrein 1.4.1 for Mac in Simple, with a request to check the README against the quick start](docs/images/start.png)
 
-## Why
+## Which version do I need?
 
-I wanted Codex's agent loop and sandbox with whatever model fits the job: Claude for one step, a cheap
-DeepSeek for the next, a security-tuned model for a pentest, or something local through Ollama. So
-Manyrein puts a small gateway between the unmodified [Codex](https://github.com/openai/codex) engine
-and 23 built-in model hosts, with support for custom endpoints. You use your own API keys and pay the hosts
-directly.
+**Mac and Windows ship separately.** This branch (`main`) builds the Mac app. The
+[Windows branch](https://github.com/deanOcoin/manyrein/tree/windows) has its own source, tests,
+[workflow guide](https://github.com/deanOcoin/manyrein/blob/windows/docs/flows.md) and
+[install instructions](https://github.com/deanOcoin/manyrein/tree/windows#windows-app).
+Choose the ZIP for your computer, even when GitHub marks the other one **Latest**.
 
-## What it does
+| | Mac | Windows |
+|---|---|---|
+| Current release | [1.4.1](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1) · Jan 1, 2027 | [1.4.0](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows) · Dec 30, 2026 |
+| Desktop build | Apple silicon · macOS 13 or later | x64 · tested on Windows 10 Home 21H2 |
+| Built-in workflows | [117 presets](docs/flows.md), including 100 editable examples | [12 presets](https://github.com/deanOcoin/manyrein/blob/windows/docs/flows.md) |
+| Model hosts | 23 built in | 21 built in |
+| Custom endpoints | Chat Completions, Responses, Messages | Chat Completions, Responses |
+| Tools | [116 in 16 packs](docs/tools.md) | [77 in 13 packs](https://github.com/deanOcoin/manyrein/blob/windows/docs/tools.md) |
+| Optional Linux | [Apple container on macOS 26](docs/tools.md#linux-inside-the-app) | [Offline Alpine with QEMU](https://github.com/deanOcoin/manyrein/blob/windows/docs/tools.md#linux-inside-the-app) |
 
-The Mac app has 117 presets and 116 tools. The [Windows app](https://github.com/deanOcoin/manyrein/tree/windows#windows-app)
-has 12 presets and 77 tools, including desktop control and its own Linux machine. The pictures below
-show the Mac app with example projects and simulated providers.
+Both apps have Simple and Graph views, editable workflows, Race, file diffs, Undo and desktop control.
+Windows 1.4.0 added **Plan against threats**, an offline design review you can use without a model.
+The larger workflow library, interactive reasoning scenes and the fixes below are on Mac.
 
-**Checks claims against the command log.** If a model writes "all tests pass", the app looks for a
-test run after the last file change and labels the claim as backed up, out of date, not true or without
-proof. In security work, a finding needs a quote that a command really printed. If it comes with a
-proof command, the app runs the attack three times and the normal request once, and compares the output.
+### What changed in Mac 1.4.1
 
-**Reasoning by model and step.** Preview a planet or galaxy for each level, from Quick to Maximum.
-Choose a default for the task or set a different level on a particular step. The
-[reasoning guide](docs/flows.md#choose-a-reasoning-level) shows how to check which level each model supports.
+- Switching between Simple and Graph keeps your search and text selection. Choosing an example
+  preserves a request you have already started.
+- Rapid Undo and Redo now save in order. Large workflows with multilingual text save correctly.
+  A late import preview can no longer close the next one.
+- Stop or archive during a manual summary and your queued messages stay put. Once a summary
+  finishes normally, the next message goes out once.
+- Manyrein keeps the end of an answer when a provider sends it only in the final update.
+  A partial reply can still show a failure. Missing usage is estimated.
 
-**Multi-model workflows as cards or as a graph.** The [Mac workflow library](docs/workflow-library.md)
-adds 100 editable examples to the 17 original presets. Search by goal or step, preview the example
-and adapt it to your project. One switch turns the preset you picked into its graph and back. Steps
-can be models, shell checks, loops over a list, races between models in separate copies of the folder,
-decisions, direct tool calls, or questions to you. Change a graph and the card view shows the closest
-preset with your changes listed. While it runs, each step lights up with its time and cost. The graph
-stays at 60 fps with 60 steps on screen, and setups export as small `.manyrein` files.
-
-**Kali without Docker.** On macOS 26, the app downloads Apple's `container` engine into its own folder
-and runs Kali, Ubuntu, Debian, Alpine, Fedora, Parrot or REMnux as lightweight VMs. Every task gets a
-fresh copy that sees only the project folder. What it can reach on the network is set from outside the VM.
-
-**Pentest scopes in the sandbox.** You list the targets you are authorized to test. Everything else is
-blocked by the sandbox, including for tools that ignore proxy settings, and a button tests the block
-before you start. Findings get CVSS 4.0 scores, and reports export as Markdown or SARIF.
-
-**Browser and desktop control.** Models get a page or window as a numbered outline, which works without
-image input and costs a fraction of a screenshot. You approve each program first.
-**Ctrl+Shift+F12** on Windows or **Cmd+Shift+Esc** on a Mac stops the model.
-
-**Spending caps per task.** You see the estimated price before a step and the real one after it. When a
-task gets close to its cap, it pauses, asks, and continues from there.
-
-**Undo.** Each request starts with a checkpoint of the files and the conversation. Undo skips files you
-edited yourself in the meantime and offers them separately.
-
-## A look around
-
-| | |
-|---|---|
-| ![Reasoning menu](docs/images/reasoning.png) **Reasoning** previews for each model family | ![A finished task](docs/images/task.png) **A task**: what the model did, the change, and the proof that the tests pass |
-| ![A preset as a graph, in dark mode](docs/images/flow-dark.png) **Graph**: who does what, in which order, and what happens when something fails | ![The Tools page](docs/images/tools.png) **Tools**: 116 in 16 packs. "Check all" runs them on a sample project |
-| ![Findings](docs/images/security.png) **Security work**: findings with replayed proof, a site map, coverage, checklists and reports | ![The activity log](docs/images/activity.png) **Activity**: every command, file change, tool call and approval, in a hash-chained log |
-| ![Models and keys](docs/images/models.png) **Models** from connected providers, with prices where available | ![Appearance preferences](docs/images/settings.png) **Settings** with System, Light and Dark previews |
+[Full changelog](CHANGELOG.md) · [Mac release notes and checksum](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1)
 
 ## Install
 
-### Windows app
-
-1. Install [Git for Windows](https://git-scm.com/downloads/win) if you do not have it yet.
-2. Download [`Manyrein-1.4.0-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip).
-   Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
-3. The first start downloads the Codex engine (167 MB) and checks it. If **Set up sandbox** appears,
-   click it before the first task. Windows asks for an administrator. It can ask again when
-   the sandbox changes its network rules.
-
-The app is unsigned. Run this in PowerShell and compare the result with the SHA-256 in the
-[Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows).
-
-```powershell
-Get-FileHash "$HOME\Downloads\Manyrein-1.4.0-windows-x64.zip"
-```
-
-Under **Tools**, open **Your computer** to use other programs or **Linux machines** to set up Alpine.
-Windows has [its own shortcuts](https://github.com/deanOcoin/manyrein/blob/windows/docs/tools.md#your-computer).
-In **Security work** you can enter your findings by hand, score them and save a Markdown or SARIF
-report. Windows leaves out engagements, scanners, proof replay and key recovery.
-
 ### Mac app
 
-1. Download [`Manyrein-1.4.0-mac-arm64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.4.0/Manyrein-1.4.0-mac-arm64.zip)
-   for a Mac with an Apple chip, unpack it, and move Manyrein to your Applications folder.
-2. Open it. The app is not notarized by Apple, so macOS blocks it the first time. Go to
-   **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
-
-To check the download, compare the result of this command with the SHA-256 in the
-[Mac release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0).
+1. Install Git if needed with `xcode-select --install`. Download
+   [Manyrein-1.4.1-mac-arm64.zip](https://github.com/deanOcoin/manyrein/releases/download/v1.4.1/Manyrein-1.4.1-mac-arm64.zip).
+2. Check the ZIP against the SHA-256 in the [release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1).
+3. Quit Manyrein, unzip the download and move **Manyrein.app** to **Applications**. When upgrading,
+   replace the old app. Tasks, saved workflows, settings and keys live separately in `~/.manyrein`
+   by default. Keep that folder private.
+4. The public app is ad hoc signed and has no Apple notarization. If macOS blocks it and you have
+   verified the download, open **System Settings → Privacy & Security** and choose **Open Anyway**.
+   A fresh install downloads the Codex engine (about 140 MB) and checks its checksum.
 
 ```bash
-shasum -a 256 ~/Downloads/Manyrein-1.4.0-mac-arm64.zip
+shasum -a 256 ~/Downloads/Manyrein-1.4.1-mac-arm64.zip
 ```
 
-You also need git (`xcode-select --install`). On the first start, the app downloads the Codex engine
-(140 MB) from OpenAI's GitHub release and checks its checksum.
+### Windows app
+
+1. Install [Git for Windows](https://git-scm.com/downloads/win). Download
+   [Manyrein-1.4.0-windows-x64.zip](https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip).
+2. The ZIP contains an unsigned app. Compare its SHA-256 with the
+   [Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows).
+3. Choose **Extract All**, keep the folder together and open **Manyrein.exe**. The first start
+   downloads and verifies the engine (about 167 MB). If prompted, choose **Set up sandbox**.
+   Windows can ask for administrator approval when setting up the sandbox or changing its network rules.
+
+```powershell
+Get-FileHash "$HOME\Downloads\Manyrein-1.4.0-windows-x64.zip" -Algorithm SHA256
+```
+
+**Tools → Linux machines** can set up Alpine without WSL or Docker. Commands run offline in a copy
+of up to 30,000 files and 128 MB. [See which files are copied](https://github.com/deanOcoin/manyrein/blob/windows/docs/tools.md#linux-inside-the-app).
 
 ### In a browser
 
-These commands are for macOS. [On Windows, use the Windows branch.](https://github.com/deanOcoin/manyrein/tree/windows#in-a-browser)
-
-You need git and [Node.js](https://nodejs.org) 22.15 or newer.
+Install Git and [Node.js](https://nodejs.org) 22.15 or newer. The desktop app and browser share
+the local profile. For Windows, follow the [Windows source instructions](https://github.com/deanOcoin/manyrein/tree/windows#in-a-browser).
+On a Mac, run
 
 ```bash
-git clone https://github.com/deanOcoin/manyrein.git
+git clone --branch main https://github.com/deanOcoin/manyrein.git
 cd manyrein
 node start.mjs
 ```
 
-The browser and desktop app share the same data on your computer.
+## First steps
+
+1. In **Models and keys**, connect your provider or use a local server such as Ollama or LM Studio.
+   You pay hosted providers directly. A model needs tool support to edit files or run commands.
+2. Choose a project folder and try **Solo**. Ask for something you can check, such as
+   *Compare the two import examples in the README. Fix any difference and run the tests.*
+3. Review file access, the selected model and the spending cap, then press **Run**.
+4. Open **Changes** to read the diff. Hover over **Tests pass** to see the evidence.
+   Manyrein checks for a test run after the last edit. **Undo** offers to restore the
+   checkpoint and puts files you changed yourself aside for review.
+
+![The example project in Chat with one changed import, the diff and two successful test runs](docs/images/task.png)
+
+**Find anything** (⌘K on Mac, Ctrl+K on Windows) searches tasks, pages, tools and suggested models.
+Use **Models and keys** for the full catalog. Switch views with ⌘G or Ctrl+G.
+
+## Build a workflow on Mac
+
+Start from a card in **Simple** or choose **New workflow**. One model can run a whole example.
+To split up the work, assign a provider and model to each step. For a documentation review,
+let the planner read the files, give the builder edit access and have the reviewer check the result.
+
+| Pick a starting point | Assign the work |
+|---|---|
+| ![Research cards with Literature map selected](docs/images/library-research.png) | ![Plan, Build and Review assigned to models from Lumen and Atlas](docs/images/workflow-builder.png) |
+
+Browse [34 coding examples](docs/workflow-library.md#coding), [33 research examples](docs/workflow-library.md#research)
+and [33 defensive security examples](docs/workflow-library.md#security). Search by goal or step.
+**Use example** fills an empty draft. **View graph** shows where the workflow asks you a question,
+runs a check or takes a different path. Editing a preset saves your own version under **Yours**.
+
+| Trace a decision | Choose how much a model thinks |
+|---|---|
+| ![Feature from a brief branches after you choose the scope](docs/images/flow-light.png) | ![Reasoning choices for one step in Graph](docs/images/step-reasoning.png) |
+
+In **Graph**, select a connection to insert a step. Use **Set all models** or Shift-drag to
+update a group. A step can inherit the task's reasoning level or have its own. Manyrein shows
+the closest level the model supports. [Build a graph](docs/flows.md#build-a-workflow) ·
+[Share it as a .manyrein file](docs/flows.md#sharing-a-setup)
+
+### While it runs
+
+**Following** keeps the active step on screen. Pan to look around, select a step to read its
+output and choose **Follow live** to catch up. Afterward, **Read the answer** opens Chat.
+**Edit workflow** takes you back to the graph.
+
+| Follow the reviewer | Check the result |
+|---|---|
+| ![Two completed steps and one active review with times and costs](docs/images/workflow-run.png) | ![The reviewer's final answer and all three completed steps](docs/images/workflow-result.png) |
+
+If a provider reports an output limit, Manyrein asks for the next part with a smaller context.
+The saved transcript stays intact. Each request can cost money. A refusal, a context too small
+for the instructions or repeated cutoffs without progress can still end an attempt.
+[How continuation works](docs/flows.md#when-a-model-reaches-its-output-limit) ·
+[Archive or delete a task](docs/flows.md#archive-or-delete-a-task)
+
+## A look around
+
+### Mac 1.4.1
+
+These screenshots use a sample project, scripted providers and example prices. The documentation
+review changed the import in *Field notes* and ran `node --test` twice.
+
+| Dark | Light |
+|---|---|
+| ![Hovering over Maximum for a GPT model](docs/images/reasoning.png) | ![Deep selected for a Claude model](docs/images/reasoning-light.png) |
+
+Hover to change the view. Drag the artwork on Simple or use the arrow keys to look around.
+Press **0** to reset. Reduce Motion pauses the automatic camera movement.
+[Choose a reasoning level](docs/flows.md#choose-a-reasoning-level)
+
+<details>
+<summary>Models, tools, activity, spending and settings</summary>
+
+| | |
+|---|---|
+| ![Two connected providers in Models and keys](docs/images/models.png) **Models and keys** | ![Tool packs with controls for when to use them](docs/images/tools.png) **Tools** |
+| ![The edit and both test commands](docs/images/activity.png) **Activity** | ![Example costs by day and model](docs/images/spending.png) **Spending** |
+
+![Settings with System, Light and Dark themes](docs/images/settings.png)
+
+</details>
+
+### Windows 1.4.0
+
+The Windows gallery was captured on Windows 10 on December 30, 2026. The Tools page shows
+1.4.0. The completed run shows 1.3.0. [See the rest of the Windows gallery](https://github.com/deanOcoin/manyrein/tree/windows#a-look-around).
+
+| Tools · Windows 1.4.0 | Graph · Windows 1.3.0 |
+|---|---|
+| ![Tools on Windows with 77 tools available](docs/images/windows/tools.jpg) | ![A completed workflow in the Windows app](docs/images/windows/run-dark.jpg) |
+
+## How it works
+
+The app, local server, [Codex](https://github.com/openai/codex) engine and gateway run on your
+computer. The gateway translates requests, masks recognized secrets and records usage. Hosted
+models receive the requests you send them. Review the providers on every step that shares context.
+
+```mermaid
+flowchart LR
+    UI["Desktop or browser"] <--> Server["Local server"]
+    Server <--> Engine["Codex engine"]
+    Engine <--> Gateway["Local gateway"]
+    Gateway <--> Hosts["Local or hosted models"]
+    Engine <--> Plan["OpenAI via ChatGPT plan"]
+```
+
+[How it is built](docs/architecture.md) · [Mac tools](docs/tools.md) · [Security work](docs/security-work.md)
+
+## Safety
+
+- Review commands, permissions and changes before accepting them. Use tools only where you have
+  authorization. Some access levels turn off sandboxing.
+- Keep provider keys private. Secret masking can miss credentials. A signed-in ChatGPT plan sends
+  requests directly to OpenAI, outside gateway masking and spending caps.
+- Press **⌘.** to stop a Mac task. To stop desktop control, use **⌘⇧Esc** on Mac or
+  **Ctrl+Shift+F12** on Windows.
+
+## Limits
+
+- Spending can include estimates. Unpriced requests and plan usage may be missing from totals.
+- Checkpoints leave out ignored files and installed packages. Keep your own backups.
+- Providers differ in tool support, context size and reasoning levels. Check a model's capabilities
+  before assigning it a step that edits files or needs a long conversation.
+
+## Development
+
+[![Mac tests](https://github.com/deanOcoin/manyrein/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/deanOcoin/manyrein/actions/workflows/test.yml?query=branch%3Amain)
+[![Windows tests](https://github.com/deanOcoin/manyrein/actions/workflows/test.yml/badge.svg?branch=windows)](https://github.com/deanOcoin/manyrein/actions/workflows/test.yml?query=branch%3Awindows)
+[![Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-17705a)](LICENSE)
+
+Start the app once to install the engine or point `CODEX_ENGINE` at `codex-app-server`.
+The Mac job prepares the pinned engine, ripgrep, Google Chrome and clangd. The tests use
+scripted model hosts. Tests that call public services are opt-in.
+
+```bash
+npm test
+```
 
 ### Build the Mac app yourself
 
 ```bash
 npm ci --prefix desktop
-npm run build --prefix desktop -- --install
+npm run release --prefix desktop
 ```
 
-## Build a workflow on Mac
-
-Select **New workflow**, give each step a name and instructions, and choose the model and provider for
-that step. You can reorder steps and set file access before opening the canvas. In **Graph**, select
-a line to insert a step or use the step list to change several model assignments together.
-
-[See the workflow guide](docs/flows.md#build-a-workflow) for custom providers, run history, automatic
-continuation, and the difference between archiving and permanently deleting a task.
-
-| Build and reorder steps | Follow the run |
-|---|---|
-| ![Workflow builder](docs/images/workflow-builder.png) | ![Run monitor](docs/images/workflow-run.png) |
-
-## First steps
-
-1. **Add a key** under *Models and keys*. The easiest start is [NanoGPT](https://nano-gpt.com/api):
-   one prepaid balance for about 600 models, including web search and pictures. OpenRouter, OpenAI,
-   Audn.ai, Moonshot, DeepSeek, xAI, Mistral and others work too, and so do Ollama and LM Studio on
-   your own computer. Keys in your shell, such as `OPENROUTER_API_KEY`, are found by themselves.
-2. **Choose a folder** and write what should be done. Pick a model, or take one of the suggestions,
-   which are worked out from today's prices and scores.
-3. **Pick a way of working.** Solo is fine for most things. Try *Tests first* when it has to be right.
-   Switch to **Graph** at the top to see its steps, or to change them.
-4. **Press Run** and look at the panel on the right for the changes, the cost and the steps. Not what
-   you wanted? Press *Undo*.
-
-**Ctrl+K** on Windows or **Cmd+K** on a Mac finds every task, page, tool and model.
-The **?** at the top explains whatever you click.
-
-On a Mac, to see the security side without touching anyone's system, open *Security work*, start the *Practice
-target* and run the *Web app test* preset. With DeepSeek V4.1 Flash, that took 15 minutes and cost
-$0.18.
-
-## How it works
-
-```mermaid
-flowchart LR
-    UI["Desktop app or browser"] <--> Server["Local server"]
-    Server <--> Engine["Codex engine<br/>agent loop, sandbox"]
-    Engine --> Gateway["Gateway<br/>translates, meters,<br/>hides secrets"]
-    Gateway --> Hosts["Any model host"]
-    Server --> Tools["Tools, browser,<br/>Linux machines"]
-```
-
-Everything runs on your computer. The engine works in a sandbox and speaks only OpenAI's own API, so
-a small gateway translates for every other host. All model traffic passes through it, which is why
-budgets, cost tracking and secret masking work the same for every model.
-
-The server and the interface are plain JavaScript without dependencies or a build step. Read more in
-[How it is built](docs/architecture.md).
-
-## Safety
-
-- Commands run in the operating system's sandbox. By default they can change only the project folder
-  and have no internet access.
-- Passwords and keys that the app recognizes become placeholders before text leaves your computer.
-- Keys are stored in one local file that only you can read, and go only to their own host.
-- Two access levels switch the sandbox off. They are never remembered, and everything still lands in
-  the activity log.
-
-Still read the diff before you ship it, and use the security tools only on systems you own or are
-allowed to test.
-
-## Limits
-
-- Tested on macOS 26 with an Apple chip and Windows 10 Home 21H2 (19044.2130) on an Intel Core i7-12700K.
-  On Windows, Linux commands run offline, in a copy of up to 30,000 files and 128 MB. On a Mac,
-  the built-in Linux engine needs macOS 26.
-- With a ChatGPT plan, traffic goes straight from the engine to OpenAI. The budget cap, secret
-  masking and a few other features do not apply there.
-- Checkpoints leave out what `.gitignore` lists and installed packages.
-- A key that your shell profile exports is visible to every program you start from a terminal. It is
-  safer to save it in the app and remove it there.
-
-## Development
-
-[![Tests](https://github.com/deanOcoin/manyrein/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/deanOcoin/manyrein/actions/workflows/test.yml?query=branch%3Amain)
-[![Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-17705a)](LICENSE)
-
-```bash
-npm test          # drives the real engine against scripted model hosts, costs nothing
-npm run format
-```
-
-Start the app once to install the engine or set `CODEX_ENGINE` to your copy of `codex-app-server`.
-Browser tests need Google Chrome. The C rename test also needs clangd. The macOS job on GitHub
-prepares these dependencies and uses the same engine download and checksum as the app.
-Tests that contact public services stay off by default.
-Some measure time, so run them on a computer that is not busy. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a tool or
-a host.
+The ZIP lands in `desktop/out`. For Windows, use the
+[Windows build instructions](https://github.com/deanOcoin/manyrein/tree/windows#build-the-app-yourself).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for adding a tool or a model host.
 
 ## Credits and licence
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.1 (2027-01-01)
+
+- Keep the last part of streamed answers when it arrives in a provider's final update.
+  Show a failed request even if part of the answer arrived. Estimate missing usage and
+  check the costs a provider sends.
+- Keep queued messages when a manual summary is stopped or the task is archived.
+  Wait for archived tasks to stop before restoring the folder. Recover from failed saves
+  without phantom tasks, lost transcript entries or a task that stays busy.
+- Keep the workflow search, request and text selection between Simple and Graph.
+  Find anything handles the same words, punctuation and accents as the workflow library.
+- Save edits, Undo, Redo and deletions in order. Count encoded bytes when saving large
+  multilingual graphs. Keep separate connections distinct and check missing branches on import.
+  Closing one import can no longer dismiss the next preview.
+- Run the Mac tests on GitHub with the verified Codex engine, Chrome and clangd.
+  The [README](README.md) compares the separate Mac and Windows releases.
+
 ## 1.4.0 (2027-01-01)
 
 - Choose from 117 Mac presets. The [100 new examples](docs/workflow-library.md) cover
