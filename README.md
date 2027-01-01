@@ -244,7 +244,10 @@ npm test          # drives the real engine against scripted model hosts, costs n
 npm run format
 ```
 
-Start the app once before you run the tests: they use the engine and the ripgrep that it downloads.
+Start the app once to install the engine or set `CODEX_ENGINE` to your copy of `codex-app-server`.
+Browser tests need Google Chrome. The C rename test also needs clangd. The macOS job on GitHub
+prepares these dependencies and uses the same engine download and checksum as the app.
+Tests that contact public services stay off by default.
 Some measure time, so run them on a computer that is not busy. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a tool or
 a host.
 

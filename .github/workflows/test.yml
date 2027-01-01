@@ -15,12 +15,24 @@ concurrency:
 jobs:
   test:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      # Comes with the engine on a real installation. Without the engine, its tests are skipped.
-      - run: brew install ripgrep
+      - name: Prepare the Mac test environment
+        run: |
+          command -v rg || brew install ripgrep
+          clangd --version
+          chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          test -x "$chrome" || brew install --cask google-chrome
+          test -x "$chrome"
+          node --input-type=module <<'JS'
+          import { findEngine } from "./server/engine-binary.mjs";
+          import { accessSync, appendFileSync, constants } from "node:fs";
+          const engine = await findEngine(process.env.RUNNER_TEMP, (text) => text && console.log(text));
+          accessSync(engine, constants.X_OK);
+          appendFileSync(process.env.GITHUB_ENV, `CODEX_ENGINE=${engine}\n`);
+          JS
       - run: npm test

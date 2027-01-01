@@ -1,5 +1,13 @@
 // Runs the whole app against the real engine and a scripted model host.
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -15,7 +23,8 @@ import { Store } from "../server/store.mjs";
 import { Tools } from "../server/tools/index.mjs";
 import { COLORS } from "../server/toolcheck.mjs";
 
-const installed = path.join(os.homedir(), ".manyrein/engine-0.180.0/bin/codex-app-server");
+const { version } = JSON.parse(readFileSync(new URL("../engine.json", import.meta.url), "utf8"));
+const installed = path.join(os.homedir(), ".manyrein", `engine-${version}`, "bin", "codex-app-server");
 export const ENGINE = process.env.CODEX_ENGINE ?? (existsSync(installed) ? installed : undefined);
 
 /** Waits until a condition is true. The timeout is long, for busy computers. */

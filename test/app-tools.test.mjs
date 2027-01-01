@@ -185,7 +185,7 @@ test("tools stay in the folder and in the scope", async (t) => {
 const clangd = spawnSync("sh", ["-c", "command -v clangd"]).status === 0;
 test(
   "a rename in C reaches headers and files that nobody has opened",
-  { skip: !ENGINE || !clangd },
+  { skip: !ENGINE ? "needs the Codex engine" : !clangd && "needs clangd" },
   async (t) => {
     const { api, cwd } = await testApp(t, {});
     const write = (name, text) => fs.writeFileSync(path.join(cwd, name), text);

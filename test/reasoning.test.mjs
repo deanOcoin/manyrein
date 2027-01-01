@@ -81,7 +81,7 @@ test("Messages metadata distinguishes unlisted levels from disabled effort", () 
 
 test(
   "a Messages endpoint rejecting the optional effort field is retried once",
-  { skip: !ENGINE },
+  { skip: !ENGINE && "needs the Codex engine" },
   async (t) => {
     const host = await mockHost(
       (body, n) =>
