@@ -78,15 +78,18 @@ export async function* fromMessages(events) {
   let usage = {};
   const finish = (reason) => {
     const {
-      input_tokens = 0,
+      input_tokens,
       cache_read_input_tokens = 0,
       cache_creation_input_tokens = 0,
-      output_tokens = 0,
+      output_tokens,
     } = usage;
     return {
       ...choice({}, reason === "refusal" ? "content_filter" : reason),
       usage: {
-        prompt_tokens: input_tokens + cache_read_input_tokens + cache_creation_input_tokens,
+        prompt_tokens:
+          input_tokens == null
+            ? undefined
+            : input_tokens + cache_read_input_tokens + cache_creation_input_tokens,
         prompt_tokens_details: { cached_tokens: cache_read_input_tokens },
         completion_tokens: output_tokens,
       },

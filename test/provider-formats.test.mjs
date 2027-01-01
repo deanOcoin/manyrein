@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ENGINE, mockHost, say, testApp } from "./helpers.mjs";
+import { askOnce } from "../server/gateway.mjs";
 import { compactHistory, textHistory, JoinedAnswer, limited } from "../server/continuation.mjs";
 import { chainOf } from "../web/flow-compose.mjs";
 import { readModel } from "../server/hosts.mjs";
@@ -241,3 +242,144 @@ test(
     assert.deepEqual(texts(events, task.id), ["Draft 16.", "Expanded draft 17.", "Reviewed 17."]);
   },
 );
+
+test("Responses snapshots supply unstreamed text without repeating previous items", () => {
+  const output = [];
+  const answer = new JoinedAnswer();
+  const start = () => answer.begin((event) => output.push(event));
+  const message = (id, text) => ({
+    id,
+    type: "message",
+    role: "assistant",
+    content: [{ type: "output_text", text }],
+  });
+  const send = start();
+  const thought = { id: "rs", type: "reasoning", summary: [] };
+  send({ type: "response.output_item.done", item: thought });
+  send({
+    type: "response.incomplete",
+    response: {
+      incomplete_details: { reason: "max_output_tokens" },
+      output: [thought, message("m", "Once ")],
+    },
+  });
+  assert.equal(answer.text, "Once ");
+  assert.ok(answer.interrupted);
+  const resume = start();
+  const end = message("m2", "upon a time.");
+  resume({ type: "response.output_item.done", item: message("m2", "upon a") });
+  resume({ type: "response.completed", response: { id: "next", output: [end] } });
+  const items = output.filter((e) => e.type === "response.output_item.done").map((e) => e.item);
+  assert.equal(items.length, 2);
+  assert.equal(items[1].content[0].text, "Once upon a time.");
+});
+
+test("a text snapshot can finish a partial stream one content part at a time", () => {
+  const answer = new JoinedAnswer();
+  const events = [];
+  const send = answer.begin((event) => events.push(event));
+  send({ type: "response.output_text.delta", content_index: 0, delta: "Fi" });
+  send({ type: "response.output_text.done", content_index: 0, text: "First" });
+  send({ type: "response.output_text.delta", content_index: 1, delta: " and " });
+  send({ type: "response.output_text.done", content_index: 1, text: " and last" });
+  send({ type: "response.completed", response: { id: "r" } });
+  assert.equal(answer.text, "First and last");
+  assert.equal(events.at(-2).item.content[0].text, "First and last");
+});
+
+async function oneReply(t, wire, reply) {
+  const host = await mockHost(() => reply, { usage: null });
+  t.after(host.close);
+  const records = [];
+  const model = { slug: "mock/test", id: "test", price: host.price };
+  const ctx = {
+    routes: () => [{ host: { id: "mock", name: "Mock", base: host.base, wire }, model }],
+    taskFor: () => ({}),
+    pickTools: (_, tools) => tools,
+    hold: () => () => {},
+    slot: () => () => {},
+    shield: { unmaskCall: (item) => item },
+    settings: {},
+    sawCall() {},
+    record: (entry) => records.push(entry),
+  };
+  const result = await askOnce(ctx, {
+    model: model.slug,
+    text: "Please answer briefly.",
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(records.length, 1);
+  return { ...result, entry: records[0] };
+}
+
+test("missing usage estimates the actual reply once for JSON, SSE and Messages", async (t) => {
+  const message = { id: "m", type: "message", role: "assistant", content: [{ text: "12345678" }] };
+  const response = { id: "r", status: "completed", output: [message] };
+  const replies = [
+    ["responses", json(response)],
+    [
+      "responses",
+      [
+        { type: "response.output_text.delta", delta: "1234" },
+        { type: "response.output_item.done", item: message },
+        { type: "response.completed", response },
+      ],
+    ],
+    ["messages", json({ ...message, stop_reason: "end_turn" })],
+  ];
+  for (const [wire, reply] of replies) {
+    const { text, entry } = await oneReply(t, wire, reply);
+    assert.equal(text, "12345678");
+    assert.equal(entry.estimated, true);
+    assert.ok(entry.input > 0);
+    assert.equal(entry.output, 2);
+    assert.ok(entry.cost > 0);
+  }
+});
+
+test("partial usage keeps known counts and never puts a string or negative cost in the ledger", async (t) => {
+  const { entry } = await oneReply(
+    t,
+    "responses",
+    json({
+      id: "r",
+      status: "completed",
+      usage: { input_tokens: 10, input_tokens_details: { cached_tokens: 500 }, cost: "unknown" },
+      output: [{ type: "message", role: "assistant", content: [{ text: "hello" }] }],
+    }),
+  );
+  assert.equal(entry.estimated, true);
+  assert.equal(entry.input, 10);
+  assert.equal(entry.output, 2);
+  assert.ok(entry.cached <= entry.input);
+  assert.ok(entry.cost > 0);
+  const numeric = await oneReply(
+    t,
+    "chat",
+    json({
+      choices: [{ message: { content: "OK" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 100, completion_tokens: 8, cost: "0.002" },
+    }),
+  );
+  assert.equal(numeric.entry.cost, 0.002);
+  const partial = await oneReply(
+    t,
+    "chat",
+    json({
+      choices: [{ message: { content: "OK" }, finish_reason: "stop" }],
+      usage: { total_tokens: 90, completion_tokens: 12 },
+    }),
+  );
+  assert.equal(partial.entry.input, 78);
+  assert.equal(partial.entry.output, 12);
+});
+
+test("a failed one-off response cannot pass its partial text off as a successful answer", async (t) => {
+  await assert.rejects(
+    oneReply(t, "responses", [
+      { type: "response.output_text.delta", delta: "Partial " },
+      { type: "response.failed", response: { error: { code: "inference_hook_denied", message: "Denied" } } },
+    ]),
+    /Denied/,
+  );
+});

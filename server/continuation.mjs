@@ -153,12 +153,14 @@ export class JoinedAnswer {
       send({ type: "response.output_text.delta", item_id: this.#message.id, content_index: 0, delta });
     };
     let part;
+    const content = new Map();
     const done = (item) => {
       if (item?.type === "message") {
         const full = partText(item);
         if (full.startsWith(this.#delta)) write(full.slice(this.#delta.length), item);
         if (this.#message) this.#message.phase = item.phase;
         this.#delta = "";
+        content.clear();
         finishedMessage = true;
         part = undefined;
       } else if (isCall(item)) {
@@ -166,6 +168,9 @@ export class JoinedAnswer {
       } else if (item) send({ type: "response.output_item.done", item });
     };
     let sawItems = false;
+    let messages = 0;
+    let lastMessage;
+    const messageIds = new Set();
     return (event) => {
       const { type, item, response } = event;
       if (type === "response.created") {
@@ -177,11 +182,28 @@ export class JoinedAnswer {
         part = item;
         return;
       }
-      if (type === "response.output_text.delta" || type === "response.refusal.delta")
+      const index = event.content_index ?? 0;
+      if (type === "response.output_text.delta" || type === "response.refusal.delta") {
+        content.set(index, (content.get(index) ?? "") + event.delta);
         return write(event.delta, part);
-      if (type === "response.output_text.done" && !this.#delta) return write(event.text, part);
+      }
+      if (type === "response.output_text.done" || type === "response.refusal.done") {
+        // Some providers send only the start in deltas and the tail in a snapshot.
+        const full = event.text ?? event.refusal;
+        const prefix = content.get(index) ?? "";
+        if (typeof full === "string" && full.startsWith(prefix)) {
+          content.set(index, full);
+          write(full.slice(prefix.length), part);
+        }
+        return;
+      }
       if (type === "response.output_item.done") {
         sawItems = true;
+        if (item?.type === "message") {
+          messages++;
+          if (item.id) messageIds.add(item.id);
+          lastMessage = { id: item.id, start: this.text.length - this.#delta.length };
+        }
         return done(item);
       }
       if (isCall(item) || /\.(?:function_call_arguments|custom_tool_call_input)\./.test(type)) {
@@ -191,7 +213,29 @@ export class JoinedAnswer {
       if (/^response\.(?:content_part|output_text)\./.test(type)) return;
       if (!["response.completed", "response.incomplete", "response.failed", "error"].includes(type))
         return send(event);
-      if (!sawItems) for (const output of response?.output ?? []) done(output);
+      // A completed reasoning item needn't imply text was streamed too. Fill in
+      // missing messages from the final snapshot, without ever replaying calls.
+      let position = 0;
+      for (const output of response?.output ?? []) {
+        if (!sawItems) done(output);
+        else if (output.type === "message") {
+          const seen =
+            output.id && messageIds.size === messages ? messageIds.has(output.id) : position < messages;
+          if (!seen) done(output);
+          else if (finishedMessage && output.id && output.id === lastMessage?.id) {
+            // A provider can mark a partial item done before its last words
+            // arrive. Only extend the most recent, still-open message.
+            const full = partText(output);
+            const prefix = this.text.slice(lastMessage.start);
+            if (full.length > prefix.length && full.startsWith(prefix)) {
+              finishedMessage = false;
+              this.#delta = prefix;
+              done(output);
+            }
+          }
+          position++;
+        }
+      }
       if (limited(event)) {
         this.interrupted = true;
         this.count++;

@@ -232,6 +232,14 @@ export async function askOnce(
   const body = { model, tools, input, stream: true, store: false, ...(effort && { reasoning: { effort } }) };
   const result = { text: "" };
   const send = (event) => {
+    // There is no engine watching for a terminal error on a one-off question.
+    // A partial reply from a failed or filtered request is not an answer.
+    if (["response.failed", "response.incomplete", "error"].includes(event.type)) {
+      const failure = event.response?.error ?? event.error ?? event;
+      throw new Stop(
+        failure.message ?? event.response?.incomplete_details?.reason ?? "The host did not finish its reply.",
+      );
+    }
     if (event.type === "response.output_text.delta") result.text += event.delta;
     if (event.type === "response.output_item.done" && event.item.type === "function_call")
       result.call = event.item;
@@ -641,17 +649,32 @@ async function relay(ctx, options) {
   let reportedCost;
   let free = false; // failed before any output, so it costs nothing
   const sent = JSON.stringify(request.payload);
-  const estimate = () => {
-    const output = Math.ceil(written);
+  const valid = (tokens) => Number.isSafeInteger(tokens) && tokens >= 0;
+  const counts = () => {
+    const input = valid(usage?.input_tokens) ? usage.input_tokens : inputTokens;
+    const output = valid(usage?.output_tokens) ? usage.output_tokens : Math.ceil(written);
+    const cached = usage?.input_tokens_details?.cached_tokens;
     return {
-      input_tokens: inputTokens,
-      input_tokens_details: { cached_tokens: 0 },
+      ...usage,
+      input_tokens: input,
+      input_tokens_details: {
+        ...usage?.input_tokens_details,
+        cached_tokens: valid(cached) ? Math.min(input, cached) : 0,
+      },
       output_tokens: output,
-      output_tokens_details: { reasoning_tokens: 0 },
-      total_tokens: inputTokens + output,
+      output_tokens_details: usage?.output_tokens_details ?? { reasoning_tokens: 0 },
+      total_tokens: input + output,
     };
   };
   const commit = joined.begin((event) => {
+    // Measure text here, after snapshots and deltas have been reconciled. JSON
+    // responses have no deltas on the wire, but still incur output charges.
+    if (event.type === "response.output_text.delta") {
+      firstToken ??= Date.now() - started;
+      written += roughTokens(event.delta);
+    }
+    if (event.type === "response.completed")
+      return send({ ...event, response: { ...event.response, usage: counts() } });
     if (event.type === "response.output_item.done") {
       items.push(event.item);
       // Put the real secrets back only in tool calls, where a command needs them.
@@ -664,7 +687,11 @@ async function relay(ctx, options) {
   const forward = (event) => {
     if (event.type === "response.output_item.done")
       written += roughTokens(event.item.arguments ?? event.item.input ?? "");
-    if (typeof event.delta === "string") {
+    if (
+      typeof event.delta === "string" &&
+      event.type !== "response.output_text.delta" &&
+      event.type !== "response.refusal.delta"
+    ) {
       firstToken ??= Date.now() - started;
       written += roughTokens(event.delta);
     }
@@ -694,13 +721,21 @@ async function relay(ctx, options) {
             JSON.stringify(chunk),
             host,
           );
-          if (firstToken) throw Object.assign(new Error(refused.message), refused);
+          if (firstToken != null) throw Object.assign(new Error(refused.message), refused);
           free = true;
           return refused;
         }
         stream.push(chunk);
         if (stream.usage) {
           usage = toUsage(stream.usage);
+          // toUsage fills missing counts with zero. Distinguish missing usage
+          // from a real zero so the known side of a partial report survives.
+          const { prompt_tokens, completion_tokens, total_tokens } = stream.usage;
+          if (!valid(prompt_tokens)) {
+            usage.input_tokens =
+              valid(total_tokens) && valid(completion_tokens) ? total_tokens - completion_tokens : undefined;
+            usage.output_tokens = completion_tokens;
+          } else if (!valid(total_tokens)) usage.output_tokens = completion_tokens;
           reportedCost = stream.usage.cost;
         }
         if (!stream.finishReason) continue;
@@ -711,7 +746,7 @@ async function relay(ctx, options) {
       }
       clearTimeout(hangup);
       if (!stream.finishReason) throw brokeOff();
-      stream.end(estimate());
+      stream.end(counts());
     } else {
       let finished = false;
       const events = upstream.headers["content-type"]?.includes("json")
@@ -731,9 +766,10 @@ async function relay(ctx, options) {
     }
   } finally {
     // An interrupted answer, or one without usage, is still charged, so estimate it.
-    const estimated = !usage;
-    const { input_tokens, input_tokens_details, output_tokens } = usage ?? estimate();
-    const cached = input_tokens_details?.cached_tokens ?? 0;
+    const estimated = !valid(usage?.input_tokens) || !valid(usage?.output_tokens);
+    const { input_tokens, input_tokens_details, output_tokens } = counts();
+    const cached = input_tokens_details.cached_tokens;
+    if (typeof reportedCost === "string" && reportedCost.trim()) reportedCost = Number(reportedCost);
     if (!free)
       ctx.record({
         at: started,
@@ -746,7 +782,7 @@ async function relay(ctx, options) {
         output: output_tokens,
         // A negative cost would raise the cap for every other host.
         cost:
-          reportedCost >= 0
+          Number.isFinite(reportedCost) && reportedCost >= 0
             ? reportedCost
             : costOf(model.price, { input: input_tokens, cached, output: output_tokens }),
         ms: Date.now() - started,
