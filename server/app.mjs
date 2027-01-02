@@ -37,7 +37,7 @@ import { surface, traffic as requestsTo } from "./tools/webapp.mjs";
 import { parse, parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
 import { curlEnv } from "./windows-curl.mjs";
-import { proxyPlace, sandboxReady, setupSandbox } from "./windows.mjs";
+import { proxyPlace, sandboxReady, setupSandbox, spellOutTemp } from "./windows.mjs";
 
 const windows = process.platform === "win32";
 const run = promisify(execFile);
@@ -72,6 +72,7 @@ function lasting(store, name) {
 }
 
 export async function startApp({ dataDir, bin, port, shell }) {
+  spellOutTemp();
   const store = new Store(dataDir);
   const gatewayKey = randomBytes(32).toString("hex");
   const uiKey = randomBytes(32).toString("hex");
@@ -293,7 +294,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
   let practice; // { url, engagementId, close } while the practice target runs
   let samples; // copy of the practice project, which has something to find for every tool
   const practiceFolder = () => {
-    samples ??= fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "manyrein-practice-"));
+    samples ??= fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "manyrein-practice-"));
     // Start from a fresh copy, the last check may have changed it. Without a filter, Node
     // copies to a wrong folder on Windows if its name has letters such as "ü".
     fs.cpSync(path.join(import.meta.dirname, "samples"), samples, { recursive: true, filter: () => true });

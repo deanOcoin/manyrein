@@ -22,6 +22,19 @@ const PROXY_PORTS = [3128, 8081];
 const PORTS = "CODEX_WINDOWS_SANDBOX_PROXY_PORTS";
 const DELETE_ON_CLOSE = 0x40; // Windows deletes the file by itself; Node has no name for this
 
+/**
+ * Windows still gives long names a short form, and uses it for the temporary folder of everybody
+ * whose name has more than eight letters or a space: C:\\Users\\CHRIST~1\\AppData. In the sandbox,
+ * PowerShell may not look up which folder that is and fails.
+ */
+export const spellOut = (place) =>
+  windows && /~\d/.test(place) && fs.existsSync(place) ? fs.realpathSync.native(place) : place;
+
+export function spellOutTemp() {
+  if (!windows) return;
+  for (const name of ["TEMP", "TMP"]) if (process.env[name]) process.env[name] = spellOut(process.env[name]);
+}
+
 /** The ports that were set up, or undefined without a setup. */
 function portsIn(home) {
   try {

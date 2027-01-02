@@ -11,7 +11,7 @@ import { parse } from "./tuning.mjs";
 
 const CHECK_LIMIT = 5 * 60_000; // some reasoning models are slow
 const DAY = 24 * 60 * 60_000;
-export const PRACTICE = path.join(fs.realpathSync(os.tmpdir()), "tool-check-");
+export const PRACTICE = path.join(fs.realpathSync.native(os.tmpdir()), "tool-check-");
 
 /** How the output of the engine's own tools begins when they succeed. */
 const DID = {

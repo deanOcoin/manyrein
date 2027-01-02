@@ -21,6 +21,8 @@ import {
   introduce,
   commandEnv,
   moduleEnv,
+  spellOut,
+  spellOutTemp,
   proxyPlace,
   sandboxReady,
   setupSandbox,
@@ -215,6 +217,22 @@ test("the app notes new folders for the engine, and never changes what is there"
     fs.readdirSync(home).filter((name) => name.startsWith("cap_sid")),
     ["cap_sid"],
   );
+});
+
+test("the short form of a long folder name is spelled out", onlyWindows, (t) => {
+  const long = path.join(fs.realpathSync.native(scratch(t)), "A folder with a long name");
+  fs.mkdirSync(long);
+  const shell = path.join(process.env.SystemRoot, "System32", "cmd.exe");
+  const ask = ["/d", "/s", "/c", `"for %I in ("${long}") do @echo %~sI"`];
+  const short = execFileSync(shell, ask, { encoding: "utf8", windowsVerbatimArguments: true }).trim();
+  if (!/~\d/.test(short)) return t.skip("this drive has no short names");
+  assert.equal(spellOut(short), long);
+  assert.equal(spellOut(`${short}~1`), `${short}~1`, "one that does not exist stays as it is");
+  const { TEMP, TMP } = process.env;
+  t.after(() => Object.assign(process.env, { TEMP, TMP }));
+  Object.assign(process.env, { TEMP: short, TMP: short });
+  spellOutTemp();
+  assert.deepEqual([os.tmpdir(), process.env.TMP], [long, long]);
 });
 
 test("PowerShell looks through its own modules first, and never those of PowerShell 7", onlyWindows, () => {

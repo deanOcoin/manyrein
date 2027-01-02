@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { startApp } from "./app.mjs";
 import { findEngine } from "./engine-binary.mjs";
+import { spellOut, spellOutTemp } from "./windows.mjs";
 
 export const dataDir = process.env.MANYREIN_HOME ?? path.join(os.homedir(), ".manyrein");
 const lock = path.join(dataDir, "running.json");
@@ -43,7 +44,8 @@ const isFree = (port) =>
  */
 export async function launch({ shell, tell } = {}) {
   if (process.platform === "win32") {
-    const relative = path.relative(os.tmpdir(), dataDir);
+    spellOutTemp();
+    const relative = path.relative(os.tmpdir(), spellOut(dataDir));
     if (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..")
       throw new Error(
         "Windows cannot keep checkpoints in its temporary folder. Set MANYREIN_HOME to a folder outside it or remove the variable and start again.",

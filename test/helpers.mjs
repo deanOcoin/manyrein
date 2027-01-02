@@ -115,7 +115,11 @@ export const examinee =
           cmd: process.platform === "win32" ? "Start-Sleep 12; Get-Content later.txt" : "sh slow.sh",
           yield_time_ms: 300,
         }),
-      () => call("write_stdin", { session_id: Number(results[1].match(/session ID (\d+)/)[1]), chars: "" }),
+      () => {
+        const [, id] = /session ID (\d+)/.exec(results[1]) ?? [];
+        if (!id) throw new Error(`The slow command does not run any more: ${results[1]}`);
+        return call("write_stdin", { session_id: Number(id), chars: "" });
+      },
       () =>
         call("apply_patch", {
           input: `*** Begin Patch\n*** Update File: list.txt\n@@\n-${patch ?? "status: open"}\n+status: done\n*** End Patch`,

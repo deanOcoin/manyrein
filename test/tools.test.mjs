@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { readCalls, readEvents, tally } from "../server/toolcheck.mjs";
 import { TOOLS, toolsFor } from "../web/toolbox.mjs";
-import { call, examinee, live, mockHost, say, testApp } from "./helpers.mjs";
+import { call, examinee, live, mockHost, say, testApp, until } from "./helpers.mjs";
 
 const names = ({ body }) => body.tools.map((tool) => tool.function.name);
 const PIXEL =
@@ -215,7 +215,7 @@ test("closing the app in the middle of a check leaves nothing behind either", li
   );
   const { api, app, cwd, dataDir, restart, idle } = await testApp(t, { one: host });
   api.testModel({ slug: "one/mock-1" }).catch(() => {});
-  while (host.requests.length < 5) await new Promise((resolve) => setTimeout(resolve, 50));
+  await until(() => host.requests.length > 4);
   assert.equal(app.store.read("tasks.json").length, 1);
   const [{ cwd: practice }] = app.store.read("tasks.json");
   assert.ok(fs.existsSync(practice));

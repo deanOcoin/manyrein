@@ -28,7 +28,7 @@ import { storeOf } from "./snapshots.mjs";
 import { PRACTICE, readCalls, readEvents, tally } from "./toolcheck.mjs";
 import { parse } from "./tuning.mjs";
 import { bashEnv, makeCurl } from "./windows-curl.mjs";
-import { guarded, introduce, proxyPlace, unlock } from "./windows.mjs";
+import { guarded, introduce, proxyPlace, spellOut, unlock } from "./windows.mjs";
 
 const NATIVE = "chatgpt/"; // models billed to a ChatGPT plan, not to a key
 export const isOutputLimit = (text) =>
@@ -244,7 +244,7 @@ export class Tasks {
     if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
       throw new Error(`"${cwd}" is not a folder on this computer.`);
     }
-    const folder = fs.realpathSync(cwd);
+    const folder = spellOut(fs.realpathSync(cwd));
     checkWorkspace(folder);
     const now = Date.now();
     const task = {
