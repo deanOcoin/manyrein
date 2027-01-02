@@ -227,7 +227,7 @@ test("pictures reach the model, and a message can steer a running task", live, a
     prompt: "Look",
     images: [pixel],
   });
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await until(() => host.requests.length); // before that, the message would become the next request
   await api.send({ taskId: task.id, text: "Use French, please" });
   await idle(task.id);
   const first = host.requests[0].body.messages.at(-1).content;
@@ -245,8 +245,7 @@ test("a task survives closing the app in the middle and picks up where it was", 
   });
   const { api, cwd, events, restart, send } = await testApp(t, { one: host });
   const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Begin" });
-  for (let i = 0; i < 300 && host.requests.length < 2; i++)
-    await new Promise((resolve) => setTimeout(resolve, 50));
+  await until(() => host.requests.length > 1);
   await restart(); // while the second answer is still pending
   const [stopped] = events(task.id, "run/finished");
   assert.equal(stopped.status, "stopped");
@@ -255,6 +254,22 @@ test("a task survives closing the app in the middle and picks up where it was", 
   assert.equal(after.status, "idle");
   assert.equal(events(task.id, "run/finished").at(-1).status, "done");
   assert.match(JSON.stringify(host.requests.at(-1).body.messages), /first-result[\s\S]*Go on/);
+});
+
+test("closing the app while a task still gets ready is no failure either", live, async (t) => {
+  const host = await mockHost(() => say("Hi."));
+  const { api, cwd, events, restart, send } = await testApp(t, { one: host });
+  const task = await api.newTask({ cwd, mode: "solo", models: { main: "one/mock-1" }, prompt: "Begin" });
+  await restart();
+  assert.equal(host.requests.length, 0);
+  const runs = events(task.id, "run/finished");
+  assert.deepEqual(
+    runs.map(({ status }) => status),
+    ["stopped"],
+  );
+  assert.match(runs[0].error, /closed while this was running/);
+  await send(task.id, "Go on");
+  assert.equal(events(task.id, "run/finished").at(-1).status, "done");
 });
 
 test("after a crash the engine comes back by itself, however often it crashed", live, async (t) => {

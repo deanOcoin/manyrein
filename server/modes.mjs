@@ -359,6 +359,9 @@ export class Modes {
       if (status !== "done")
         run.waits = { race: "race", tests: "right-tests", sweep: "which-areas" }[mode.id];
     } catch (error) {
+      // Closing the app cuts a run off, and nothing of it can be saved any more. The next start
+      // records it, with the changes it made.
+      if (this.#app.closing) await new Promise(() => {});
       status = signal.aborted ? "stopped" : "failed";
       if (!signal.aborted) run.error = error.message;
     } finally {

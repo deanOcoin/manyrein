@@ -67,9 +67,7 @@ test("only complete files with names of their own come from Linux, and the rest 
     "venv/bin/python",
     "GIT~1/file",
     "foo./x",
-    "aux.c",
-    "src/nul.txt",
-    "con",
+    ...(process.platform === "win32" ? ["aux.c", "src/nul.txt", "con"] : []),
   ]) {
     const { files: fine, left } = unpack(copy({ [name]: "x", good: "y" }));
     assert.deepEqual([[...fine.keys()], [...left.keys()]], [["good"], [name]]);
@@ -81,7 +79,8 @@ test("only complete files with names of their own come from Linux, and the rest 
   assert.deepEqual([[...unpack(old).files.keys()], [...unpack(old).left.keys()]], [["good"], ["oldé.txt"]]);
 });
 
-test("one file that cannot be copied does not stop the others", async (t) => {
+const onlyWindows = { skip: process.platform !== "win32" && "only for Windows" };
+test("one file that cannot be copied does not stop the others", onlyWindows, async (t) => {
   const dir = tmp(t);
   const at = (name) => path.join(dir, name);
   for (const name of ["a", "b", "c"]) fs.writeFileSync(at(name), "1");
