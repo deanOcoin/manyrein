@@ -15,9 +15,10 @@ import {
   outsOf,
   talkOf,
 } from "./flow-rules.mjs";
-import { nameOf } from "./flow-view.mjs";
+import { nameOf, StepIcon } from "./flow-view.mjs";
+import { Planet, PlanetInfo, ReasoningMenu } from "./reasoning.mjs";
 import { toolOf } from "./results.mjs";
-import { StepRows } from "./transcript.mjs";
+import { hostName, modelName, modelOf, StepRows } from "./transcript.mjs";
 import { set, state, toast } from "./store.mjs";
 import {
   Icon,
@@ -28,6 +29,8 @@ import {
   html,
   money,
   tip,
+  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "./ui.mjs";
@@ -35,7 +38,7 @@ import {
 const isStep = (node) => !["start", "note"].includes(node.kind);
 
 /** Nothing is chosen: what this way of working is, and what is wrong with it. */
-export function Overview({ work, origin, problems, show, edit, takePlain, remove, run, toChat }) {
+export function Overview({ work, outline, origin, problems, show, edit, takePlain, remove, run, toChat }) {
   const { flow, mode, isOwn } = work;
   const steps = flow.nodes.filter(isStep).length;
   const count = `${steps} ${steps === 1 ? "step" : "steps"}`;
@@ -54,21 +57,24 @@ export function Overview({ work, origin, problems, show, edit, takePlain, remove
         <span>What is it good for?</span>
         <textarea
           rows="2"
+          placeholder="Optional description"
+          maxLength="300"
           value=${flow.about}
           onInput=${(event) => edit((before) => ({ ...before, about: event.target.value }), "about")}
         ></textarea>
       </label>
-      <${Origin} origin=${origin} show=${show} takePlain=${takePlain} />
+      ${flow.base && html`<${Origin} origin=${origin} show=${show} takePlain=${takePlain} />`}
     ` : html`
-      <div class="stack" style=${{ gap: "5px" }}>
+      <div class="stack flow-summary">
         <h2>${mode?.name}</h2>
         <p>${mode?.tip}</p>
+        ${mode?.example && html`<details class="flow-example">
+          <summary>Example request</summary>
+          <p>${mode.example}</p>
+        </details>`}
         <p class="muted small">${count}${mode?.cost ? ` · costs ${mode.cost}` : ""}</p>
       </div>
-      <p class="notice small">
-        <${Icon} name="edit" size=${14} />
-        <span>Click a step to see what it is told. Change anything, and you get a version of your own. The preset stays as it is.</span>
-      </p>
+      <p class="muted small">Edits save as a separate workflow.</p>
     `}
     ${problems.length > 0 && html`
       <section class="stack" style=${{ gap: "6px" }}>
@@ -90,15 +96,18 @@ export function Overview({ work, origin, problems, show, edit, takePlain, remove
         `)}
       </section>
     `}
-    <section class="stack hints">
-      <h3>How to</h3>
+    ${!problems.some(problem=>problem.stops) && html`<div class="validation"><${Icon} name="check" />Connections checked</div>`}
+    ${outline}
+    <details class="step hints">
+      <summary><${Icon} name="help" />Canvas shortcuts</summary>
       <ul>
         <li>Pull a line from the dot below a step to the next one. Let go in the open, or just click the dot, to add a step.</li>
-        <li>Double-click the background or press <kbd>N</kbd> to add a step anywhere.</li>
+        <li>Press <kbd>N</kbd> to append a step, or double-click the background to place it yourself.</li>
+        <li>Click a model’s planet or focus its step and press <kbd>R</kbd> to choose reasoning.</li>
         <li>Hold <kbd>Shift</kbd> and drag to choose several steps.</li>
         <li>A line that leads back makes a loop. Click it to set how often.</li>
       </ul>
-    </section>
+    </details>
     ${isOwn && html`
       <button type="button" class="button danger" style=${{ justifySelf: "start" }} onClick=${remove} ...${tip("removeFlow")}>
         <${Icon} name="trash" />
@@ -126,7 +135,10 @@ function LastRun({ run, toChat }) {
       <p class="muted small">
         ${(run.steps ?? []).length} ${run.steps?.length === 1 ? "step" : "steps"}, ${duration(sum("ms"))} of work${sum("cost") ? `, ${money(sum("cost"))}` : ""}
       </p>
-      <button type="button" class="button" onClick=${toChat} ...${tip("viewTalk")}>${button}</button>
+      <div class="row wrap">
+        <button type="button" class="button" onClick=${toChat} ...${tip("viewTalk")}>${button}</button>
+        <button type="button" class="quiet" onClick=${()=>set({graphRun:run.runId})} ...${tip("viewTaskGraph")}>View run</button>
+      </div>
     </section>
   `;
 }
@@ -159,28 +171,143 @@ export function Origin({ origin, show, takePlain }) {
   `;
 }
 
-/** What a run is doing or has done: all of it, or one step. */
-export function RunSide({ run, node, toChat }) {
-  const steps = node ? (run.steps ?? []).filter((step) => step.node === node.id) : run.steps;
-  const isOver = run.status !== "running";
+/** Read the exact turn for this step, even if several steps used the main lane. */
+function detailFor(step) {
+  if (!step) return;
+  const lane = state.views[state.taskId]?.lanes?.[step?.lane];
+  const turn = lane?.turns.findLast(turn => !turn.kind && (step.turnId
+    ? turn.id===step.turnId
+    : turn.at>=step.at && (step.status==="running" || turn.at<=step.at+step.ms)));
+  if (!turn) return step?.output || step?.note;
+  const item = turn.items.findLast(item=>["agentMessage","commandExecution","fileChange","dynamicToolCall","mcpToolCall"].includes(item.type));
+  const continuation=turn.items.findLast(item=>item.method==="app/continuing");
+  if (!item && continuation && turn.status==="running") return "Continuing with part "+(continuation.count+1)+"…";
+  if (item?.type==="commandExecution") return [item.command,item.aggregatedOutput].filter(Boolean).join("\n");
+  if (item?.type==="fileChange") return item.changes?.map(change=>change.path).join("\n");
+  return item?.text || item?.tool || turn.notice?.message || step.note;
+}
+
+/** Keep the latest lines visible unless the reader scrolled back in this step. */
+function OutputPreview({ sample, active }) {
+  const box = useRef();
+  const follow = useRef(active);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (follow.current) element.scrollTop = element.scrollHeight;
+  }, [sample]);
   return html`
-    ${isOver && html`<${LastRun} run=${run} toChat=${toChat} />`}
-    <h2>${node ? node.name : isOver ? "What happened" : "What is happening"}</h2>
-    ${node?.kind === "start" ? html`<p class="wrap-text">${run.text || "Nothing was written."}</p>` : steps?.length ? html`<section class="run"><${StepRows} run=${{ ...run, steps }} withOutput /></section>` : html`
-      <p class="muted">${isOver ? "This step did not run." : node ? "This step has not started yet." : "The first step is about to start."}</p>
+    <pre class="live-text" ref=${box} tabindex="0" aria-label="Output preview"
+      onScroll=${({ currentTarget: el }) => {
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4;
+      }}
+    >${sample.length > 1200 ? "…" + sample.slice(-1200) : sample}</pre>
+  `;
+}
+
+/** This indicator describes the current state, not a percentage. Branches and loops can still start. */
+function StatusMark({ status }) {
+  const icon = { done: "check", failed: "alert", stopped: "stop", running: "play" }[status] ?? "hand";
+  return html`
+    <span class=${"run-mark mark-" + status} aria-hidden="true">
+      <${Icon} name=${icon} size=${17} />
+    </span>
+  `;
+}
+
+/** Keep the clock local to the monitor so a tick never rebuilds the canvas. */
+export function RunSide({ run, node, toChat, show, clear, edit }) {
+  const [now,tick] = useState(Date.now());
+  const task = state.tasks.find(task=>task.id===state.taskId);
+  const steps=run.steps??[];
+  const running=run.status==="running";
+  const pending=running && state.requests.some(request=>request.taskId===task?.id);
+  const active=steps.filter(step=>running && step.status==="running");
+  const done=steps.filter(step=>step.status==="done");
+  const failed=steps.filter(step=>step.status==="failed");
+  const selected=node ? steps.filter(step=>step.node===node.id) : steps;
+  const [attempt,inspect]=useState();
+  const pinned=node && attempt?.node===node.id && attempt?.runId===run.runId ? selected[attempt.index] : undefined;
+  const focus=pinned ?? selected.findLast(step=>step.status==="running") ?? selected.at(-1);
+  const inspectStep=(step)=>{
+    if (!step.node) return;
+    const index=steps.filter(entry=>entry.node===step.node).indexOf(step);
+    inspect({node:step.node,index,runId:run.runId});
+    show(step.node);
+  };
+  const sample=node?.kind==="start" ? run.text : detailFor(focus);
+  const first=run.startedAt ?? steps[0]?.at;
+  const end=running?now:run.finishedAt??Math.max(first??0,...steps.map(step=>step.at+(step.ms??0)));
+  const spent=running && run.spentBefore!=null ? Math.max(0,(task?.spent??0)-run.spentBefore) : steps.reduce((sum,step)=>sum+(step.cost??0),0);
+  useEffect(()=>{
+    if(!running) return;
+    tick(Date.now());
+    const id=setInterval(()=>tick(Date.now()),1000);
+    return ()=>clearInterval(id);
+  },[running,run.runId]);
+  const all=Object.values(state.views[state.taskId]?.runs??{}).filter(entry=>entry.flow && !entry.undone);
+  const status=pending ? "Needs your input" : running ? active.length ? "Running" : steps.length ? "Finishing" : "Preparing" : (ENDINGS[run.status]?.[0] ?? "Finished");
+  return html`
+    <section class="monitor-head stack">
+      ${all.length>1 && html`
+        <select disabled=${running} aria-label="Request history" value=${run.runId} onChange=${event=>set({graphRun:event.target.value})}>
+          ${all.map((entry,n)=>html`<option value=${entry.runId} key=${entry.runId}>${n+1} · ${entry.text?.slice(0,65) || entry.flow.name}</option>`)}
+        </select>
+      `}
+      <div class="row run-title">
+        <${StatusMark} status=${pending ? "waiting" : run.status} />
+        <div class="run-name">
+          <h2 role="status">${status}</h2>
+          <div class="clip small muted">${run.flow?.name}</div>
+        </div>
+        ${first && html`<span class="num push muted">${duration(Math.max(0,end-first))}</span>`}
+      </div>
+      <div class="run-stats">
+        <span><b>${done.length}</b>Done</span>
+        <span><b>${active.length}</b>Active</span>
+        <span><b>${failed.length}</b>Failed</span>
+        <span><b>${money(spent)}</b>Cost</span>
+      </div>
+      ${pending && html`<p class="notice">Review the request below the graph to continue.</p>`}
+      ${run.error && html`<p class="notice bad wrap-text">${run.error}</p>`}
+      ${!running && html`
+        <div class="row wrap last-run">
+          <button class="button primary" type="button" onClick=${toChat} ...${tip("viewTalk")}>${ENDINGS[run.status]?.[1] ?? "Open chat"}</button>
+          <button class="button" type="button" onClick=${edit} ...${tip("editNext")}>Edit workflow</button>
+        </div>
+      `}
+    </section>
+    ${node && html`<button class="quiet back-all" type="button" onClick=${clear} ...${tip("flowOverview")}><${Icon} name="back"/>All steps</button>`}
+    ${(focus || node) && html`
+      <section class="live-preview stack">
+        <div class="row">
+          <span class="eyebrow">${node?"Selected step":running?"Current step":"Last step"}</span>
+          ${focus?.lane && html`<button class="quiet push" type="button" ...${tip("runStep")}
+            onClick=${()=>focus.lane==="main"?toChat():set({laneKey:focus.lane})}>Open chat <${Icon} name="right" size=${13}/></button>`}
+        </div>
+        <div class="row">
+          ${focus?.model && focus.model !== "mix" && html`<${PlanetInfo} slug=${focus.model} size=${28} />`}
+          <div><h3>${node?.name??focus?.name}</h3>
+          ${focus?.model && html`<small class="muted">${modelName(focus.model)}${focus.model!=="mix"?" · "+hostName(focus.model.split("/")[0]):""}</small>`}</div>
+        </div>
+        ${sample ? html`<${OutputPreview} key=${run.runId + ":" + focus?.at + ":" + focus?.node} sample=${String(sample)} active=${running && focus?.status === "running"} />` :
+          html`<p class="muted small">${focus ? (focus.status==="running"?"Waiting for output…":"No text output.") : running?"This step hasn’t started.":"This step didn’t run."}</p>`}
+      </section>
     `}
-    <p class="muted small">
-      Click a step with its own conversation to read what it says. ${isOver ? "This is an earlier request, so it can only be looked at." : "You can change the graph once the work is done."}
-    </p>
-    ${isOver && html`
-      <button
-        type="button"
-        class="button"
-        style=${{ justifySelf: "start" }}
-        onClick=${() => set({ graphRun: undefined })}
-        ...${tip("viewTaskGraph")}
-      >Graph for the next request</button>
-    `}
+    <section class="timeline stack">
+      <h3>${node ? "Attempts" : "Run history"}</h3>
+      ${!selected.length && html`<p class="muted small">${running ? "Steps appear here as they start." : "No steps recorded."}</p>`}
+      ${selected.map((step,n)=> {
+        const current=step.status==="running" && running;
+        const status=current && pending?"waiting":!running && step.status==="running"?"stopped":step.status;
+        return html`
+          <button class=${"history-step "+status} type="button" key=${n} disabled=${!step.node} aria-label=${step.name+" · "+status} aria-pressed=${step===pinned} onClick=${()=>inspectStep(step)} ...${customTip(step.name,"Show this step on the graph.",step.note)}>
+            <span class="history-state">${current ? html`<span class=${"dot "+status}></span>` : html`<${Icon} name=${status==="done"?"check":status==="failed"?"alert":"stop"} size=${14}/>`}</span>
+            <span class="clip"><b>${step.name}</b><small>${[step.model&&modelName(step.model),step.model && step.model!=="mix"&&hostName(step.model.split("/")[0]),step.cost>0 && money(step.cost)].filter(Boolean).join(" · ")}</small></span>
+            <small class="num muted">${current?duration(Math.max(0,now-step.at)):step.ms!=null?duration(step.ms):""}</small>
+          </button>
+        `;
+      })}
+    </section>
   `;
 }
 
@@ -221,13 +348,16 @@ function ModelField({ name, node, patch, main, roles = [] }) {
     <div class="field" ...${role ? customTip(role.name, role.tip) : tip(`flow_${name}`)}>
       <span>${LABELS[name]}${role && html`<span class="muted small"> · ${role.name}</span>`}</span>
       <button type="button" class="menu-button field" onClick=${pick}>
-        <${Icon} name="layers" />
+        ${node[name] || (isMain && main)
+          ? html`<${Planet} slug=${node[name] || main} size=${26} />`
+          : html`<${Icon} name="layers" />`}
         <span class="clip" style=${{ flex: 1, textAlign: "left" }}>
           ${node[name] ? nameOf(node[name]) : isMain ? (nameOf(main) ?? "The main model") : "Nobody"}
-          ${isMain && !role && main ? html`<span class="muted small"> · main model</span>` : ""}
+          ${(node[name] || (isMain && main)) && html`<small class="model-provider">${hostName((node[name]||main).split("/")[0])}${isMain && !role?" · default":""}</small>`}
         </span>
         <${Icon} name="down" size=${13} />
       </button>
+      ${modelOf(node[name]??(isMain&&main))?.tools===false && html`<small class="muted">Text only · works from the supplied context without tools.</small>`}
     </div>
   `;
 }
@@ -265,9 +395,10 @@ function PromptField({ node, flow, patch, label, placeholder, rows = 7 }) {
   const insert = (name) => {
     const { selectionStart: from, selectionEnd: to, value } = box.current;
     const text = `{{${name}}}`;
+    if (value.length + text.length - (to - from) > LIMITS.text) return toast(`Instructions are limited to ${LIMITS.text} characters.`, "warn");
     patch({ prompt: value.slice(0, from) + text + value.slice(to) });
     requestAnimationFrame(
-      () => (box.current.focus(), box.current.setSelectionRange(from + text.length, from + text.length)),
+      () => (box.current?.focus(), box.current?.setSelectionRange(from + text.length, from + text.length)),
     );
   };
   return html`
@@ -277,6 +408,7 @@ function PromptField({ node, flow, patch, label, placeholder, rows = 7 }) {
         <textarea
           ref=${box}
           rows=${rows}
+          maxlength=${LIMITS.text}
           placeholder=${placeholder}
           value=${node.prompt ?? ""}
           onInput=${(event) => patch({ prompt: event.target.value })}
@@ -328,7 +460,7 @@ const SWITCHES = {
 };
 
 /** Shows where a step leads, and connects it without dragging an edge. */
-function Ways({ node, flow, connect, cut }) {
+function Ways({ node, flow, connect, cut, addAfter }) {
   const nameOf = (id) => flow.nodes.find((other) => other.id === id)?.name;
   const goals = flow.nodes.filter((other) => !["start", "note"].includes(other.kind));
   return html`
@@ -354,6 +486,7 @@ function Ways({ node, flow, connect, cut }) {
               <option value="">Connect to…</option>
               ${goals.filter((goal) => !edges.some((edge) => edge.to === goal.id)).map((goal) => html`<option key=${goal.id} value=${goal.id}>${goal.name}</option>`)}
             </select>
+            <${IconButton} icon="plus" tipKey="addStep" aria-label=${"Add after "+out} onClick=${()=>addAfter(out)} />
           </div>
         `;
       })}
@@ -362,7 +495,7 @@ function Ways({ node, flow, connect, cut }) {
 }
 
 /** `work`: the way of working, `options`: those of the task, `run`: the last run of this graph */
-export function Inspector({ node, flow, patch, connect, cut, remove, copy, problems, work, options, run }) {
+export function Inspector({ node, flow, patch, connect, addAfter, cut, remove, copy, problems, work, options, run }) {
   const kind = KINDS[node.kind];
   const has = (name) => kind.fields.includes(name);
   const tool = node.kind === "tool" ? toolOf(node.tool) : undefined;
@@ -372,8 +505,8 @@ export function Inspector({ node, flow, patch, connect, cut, remove, copy, probl
     (name) => has(name) && !(name === "clean" && talkOf(node) !== "main"),
   );
   return html`
-    <div class="row">
-      <span class="ficon"><${Icon} name=${tool?.pack.icon ?? kind.icon} /></span>
+    <div class="row inspector-title">
+      <${StepIcon} node=${node} main=${main} effort=${options.effort} info=${true} />
       <div><h2>${kind.name}</h2><p class="muted small">${kind.about}</p></div>
     </div>
     ${problems.map((problem) => html`
@@ -420,6 +553,7 @@ export function Inspector({ node, flow, patch, connect, cut, remove, copy, probl
         <span>The items, one per line</span>
         <textarea
           rows="4"
+          maxlength=${LIMITS.text}
           value=${node.lines ?? ""}
           onInput=${(event) => patch({ lines: event.target.value })}
         ></textarea>
@@ -440,6 +574,7 @@ export function Inspector({ node, flow, patch, connect, cut, remove, copy, probl
         <span>Command</span>
         <input
           class="mono"
+          maxlength="2000"
           placeholder=${options.check || "The task's check command"}
           value=${node.command ?? ""}
           onInput=${(event) => patch({ command: event.target.value })}
@@ -490,19 +625,11 @@ export function Inspector({ node, flow, patch, connect, cut, remove, copy, probl
       </label>
     `}
     ${has("effort") && html`
-      <label class="field" ...${tip("effort")}>
+      <div class="field step-thinking">
         <span>Thinking</span>
-        <select
-          value=${node.effort ?? ""}
-          onChange=${(event) => patch({ effort: event.target.value || undefined })}
-        >
-          <option value="">As the task is set</option>
-          <option value="low">Quick</option>
-          <option value="medium">Balanced</option>
-          <option value="high">Deep</option>
-          <option value="max">Maximum</option>
-        </select>
-      </label>
+        <${ReasoningMenu} slug=${node.model ?? main} value=${node.effort} inherit=${true} inheritedEffort=${options.effort}
+          onPick=${effort => patch({ effort })} />
+      </div>
     `}
     ${(has("helper") || has("partner")) && html`
       <details class="step" open=${Boolean(node.helper || node.partner)}>
@@ -523,7 +650,7 @@ export function Inspector({ node, flow, patch, connect, cut, remove, copy, probl
         <span>${SWITCHES[name][0]}<br /><span class="muted small">${SWITCHES[name][1]}</span></span>
       </label>
     `)}
-    ${outsOf(node).length > 0 && html`<${Ways} node=${node} flow=${flow} connect=${connect} cut=${cut} />`}
+    ${outsOf(node).length > 0 && html`<${Ways} node=${node} flow=${flow} connect=${connect} addAfter=${addAfter} cut=${cut} />`}
     ${node.kind !== "start" && html`
       <div class="row">
         <button type="button" class="button" onClick=${copy} ...${tip("copyStep")}>
@@ -579,7 +706,7 @@ function RacersField({ node, patch }) {
         <div key=${n} class="row">
           <button type="button" class="menu-button field" style=${{ flex: 1 }} onClick=${() => pick(n)}>
             <${Icon} name="flag" />
-            <span class="clip" style=${{ flex: 1, textAlign: "left" }}>${nameOf(slug)}</span>
+            <span class="clip" style=${{ flex: 1, textAlign: "left" }}>${nameOf(slug)} · ${hostName(slug.split("/")[0])}</span>
           </button>
           <${IconButton}
             icon="close"

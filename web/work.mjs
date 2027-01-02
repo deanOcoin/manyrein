@@ -2,6 +2,7 @@
 // A preset stays a preset until something about its steps or lines is changed. Then it is a
 // version of the user's own, which is saved by itself, and undoing the change turns it back.
 import { ANY, GRAPHED, changesOf, closest, graphOf, sameWork } from "./flow-presets.mjs";
+import { isUsable } from "./choices.mjs";
 import { problemsOf } from "./flow-rules.mjs";
 import { nameOf } from "./flow-view.mjs";
 import { toolOf } from "./results.mjs";
@@ -71,9 +72,23 @@ export function originOf(flow, models = {}) {
 }
 
 /** What keeps a graph from running with these options, and what is worth a look. */
-export const problemsIn = (flow, { check, engagementId }) =>
+export const problemsIn = (flow, { check, engagementId, private:isPrivate, models, cap }) =>
   problemsOf(flow, {
-    model: (slug) => state.models.some((model) => model.slug === slug),
+    main:models?.main,
+    model: (slug) => state.models.some((model) => model.slug === slug && isUsable(model)),
+    compatibility(slug) {
+      const model=state.models.find(model=>model.slug===slug);
+      const host=state.hosts.find(host=>host.id===model.host);
+      const issues=[];
+      if ((isPrivate || state.engagements.find(e=>e.id===engagementId)?.private) &&
+          !host?.canBePrivate && model.privacy!=="sealed")
+        issues.push({text:`${model.name} cannot guarantee private routing here.`,stops:true});
+      if(cap!=null && !model.plan && !model.price)
+        issues.push({text:`${model.name} has no price for the spending cap. Choose a priced model or change the cap.`,stops:true});
+      if(model.tools===false) issues.push({text:`${model.name} can write text but cannot run tools.`,stops:false});
+      if(model.plan) issues.push({text:"Plan requests go straight to OpenAI. The gateway cannot meter them or mask secrets.",stops:false});
+      return issues;
+    },
     tool: toolOf,
     check,
     engagement: engagementId,

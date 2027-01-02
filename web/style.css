@@ -2184,7 +2184,7 @@ dialog.palette {
     z-index: 20;
   }
 }
-@media (max-width: 720px) {
+@media (max-width: 860px) {
   .app,
   .app.with-panel,
   .app.no-sidebar {

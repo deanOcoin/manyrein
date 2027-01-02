@@ -30,6 +30,26 @@ const asked = (body) =>
 const isNew = (body) => body.messages.at(-1).role === "user";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Keep the first reply open until the second request really reaches the host.
+// Starting a second engine thread can take longer on a busy Mac. The deadline
+// releases a serial scheduler as well, so it fails the overlap assertion.
+function overlap() {
+  const pair = Promise.withResolvers();
+  let active = 0;
+  let peak = 0;
+  return {
+    async arrive() {
+      peak = Math.max(peak, ++active);
+      if (active === 2) pair.resolve();
+      const timer = setTimeout(pair.resolve, 5000);
+      await pair.promise;
+      clearTimeout(timer);
+      active--;
+    },
+    peak: () => peak,
+  };
+}
+
 /** Builds a flow from steps by name and [from, to, out, max] edges. */
 const make = (steps, lines) => ({
   name: "Test",
@@ -342,7 +362,7 @@ test(
   "steps run in order, side by side where nothing connects them, and pass on what they said",
   live,
   async (t) => {
-    const times = {};
+    const requests = overlap();
     const flow = make(
       {
         Left: { talk: "new", files: "read", model: model(2) },
@@ -357,9 +377,7 @@ test(
       ],
     );
     const { finished, steps, prompts, api, saved, events, task } = await play(t, flow, async (body) => {
-      (times[body.model] ??= []).push(Date.now());
-      if (body.model !== "mock-1") await wait(400);
-      (times[body.model] ??= []).push(Date.now());
+      if (body.model !== "mock-1") await requests.arrive();
       return say({ "mock-1": "Joined.", "mock-2": "LEFT-SAID", "mock-3": "RIGHT-SAID" }[body.model]);
     });
     assert.equal(finished().status, "done", finished().error);
@@ -368,7 +386,7 @@ test(
       ["Right", "done"],
       ["Join", "done"],
     ]);
-    assert.ok(times["mock-3"][0] < times["mock-2"][1], "side by side");
+    assert.equal(requests.peak(), 2, "side by side");
     const [left, right, join] = ["Left", "Right", "Join"].map((name) =>
       prompts().find((text) =>
         name === "Join"
@@ -478,8 +496,7 @@ test("decisions and your answers pick the way", live, async (t) => {
 });
 
 test("a list is worked on side by side, and a tool costs no model time", live, async (t) => {
-  let most = 0;
-  let now = 0;
+  const requests = overlap();
   const flow = make(
     {
       Notes: { kind: "tool", tool: "transform_text", args: { text: "{{request}}", steps: ["upper"] } },
@@ -494,16 +511,14 @@ test("a list is worked on side by side, and a tool costs no model time", live, a
       ["Each", "Sum"],
     ],
   );
-  const { finished, steps, prompts, host } = await play(t, flow, async (body) => {
+  const { finished, steps, prompts, host, events, task } = await play(t, flow, async (body) => {
     if (body.model !== "mock-2")
       return say(
         asked(body).includes("End with JSON")
           ? '{"items": ["ONE", "TWO", {"name": "THREE", "file": "c.js"}]}'
           : "Summed up.",
       );
-    most = Math.max(most, ++now);
-    await wait(150);
-    now--;
+    await requests.arrive();
     return say(`did ${asked(body).match(/ONE|TWO|THREE/)}`);
   });
   assert.equal(finished().status, "done", finished().error);
@@ -511,7 +526,11 @@ test("a list is worked on side by side, and a tool costs no model time", live, a
     steps().map(([name]) => name),
     ["Notes", "List", "Each: ONE", "Each: TWO", "Each: THREE", "Sum"],
   );
-  assert.equal(most, 2);
+  assert.equal(requests.peak(), 2);
+  const workers = events(task.id, "run/step").map(
+    ({ steps }) => steps?.filter((step) => step.node === "Each" && step.status === "running").length ?? 0,
+  );
+  assert.equal(Math.max(...workers), 2, "the scheduler respects the limit, even while threads are starting");
   assert.match(prompts()[0], /<from step="Notes">\nTHE-REQUEST\n<\/from>/);
   assert.ok(
     prompts().some((text) => text.includes("Do TWO") && !text.includes("ONE")),
@@ -905,3 +924,41 @@ test(
     );
   },
 );
+
+test("an import cannot send a missing or unknown answer down the first branch", () => {
+  const steps = {
+    Choice: { kind: "ask", answers: ["Go ahead", "Stop"] },
+    Edit: {},
+  };
+  for (const out of ["Do not proceed", "", undefined]) {
+    const flow = make(steps, [
+      ["start", "Choice"],
+      ["Choice", "Edit"],
+    ]);
+    flow.edges[1].out = out;
+    assert.throws(() => readFlow(flow), /Choice.*output/);
+  }
+  const flow = make(steps, [
+    ["start", "Choice"],
+    ["Choice", "Edit", "Go ahead"],
+  ]);
+  flow.nodes[1].answers.splice(1, 0, null);
+  assert.deepEqual(readFlow(flow).nodes[1].answers, ["Go ahead", "Stop"]);
+});
+
+test("distinct connections survive when both a step id and an answer contain spaces", () => {
+  const graph = make(
+    {
+      Ask: { kind: "ask", answers: ["me now", "Later"] },
+      "Ask me": { kind: "ask", answers: ["now", "Later"] },
+      Next: {},
+    },
+    [
+      ["start", "Ask"],
+      ["start", "Ask me"],
+      ["Ask", "Next", "me now"],
+      ["Ask me", "Next", "now"],
+    ],
+  );
+  assert.equal(readFlow(graph).edges.length, 4);
+});

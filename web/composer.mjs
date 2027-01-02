@@ -1,9 +1,13 @@
 // The input for requests, with all the options that control how they run.
 import { fillRoles, readyModels, suggestModel, suggestions } from "./choices.mjs";
+import { matching, profile } from "./workflow-library.mjs";
 import { visible } from "./command.mjs";
+import { assignModel, usesModel } from "./flow-compose.mjs";
 import { OWN, inWords } from "./flow-presets.mjs";
-import { ACCESS, EFFORTS } from "./levels.mjs";
-import { api, attempt, openTask, saveFlows, set, state, toast, useDraft } from "./store.mjs";
+import { ACCESS } from "./levels.mjs";
+import { keys } from "./native.mjs";
+import { Planet, ReasoningMenu, StepReasoningMenu } from "./reasoning.mjs";
+import { api, attempt, changed, openTask, saveFlows, set, state, toast, useDraft } from "./store.mjs";
 import { ToolsMenu } from "./tools.mjs";
 import { hostName, modelName, modelOf } from "./transcript.mjs";
 import {
@@ -24,6 +28,7 @@ import { flowOf, modeOf, problemsIn } from "./work.mjs";
 
 const CAPS = [null, 0.25, 1, 5, 20];
 const NONE = [];
+const submitting = new Set();
 const LAST = "last-choices";
 
 let unsent; // options of a new task that was not started yet
@@ -35,7 +40,12 @@ export const withMode = (options) => (modeOf(options.mode) ? options : { ...opti
 /** Options for a new task: the ones that are set already, or else the ones used last. */
 export function startOptions() {
   if (unsent) return withMode(unsent);
-  const last = JSON.parse(localStorage.getItem(LAST) ?? "{}");
+  let last;
+  try {
+    last = JSON.parse(localStorage.getItem(LAST));
+  } catch { /* A corrupt preference must not block new tasks. */ }
+  if (!last || typeof last !== "object" || Array.isArray(last)) last = {};
+  if (!Object.hasOwn(ACCESS, last.access) || ["full", "bypass"].includes(last.access)) delete last.access;
   const ready = readyModels();
   const models = Object.fromEntries(
     Object.entries(last.models ?? {}).filter(([, slug]) => ready.some((model) => model.slug === slug)),
@@ -78,23 +88,24 @@ export const remember = ({ mode, effort, access, cap, private: isPrivate, models
 
 /** What is missing before a request can start with these options, or undefined */
 function missingFor(options, mode, task) {
-  if (!options.models.main) return "Choose a model first.";
+  if (!options.models.main && !mode?.flow) return "Choose a model first.";
   const role = mode?.roles.find(({ id, optional }) => !optional && id !== "stronger" && !options.models[id]);
   if (role) return `Choose a model for "${role.name}".`;
   if (mode?.security && !options.engagementId) return `${mode.name} needs an engagement first`;
   if (mode?.needsCheck && !options.check) return "Add a check command first.";
   if (!task && !options.cwd) return "Choose a folder first.";
-  if (!mode?.flow) return undefined;
   const flow = flowOf(options.mode, options.models);
+  if(!flow) return;
   const problem = problemsIn(flow, options).find(({ stops }) => stops);
   const step = flow.nodes.find((node) => node.id === problem?.id);
   return problem && `${step ? `"${step.name}": ` : ""}${problem.text}`;
 }
 
 /** `task` is undefined on the start screen. `runs`: the button starts work and says so. */
-export function Composer({ task, options, change, text, setText, runs = !task }) {
-  const [images, setImages] = useDraft(`pictures of ${task?.id ?? "a new task"}`, NONE);
-  const [busy, setBusy] = useState(false);
+export function Composer({ task, work, options, change, text, setText, position, runs = !task }) {
+  const [images, setImages] = useDraft(`pictures of ${task?.id ?? "a new task"}`, NONE, task?.id);
+  const draftId = task?.id ?? "new";
+  const busy = submitting.has(draftId);
   const [isEmpty, setEmpty] = useState(false); // somebody pressed Run without a request
   const input = useRef();
   const mode = modeOf(options.mode);
@@ -102,10 +113,36 @@ export function Composer({ task, options, change, text, setText, runs = !task })
   const blocked = missingFor(options, mode, task);
 
   // Before the page is shown: later it could take the cursor from someone who has clicked elsewhere.
-  useLayoutEffect(() => input.current.focus(), [task?.id]);
   useLayoutEffect(() => {
-    input.current.style.height = "auto";
-    input.current.style.height = `${input.current.scrollHeight + 2}px`;
+    const field = input.current;
+    field.focus({ preventScroll: true });
+    if (!position) return;
+    const saved = position.current;
+    if (saved?.value === field.value) {
+      field.setSelectionRange(saved.start, saved.end, saved.direction);
+      field.scrollTop = saved.scroll;
+    }
+    return () => {
+      position.current = {
+        value: field.value,
+        start: field.selectionStart,
+        end: field.selectionEnd,
+        direction: field.selectionDirection,
+        scroll: field.scrollTop,
+      };
+    };
+  }, [task?.id, position]);
+  useLayoutEffect(() => {
+    const el=input.current;
+    const top=el.scrollTop;
+    const end=el.selectionEnd===el.value.length;
+    // Chromium grows this field natively, including on resize and font changes.
+    if (!CSS.supports("field-sizing", "content")) {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight + 2}px`;
+    }
+    if (end) el.scrollTop = el.scrollHeight;
+    else el.scrollTop = top;
   }, [text]);
 
   const addImages = (files) => {
@@ -118,36 +155,41 @@ export function Composer({ task, options, change, text, setText, runs = !task })
   };
   const send = async () => {
     const optionalText = mode?.security; // the instructions come from the engagement or the finding
-    if (busy) return;
+    if (submitting.has(draftId)) return;
     if (!text.trim() && !images.length && !optionalText) return (setEmpty(true), input.current.focus());
     if (blocked && !running) return toast(blocked, "warn");
-    setBusy(true);
+    submitting.add(draftId);
+    changed();
     setText(""); // sending can take seconds, and the user may keep typing
     setImages(NONE);
     try {
       if (mode?.own && !(await saveFlows())) throw new Error("The graph could not be saved, so nothing was started.");
       if (task) await api("send", { taskId: task.id, text, images, options: running ? undefined : options });
       else {
-        remember(options);
         const { lent, settledFor, ...given } = options; // only of use to this page
         const created = await api("newTask", { ...given, prompt: text || mode.name, images });
-        unsent = undefined;
-        openTask(created.id, "main", { graph: state.view === "graph" });
+        try { remember(options); } catch { /* Local storage can be disabled. */ }
+        if (state.page === "task" && !state.taskId) {
+          unsent = undefined;
+          openTask(created.id, "main", { graph: state.view === "graph" });
+        }
       }
     } catch (error) {
-      setText([text, input.current?.value].filter(Boolean).join("\n"));
-      setImages(images);
+      setText(current => [text, current].filter(Boolean).join("\n"));
+      setImages(current => [...images, ...current]);
       toast(error.message, "bad");
+    } finally {
+      submitting.delete(draftId);
+      changed();
     }
-    setBusy(false);
   };
   const queue = async () => {
     if (!text.trim() && !images.length) return;
     setText("");
     setImages(NONE);
     if (await attempt("queue", { taskId: task.id, text, images })) return;
-    setText([text, input.current?.value].filter(Boolean).join("\n"));
-    setImages(images);
+    setText(current => [text, current].filter(Boolean).join("\n"));
+    setImages(current => [...images, ...current]);
   };
   const onKey = (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -185,7 +227,12 @@ export function Composer({ task, options, change, text, setText, runs = !task })
     <div
       class="composer"
       onDragOver=${(event) => event.preventDefault()}
-      onDrop=${(event) => (event.preventDefault(), addImages(event.dataTransfer.files))}
+      onDrop=${(event) => {
+        const files = [...event.dataTransfer.files];
+        if (files.some(file => /\.manyrein$/i.test(file.name))) return;
+        event.preventDefault();
+        addImages(files);
+      }}
     >
       ${task?.queue?.length > 0 &&
       html`
@@ -241,10 +288,21 @@ export function Composer({ task, options, change, text, setText, runs = !task })
         onKeyDown=${onKey}
         onPaste=${(event) => event.clipboardData.files.length && (event.preventDefault(), addImages(event.clipboardData.files))}
       ></textarea>
+      ${!task && mode?.example && !text.trim() && html`
+        <button type="button" class="example-prompt" ...${customTip("Use example", mode.example, "You can edit the request before running it.")}
+          onClick=${()=>{
+            setEmpty(false);
+            setText(mode.example);
+            input.current.focus();
+          }}>
+          <${Icon} name="edit" size=${14} />
+          <span>Use example</span><span class="clip">${mode.example}</span>
+        </button>
+      `}
       ${(mode?.needsCheck || mode?.takesCheck) &&
       html`
-        <label class="row" style=${{ padding: "0 14px 4px" }} ...${tip("check")}>
-          <span class="small muted" style=${{ whiteSpace: "nowrap" }}>Done when this passes</span>
+        <label class="row task-check" ...${tip("check")}>
+          <span class="small muted">Done when this passes</span>
           <${TextField}
             class="mono"
             placeholder=${mode.needsCheck ? "npm test" : "npm test (optional)"}
@@ -264,10 +322,12 @@ export function Composer({ task, options, change, text, setText, runs = !task })
         </label>
       `}
       <div class="composer-tools">
+        ${running ? html`<span class="steering clip" role="status"><span class="dot running"></span>${mode?.name ?? "Running"}</span>` : html`
         ${task && html`<${ModeMenu} task=${task} options=${options} change=${change} />`}
-        <${ModelsMenu} mode=${mode} options=${options} change=${change} />
+        <${ModelsMenu} work=${work} mode=${mode} options=${options} change=${change} />
         <${ToolsMenu} task=${task} options=${options} change=${change} roles=${mode?.roles ?? []} />
-        <${EffortMenu} options=${options} change=${change} />
+        <${EffortMenu} work=${work} options=${options} change=${change} />
+        `}
         <${AccessMenu} options=${options} change=${change} />
         <${CapMenu} options=${options} change=${change} spent=${task?.spent} />
         <span class="push row">
@@ -322,7 +382,7 @@ export function Composer({ task, options, change, text, setText, runs = !task })
     <${Hint}
       task=${task}
       options=${options}
-      blocked=${running ? undefined : isEmpty ? "Say what should be done, then press Run." : blocked}
+      blocked=${running ? undefined : isEmpty && !text.trim() && !images.length ? "Say what should be done, then press Run." : blocked}
       runs=${runs && !running}
       change=${change}
     />
@@ -376,7 +436,7 @@ function Hint({ task, options, blocked, runs, change }) {
   };
   return html`
     <p class="composer-hint">
-      ${blocked ? html`
+      ${task && task.status!=="idle" ? html`<span ...${tip("queue")}>Enter to steer · ${keys("Mod+Enter")} to queue</span>` : blocked ? html`
         <span style=${{ color: "var(--warn)" }}>${blocked}</span>
         ${isUnbound && html`
           <span>
@@ -399,7 +459,7 @@ function Hint({ task, options, blocked, runs, change }) {
           Private routing
         </span>
       `}
-      <span class="push">Enter to ${runs ? "run" : "send"}, Shift+Enter for a new line</span>
+      <span class="push">${task && task.status!=="idle" ? "" : runs ? "Enter to run, " : "Enter to send, "}Shift+Enter for a new line</span>
     </p>
   `;
 }
@@ -423,12 +483,14 @@ const Option = ({ on, icon, name, text, note, onClick, disabled, words }) => htm
   </button>
 `;
 
-const ORDER = ["Just do it", "Spend less", "Find out", "Be sure", "Get more ideas", "Build", OWN, "Security"];
+const ORDER = ["Just do it", "Spend less", "Find out", "Be sure", "Get more ideas", "Build", OWN, "Coding workflows", "Research workflows", "Defense", "Security"];
 
 /** The ways of working by group: [["Spend less", [mode, …]], …]. Verifying needs a finding to verify. */
 export function groupsFor({ findingId }) {
   const shown = state.modes.filter((mode) => !mode.hidden && (mode.id !== "verify" || findingId));
-  return [...Map.groupBy(shown, (mode) => mode.group)].sort(
+  return [...Map.groupBy(shown, mode => mode.example && mode.group !== "Defense"
+    ? (mode.group === "Build" ? "Coding workflows" : "Research workflows")
+    : mode.group)].sort(
     ([a], [b]) => ORDER.indexOf(a) - ORDER.indexOf(b),
   );
 }
@@ -454,6 +516,7 @@ export function chooseMode(id, options, change) {
 export function modeTip(mode, options) {
   const flow = flowOf(mode.id, options.models);
   const facts = [
+    mode.example && profile(mode).labels.join(" · "),
     mode.cost && `Costs ${mode.cost}.`,
     flow && flow.nodes.length > 2 && inWords(flow),
     mode.needsCheck && "Needs a check command.",
@@ -462,43 +525,69 @@ export function modeTip(mode, options) {
   return customTip(mode.name, mode.tip, facts.filter(Boolean).join("\n"));
 }
 
-/** The menu with all ways of working. In a task, some of them are not possible any more. */
-export function ModeMenu({ task, options, change }) {
-  const mode = modeOf(options.mode);
-  const main = task?.lanes.find((lane) => lane.key === "main");
+function ModeChoices({task, options, change, close}) {
+  const [query, search] = useState("");
+  const main = task?.lanes.find(lane => lane.key === "main");
   const reasonFor = ({ id, security }) =>
     id === "lead" && main && !main.hasHelper
-      ? "new tasks only" // tools are fixed once a conversation starts
+      ? "new tasks only"
       : security && task && !task.engagementId
         ? "needs an engagement"
         : undefined;
+  const select = id => { chooseMode(id, options, change); close(); };
+  const match = matching(query);
+  const groups = groupsFor(options).map(([group,modes])=>[group,modes.filter(match)]).filter(([,modes])=>modes.length);
+  const onKey = event => {
+    if (event.isComposing) return;
+    const panel = event.currentTarget.closest(".menu");
+    if (event.key === "Escape" && query) {
+      event.preventDefault();
+      event.stopPropagation();
+      search("");
+    } else if (["ArrowDown","ArrowUp","Enter"].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const items = panel.querySelectorAll(".option:enabled");
+      const next = items[event.key === "ArrowUp" ? items.length-1 : 0];
+      if (event.key === "Enter") next?.click();
+      else next?.focus();
+    }
+  };
   return html`
-    <${Menu} width=${360} label=${html`<${Icon} name="steps" /><span class="clip">${mode?.name}</span>`} ...${tip("mode")}>
-      ${(close) =>
-        groupsFor(options).map(
-          ([group, modes]) => html`
-            <div key=${group} role="group" aria-label=${group}>
-              <div class="nav-heading">${group}</div>
-              ${modes.map((entry) => html`
-                <${Option}
-                  key=${entry.id}
-                  on=${entry.id === options.mode}
-                  disabled=${Boolean(reasonFor(entry))}
-                  name=${entry.name}
-                  text=${entry.tagline}
-                  words=${modeTip(entry, options)}
-                  note=${reasonFor(entry)}
-                  onClick=${() => (chooseMode(entry.id, options, change), close())}
-                />
-              `)}
-            </div>
-          `,
-        )}
-    </ />
+    <label class="workflow-search row">
+      <${Icon} name="search" size=${15} />
+      <input type="search" aria-label="Filter workflows" data-menu-search placeholder="Find a workflow or step"
+        value=${query} onInput=${event=>{
+          event.currentTarget.closest(".menu").scrollTop = 0;
+          search(event.currentTarget.value);
+        }} onKeyDown=${onKey} />
+    </label>
+    ${groups.map(([group,modes])=>html`
+      <div key=${group} role="group" aria-label=${group}>
+        <div class="nav-heading">${group}</div>
+        ${modes.map(entry=>html`
+          <${Option} key=${entry.id} on=${entry.id===options.mode} disabled=${Boolean(reasonFor(entry))}
+            name=${entry.name} text=${entry.tagline} words=${modeTip(entry,options)}
+            note=${reasonFor(entry)} onClick=${()=>select(entry.id)} />
+        `)}
+      </div>
+    `)}
+    ${!groups.length && html`<p class="empty" role="status">No matching workflows</p>`}
   `;
 }
 
-function ModelsMenu({ mode, options, change }) {
+/** The menu with all ways of working. In a task, some of them are not possible any more. */
+export function ModeMenu({ task, options, change }) {
+  const mode = modeOf(options.mode);
+  return html`
+    <${Menu} panelRole="menu" panelClass="mode-picker" width=${372}
+      label=${html`<${Icon} name="steps" /><span class="clip">${mode?.name}</span>`} ...${tip("mode")}>
+      ${close=>html`<${ModeChoices} task=${task} options=${options} change=${change} close=${close} />`}
+    <//>
+  `;
+}
+
+function ModelsMenu({ work, mode, options, change }) {
   const roles = mode?.roles ?? [];
   const chosen = roles.filter((role) => options.models[role.id]).length;
   const needed = roles.filter((role) => !role.optional && role.id !== "stronger").length;
@@ -511,10 +600,35 @@ function ModelsMenu({ mode, options, change }) {
         onPick: (slug) => change({ models: { ...options.models, [role.id]: slug } }),
       },
     });
+  if(work?.isOwn) {
+    const nodes=work.flow.nodes.filter(usesModel);
+    const main=options.models.main;
+    const slugs=new Set(nodes.map(node=>node.model??main).filter(Boolean));
+    const label=slug=>slug ? modelName(slug)+" · "+hostName(slug.split("/")[0]) : "Choose a model";
+    const assign=node=>set({picking:{
+      title:node.name, current:node.model??main, optional:Boolean(node.model),
+      onPick:slug=>work.edit(before=>assignModel(before,new Set([node.id]),slug)),
+    }});
+    if(nodes.length) return html`
+      <${Menu} width=${380} label=${html`<${Icon} name="layers" /><span class="clip">${slugs.size===1 ? modelName([...slugs][0]) : slugs.size+" models"}</span>`} ...${tip("models")}>
+        ${close=>html`
+          ${nodes.map(node=>html`
+            <button class="option" type="button" key=${node.id} onClick=${()=>{close();assign(node);}}>
+              <${Icon} name="layers" size=${14}/><b>${node.name}</b>
+              <span class="small muted">${label(node.model??main)}</span>
+            </button>
+          `)}
+          ${roles[0] && html`<button type="button" class="option" onClick=${()=>{close();pick(roles[0]);}}>
+            <${Icon} name="gear" size=${14}/><b>Default</b><span class="small muted">${label(main)}</span>
+          </button>`}
+        `}
+      </${Menu}>
+    `;
+  }
   if (roles.length === 1) {
     return html`
       <button type="button" class="menu-button" onClick=${() => pick(roles[0])} ...${tip("models")}>
-        <${Icon} name="layers" />
+        <${Planet} slug=${options.models.main} size=${21} effort="low" />
         <span class="clip">${options.models.main ? modelName(options.models.main) : "Choose a model"}</span>
         <${Icon} name="down" size=${13} />
       </button>
@@ -558,31 +672,39 @@ function ModelsMenu({ mode, options, change }) {
   `;
 }
 
-const EffortMenu = ({ options, change }) => {
-  const efforts = modelOf(options.models.main)?.efforts ?? [];
-  if (!efforts.length) return null;
-  return html`
-    <${Menu}
-      width=${300}
-      label=${EFFORTS[options.effort] ?? "Thinking"}
-      ...${tip("effort", `This model offers: ${efforts.join(", ")}.`)}
-    >
-      ${(close) =>
-        Object.entries(EFFORTS).map(
-          ([id, name]) =>
-            html`
-              <${Option}
-                key=${id}
-                on=${id === options.effort}
-                name=${name}
-                text=${{ low: "Fast and cheap. Good for small, clear jobs.", medium: "A bit of thinking before acting.", high: "Thinks problems through. A good default for real work.", max: "As long as it needs. Slow and dear; for the hardest problems." }[id]}
-                onClick=${() => (change({ effort: id }), close())}
-              />
-            `,
-        )}
-    </ />
-  `;
-};
+// A saved graph can assign every step to a different model. Use a step that
+// actually inherits the task setting for previews and capability hints.
+export function reasoningOf(work, options) {
+  const main = options.models.main;
+  const steps = work?.isOwn ? work.flow.nodes.filter(step => usesModel(step) || step.kind === "race") : [];
+  const inherited = steps.filter(step => !step.effort);
+  // A race inherits the task preference even when all other steps have an override.
+  const slugFor = step => step?.model ?? step?.models?.find(Boolean) ?? main;
+  const sample = inherited.find(step => modelOf(slugFor(step))?.efforts?.length) ?? inherited[0] ?? steps[0];
+  return {
+    slug: slugFor(sample),
+    effort: sample?.effort ?? options.effort,
+    fixed: steps.length > 0 && !inherited.length,
+    overrides: steps.length - inherited.length,
+    steps,
+  };
+}
+
+export function EffortMenu({work, options, change, banner = false}) {
+  const {slug, effort, fixed, overrides, steps} = reasoningOf(work, options);
+  if (!slug) return banner ? html`
+    <button type="button" class="sky-choice" onClick=${()=>set({page:"models"})}>
+      <span class="sky-label">Choose a model <${Icon} name="right" size=${12}/></span>
+    </button>` : null;
+  if (fixed) return html`<${StepReasoningMenu} slug=${slug} effort=${effort} main=${options.models.main}
+    steps=${steps} banner=${banner} inheritedEffort=${options.effort} onPick=${(step, level) => {
+      if (step.effort === level) return;
+      work.edit(flow => ({...flow, nodes: flow.nodes.map(node =>
+        node.id === step.id ? {...node, effort: level} : node)}));
+    }}/>`;
+  return html`<${ReasoningMenu} slug=${slug} value=${effort} overrides=${overrides}
+    banner=${banner} onPick=${effort=>change({effort})}/>`;
+}
 
 const BYPASS =
   "Turn on Bypass for this task?\n\nThe model can then run any command, change any of your files and use your programs without asking. A mistake, or a page that tricks it, can do real damage. Passwords and keys in protected folders are no longer walled off either.\n\nStop ends it at any time, and the Activity page lists everything it did.";
@@ -601,7 +723,7 @@ function AccessMenu({ options, change }) {
   return html`
     <${Menu}
       width=${380}
-      class=${options.access === "bypass" ? "alarm" : ""}
+      panelRole="menu" class=${options.access === "bypass" ? "alarm" : ""}
       label=${html`<${Icon} name=${current.icon} />${current.name}`}
       ...${tip("access")}
     >

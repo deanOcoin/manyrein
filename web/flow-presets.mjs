@@ -252,10 +252,11 @@ export function asMode(entry) {
     tagline: entry.about,
     tip: entry.tip ?? (entry.about || "A graph of your own."),
     cost: entry.cost,
+    example: entry.own ? undefined : entry.example,
     security: entry.nodes.some(
       (node) => KINDS[node.kind].security || ["open", "confirmed"].includes(node.over),
     ),
-    needsCheck: false, // problemsOf reports which step needs a check command
+    needsCheck: !entry.own && entry.nodes.some((node) => node.kind === "check" && !node.command?.trim()),
     takesCheck: entry.nodes.some(
       (node) => node.kind === "race" || (node.kind === "check" && !node.command?.trim()),
     ),

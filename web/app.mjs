@@ -5,7 +5,7 @@ import { Composer, startOptions } from "./composer.mjs";
 import { GraphView } from "./flow-editor.mjs";
 import { LocalReportsPage } from "./local-reports.mjs";
 import { KeyDialog, ModelPicker, ModelsPage } from "./models.mjs";
-import { desktop, folderName, isMac, pickFolder } from "./native.mjs";
+import { desktop, folderName, isMac, keys, pickFolder } from "./native.mjs";
 import { SettingsPage, SpendingPage, StartPage } from "./pages.mjs";
 import { Palette } from "./palette.mjs";
 import { Panel } from "./panel.mjs";
@@ -17,6 +17,7 @@ import {
   connect,
   dismissToast,
   openTask,
+  rememberGraph,
   set,
   state,
   taskNow,
@@ -28,6 +29,7 @@ import { setExplaining, startTips } from "./tips.mjs";
 import { ToolsPage } from "./toolspage.mjs";
 import { Transcript } from "./transcript.mjs";
 import {
+  Dialog,
   Guard,
   Icon,
   IconButton,
@@ -41,6 +43,7 @@ import {
   render,
   tip,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "./ui.mjs";
@@ -116,24 +119,34 @@ function App() {
   useStore();
   const [panel, setPanel] = useState(innerWidth > 1240);
   const [narrowMenu, setNarrowMenu] = useState(false); // sidebar on top of the page, on narrow screens
+  useLayoutEffect(() => setNarrowMenu(false), [state.page, state.taskId, state.palette, state.view, state.graphOf]);
   const [sidebar, setSidebar] = useState(localStorage.getItem("sidebar") !== "off");
   const [wide, setWide] = useState(false); // a wider panel, for example to show the browser
   useEffect(() => {
     // Open the panel by default only if there is room for it beside the conversation.
     const roomy = matchMedia("(min-width: 1101px)");
     const adapt = () => setPanel(roomy.matches);
+    const compact = matchMedia("(max-width: 860px)");
+    const resetDrawer = () => setNarrowMenu(false);
     const flipSidebar = () =>
-      innerWidth <= 720
+      compact.matches
         ? setNarrowMenu((on) => !on)
         : setSidebar((on) => (localStorage.setItem("sidebar", on ? "off" : "on"), !on));
     const flipPanel = () => setPanel((on) => !on);
     const flipWidth = () => setWide((on) => !on);
+    const escape=event=>{
+      if (event.key==="Escape" && !document.querySelector("dialog[open]")) setNarrowMenu(false);
+    };
+    document.addEventListener("keydown",escape);
     roomy.addEventListener("change", adapt);
+    compact.addEventListener("change", resetDrawer);
     document.addEventListener("flip-sidebar", flipSidebar);
     document.addEventListener("flip-panel", flipPanel);
     document.addEventListener("widen-panel", flipWidth);
     return () => (
+      document.removeEventListener("keydown",escape),
       roomy.removeEventListener("change", adapt),
+      compact.removeEventListener("change", resetDrawer),
       document.removeEventListener("flip-sidebar", flipSidebar),
       document.removeEventListener("flip-panel", flipPanel),
       document.removeEventListener("widen-panel", flipWidth)
@@ -172,8 +185,9 @@ function App() {
     <div
       class=${`app ${hasPanel ? "with-panel" : ""} ${wide ? "wide-panel" : ""} ${narrowMenu ? "show-sidebar" : ""} ${sidebar ? "" : "no-sidebar"}`}
     >
+      ${narrowMenu && html`<button class="nav-shade" aria-label="Close sidebar" type="button" onClick=${()=>setNarrowMenu(false)}></button>`}
       <${Sidebar} close=${() => setNarrowMenu(false)} />
-      <main class="main">
+      <main class="main" inert=${narrowMenu} data-page=${state.page}>
         ${!state.connected && html`
           <div class="offline" role="status">
             ${desktop ? "The app's engine room is starting again. This takes a moment." : "The app's server is not running. Start it again and this page reconnects by itself."}
@@ -214,6 +228,7 @@ function App() {
       `)}
     </div>
     <div class="sr" role="status">${state.said}</div>
+    ${state.deleting && html`<${DeleteTask} id=${state.deleting} />`}
     <${ExplainBanner} />
   `;
 }
@@ -240,13 +255,14 @@ function ExplainBanner() {
  * them would render again with every token.
  */
 const TaskItem = memo(
-  ({ task, isCurrent, onOpen }) => html`
+  ({ task, isCurrent, onOpen, archived }) => html`
+    <div class="task-entry">
     <button
       type="button"
       class="nav-item"
       aria-current=${isCurrent}
       onClick=${() => onOpen(task.id)}
-      ...${tip("taskItem")}
+      ...${tip(archived ? "restoreTask" : "taskItem")}
     >
       <span class=${`dot ${task.status === "idle" && task.yourTurn ? "waiting" : task.status}`}></span>
       <span class="clip" style=${{ flex: 1 }}>${task.title}</span>
@@ -254,11 +270,62 @@ const TaskItem = memo(
         ${{ waiting: "asks", running: "working" }[task.status] ?? (task.yourTurn ? "your turn" : ago(task.updatedAt).replace(" ago", ""))}
       </small>
     </button>
+    <${IconButton} class="task-remove" icon="trash" tipKey="deleteTask" aria-label=${`Delete ${task.title}`} onClick=${() => set({ deleting: task.id })} />
+    </div>
   `,
-  (a, b) => a.task === b.task && a.isCurrent === b.isCurrent && a.minute === b.minute,
+  (a, b) => a.archived === b.archived && a.task === b.task && a.isCurrent === b.isCurrent && a.minute === b.minute,
 );
 
+function DeleteTask({ id }) {
+  const task = taskNow(id) ?? state.archived.find(entry => entry.id === id);
+  const [busy, setBusy] = useState(false);
+  if (!task) return null;
+  const close = () => set({ deleting: undefined });
+  const remove = async () => {
+    setBusy(true);
+    try {
+      const { missed } = await api("deleteTask", { taskId: id });
+      close();
+      if (missed) toast("Task removed from the list. Some saved task data could not be cleared.", "warn");
+      else toast("Task deleted.");
+    } catch (error) {
+      toast(error.message, "bad");
+      setBusy(false);
+    }
+  };
+  return html`
+    <${Dialog} title="Delete task?" keeps onClose=${close}>
+      <div class="stack delete-task">
+        <b class="wrap-text">${task.title}</b>
+        <p>This permanently removes the conversation, queued messages, saved training examples and unchosen race copies. Project files, shared checkpoints, findings, activity and spending records stay in place.</p>
+        ${task.status !== "idle" && html`<p class="notice">Stop this task before deleting it. You can review your changes first.</p>`}
+        <div class="row wrap">
+          <button type="button" class="button" autofocus onClick=${close}>Cancel</button>
+          ${!task.archived && html`<button type="button" class="button" disabled=${busy} ...${tip("archive")}
+            onClick=${async () => { if (await attempt("updateTask", {taskId:id, patch:{archived:true}})) close(); }}>Archive instead</button>`}
+          ${task.status === "idle"
+            ? html`<button type="button" class="button destructive push" disabled=${busy} onClick=${remove} ...${tip("deleteTask")}>
+                <${Icon} name="trash" />Delete task</button>`
+            : html`<button type="button" class="button danger push" onClick=${() => attempt("stop", {taskId:id})} ...${tip("stop")}>Stop task</button>`}
+        </div>
+      </div>
+    </${Dialog}>
+  `;
+}
+
 function Sidebar({ close }) {
+  const [query, setQuery] = useState("");
+  const [archive, setArchive] = useState(false);
+  const archived = archive && state.archived.length > 0;
+  const list = archived ? state.archived : state.tasks;
+  const matching = list.filter(task => `${task.title} ${task.cwd ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const restore = async id => {
+    if (await attempt("updateTask", {taskId:id, patch:{archived:false}})) {
+      setArchive(false);
+      setQuery("");
+      openIt(id);
+    }
+  };
   const minute = Math.floor(Date.now() / 60_000); // forces a re-render every minute, for the relative times
   const openIt = (id) => (openTask(id), close());
   const open = (page, more) => (go(page, more), close());
@@ -275,7 +342,7 @@ function Sidebar({ close }) {
   return html`
     <nav class="sidebar" aria-label="Main">
       <div class="brand">
-        <${Logo} />
+        <span class="brand-mark"><img src="/icon.svg" width="34" height="34" alt=""/></span>
         <span class="brand-name">${NAME}</span>
         <span class="push row" style=${{ gap: "2px" }}>
           <${IconButton} icon="search" tipKey="palette" onClick=${() => run("palette")} />
@@ -287,19 +354,27 @@ function Sidebar({ close }) {
       <button type="button" class="button primary" onClick=${() => open("task")} ...${tip("newTask")}>
         <${Icon} name="plus" />
         New task
+        ${desktop && html`<kbd class="push">${keys("Mod+N")}</kbd>`}
       </button>
+      <div class="task-library">
+        <div class="nav-heading row">
+          ${archived ? "Archived" : "Tasks"} <span class="num">${list.length}</span>
+          ${state.archived.length > 0 && html`<button type="button" class="quiet push" ...${tip("archives")} onClick=${() => { setArchive(!archived); setQuery(""); }}>${archived ? "Back" : "Archived"}</button>`}
+        </div>
+        ${(list.length > 4 || query) && html`<input type="search" aria-label="Filter tasks" placeholder="Filter tasks…" value=${query} onInput=${event=>setQuery(event.target.value)} ...${tip("taskFilter")} />`}
+      </div>
       <div class="nav-list">
-        ${state.tasks.length > 0 && html`<div class="nav-heading">Tasks</div>`}
-        ${state.tasks.map((task) => html`
+        ${matching.map((task) => html`
           <${TaskItem}
             key=${task.id}
             task=${task}
             isCurrent=${state.page === "task" && state.taskId === task.id}
             minute=${minute}
-            onOpen=${openIt}
+            archived=${archived}
+            onOpen=${archived ? restore : openIt}
           />
         `)}
-        ${!state.tasks.length && html`<p class="muted small" style=${{ padding: "8px" }}>Your tasks will be listed here.</p>`}
+        ${!matching.length && html`<p class="muted small task-empty">${query ? "No matching tasks." : "Your recent tasks will appear here."}</p>`}
       </div>
       <div class="nav-links">
         ${link("tools", "wrench", "Tools", "navTools")}
@@ -311,13 +386,6 @@ function Sidebar({ close }) {
     </nav>
   `;
 }
-
-const Logo = () =>
-  html`
-    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" stroke-width="2.2">
-      <path d="M8 3.5h8a4.500 4.500 0 0 1 0 9H8a4 4 0 0 0 0 8h9" />
-    </svg>
-  `;
 
 /** -> the mode to select. The graph that a task was started with may have been deleted since. */
 function modeNow(id) {
@@ -331,43 +399,37 @@ async function changeTask({ id }, patch) {
   const put = (values) =>
     set({ tasks: state.tasks.map((task) => (task.id === id ? { ...task, ...values } : task)) });
   const task = taskNow(id);
+  if (!task) return;
   const before = Object.fromEntries(Object.keys(patch).map((key) => [key, task[key]]));
   put(patch);
   try {
     await api("updateTask", { taskId: id, patch });
   } catch (error) {
-    put(before);
+    const now = taskNow(id);
+    if (now) put(Object.fromEntries(Object.entries(before).filter(([key])=>now[key]===patch[key])));
     toast(error.message, "bad");
   }
 }
 
 function TaskView({ task, panel, togglePanel }) {
-  const [text, setText] = useDraft(task.id);
+  const [text, setText] = useDraft(task.id, "", task.id);
   const change = (patch) => changeTask(task, patch);
   const options = { ...task, mode: modeNow(task.mode) };
   const work = useWork(options, change);
   const isGraph = state.graphOf === task.id && state.laneKey === "main";
+  useEffect(()=>rememberGraph(task.id, state.graphOf===task.id),[task.id,state.graphOf]);
   const { runs = {} } = state.views[task.id] ?? {};
   const lastRun = Object.values(runs).findLast((run) => run.flow && !run.undone);
-  const run = runs[state.graphRun] ?? lastRun;
+  const run = lastRun?.status==="running" ? lastRun : runs[state.graphRun] ?? lastRun;
   const lane = task.lanes.find((entry) => entry.key === state.laneKey);
   const [title, setTitle] = useState(task.title);
+  useEffect(()=>setTitle(task.title),[task.title]);
   useEffect(() => {
     // After an undo, put the request back into the input so it can be edited and sent again.
     if (state.refill?.taskId !== task.id) return;
     if (!text) setText(state.refill.text ?? "");
     set({ refill: undefined });
   }, [state.refill]);
-  const archive = () => {
-    if (
-      !confirm(
-        `Remove "${task.title}" from the list? If it is still working, it stops. Its files stay as they are.`,
-      )
-    )
-      return;
-    change({ archived: true });
-    set({ taskId: null });
-  };
   return html`
     <header class="topbar">
       <${SidebarButton} />
@@ -398,8 +460,16 @@ function TaskView({ task, panel, togglePanel }) {
           ...${tip("taskName")}
           value=${title}
           onInput=${(event) => setTitle(event.target.value)}
-          onBlur=${() => title.trim() && title !== task.title && change({ title: title.trim() })}
-          onKeyDown=${(event) => event.key === "Enter" && event.target.blur()}
+          onBlur=${(event) => {
+            const next=event.currentTarget.value.trim() || task.title;
+            setTitle(next);
+            if(next!==task.title) change({title:next});
+          }}
+          onKeyDown=${(event) => {
+            if(event.isComposing) return;
+            if(event.key==="Escape") event.currentTarget.value=task.title;
+            if(["Escape","Enter"].includes(event.key)) event.currentTarget.blur();
+          }}
         />
       `}
       <span class="push row">
@@ -415,7 +485,7 @@ function TaskView({ task, panel, togglePanel }) {
             ${task.cap ? ` of ${money(task.cap)}` : ""}
           </span>
         `}
-        <${IconButton} icon="trash" tipKey="archive" onClick=${archive} />
+        <${IconButton} icon="trash" tipKey="deleteTask" onClick=${() => set({deleting:task.id})} />
         ${!isGraph && html`<${IconButton} icon="chart" tipKey="panelToggle" aria-pressed=${panel} onClick=${togglePanel} />`}
       </span>
     </header>
@@ -436,6 +506,7 @@ function TaskView({ task, panel, togglePanel }) {
       ${state.laneKey === "main"
         ? html`
           <${Composer}
+            work=${work}
             task=${task}
             options=${options}
             change=${change}

@@ -16,9 +16,9 @@
   </tr>
   <tr>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip"><strong>Download Windows 1.4.0 (.zip)</strong></a><br>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.1-windows/Manyrein-1.4.1-windows-x64.zip"><strong>Download Windows 1.4.1 (.zip)</strong></a><br>
       <a href="#windows-app">Install</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows">Release notes</a>
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1-windows">Release notes</a>
     </td>
     <td align="center">
       <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.1/Manyrein-1.4.1-mac-arm64.zip"><strong>Download Mac 1.4.1 (.zip)</strong></a><br>
@@ -29,7 +29,7 @@
 </table>
 
 <p align="center">
-  <a href="#windows-140">Compare versions</a> ·
+  <a href="#windows-141">Compare versions</a> ·
   <a href="#a-look-around">Windows screenshots</a> ·
   <a href="#first-steps">First steps</a> ·
   <a href="docs/flows.md">Presets and graphs</a> ·
@@ -38,37 +38,35 @@
   <a href="docs/architecture.md">How it is built</a>
 </p>
 
-## Windows 1.4.0
+## Windows 1.4.1
 
 The `windows` branch builds the **x64 Windows app**. The latest Windows release is
-[1.4.0 from December 30, 2026](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows).
+[1.4.1 from January 1, 2027](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1-windows).
 The two platforms ship separately. GitHub's **Latest** label can point to the Mac download.
 [Windows changelog](CHANGELOG.md) · [Compare the two apps](https://github.com/deanOcoin/manyrein/tree/main#which-version-do-i-need)
 
-| | Windows 1.4.0 | [Mac 1.4.1](https://github.com/deanOcoin/manyrein/tree/main) |
+| | Windows 1.4.1 | [Mac 1.4.1](https://github.com/deanOcoin/manyrein/tree/main) |
 |---|---|---|
 | Source | [windows](https://github.com/deanOcoin/manyrein/tree/windows) | [main](https://github.com/deanOcoin/manyrein/tree/main) |
-| Workflows | [12 presets](docs/flows.md), editable in Graph | [117 presets](https://github.com/deanOcoin/manyrein/blob/main/docs/flows.md), including 100 examples |
+| Workflows | [112 presets](docs/flows.md), including 100 examples | [117 presets](https://github.com/deanOcoin/manyrein/blob/main/docs/flows.md), including 100 examples |
 | Tools | [77 in 13 packs](docs/tools.md) | [116 in 16 packs](https://github.com/deanOcoin/manyrein/blob/main/docs/tools.md) |
-| Built-in model hosts | 21 | 23 |
-| Custom endpoints | Chat Completions and Responses | Chat Completions, Responses and Messages |
+| Built-in model hosts | 23 | 23 |
+| Custom endpoints | Chat Completions, Responses and Messages | Chat Completions, Responses and Messages |
 | Optional Linux | [Offline Alpine via QEMU](docs/tools.md#linux-inside-the-app) | [Apple container on macOS 26](https://github.com/deanOcoin/manyrein/blob/main/docs/tools.md#linux-inside-the-app) |
 
-**New in Windows 1.4.0** · Under **Tools → Security know-how**, choose **Plan against threats**.
-Describe the app you want to build to get questions about its design. It runs offline and needs
-neither a model nor a project folder. [Try an offline check](docs/tools.md#offline-checks)
+**New in Windows 1.4.1** · The [100 workflow examples](docs/workflow-library.md) from the Mac
+are here too. Pick one in **Simple**, edit the request and press **Ctrl+G** to see what each
+step will do. Click a planet to choose how much a model thinks. You can use a different model
+and reasoning level for each step.
 
-![Windows 1.4.0 showing design questions for a sample web shop](docs/images/windows/threat-model.jpg)
-
-The larger example library, interactive reasoning scenes and the January 1 fixes in
-[Mac 1.4.1](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1) are specific to the Mac branch.
+![Simple on Windows with 112 workflows and Deep selected](docs/images/windows/home-141.jpg)
 
 ## Why
 
 I wanted Codex's agent loop and sandbox with whatever model fits the job. I can have Claude plan a
 change, a cheaper model do the work and something local through Ollama look it over. So Manyrein
 puts a small gateway between the unmodified [Codex](https://github.com/openai/codex) engine and
-21 model hosts, and builds a desktop app around it. You use your own API keys and pay the hosts
+23 model hosts, and builds a desktop app around it. You use your own API keys and pay the hosts
 directly.
 
 ## What it does
@@ -77,7 +75,7 @@ directly.
 test run after the last file change. It tells you if the tests passed, if they failed, if the files
 changed since or if it has no proof either way. Rest the mouse on the label to see why.
 
-**12 ways of working, as cards or as a graph.** Pick *Solo* for one model or *Tests first* to have
+**112 ways of working, as cards or as a graph.** Pick *Solo* for one model or *Tests first* to have
 one write the tests and another make them pass. In a *Race* each model gets its own copy of the
 folder and you choose the result. Switch to **Graph** to see the steps and change them. While it
 runs, each step lights up with its time and cost. Share a setup as a small `.manyrein` file.
@@ -106,29 +104,25 @@ edited yourself in the meantime and offers them separately.
 
 ## A look around
 
-**Windows 10 · December 30, 2026**
+**Manyrein 1.4.1 on Windows 10 · January 1, 2027**
 
-The Tools page and the design questions above are from 1.4.0. The run below and the other
-pictures are from 1.3.0. *Field notes* is a sample project. A scripted model supplied the
-replies. The app made the changes and ran the tests. The findings are examples too.
+*Field notes* is a sample project. A local test provider stands in for the models in the pictures.
 
-![The steps and times for a finished run in Manyrein 1.3.0 on Windows](docs/images/windows/run-dark.jpg)
+![The five steps of Research in Graph on Windows](docs/images/windows/graph-141.jpg)
 
 | | |
 |---|---|
-| ![Start page](docs/images/windows/start.jpg) **Start** with what matters most to you | ![The changes and the passing tests](docs/images/windows/task.jpg) **A task** with the diff and the proof that the tests pass |
-| ![Tests first as a graph](docs/images/windows/flow-dark.jpg) **Graph** shows who does what and where a failed check leads | ![The Tools page](docs/images/windows/tools.jpg) **Tools** groups 77 tools into 13 packs |
-| ![Three open findings and two fixed ones](docs/images/windows/security.jpg) **Security work** keeps track of what you found and what you fixed | ![The command log](docs/images/windows/activity.jpg) **Activity** shows the commands, file changes, tool calls and approvals |
-| ![Models and keys](docs/images/windows/models.jpg) **Models and keys** lists the models, what they can do and what they cost | ![Tests first in light mode](docs/images/windows/flow-light.jpg) **Tests first** waits for you to approve the tests and locks them while the code is written |
+| ![The four reasoning levels](docs/images/windows/reasoning-141.jpg) **Reasoning** · Try a level and see what the model supports. | ![Models and keys](docs/images/windows/models-141.jpg) **Models and keys** · Search the catalog or add a provider. |
+| ![The Windows tool packs](docs/images/windows/tools-141.jpg) **Tools** · Check a sample and see what a model gets back. | ![The light theme on Windows](docs/images/windows/settings-141.jpg) **Settings** · Pick a theme or follow Windows. |
 
 ## Install
 
 ### Windows app
 
 1. Install [Git for Windows](https://git-scm.com/downloads/win) if you do not have it yet.
-2. Download [`Manyrein-1.4.0-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip).
+2. Download [`Manyrein-1.4.1-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.4.1-windows/Manyrein-1.4.1-windows-x64.zip).
    The app is unsigned. Compare the SHA-256 from PowerShell below with the
-   [Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows).
+   [Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1-windows).
 3. Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
 4. The first start downloads and verifies the Codex engine (about 167 MB). If prompted, choose
    **Set up sandbox**. Windows can ask for administrator approval when setting up the sandbox
@@ -138,7 +132,7 @@ When upgrading, quit Manyrein and extract the new version into its own folder. T
 keys and settings stay under `%USERPROFILE%\.manyrein` by default. Keep that folder private.
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Manyrein-1.4.0-windows-x64.zip" -Algorithm SHA256
+Get-FileHash "$HOME\Downloads\Manyrein-1.4.1-windows-x64.zip" -Algorithm SHA256
 ```
 
 Under **Tools**, open [Your computer](docs/tools.md#your-computer) to use other programs or
@@ -171,8 +165,8 @@ The zip is in `desktop/out`.
 ## First steps
 
 1. **Connect a provider** in *Models and keys*. Use a hosted model with your own key or a local
-   server such as Ollama or LM Studio. Choose **Your own host** for a compatible Chat Completions
-   or Responses endpoint.
+   server such as Ollama or LM Studio. Choose **Add provider** for a compatible Chat Completions,
+   Responses or Messages endpoint.
 2. **Choose a folder** and write what should be done. In a browser, type the full path to the folder.
    Pick a model with tool support if you want it to change files or run tests.
 3. **Pick a way of working.** Solo is fine for most things. Try *Tests first* when it has to be right.
@@ -180,7 +174,7 @@ The zip is in `desktop/out`.
 4. **Press Run** and check the changes, cost and steps on the right. **Ctrl+.** stops the task.
    **Undo** lets you go back to the checkpoint.
 
-**Ctrl+K** finds tasks, pages, tools and suggested models. To search the catalog, open **Models and
+**Ctrl+K** finds tasks, workflows, pages, tools and suggested models. To search the catalog, open **Models and
 keys**. Clear **Ready to use** to include hosts you have yet to set up. The **?** at the top
 explains whatever you click.
 

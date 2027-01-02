@@ -15,6 +15,7 @@ import { KINDS, filesOf, talkOf } from "./flow-rules.mjs";
 import { liveOf, trailOf } from "./flow-run.mjs";
 import { toolOf } from "./results.mjs";
 import { state } from "./store.mjs";
+import { Planet, PlanetInfo } from "./reasoning.mjs";
 import { Icon, customTip, duration, html, memo, money, useMemo } from "./ui.mjs";
 
 export const nameOf = (slug) =>
@@ -24,8 +25,13 @@ export const nameOf = (slug) =>
  * The second line of a card: who does it, and any special settings. `main` is the task's main
  * model, and `check` its check command.
  */
+export const modelLabel = slug => {
+  if(!slug) return;
+  const provider=slug.split("/")[0];
+  return `${nameOf(slug)} · ${provider==="chatgpt"?"ChatGPT":state.hosts.find(host=>host.id===provider)?.name??provider}`;
+};
 export function lineOf(node, main, check) {
-  const who = nameOf(node.model ?? main) ?? "Main model";
+  const who = modelLabel(node.model ?? main) ?? "Main model";
   switch (node.kind) {
     case "start":
       return "What you write below";
@@ -60,6 +66,18 @@ export function lineOf(node, main, check) {
   }
 }
 
+/** The same planet follows a model through the builder, canvas and inspector. */
+export function StepIcon({ node, main, effort, info, hint }) {
+  const model = node.kind === "model" && (node.model ?? main);
+  const icon = node.kind === "tool" ? (toolOf(node.tool)?.pack.icon ?? "gear") : KINDS[node.kind].icon;
+  return html`
+    <span class=${"ficon k-" + node.kind + (model ? " model-icon" : "")}
+      ...${hint && model ? customTip(hint, "Click the planet or focus this step and press R.") : {}}>
+      ${model ? html`<${info ? PlanetInfo : Planet} slug=${model} size=${30} effort=${node.effort ?? effort} />` : html`<${Icon} name=${icon} />`}
+    </span>
+  `;
+}
+
 const LOOKS = {
   running: html`<span class="dot running"></span>`,
   waiting: html`<${Icon} name="hand" size=${14} />`,
@@ -76,11 +94,16 @@ const doneBy = ({ times, ms, cost }) =>
  * problemsOf(), in the editor.
  */
 export const Card = memo(
-  ({ node, main, check, request, chosen, live, problem, attach, editable }) => {
+  ({ node, main, effort, check, request, chosen, live, problem, attach, editable }) => {
     const line = (node.kind === "start" && request) || lineOf(node, main, check);
-    const said = (live?.status && live.status !== "waiting" && doneBy(live)) || line;
+    const stats=live && doneBy(live);
+    // Keep the provider legible. The longer description is in the tip and inspector.
+    const said = ["model", "each", "decide"].includes(node.kind) && (live || node.kind === "model")
+      ? modelLabel(node.model ?? main) ?? line
+      : line;
     const text = [
       node.kind !== "note" && KINDS[node.kind].about,
+      stats,
       problem?.text,
       node.optional && "If it fails, the flow goes on.",
     ];
@@ -92,24 +115,33 @@ export const Card = memo(
         data-node=${node.id}
         tabindex="0"
         role="button"
-        aria-label=${`${KINDS[node.kind].name}: ${node.name}. ${line}${problem ? `. ${problem.text}` : ""}`}
+        aria-pressed=${chosen}
+        aria-keyshortcuts=${node.kind === "model" && (node.model ?? main) ? "R" : undefined}
+        aria-label=${[KINDS[node.kind].name, node.name, line, live?.status, stats, problem?.text].filter(Boolean).join(". ")}
         ...${node.kind === "note" ? {} : customTip(node.name, text.filter(Boolean).join("\n"), line)}
       >
         ${node.kind === "note"
           ? html`<p class="fnote">${node.prompt || "Write a note…"}</p>`
           : html`
             <div class="fhead">
-              <span class="ficon">
-                <${Icon}
-                  name=${node.kind === "tool" ? (toolOf(node.tool)?.pack.icon ?? "gear") : KINDS[node.kind].icon}
-                />
+              <${StepIcon} node=${node} main=${main} effort=${effort}
+                hint=${editable ? "Choose reasoning" : "Inspect this step"} />
+              <span class="ftitle">
+                <span class="node-line"><b>${node.name}</b>
+                  ${!live && node.kind === "model" && html`
+                    <span class="node-access" aria-hidden="true">
+                      <${Icon} name=${{read: "eye", copy:"copies", change:"edit"}[filesOf(node)]} size=${13} />
+                    </span>
+                  `}
+                  ${stats && html`<span class="node-time num">${live.times>1 ? live.times+"×" : duration(live.ms ?? 0)}</span>`}
+                </span>
+                <small>${said}</small>
               </span>
-              <span class="ftitle"><b>${node.name}</b><small>${said}</small></span>
               ${live?.status ? html`<span class="fstate">${LOOKS[live.status]}</span>` : problem && html`<span class="fstate"><${Icon} name="alert" size=${14} /></span>`}
             </div>
             ${racersOf(node).map((slug, n) => html`
               <div key=${n} class="fracer" style=${{ height: `${RACER}px` }}>
-                <i>${"ABCDE"[n]}</i><span>${nameOf(slug)}</span>
+                <i>${"ABCDE"[n]}</i><span>${modelLabel(slug)}</span>
               </div>
             `)}
             ${namesOuts(node) && html`
@@ -132,14 +164,17 @@ export const Card = memo(
   (a, b) =>
     a.node === b.node &&
     a.main === b.main &&
+    a.effort === b.effort &&
     a.check === b.check &&
     a.request === b.request &&
     a.world === b.world &&
     a.chosen === b.chosen &&
     a.editable === b.editable &&
     a.problem?.text === b.problem?.text &&
+    a.problem?.stops === b.problem?.stops &&
     a.live?.status === b.live?.status &&
     a.live?.ms === b.live?.ms &&
+    a.live?.cost === b.live?.cost &&
     a.live?.times === b.live?.times,
 );
 

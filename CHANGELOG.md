@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.1 for Windows (2027-01-01)
+
+- Bring the [100 workflow examples](docs/workflow-library.md) over from the Mac. That makes 112
+  presets on Windows. Search by goal, example or step and edit the request before you run it.
+- Build a workflow one step at a time, choose a different model for each step and follow it as
+  it runs. Switch between Simple and Graph without losing the request, selection or search.
+- Click a planet to pick a reasoning level. Drag it on Simple to look around. In Graph, press
+  **R** on a model step to change the level for just that step.
+- Add Anthropic and Google Gemini. That brings the number of built-in hosts to 23. Custom
+  providers can use Chat Completions, Responses or Messages.
+- Keep the end of an answer when it arrives in the last update. Continue long replies across
+  requests and keep queued messages when you stop a summary. Save Undo and Redo in order.
+- Archive, restore or delete a task. Check costs by period and model and look through activity
+  even when several things happened in the same millisecond.
+- Find references and rename symbols across project files on Windows. Show why a tool is
+  unavailable and recognize the shifted keys on a keyboard.
+
 ## 1.4.0 for Windows (2026-12-30)
 
 - **Plan against threats** asks the same questions as on the Mac. Describe what you want to build

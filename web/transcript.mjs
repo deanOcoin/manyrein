@@ -1,4 +1,5 @@
 // The conversation: what was asked, what the models did, and what it cost.
+import { PlanetInfo } from "./reasoning.mjs";
 import { diffLines } from "./approvals.mjs";
 import { plainCommand as unwrapped, visible } from "./command.mjs";
 import { Diff, Prose, markdown, parseDiff } from "./markdown.mjs";
@@ -17,6 +18,7 @@ import {
   money,
   tip,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "./ui.mjs";
@@ -41,23 +43,24 @@ export function Transcript({ task }) {
   const lane = view?.lanes?.[state.laneKey];
   const isMain = state.laneKey === "main";
   const idle = task.status === "idle";
+  const first = useRef({});
   const { box, column, away, follow } = useFollowing(
-    lane?.turns.filter((turn) => turn.kind === "run").length,
+    lane, first,
   );
   const newest = lane?.turns.findLast((turn) => !turn.kind);
   // The first visible turn stays the first one. New turns are added at the end, so what you
   // are reading does not move.
   const total = lane?.turns.length ?? 0;
-  const first = useRef({});
   const [, redraw] = useState(0);
   const spot = `${task.id} ${state.laneKey}`;
-  if (total && first.current.spot !== spot) first.current = { spot, at: Math.max(0, total - AT_ONCE) };
+  if (total && first.current.spot !== spot) first.current = { spot, at: Math.min(lane?.reading?.first ?? Infinity, Math.max(0, total - AT_ONCE)) };
   const hidden = Math.min(total, first.current.at ?? 0);
   const showEarlier = () => {
-    const below = box.current.scrollHeight - box.current.scrollTop;
+    const element=box.current;
+    const below = element.scrollHeight - element.scrollTop;
     first.current.at = Math.max(0, hidden - AT_ONCE);
     redraw((n) => n + 1);
-    requestAnimationFrame(() => (box.current.scrollTop = box.current.scrollHeight - below)); // keeps the scroll position
+    requestAnimationFrame(() => (element.scrollTop = element.scrollHeight - below)); // keeps the scroll position
   };
   const shared = { task, idle, world: state.world };
   return html`
@@ -103,12 +106,14 @@ export function Transcript({ task }) {
 }
 
 /** Scrolls smoothly along with new output, until the user scrolls up to read something. */
-function useFollowing(requests) {
+function useFollowing(lane,first) {
+  const requests=lane?.turns.filter(turn=>turn.kind==="run").length;
+  const lastRequest=useRef(requests);
   const box = useRef();
   const column = useRef();
   const go = useRef();
   const [away, setAway] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = box.current;
     let isAway = false;
     let frame = 0;
@@ -127,8 +132,9 @@ function useFollowing(requests) {
       setAway((isAway = value));
       if (!value) wake();
     };
-    go.current = () => leave(false);
+    go.current = () => {leave(false); wake();};
     const onScroll = () => {
+      if (restoring) return;
       const { scrollTop, scrollHeight } = el;
       // This only ever scrolls down itself, so a movement up comes from the user, unless content
       // above got shorter.
@@ -136,16 +142,47 @@ function useFollowing(requests) {
       else if (rest() < 30) leave(false);
       [lastTop, lastHeight] = [scrollTop, scrollHeight];
     };
-    const onWheel = ({ deltaY }) => deltaY < 0 && el.scrollTop > 0 && leave(true);
+    const onWheel = ({ deltaY, target }) => {
+      if (deltaY >= 0 || el.scrollTop <= 0) return;
+      for (let child=target;child && child!==el;child=child.parentElement)
+        if (child.scrollHeight>child.clientHeight && child.scrollTop>0) return;
+      leave(true);
+    };
     const grown = new ResizeObserver(wake);
     grown.observe(column.current);
     grown.observe(el);
-    el.scrollTop = el.scrollHeight;
+    const position = lane?.reading?.top;
+    // Offscreen turns use content-visibility. Wait for their real heights before
+    // deciding whether there is enough room to restore a saved position.
+    let restoring = position != null;
+    const restore = () => {
+      el.scrollTop = position;
+      lastTop=el.scrollTop;
+      lastHeight=el.scrollHeight;
+      restoring=false;
+    };
+    const placement=restoring ? requestAnimationFrame(restore) : 0;
+    el.scrollTop = position ?? el.scrollHeight;
+    isAway = restoring;
+    setAway(isAway);
+    lastTop=el.scrollTop;
+    lastHeight=el.scrollHeight;
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
-    return () => (grown.disconnect(), cancelAnimationFrame(frame));
-  }, []);
-  useEffect(() => go.current?.(), [requests]); // follow the output again after sending a request
+    return () => {
+      if (lane) lane.reading = isAway ? { top:lastTop,first:first.current.at } : undefined;
+      grown.disconnect();
+      cancelAnimationFrame(placement);
+      cancelAnimationFrame(frame);
+      el.removeEventListener("scroll",onScroll);
+      el.removeEventListener("wheel",onWheel);
+      go.current=undefined;
+    };
+  }, [lane]);
+  useEffect(()=>{
+    if (requests>lastRequest.current) go.current?.();
+    lastRequest.current=requests;
+  }, [requests]);
   return { box, column, away, follow: () => go.current() };
 }
 
@@ -584,8 +621,15 @@ function Candidates({ task, run }) {
 
 const Turn = memo(
   ({ task, turn, isMain, isLast }) => {
+    const slug = turn.receipt?.model ?? task.lanes.find(lane=>lane.key===state.laneKey)?.model;
     return html`
-      <div class="turn">
+      <div class="turn assistant-turn">
+        ${slug && html`
+          <div class="answer-by">
+            <${PlanetInfo} slug=${slug} size=${28}/>
+            <b class="clip">${modelName(slug)}</b>
+            ${slug.includes("/") && html`<span class="clip">${hostName(slug.split("/")[0])}</span>`}
+          </div>`}
         ${turn.plan?.length > 0 && html`<${Plan} steps=${turn.plan} live=${turn.status === "running"} />`}
         ${grouped(turn.items).map((entry) =>
           entry.group
@@ -807,6 +851,8 @@ export const Notice = ({ tone = "", icon = "alert", children }) =>
 
 function Note({ note, task }) {
   switch (note.method) {
+    case "app/continuing":
+      return html`<${Notice} icon="refresh">Shortened the context and continued automatically · part ${note.count + 1}</>`;
     case "app/rerouted":
       return html`
         <${Notice} icon="swap"><span ...${tip("rerouted")}>Continued on ${note.to}. ${note.reason}</span></ />
@@ -957,8 +1003,8 @@ function Receipt({ turn, task, isMain, isLast }) {
     <div class="receipt">
       ${receipt.estimated && html`<span class="chip" ...${tip("estimated")}>Estimate</span>`}
       <span ...${tip("receipt")}>
-        ${receipt.requests ? `${receipt.cost == null ? "Price unknown" : money(receipt.cost)} · ${count(receipt.input + receipt.output)} tokens${receipt.cached ? `, ${Math.round((receipt.cached / receipt.input) * 100)}% cached` : ""} · ` : ""}
-        ${duration(receipt.ms)} · ${modelName(receipt.model)}
+        ${receipt.requests ? `${receipt.cost == null ? "Price unknown" : money(receipt.cost)} · ${count(receipt.input + receipt.output)} tokens${receipt.cached && receipt.input ? `, ${Math.round((receipt.cached / receipt.input) * 100)}% cached` : ""} · ` : ""}
+        ${duration(receipt.ms)}
       </span>
       ${failed > 0 && html`
         <span
@@ -970,9 +1016,9 @@ function Receipt({ turn, task, isMain, isLast }) {
           <button
             type="button"
             class="quiet"
-            onClick=${() => navigator.clipboard.writeText(answer).then(() => toast("Copied."))}
+            onClick=${() => navigator.clipboard.writeText(answer).then(() => toast("Copied."), () => toast("The clipboard is unavailable. Select the text to copy it.", "warn"))}
             ...${tip("copyAnswer")}
-          >Copy</button>
+          ><${Icon} name="copy" size=${13}/>Copy</button>
         `}
         ${last && html`
           <button

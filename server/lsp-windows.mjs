@@ -24,12 +24,15 @@ function stream([program, ...args], hear) {
   };
 }
 
-const { file, command, method, params } = JSON.parse(Buffer.from(process.argv[2], "base64url").toString());
+const { file, command, method, params, symbol } = JSON.parse(
+  Buffer.from(process.argv[2], "base64url").toString(),
+);
 const folder = new Folder(process.cwd());
 const session = sessionFor(folder.root, file, command);
 try {
   const text = folder.text(file);
   await session.start(stream);
+  if (symbol) await session.openRelated({ folder }, file, symbol);
   const uri = session.show(file, text);
   const result = method === "problems" ? await session.problems(uri) : await session.ask(method, params);
   process.stdout.write(JSON.stringify({ result }));

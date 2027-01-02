@@ -209,18 +209,39 @@ export const closesLoop = (flow, edge) =>
 function sideBySide(flow) {
   const later = new Map(flow.nodes.map(({ id }) => [id, after(flow, id)]));
   const reaches = (edge, id) => edge.to === id || later.get(edge.to)?.has(id);
+  // Limited return paths take priority over ordinary paths. A choice can
+  // fork along several edges of one result, never along different results.
   const forks = flow.nodes.flatMap((node) =>
-    outsOf(node)
-      .map((out) => from(flow, node.id, out))
-      .filter((edges) => edges.filter((edge) => !edge.max).length > 1),
+    outsOf(node).flatMap((out) => {
+      const edges = from(flow, node.id, out);
+      return [edges.filter(edge => edge.max), edges.filter(edge => !edge.max)]
+        .filter(group => group.length > 1);
+    }),
   );
+  // After a join, only one copy of the following decision runs. A fork
+  // before that join cannot make two mutually exclusive answers concurrent.
+  // Cache the reachable set with each possible join blocked, per fork.
+  const bypass = new Map();
+  function separate(edges, a, b) {
+    if (!edges.some(one => reaches(one, a) && edges.some(other => other !== one && reaches(other, b))))
+      return false;
+    const origin = edges[0].from;
+    if (!bypass.has(edges)) bypass.set(edges, new Map());
+    const routes = bypass.get(edges);
+    for (const [id, descendants] of later) {
+      if (id === origin || !descendants.has(a) || !descendants.has(b)) continue;
+      if (!routes.has(id))
+        routes.set(id, after(flow, origin, edge => edge.from !== origin || edges.includes(edge), id));
+      const without = routes.get(id);
+      if (!without.has(a) && !without.has(b)) return false;
+    }
+    return true;
+  }
   return (a, b) =>
     a !== b &&
     !later.get(a.id).has(b.id) &&
     !later.get(b.id).has(a.id) &&
-    forks.some((edges) =>
-      edges.some((one) => reaches(one, a.id) && edges.some((other) => other !== one && reaches(other, b.id))),
-    );
+    forks.some(edges => separate(edges, a.id, b.id));
 }
 
 /**
@@ -253,12 +274,15 @@ export function problemsOf(flow, world = {}) {
         false,
       );
     names.set(name, node);
-    const models = [node.model, node.helper, node.partner, node.judge, ...(node.models ?? [])].filter(
-      Boolean,
-    );
-    for (const slug of models)
+    const needs = kind.fields.includes("model") || (node.kind==="race" && node.pick!=="first");
+    const primary = (node.kind==="race" ? node.judge : node.model) ?? world.main;
+    if (needs && !primary && "main" in world) say(node,"Choose a model for this step.");
+    const models = [needs && primary, node.helper, node.partner, ...(node.models ?? [])].filter(Boolean);
+    for (const slug of new Set(models)) {
       if (world.model && !world.model(slug))
         say(node, `"${slug}" is not available. Add a key for its host or choose another model.`);
+      else for (const issue of world.compatibility?.(slug) ?? []) say(node,issue.text,issue.stops);
+    }
     if (node.kind === "race" && (node.models ?? []).filter(Boolean).length < 2)
       say(node, "Choose at least two models for the race.");
     if (node.kind === "race" && node.pick === "first" && "check" in world && !world.check)
@@ -370,7 +394,7 @@ const READ = {
   answers: (value) =>
     Array.isArray(value)
       ? value
-          .map((answer) => text(answer, 60).trim())
+          .map((answer) => text(answer, 60)?.trim())
           .filter(Boolean)
           .slice(0, 6)
       : undefined,
@@ -421,9 +445,18 @@ export function readFlow(given) {
   const edges = given.edges.flatMap((edge) => {
     const start = byId.get(edge?.from);
     const end = byId.get(edge?.to);
-    const out = start && (outsOf(start).includes(edge.out) ? edge.out : outsOf(start)[0]);
-    const key = `${edge?.from} ${out} ${edge?.to}`;
-    if (!start || !end || !out || ["start", "note"].includes(end.kind) || seen.has(key)) return [];
+    if (!start || !end || ["start", "note"].includes(end.kind)) return [];
+    const outputs = outsOf(start);
+    if (!outputs.length) return [];
+    // Older graphs omit "done" on ordinary steps. Never guess which branch
+    // was intended for a question or a check when an answer is missing.
+    const out = outputs.includes(edge.out)
+      ? edge.out
+      : outputs.length === 1 && outputs[0] === "done" ? "done" : undefined;
+    if (!out)
+      throw new Error(`The step "${start.name}" needs a valid output. Choose one of ${outputs.join(", ")}.`);
+    const key = JSON.stringify([start.id, out, end.id]);
+    if (seen.has(key)) return [];
     seen.add(key);
     const max = whole(edge.max, 1, LIMITS.rounds);
     return [{ from: start.id, out, to: end.id, ...(max && { max }) }];

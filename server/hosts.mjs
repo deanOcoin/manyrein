@@ -142,6 +142,28 @@ export const HOSTS = [
     only: /^gpt-\d|^o\d|codex/,
   },
   {
+    id: "anthropic",
+    name: "Anthropic",
+    base: "https://api.anthropic.com/v1",
+    env: "ANTHROPIC_API_KEY",
+    site: "https://platform.claude.com",
+    wire: "messages",
+    modelsDev: "anthropic",
+    note: "Claude models via the Messages API.",
+    tools: true,
+    maxOutput: 8192,
+  },
+  {
+    id: "gemini",
+    name: "Google Gemini",
+    base: "https://generativelanguage.googleapis.com/v1beta/openai",
+    env: "GEMINI_API_KEY",
+    site: "https://aistudio.google.com",
+    modelsDev: "google",
+    note: "Gemini via Google's Chat Completions endpoint.",
+    only: /^(models\/)?(gemini|gemma)-/,
+  },
+  {
     id: "moonshot",
     name: "Moonshot (Kimi)",
     base: "https://api.moonshot.ai/v1",
@@ -313,6 +335,18 @@ $row = $db->query("SELECT * FROM notes WHERE id = " . $_GET["id"]);
 
 Reply with JSON only: {"weakness": "its common name", "test": "one harmless value for id that shows the problem", "fix": "the corrected line"}`;
 
+const tokenLimit = (n) => (Number.isFinite(Number(n)) && Number(n) >= 1 ? Math.floor(Number(n)) : undefined);
+
+// Messages catalogs may declare the capability without enumerating its levels.
+// In that case keep looking for advertised values in the other metadata.
+function messageEfforts(ability) {
+  if (ability === false || ability?.supported === false) return [];
+  if (!ability || typeof ability !== "object") return undefined;
+  const levels = ["low", "medium", "high", "xhigh", "max"].filter((level) => Object.hasOwn(ability, level));
+  if (!levels.length) return undefined;
+  return levels.filter((level) => ability[level] === true || ability[level]?.supported === true);
+}
+
 /** Reads one catalog entry, whatever the host calls its fields. `dev` is the entry from models.dev. */
 export function readModel(entry, host, dev = {}) {
   const spec = entry.model_spec ?? {};
@@ -323,7 +357,7 @@ export function readModel(entry, host, dev = {}) {
     ...(Array.isArray(abilities)
       ? abilities
       : Object.keys(abilities).filter((key) => abilities[key] === true)),
-    ...(entry.supported_parameters ?? []),
+    ...(Array.isArray(entry.supported_parameters) ? entry.supported_parameters : []),
     ...(dev.tool_call ? ["tools"] : []),
   ];
   const can = (...names) => names.some((name) => listed.includes(name));
@@ -336,6 +370,7 @@ export function readModel(entry, host, dev = {}) {
     entry.reasoning_efforts ??
     behavior.supported_reasoning_efforts ??
     spec.capabilities?.reasoningEffortOptions ??
+    (host.wire === "messages" ? messageEfforts(abilities.effort) : undefined) ??
     steps ??
     (can("reasoning_effort") ? ["low", "medium", "high"] : []);
   const id = entry.id;
@@ -347,26 +382,28 @@ export function readModel(entry, host, dev = {}) {
     slug: `${host.id}/${id}`,
     host: host.id,
     id,
-    name: name.replace(/^[\w .-]+: /, ""),
-    context:
+    name: String(name || id).replace(/^[\w .-]+: /, ""),
+    context: tokenLimit(
       entry.context_length ??
-      entry.context_window ??
-      entry.context_size ??
-      entry.max_context_length ??
-      spec.availableContextTokens ??
-      meta.context_length ??
-      entry.max_model_len ??
-      limit?.input ??
-      limit?.context,
-    maxOutput:
+        entry.context_window ??
+        entry.context_size ??
+        entry.max_context_length ??
+        spec.availableContextTokens ??
+        meta.context_length ??
+        entry.max_model_len ??
+        limit?.input ??
+        limit?.context,
+    ),
+    maxOutput: tokenLimit(
       entry.max_output_tokens ??
-      entry.top_provider?.max_completion_tokens ??
-      entry.max_completion_tokens ??
-      behavior.max_output_tokens ??
-      spec.maxCompletionTokens ??
-      meta.max_tokens ??
-      limit?.output,
-    minOutput: behavior.min_output_tokens,
+        entry.top_provider?.max_completion_tokens ??
+        entry.max_completion_tokens ??
+        behavior.max_output_tokens ??
+        spec.maxCompletionTokens ??
+        meta.max_tokens ??
+        limit?.output,
+    ),
+    minOutput: tokenLimit(behavior.min_output_tokens),
     price: host.local
       ? { in: 0, out: 0 }
       : (host.price?.(entry) ??
@@ -377,10 +414,19 @@ export function readModel(entry, host, dev = {}) {
     // undefined means the host does not say; the model can still be tried.
     tools:
       host.tools ??
+      (typeof entry.tools === "boolean" ? entry.tools : undefined) ??
+      (typeof abilities.tools === "boolean" ? abilities.tools : undefined) ??
       (states ? can("tools", "tool_calling", "function_calling", "supportsFunctionCalling") : undefined),
     params: ["temperature", "top_p", "top_k"].filter((name) => can(name) || host.params?.includes(name)),
-    vision: inputs.includes("image") || can("vision", "supportsVision"),
-    efforts: [...new Set(efforts)].filter((effort) => effort !== "none"),
+    vision:
+      host.id === "anthropic" ||
+      (Array.isArray(inputs) && inputs.includes("image")) ||
+      can("vision", "supportsVision"),
+    efforts: [...new Set(Array.isArray(efforts) ? efforts : [])].filter(
+      (effort) =>
+        (host.wire !== "messages" || effort !== "minimal") &&
+        ["minimal", "low", "medium", "high", "xhigh", "max"].includes(effort),
+    ),
     privacy: host.local
       ? "on this computer"
       : /(^|\/)tee\/|:tee$|-tee$/i.test(id)
@@ -405,14 +451,21 @@ export const familyName = (id) => id.split("/").at(-1).toLowerCase();
 const WRONG_KEY =
   /(?:incorrect|invalid|wrong|expired|revoked) api.?key|api.?key[^.]{0,30}(?:incorrect|invalid|not valid|wrong|expired|revoked)/i;
 
-async function getJson(url, key, method = "GET", body) {
+export function hostHeaders(host, key) {
+  if (host?.wire === "messages")
+    return { "anthropic-version": "2023-06-01", ...(key && { "x-api-key": key }) };
+  return key ? { authorization: `Bearer ${key}` } : {};
+}
+
+async function getJson(url, key, method = "GET", body, host) {
   const response = await fetch(url, {
     method,
     headers: {
-      ...(key && { authorization: `Bearer ${key}` }),
+      ...hostHeaders(host, key),
       ...(body && { "content-type": "application/json" }),
     },
     ...(body && { body: JSON.stringify(body) }),
+    redirect: "error",
     signal: AbortSignal.timeout(FETCH_TIMEOUT),
   });
   if (!response.ok) {
@@ -434,7 +487,8 @@ export const cleanKey = (text) => text?.replace(/[\s\u200b-\u200d\u2060\ufeff]/g
 
 /** The URL for model requests to a host. */
 export const answersAt = (host) =>
-  host.chat ?? `${host.base}/${host.wire === "responses" ? "responses" : "chat/completions"}`;
+  host.chat ??
+  `${host.base}/${["responses", "messages"].includes(host.wire) ? host.wire : "chat/completions"}`;
 
 export class Hosts {
   #app;
@@ -482,6 +536,8 @@ export class Hosts {
       id: host.id,
       name: host.name,
       base: host.base,
+      wire: host.wire,
+      manual: host.manual,
       site: host.site,
       note: host.note,
       local: host.local,
@@ -533,7 +589,9 @@ export class Hosts {
     const key = this.key(host);
     try {
       const [body, balance] = await Promise.all([
-        getJson(host.base + (host.catalog ?? "/models"), key),
+        host.manual?.length
+          ? { data: host.manual.map((id) => ({ id })) }
+          : getJson(host.base + (host.catalog ?? "/models"), key, "GET", undefined, host),
         this.#balance(host, key),
         key && host.public && this.#knock(host, key),
       ]);
@@ -544,10 +602,27 @@ export class Hosts {
       if (host.modelsDev && !facts && listed)
         return this.#status.set(host.id, { count: listed, at: Date.now(), balance });
       const models = (body.data ?? body.models ?? body)
+        .map((entry) => (typeof entry === "string" ? { id: entry } : entry))
+        .filter((entry) => typeof entry?.id === "string")
+        .map((entry) => (host.id === "gemini" ? { ...entry, id: entry.id.replace(/^models\//, "") } : entry))
         .filter((entry) => entry.id && entry.available !== false && (!host.only || host.only.test(entry.id)))
-        .filter((entry) => !entry.type || ["chat", "text", "model", "language", "vlm"].includes(entry.type))
-        .filter((entry) => !/embed|whisper|tts|rerank|moderation|:batch$|image-gen/i.test(entry.id))
-        .map((entry) => readModel(entry, host, known[entry.id]));
+        .filter(
+          (entry) =>
+            !entry.type ||
+            ["chat", "text", "model", "language", "vlm", "llm"].includes(String(entry.type).toLowerCase()),
+        )
+        .filter(
+          (entry) =>
+            host.manual?.length ||
+            !/embed|whisper|(?:^|-)tts|rerank|moderation|:batch$|image-gen/i.test(entry.id),
+        )
+        .flatMap((entry) => {
+          try {
+            return [readModel(entry, host, known[entry.id])];
+          } catch {
+            return [];
+          } // one malformed catalog entry should not hide a whole provider
+        });
       // Keep test results, unless the host now serves another model under this name.
       for (const model of models) {
         const { tested } = this.#models.get(model.slug) ?? {};
@@ -595,13 +670,15 @@ export class Hosts {
    * without running a model.
    */
   #knock = (host, key) =>
-    getJson(answersAt(host), key, "POST", {}).catch((error) => error.refused && Promise.reject(error));
+    getJson(answersAt(host), key, "POST", {}, host).catch((error) => error.refused && Promise.reject(error));
 
   /** Throws if the host rejects this key. A host that cannot be reached does not count as a rejection. */
   async tryKey(id, key) {
     const host = this.host(id);
     const answers = await Promise.allSettled([
-      getJson(host.base + (host.catalog ?? "/models"), key),
+      host.manual?.length
+        ? undefined
+        : getJson(host.base + (host.catalog ?? "/models"), key, "GET", undefined, host),
       this.#knock(host, key),
     ]);
     if (answers.some(({ reason }) => reason?.refused))
@@ -706,7 +783,14 @@ export class Hosts {
   }
 
   effortFor(slug, wanted) {
-    return pickEffort(wanted, (slug === MIX.slug ? MIX : this.#models.get(slug))?.efforts);
+    // Plan models come from the signed-in account, outside the API host catalog.
+    const model =
+      slug === MIX.slug
+        ? MIX
+        : slug?.startsWith("chatgpt/")
+          ? this.#app.allModels().find((entry) => entry.slug === slug)
+          : this.#models.get(slug);
+    return pickEffort(wanted, model?.efforts);
   }
 
   /** Waits for a free slot on hosts that only allow a few requests at once. */

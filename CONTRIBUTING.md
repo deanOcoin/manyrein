@@ -55,6 +55,10 @@ $env:MANYREIN_TEST_HOME = $env:MANYREIN_HOME
 npm test
 ```
 
+For the app tests, set `MANYREIN_TEST_APP` to `1` as well. Each test gets a fresh profile and a
+local model stand-in. Only the sandbox setup is shared. The runner goes through them one file
+at a time. The page tests open an invisible copy of Chrome with a temporary profile.
+
 Without that folder the tests leave out the run in the sandbox. The test computers on GitHub
 have ripgrep but no engine or sandbox setup.
 

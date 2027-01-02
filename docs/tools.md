@@ -3,7 +3,7 @@
 The Windows app has 77 tools in 13 packs. Open **Tools** or press **Ctrl+Shift+T** in the desktop
 app. Click **Try it** next to a tool to see exactly what a model would get back.
 
-![The Tools page on Windows](images/windows/tools.jpg)
+![The Tools page on Windows](images/windows/tools-141.jpg)
 
 **Check all** runs the tools that have a sample and checks the answers. It skips anything that
 costs money, needs a key you have yet to add or would take over your computer. The Linux checks

@@ -29,6 +29,10 @@ import { PRACTICE, readCalls, readEvents, tally } from "./toolcheck.mjs";
 import { parse } from "./tuning.mjs";
 
 const NATIVE = "chatgpt/"; // models billed to a ChatGPT plan, not to a key
+export const isOutputLimit = (text) =>
+  /max[_ ](?:output|completion)[_ ]tokens|(?:maximum|exceeded).{0,16}output (?:length|token|limit)|output token limit|context_length_exceeded/i.test(
+    text ?? "",
+  );
 const NEVER_USED = /no rollout/i; // the engine's error for a conversation that has not run a turn yet
 const MAX_OUTPUT_LOGGED = 60_000;
 const LOGGED = new Set([
@@ -117,15 +121,82 @@ export class Tasks {
 
   // ------------------------------------------------------------- records
 
-  list() {
+  list({ includeArchived = false } = {}) {
     return [...this.#tasks.values()]
-      .filter((task) => !task.archived)
+      .filter((task) => includeArchived || !task.archived)
       .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  archived() {
+    return [...this.#tasks.values()]
+      .filter((task) => task.archived && !task.exact)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map(({ id, title, updatedAt, status }) => ({ id, title, updatedAt, status, archived: true }));
+  }
+
+  /** Only an idle task can be deleted. Never use a project path as a deletion target. */
+  async delete(id) {
+    const task = this.get(id);
+    if (task.exact || !/^[a-f0-9]{12}$/.test(id)) throw new Error("That task cannot be deleted.");
+    if (task.status !== "idle" || this.#runs.has(id) || this.parallel(task))
+      throw new Error("Stop this task and wait for it to finish before deleting it.");
+    const { store, engine, tools, modes, browsers, linux, computer } = this.#app;
+    const threads = new Set([...task.lanes.map((lane) => lane.threadId), ...(task.previousThreads ?? [])]);
+    for (const [threadId, entry] of this.#lanes) if (entry.task === task) threads.add(threadId);
+
+    // Commit the change before yielding. A late engine event must not recreate the transcript.
+    store.write(
+      "tasks.json",
+      [...this.#tasks.values()].filter((other) => other !== task),
+    );
+    this.#tasks.delete(id);
+    this.#allowed.delete(id);
+    this.#cutOff = this.#cutOff.filter((other) => other !== task);
+    this.#app.emit("taskDeleted", { taskId: id });
+    const cleanup = [];
+    for (const threadId of threads) {
+      cleanup.push(this.cleanLane({ threadId }));
+      for (const map of [this.#lanes, this.#loaded, this.#contexts, this.#transcripts]) map.delete(threadId);
+      tools.forgetLane(threadId);
+      this.#app.recall.keep(threadId, new Map());
+    }
+    // Each resource has its own cleanup path. A failure with one of them should
+    // still allow the other resources and engine threads to be removed.
+    const removed = await Promise.allSettled([
+      ...cleanup,
+      ...[
+        () => store.remove(`tasks/${id}.jsonl`),
+        () => {
+          for (const name of store.names("training"))
+            if (name.startsWith(id + "-") && name.endsWith(".json")) store.remove(`training/${name}`);
+        },
+        () => modes.discardCopies(task),
+        () => computer.release(task),
+        () => browsers.close(task),
+        () => linux.forget(task),
+      ].map(async (remove) => remove()),
+    ]);
+    const results = await Promise.allSettled(
+      [...threads].map((threadId) => engine.call("thread/delete", { threadId })),
+    );
+    const missed = results.filter(
+      ({ status, reason }) => status === "rejected" && !NEVER_USED.test(reason.message),
+    );
+    return {
+      deleted: true,
+      missed: missed.length + removed.filter((result) => result.status === "rejected").length,
+    };
   }
 
   get(id) {
     const task = this.#tasks.get(id);
     if (!task) throw new Error("That task no longer exists.");
+    return task;
+  }
+
+  #active(id) {
+    const task = this.get(id);
+    if (task.archived) throw new Error("Restore this archived task first.");
     return task;
   }
 
@@ -169,12 +240,9 @@ export class Tasks {
     checkWorkspace(folder);
     const now = Date.now();
     const task = {
-      id: newId(),
       title: titleOf(prompt) || "New task",
       cwd: folder,
       suffix: newId(),
-      lanes: [],
-      status: "idle",
       spent: 0,
       createdAt: now,
       updatedAt: now,
@@ -183,9 +251,16 @@ export class Tasks {
       trusted: false,
       cap: null,
       ...options,
+      lanes: [],
+      previousThreads: [],
+      races: [],
+      status: "idle",
+      id: newId(),
     };
+    // A later save writes the whole list, so never add a task whose first write failed.
+    this.#app.store.write("tasks.json", [...this.#tasks.values(), task]);
     this.#tasks.set(task.id, task);
-    this.save(task);
+    this.#app.emit("task", { task });
     if (["full", "bypass"].includes(task.access))
       this.#app.activity.add(task, undefined, {
         kind: "change",
@@ -218,8 +293,9 @@ export class Tasks {
       "firstWins",
       "packs",
     ];
-    for (const key of allowed) if (key in patch) task[key] = patch[key];
-    this.save(task);
+    const changes = {};
+    for (const key of allowed) if (key in patch) changes[key] = patch[key];
+    this.save(task, changes);
     if (patch.archived)
       (this.stop(id), this.#app.browsers.close(task), this.#app.linux.forget(task).catch(() => {})); // an archived task must not keep spending
     else if ("access" in patch && task.status !== "idle")
@@ -234,13 +310,20 @@ export class Tasks {
     return task;
   }
 
-  save(task) {
-    this.#app.store.write("tasks.json", [...this.#tasks.values()]);
+  /** Apply user edits only after the write succeeds. A later save may include every task. */
+  save(task, patch) {
+    if (!this.#tasks.has(task.id) && !task.exact) return;
+    const entries = Array.from(this.#tasks.values(), (entry) =>
+      patch && entry === task ? { ...task, ...patch } : entry,
+    );
+    this.#app.store.write("tasks.json", entries);
+    if (patch) Object.assign(task, patch);
     this.#app.emit("task", { task });
   }
 
   /** Adds an event to the transcript that the user sees now and later. */
   note(task, lane, method, params) {
+    if (!this.#tasks.has(task.id)) return;
     const event = { at: Date.now(), lane: lane?.key ?? "main", method, params };
     this.#app.store.append(`tasks/${task.id}.jsonl`, event);
     this.#tell(task, event);
@@ -353,6 +436,8 @@ export class Tasks {
     this.#loaded.add(thread.id);
     lane.openedAt = Date.now();
     this.#index(task, lane);
+    const replaced = task.lanes.find((other) => other.key === key);
+    if (replaced) (task.previousThreads ??= []).push(replaced.threadId);
     task.lanes = [...task.lanes.filter((other) => other.key !== key), lane];
     this.save(task);
     return lane;
@@ -450,7 +535,40 @@ export class Tasks {
   // --------------------------------------------------------------- turns
 
   /** Runs one turn and resolves with its outcome; it never rejects on model errors. */
-  async turn(task, lane, { text, images = [], effort = task.effort, signal }) {
+  async turn(task, lane, options) {
+    let result = await this.#oneTurn(task, lane, options);
+    // Subscription traffic bypasses our gateway. Recover only explicit length failures.
+    if (!lane.model.startsWith(NATIVE)) return result;
+    const first = result.turnId;
+    let partial = "";
+    const calls = [];
+    let stalled = 0;
+    for (let count = 1; result.status === "failed" && isOutputLimit(result.error); count++) {
+      options.signal?.throwIfAborted();
+      stalled = result.text && !partial.endsWith(result.text) ? 0 : stalled + 1;
+      if (stalled >= 3) break;
+      partial += result.text ?? "";
+      calls.push(...(result.calls ?? []));
+      this.note(task, lane, "app/continuing", { count, model: lane.model });
+      await this.#summarize(task, lane, options.signal);
+      options.signal?.throwIfAborted();
+      result = await this.#oneTurn(task, lane, {
+        ...options,
+        images: [],
+        effort: stalled ? "low" : options.effort,
+        text: `Continue the unfinished response from the last character shown. Do not repeat completed actions or prefix the answer.\n<answer_tail>${partial.slice(-4000)}</answer_tail>`,
+      });
+    }
+    return {
+      ...result,
+      text: partial + (result.text ?? ""),
+      calls: [...calls, ...(result.calls ?? [])],
+      turnId: first,
+      previewTurnId: result.turnId,
+    };
+  }
+
+  async #oneTurn(task, lane, { text, images = [], effort = task.effort, signal }) {
     this.#app.security.assertActive(task);
     this.#assertSignedIn(lane.model);
     await this.#app.engineUp();
@@ -557,11 +675,20 @@ export class Tasks {
 
   /** Summarizes the main conversation now, instead of when the context is nearly full. */
   async compact(id) {
-    const task = this.get(id);
+    const task = this.#active(id);
     const main = task.lanes.find((lane) => lane.key === "main");
     if (!main || task.status !== "idle")
       throw new Error("Wait until the task has finished its current work.");
+    // Stop and Archive must also work while the engine is reopening the thread.
+    const completed = await this.alone(task, (signal) => this.#summarize(task, main, signal));
+    if (completed) this.sendNext(task);
+  }
+
+  async #summarize(task, main, signal) {
     await this.#load(task, main);
+    this.get(task.id);
+    signal?.throwIfAborted();
+    if (this.#turns.has(main.threadId)) throw new Error("A turn already started in this conversation.");
     const finished = new Promise((resolve) => {
       this.#turns.set(main.threadId, {
         resolve,
@@ -574,13 +701,18 @@ export class Tasks {
       });
     });
     this.#setStatus(task);
+    const stop = () => this.#interrupt(main.threadId);
+    signal?.addEventListener("abort", stop, { once: true });
     try {
       await this.#app.engine.call("thread/compact/start", { threadId: main.threadId });
-      await finished;
+      const result = await finished;
+      if (result.status === "failed" && !isOutputLimit(result.error))
+        throw new Error(result.error ?? "Could not summarize this conversation.");
+      return result.status === "completed" && !signal?.aborted;
     } finally {
+      signal?.removeEventListener("abort", stop);
       this.#turns.delete(main.threadId);
       this.#setStatus(task);
-      this.sendNext(task);
     }
   }
 
@@ -601,7 +733,7 @@ export class Tasks {
 
   /** Handles a message from the user: starts the chosen mode, or steers the running turn. */
   async send(id, { text, images = [], mode }) {
-    const task = this.get(id);
+    const task = this.#active(id);
     const mainLane = () => task.lanes.find((lane) => lane.key === "main");
     const mainTurn = () => this.#turns.get(mainLane()?.threadId);
     const busy = this.#runs.get(id);
@@ -610,6 +742,7 @@ export class Tasks {
     // conversations cannot be steered.
     const starting = () => !mainTurn()?.id && (mainTurn() || !this.parallel(task));
     for (let i = 0; i < 50 && this.#runs.has(id) && (next || starting()); i++) await sleep(100);
+    this.#active(id);
     if (busy?.signal.aborted && !next) throw new Error("The task was stopped, so this message was not sent.");
     this.#app.tools.learn(task, text); // URLs in the message may be read, even without internet access
     const main = mainLane();
@@ -632,9 +765,7 @@ export class Tasks {
       return this.queue(id, { text, images });
     }
     this.#app.modes.assertCanRun(task, mode);
-    const run = new AbortController();
-    this.#runs.set(id, run);
-    this.#setStatus(task);
+    const run = this.#begin(task);
     this.#app.modes
       .run(task, { text, images, mode, signal: run.signal })
       .catch((error) => {
@@ -652,7 +783,7 @@ export class Tasks {
 
   /** Sends the first queued message. */
   sendNext(task) {
-    if (!task.queue?.length || task.status !== "idle" || task.yourTurn) return; // the user has to make a choice first
+    if (task.archived || !task.queue?.length || task.status !== "idle" || task.yourTurn) return;
     this.sendWaiting(task.id, task.queue[0].id).catch((error) =>
       this.note(task, undefined, "run/failed", {
         message: `Your next message still waits, because it could not be sent. ${error.message}`,
@@ -662,11 +793,11 @@ export class Tasks {
 
   /** Sends a queued message, and puts it back into the queue if that fails. */
   async sendWaiting(id, messageId) {
-    const task = this.get(id);
+    const task = this.#active(id);
     const at = task.queue?.findIndex((message) => message.id === messageId) ?? -1;
     if (at < 0) return; // already sent, such as after a double click
-    const [message] = task.queue.splice(at, 1);
-    this.save(task);
+    const message = task.queue[at];
+    this.save(task, { queue: task.queue.toSpliced(at, 1) });
     try {
       await this.send(id, message);
     } catch (error) {
@@ -686,7 +817,10 @@ export class Tasks {
    * underneath it.
    */
   assertFolderFree(task) {
-    const other = this.list().find((entry) => entry.cwd === task.cwd && entry.status !== "idle");
+    // An archived task may still be finishing work after the stop request.
+    const other = this.list({ includeArchived: true }).find(
+      (entry) => entry.cwd === task.cwd && entry.status !== "idle",
+    );
     if (other)
       throw new Error(
         other === task
@@ -697,17 +831,15 @@ export class Tasks {
 
   /** Queues a message until the current work is done. */
   queue(id, message) {
-    const task = this.get(id);
+    const task = this.#active(id);
     if (task.status === "idle") return this.send(id, message);
-    task.queue = [...(task.queue ?? []), { id: newId(), ...message }];
-    this.save(task);
+    this.save(task, { queue: [...(task.queue ?? []), { id: newId(), ...message }] });
   }
 
   unqueue(id, messageId) {
-    const task = this.get(id);
+    const task = this.#active(id);
     const message = task.queue?.find((entry) => entry.id === messageId);
-    task.queue = task.queue?.filter((entry) => entry !== message);
-    this.save(task);
+    if (message) this.save(task, { queue: task.queue.filter((entry) => entry !== message) });
     return message;
   }
 
@@ -720,6 +852,7 @@ export class Tasks {
           .call("thread/backgroundTerminals/list", { threadId: main.threadId })
           .catch(() => ({ data: [] }))
       : { data: [] };
+    if (!this.#tasks.has(task.id)) return;
     if (known && !data.length && !this.#turns.has(main.threadId)) this.#cutOffNetwork(main);
     if (!data.length && !task.background?.length) return;
     task.background = data.map(({ processId, command }) => ({ processId, command: plainCommand(command) }));
@@ -749,7 +882,7 @@ export class Tasks {
 
   /** Ends everything that a step left running. Only processes of the main conversation may keep running. */
   cleanLane(lane) {
-    if (!this.#loaded.has(lane.threadId)) return undefined;
+    if (!this.#loaded.has(lane.threadId) || !this.taskFor(lane.threadId)) return undefined;
     this.#cutOffNetwork(lane);
     return this.#app.engine
       .call("thread/backgroundTerminals/clean", { threadId: lane.threadId })
@@ -773,6 +906,22 @@ export class Tasks {
     this.#findBackground(task);
     for (const [key, request] of this.#requests) {
       if (request.view.taskId === id) this.answer(key, "cancel");
+    }
+  }
+
+  /** A failed start has no job to clean up the busy flag in its finally block. */
+  #begin(task) {
+    const run = new AbortController();
+    const { status, updatedAt } = task;
+    this.#runs.set(task.id, run);
+    try {
+      this.#setStatus(task);
+      return run;
+    } catch (error) {
+      this.#runs.delete(task.id);
+      task.status = status;
+      task.updatedAt = updatedAt;
+      throw error;
     }
   }
 
@@ -1358,10 +1507,9 @@ export class Tasks {
    * state with the restored one.
    */
   async alone(task, job) {
-    this.#runs.set(task.id, new AbortController());
-    this.#setStatus(task);
+    const run = this.#begin(task);
     try {
-      await job();
+      return await job(run.signal);
     } finally {
       this.#runs.delete(task.id);
       this.#setStatus(task);

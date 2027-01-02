@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { graphOf } from "../web/flow-presets.mjs";
-import { ENGINE, mockHost, say, testApp, until } from "./helpers.mjs";
+import { liveApp, mockHost, say, testApp, until } from "./helpers.mjs";
 import { CHROME, openPage, pause } from "./page.mjs";
 
-const live = { skip: ENGINE && CHROME ? false : "needs the Codex engine and Google Chrome" };
+const live = CHROME ? liveApp : { skip: "needs Google Chrome" };
 const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
 async function start(t, answer = () => say("Done.")) {
@@ -61,30 +61,45 @@ test("explanations go away with the mouse and never cover what they explain", li
   assert.deepEqual(page.errors, []);
 });
 
-test("every preset has a graph, and one switch leads there and back", live, async (t) => {
-  const { page, look } = await start(t);
-  const place = await page.box(".switch-view button", "Graph");
-  const presets = await look(`state.modes.filter((mode) => !mode.hidden && mode.id !== "verify")
+// One loop exercises every round trip, including all the example workflows.
+test(
+  "every preset has a graph, and one switch leads there and back",
+  { ...live, timeout: 600_000 },
+  async (t) => {
+    const { page, look } = await start(t);
+    const place = await page.box(".switch-view button", "Graph");
+    const presets = await look(`state.modes.filter((mode) => !mode.hidden && mode.id !== "verify")
     .map(({ id, name, tagline }) => ({ id, name, tagline }))`);
-  assert.ok(presets.length >= 17);
-  for (const { id, name, tagline } of presets) {
-    await page.click(".choice", name + tagline);
-    await page.click(".switch-view button", "Graph");
-    const { drawn, wanted, label } = await look(`({
+    assert.ok(presets.length >= 17);
+    for (const { id, name, tagline } of presets) {
+      await page.click(".choice", name + tagline);
+      await until(async () => (await look("options.mode")) === id);
+      await page.click(".switch-view button", "Graph");
+      await until(() =>
+        page.run(
+          '!!document.querySelector(".topbar .menu-button") && !!document.querySelector(".fnode .ftitle b")',
+        ),
+      );
+      const { drawn, wanted, label } = await look(`({
       drawn: [...document.querySelectorAll(".fnode .ftitle b")].map((title) => title.textContent),
       wanted: flow.nodes.map((node) => node.name),
       label: document.querySelector(".topbar .menu-button").textContent.trim(),
     })`);
-    assert.deepEqual([label, drawn], [name, wanted]);
-    assert.ok(await page.box(".send.runs", "Run"), "it can be started from here");
-    assert.deepEqual(await page.box(".switch-view button", "Graph"), place, "the switch stays in place");
-    await page.click(".switch-view button", "Simple");
-    assert.ok(await page.box(".send.runs", "Run"));
-    assert.equal(await page.run(`document.querySelector(".choice[aria-pressed=true] b").textContent`), name);
-    assert.equal(await look("options.mode"), id);
-  }
-  assert.deepEqual(page.errors, []);
-});
+      assert.deepEqual([label, drawn], [name, wanted]);
+      assert.ok(await page.box(".send.runs", "Run"), "it can be started from here");
+      assert.deepEqual(await page.box(".switch-view button", "Graph"), place, "the switch stays in place");
+      await page.click(".switch-view button", "Simple");
+      await until(() => page.run('!!document.querySelector(".choice[aria-pressed=true] b")'));
+      assert.ok(await page.box(".send.runs", "Run"));
+      assert.equal(
+        await page.run(`document.querySelector(".choice[aria-pressed=true] b").textContent`),
+        name,
+      );
+      assert.equal(await look("options.mode"), id);
+    }
+    assert.deepEqual(page.errors, []);
+  },
+);
 
 test("a changed graph becomes your own version, and undoing it the preset again", live, async (t) => {
   const { page, look, api } = await start(t);
@@ -144,7 +159,8 @@ test("a changed graph becomes your own version, and undoing it the preset again"
   assert.deepEqual(page.errors, []);
 });
 
-test("an engagement that came with a security preset goes away with it", live, async (t) => {
+const engagements = process.platform === "win32" ? { skip: "no engagements on Windows" } : live;
+test("an engagement that came with a security preset goes away with it", engagements, async (t) => {
   const { page, look, api } = await start(t);
   await api.practice({});
   await until(() => look("state.engagements.length === 1"));

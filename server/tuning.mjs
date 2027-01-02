@@ -1,6 +1,8 @@
 // Adjustments that each model family needs to work well as an agent. Codex is tuned for GPT
 // models only.
 
+import { pickEffort } from "../web/levels.mjs";
+export { pickEffort };
 import { createHash } from "node:crypto";
 
 // Security models often do not say which model they are based on, so the base that the host
@@ -131,17 +133,6 @@ export function portableSchema(schema) {
   );
 }
 
-const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
-
-/** The lowest effort level the model offers at or above the wanted one, else its highest. */
-export function pickEffort(wanted = "high", offered = []) {
-  if (!offered.length || offered.includes(wanted)) return offered.length ? wanted : undefined;
-  const steps = EFFORTS.filter((step) => offered.includes(step));
-  return (
-    steps.find((step) => EFFORTS.indexOf(step) >= EFFORTS.indexOf(wanted)) ?? steps.at(-1) ?? offered.at(-1)
-  );
-}
-
 // ------------------------------------------------------------ tool calls
 
 export function parse(text) {
@@ -257,9 +248,13 @@ const bare = (text) => text.replace(/&(?:\w+|#\w+);|\\+(?:u[0-9a-f]{4}|[nrt])|[^
 
 /** Normalizes the finish reason, for which hosts use many different words. */
 export function readFinish(reason) {
-  if (/^(?:length|max_tokens|model_length)$/.test(reason)) return "length";
-  if (/^(?:content_filter|sensitive)$/.test(reason)) return "filter";
-  if (reason === "model_context_window_exceeded") return "overflow";
+  if (
+    /^(?:length|max_tokens|max_output_tokens|max_completion_tokens|model_length|token_limit|model_context_window_exceeded|context_length_exceeded)$/i.test(
+      reason,
+    )
+  )
+    return "length";
+  if (/^(?:content_filter|sensitive|refusal|safety|blocked|recitation)$/i.test(reason)) return "filter";
   if (/^(?:repeat|repetition|error|network_error|aborted|insufficient_system_resource)/.test(reason))
     return "broken";
   return "stop";

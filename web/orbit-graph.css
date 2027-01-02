@@ -1,0 +1,658 @@
+.flow-body,
+.builder {
+  --orbit: light-dark(#5b5ad6, #a8b5ff);
+  --orbit-mint: light-dark(#067865, #74e6cb);
+  --orbit-wash: color-mix(in srgb, var(--orbit) 9%, var(--raised));
+  --orbit-line: color-mix(in srgb, var(--orbit) 20%, var(--line));
+}
+.flow {
+  background:
+    linear-gradient(145deg, transparent 38%, light-dark(#ccd2ff40, #655cd00e)),
+    radial-gradient(ellipse 80% 75% at 6% 93%, light-dark(#baeaea61, #1e799226), transparent),
+    light-dark(#f3f6fc, #0c1120);
+}
+.flow .fnode .model-icon {
+  cursor: pointer;
+}
+.flow > canvas:first-child {
+  z-index: 0;
+}
+.flow :is(.canvas-panel button, .canvas-controls button, .flow-bar, .flow-map),
+.flow .quick-add,
+.flow .line-tools {
+  border-radius: 12px;
+  background: var(--raised);
+  border-color: color-mix(in srgb, var(--border) 86%, transparent);
+  box-shadow:
+    inset 0 1px 0 light-dark(#fff, #f1f6ff09),
+    0 1px 3px light-dark(#1728490a, #06091340),
+    0 6px 20px light-dark(#1728490c, #0707183b);
+}
+.flow .canvas-panel .icon-button,
+.flow .canvas-controls button {
+  border-radius: 10px;
+}
+.flow .canvas-controls .button > svg {
+  color: var(--orbit);
+}
+.flow .canvas-controls .button.follow-live[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--orbit-mint) 12%, var(--raised));
+  color: var(--orbit-mint);
+  border-color: color-mix(in srgb, var(--orbit-mint) 26%, var(--line));
+}
+.flow .follow-live[aria-pressed="true"] > svg {
+  color: inherit;
+}
+.flow .flow-bar {
+  gap: 2px;
+  padding: 5px;
+  border-radius: 14px;
+}
+.flow .flow-bar > .button {
+  background: var(--orbit-wash);
+  color: var(--orbit);
+  border-radius: 9px;
+}
+.flow .flow-bar .quiet {
+  border-radius: 7px;
+  letter-spacing: -0.01em;
+  font-weight: 550;
+}
+.flow .flow-bar .quiet:hover {
+  background: var(--sunken);
+}
+.flow .flow-map {
+  width: 116px;
+  height: 116px;
+}
+.flow .quick-title {
+  padding-inline: 8px 2px;
+}
+.flow .quick-title b {
+  color: var(--orbit);
+  font-weight: 560;
+}
+.flow .quick-add {
+  width: min(320px, calc(100% - 20px));
+  gap: 8px;
+  padding: 9px;
+  border-radius: 16px;
+  max-height: min(410px, calc(100% - 24px));
+}
+.quick-list .option {
+  border-radius: 10px;
+}
+.quick-list .option[aria-selected="true"] {
+  background: var(--orbit-wash);
+}
+.quick-list .option[aria-selected="true"] > svg {
+  color: var(--orbit);
+}
+.quick-list {
+  padding-right: 2px;
+  scroll-padding-block: 0;
+}
+
+/* The card itself remains exactly as wide and tall as the routing engine expects. */
+.flow-body .ficon {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--hue, var(--accent)) 12%, var(--raised));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue, var(--accent)) 16%, transparent);
+}
+.flow-body .ficon.model-icon {
+  background: transparent;
+  box-shadow: none;
+}
+.flow-body .ficon.k-start {
+  color: var(--orbit-mint);
+  background: color-mix(in srgb, var(--orbit-mint) 14%, var(--raised));
+}
+.flow .fnode:not(.k-note) {
+  --card-hue: var(--hue, var(--orbit));
+  background: linear-gradient(
+    115deg,
+    color-mix(in srgb, var(--card-hue) 7%, var(--raised)),
+    var(--raised) 58%
+  );
+  border-radius: 15px;
+}
+.flow .fnode:not(.chosen, .wrong, .odd, .goal, .running, .waiting, .done, .failed, :hover, .k-note) {
+  border-color: color-mix(in srgb, var(--card-hue) 17%, var(--border));
+  box-shadow:
+    inset 0 1px 0 light-dark(white, #ffffff0a),
+    var(--float);
+}
+.flow .fnode.done .fstate {
+  height: 18px;
+  color: var(--ok);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+.flow .fnode.done .port {
+  border-color: var(--accent);
+}
+.flow .fnode.running {
+  background: linear-gradient(120deg, var(--tint), var(--raised) 78%);
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 5px 28px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.flow .fnode.running::before {
+  border-radius: inherit;
+}
+.flow .fnode:not(.running, .goal, .wrong).chosen {
+  border-color: var(--orbit);
+  box-shadow:
+    0 0 0 1px var(--orbit),
+    0 0 0 5px color-mix(in srgb, var(--orbit) 12%, transparent),
+    var(--float);
+}
+.flow .fhead {
+  height: 58px;
+  padding: 0 11px;
+}
+.flow .ftitle {
+  gap: 2px;
+}
+.flow .ftitle b {
+  letter-spacing: -0.02em;
+}
+.flow .node-access {
+  align-self: center;
+  display: inline-flex;
+  color: var(--muted);
+}
+.flow .fnode .node-time {
+  font-size: 11px;
+}
+.flow .fracer {
+  margin-left: 18px;
+  gap: 13px;
+}
+.flow .fracer i {
+  font-size: 10px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--hue) 15%, transparent);
+}
+.flow .fouts {
+  left: -1px;
+  right: -1px;
+}
+.flow .port {
+  box-shadow: 0 1px 3px #080c2221;
+  translate: -1px 0;
+}
+.flow .port.still:not(.bad) {
+  width: 8px;
+  height: 8px;
+  margin: -4px -4px;
+}
+.flow .spark {
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 24%, transparent),
+    0 0 13px color-mix(in srgb, var(--accent) 75%, transparent);
+}
+.flow .flow-line-tools {
+  pointer-events: none;
+}
+.flow .line-tools {
+  pointer-events: auto;
+  translate: -50% 0;
+  max-width: calc(100cqw - 12px);
+  overflow-x: auto;
+}
+.flow .line-tools .quiet {
+  font-weight: 550;
+}
+.flow .fnode .fstate .dot.running {
+  background: var(--accent);
+}
+.flow .fnode.waiting:not(.chosen) {
+  border-color: var(--warn);
+}
+.flow .fnode.failed:not(.chosen) {
+  border-color: var(--bad);
+}
+
+/* Inspector and outline */
+.flow-side {
+  --surface: light-dark(#fbfcff, #151a29);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--orbit) 5%, var(--surface)),
+    var(--surface) 185px
+  );
+  gap: 15px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  line-height: 1.48;
+}
+.flow-side .step-nav,
+.flow-side .back-all {
+  position: sticky;
+  top: -18px;
+  z-index: 1;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.flow-side .back-all {
+  justify-self: stretch;
+  display: flex;
+  gap: 6px;
+  padding: 8px 0;
+  color: var(--orbit);
+}
+.flow-side .inspector-title {
+  align-items: flex-start;
+  gap: 11px;
+}
+.flow-side .inspector-title > .ficon {
+  margin-top: 2px;
+  flex: none;
+}
+.inspector-title h2,
+.flow-summary h2 {
+  margin-bottom: 3px;
+}
+.flow-summary {
+  gap: 6px;
+}
+.flow-summary h2 {
+  font-size: 19px;
+}
+.flow-side .validation {
+  color: var(--ok);
+  font-weight: 560;
+}
+.flow-side .choices-list {
+  gap: 3px;
+  padding: 6px;
+  border-radius: 13px;
+}
+.flow-side .choices-list legend {
+  padding-inline: 6px;
+  margin-inline: 1px;
+}
+.flow-side .choices-list .check {
+  border-radius: 8px;
+  padding: 7px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.flow-side .choices-list .check:hover {
+  background: var(--sunken);
+}
+.flow-side .choices-list .check:has(:checked) {
+  background: var(--orbit-wash);
+}
+.flow-side .places {
+  gap: 5px;
+}
+.flow-side .places .chip {
+  font: 11px var(--mono);
+  color: var(--orbit);
+  padding: 4px 7px;
+  background: var(--orbit-wash);
+}
+.flow-side .places .chip:hover {
+  outline: 1px solid var(--orbit);
+}
+.flow-side .menu-button.field {
+  gap: 10px;
+  background: var(--raised);
+  border-radius: 11px;
+}
+.flow-side :is(.outline, .timeline) {
+  gap: 3px;
+}
+.flow-side .outline > .row,
+.flow-side .timeline h3 {
+  margin-bottom: 3px;
+}
+.flow-side :is(.history-step, .outline-item) {
+  border-radius: 11px;
+}
+.flow-side .outline-item:hover,
+.flow-side .outline-item:focus-within {
+  background: var(--orbit-wash);
+}
+.flow-side .outline-item .icon-button {
+  opacity: 0.85;
+}
+.flow-side .outline-open {
+  text-align: left;
+  gap: 10px;
+}
+.flow-side .outline-open .ficon {
+  width: 30px;
+  height: 30px;
+}
+.outline .row b {
+  min-width: 0;
+}
+.flow-side .outline .quiet {
+  color: var(--orbit);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+/* Compose steps without obscuring the active row or the main actions. */
+dialog:has(.builder) .dialog-body > header {
+  background: linear-gradient(110deg, light-dark(#ebeefe, #272d49), var(--raised) 90%);
+}
+.builder-guide {
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.builder-guide b {
+  flex: none;
+  color: var(--orbit);
+  font-size: 12px;
+  font-weight: 630;
+}
+.builder-guide p {
+  border-left: 1px solid var(--line);
+  padding-left: 10px;
+}
+.builder .builder-rows {
+  gap: 14px;
+  padding: 3px;
+  max-height: calc(100dvh - 295px);
+  scroll-padding-block: 8px;
+}
+.builder .builder-row {
+  align-items: start;
+  padding: 13px;
+  min-width: 0;
+  border-radius: 15px;
+  background: linear-gradient(
+    110deg,
+    color-mix(in srgb, var(--orbit) 7%, var(--surface)),
+    var(--surface) 60%
+  );
+  border-color: var(--orbit-line);
+  box-shadow: var(--soft);
+}
+.builder .builder-row:focus-within {
+  border-color: color-mix(in srgb, var(--orbit) 60%, var(--line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--orbit) 9%, transparent);
+}
+.builder .ordinal {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  background: var(--orbit-wash);
+  border: 1px solid color-mix(in srgb, var(--orbit) 22%, transparent);
+  color: var(--orbit);
+}
+.builder .builder-row:not(:last-child) {
+  position: relative;
+}
+.builder .builder-row:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: calc(100% + 1px);
+  height: 14px;
+  left: 25px;
+  width: 2px;
+  background: color-mix(in srgb, var(--orbit) 38%, transparent);
+}
+.builder-row > .stack > .row > input {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  flex: 1 1 110px;
+}
+.builder .row-model {
+  min-width: 0;
+  justify-content: flex-start;
+}
+.builder-row .row-model > svg:last-child {
+  margin-left: auto;
+}
+.builder-row .row-model > .clip {
+  font-weight: 520;
+}
+.builder .builder-row textarea {
+  padding: 8px 10px;
+}
+.builder-row .icon-button:disabled {
+  opacity: 0.38;
+}
+.builder-actions {
+  position: sticky;
+  bottom: -18px;
+  background: var(--raised);
+  padding-block: 14px 18px;
+  margin-bottom: -18px;
+}
+.builder-actions .button:first-child {
+  color: var(--orbit);
+}
+
+/* A compact instrument for the current run. No perpetual canvas repaints. */
+.monitor-head .run-title {
+  gap: 11px;
+  min-height: 44px;
+}
+.run-name {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+}
+.run-title > .num {
+  flex: none;
+  font-size: 12px;
+}
+.run-mark {
+  --signal: var(--orbit);
+  display: grid;
+  place-items: center;
+  position: relative;
+  color: var(--signal);
+  width: 34px;
+  height: 34px;
+  flex: none;
+  background: color-mix(in srgb, var(--signal) 12%, var(--raised));
+  border-radius: 50%;
+  margin: 3px;
+}
+.run-mark::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  opacity: 0.65;
+}
+.run-mark.mark-running {
+  --signal: var(--orbit-mint);
+}
+.run-mark.mark-running::before {
+  border-color: var(--signal) transparent;
+  animation: track-run 3.5s linear infinite;
+}
+.run-mark.mark-done {
+  --signal: var(--ok);
+}
+.run-mark.mark-failed {
+  --signal: var(--bad);
+}
+.run-mark.mark-waiting {
+  --signal: var(--warn);
+}
+@keyframes track-run {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.monitor-head .run-stats {
+  grid-template-columns: repeat(3, minmax(40px, 1fr)) minmax(70px, 1.35fr);
+  border-radius: 13px;
+  background: linear-gradient(128deg, var(--orbit-wash), var(--raised) 78%);
+  border-color: var(--orbit-line);
+  padding-block: 10px;
+}
+.monitor-head .run-stats b {
+  font-size: 14px;
+  letter-spacing: -0.025em;
+  line-height: 1.4;
+}
+.monitor-head .run-stats span:last-child b {
+  font-size: 13px;
+  line-height: 19.6px;
+}
+.monitor-head .last-run .button {
+  flex: 1 1 100px;
+  white-space: normal;
+  text-align: center;
+  justify-content: center;
+  min-height: 34px;
+  padding-inline: 7px;
+}
+.flow-side .live-preview {
+  padding: 12px;
+  border: 1px solid var(--orbit-line);
+  border-radius: 14px;
+  background: var(--raised);
+  box-shadow: var(--soft);
+  gap: 11px;
+}
+.flow-side .live-preview > .row:first-child {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.flow-side .live-preview .quiet {
+  font-size: 12px;
+  color: var(--orbit);
+  font-weight: 550;
+}
+.flow-side .live-preview .eyebrow {
+  font-size: 10px;
+}
+.flow-side .live-preview .live-text {
+  max-height: clamp(108px, 23dvh, 270px);
+  overflow: auto;
+  scrollbar-width: thin;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  scroll-padding: 0;
+  white-space: pre-wrap;
+  user-select: text;
+  font-family: inherit;
+}
+.flow-side .history-step {
+  padding: 9px;
+  gap: 9px;
+}
+.flow-side .history-step.running,
+.flow-side .history-step[aria-pressed="true"] {
+  background: var(--orbit-wash);
+  border-color: var(--orbit-line);
+}
+.history-step .history-state,
+.history-step > .num {
+  flex: none;
+}
+.history-step.running .history-state {
+  background: color-mix(in srgb, var(--orbit) 18%, transparent);
+}
+.history-step.running .history-state .dot {
+  background: var(--orbit);
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-mark.mark-running::before,
+  .flow .fnode.running::before {
+    animation: none;
+  }
+}
+@media (min-width: 620px) and (max-width: 860px) {
+  .flow-body:not(.side-hidden) {
+    grid-template-columns: minmax(0, 1fr) 256px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .flow-side {
+    border-top: none;
+    border-left: 1px solid var(--line);
+  }
+}
+@media (max-width: 720px) {
+  .builder .builder-row {
+    grid-template-columns: minmax(0, 1fr) 28px;
+    padding: 9px;
+  }
+  .builder .builder-row:not(:last-child)::after {
+    left: 18px;
+  }
+  .builder .builder-rows {
+    max-height: calc(100dvh - 336px);
+  }
+}
+@media (max-height: 565px) {
+  .builder {
+    gap: 8px;
+  }
+  .builder .builder-rows {
+    max-height: calc(100dvh - 262px);
+  }
+  .builder-guide {
+    display: none;
+  }
+  .builder-actions {
+    padding-top: 8px;
+  }
+}
+@container (max-height: 340px) {
+  .flow .quick-add {
+    gap: 4px;
+    padding: 6px;
+  }
+  .quick-add .quick-title {
+    min-height: 25px;
+  }
+  .quick-list .option {
+    padding-block: 6px;
+  }
+}
+@container (max-width: 390px) {
+  .flow .flow-bar {
+    left: 6px;
+    max-width: calc(100% - 12px);
+    padding: 4px;
+    gap: 0;
+  }
+  .flow .flow-bar .button {
+    gap: 4px;
+  }
+  .flow .canvas-controls {
+    top: 9px;
+    left: 9px;
+  }
+  .flow .canvas-panel {
+    top: 9px;
+    right: 9px;
+  }
+}
+@container (max-width: 320px) {
+  .flow .flow-bar > .button {
+    font-size: 0;
+    gap: 0;
+  }
+  .flow .flow-bar .quiet {
+    min-width: 40px;
+  }
+}
+
+/* At overview scale the graph reads as a miniature. Select a step to return to readable size. */
+.flow.distant .fnode > * {
+  visibility: hidden;
+}
+.flow.distant .fnode:not(.k-note) {
+  background: color-mix(in srgb, var(--hue) 60%, var(--raised));
+}
+.flow.distant .fnode:is(.done, .running) {
+  background: var(--ok);
+}
+.flow.distant .fnode.failed {
+  background: var(--bad);
+}

@@ -99,15 +99,17 @@ export class Activity {
 
   /**
    * Entries of a month, newest first, filtered by `kind`, `query` and `taskId`. `before` is
-   * the time of the last entry of the previous page.
+   * the time of the last entry of the previous page. When present, beforeHash is
+   * the exact position in the file, even if many events shared that millisecond.
    */
-  list({ month = monthOf(Date.now()), kind, query = "", taskId, before = Infinity } = {}) {
+  list({ month = monthOf(Date.now()), kind, query = "", taskId, before = Infinity, beforeHash } = {}) {
     if (!/^\d{4}-\d{2}$/.test(month)) throw new Error("Unknown month.");
     const entries = this.#chain(month).entries();
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const cursor = beforeHash ? entries.findIndex((entry) => entry.hash === beforeHash) : -1;
     const fitting = entries.filter(
-      (entry) =>
-        entry.at < before &&
+      (entry, index) =>
+        (cursor >= 0 ? index < cursor : entry.at < before) &&
         (!kind || entry.kind === kind) &&
         (!taskId || entry.task === taskId) &&
         words.every((word) =>

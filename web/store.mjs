@@ -13,6 +13,7 @@ export const state = {
   graphRun: undefined, // id of an earlier run whose graph it is, to look back at
   laneKey: "main",
   tasks: [],
+  archived: [],
   views: {}, // taskId -> what the transcript shows
   requests: [], // approvals waiting for an answer
   models: [],
@@ -68,28 +69,64 @@ export function set(patch) {
   changed();
 }
 
-const drafts = (() => {
+// Keep images separate so each keystroke only serializes text. Preserve older
+// drafts (which bundled the images) until the first write in this session.
+function readDrafts(name) {
   try {
-    return JSON.parse(sessionStorage.getItem("drafts")) ?? {};
+    const raw = JSON.parse(sessionStorage.getItem(name));
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+  } catch {}
+  return {};
+}
+const drafts = {...readDrafts("drafts"), ...readDrafts("draft-pictures")};
+const draftViews = new Map();
+let split = false;
+function saveDrafts(picturesChanged) {
+  const entries = Object.entries(drafts);
+  const pictures = entries.filter(([key]) => key.startsWith("pictures of "));
+  const writePictures = () => {
+    try {
+      sessionStorage.removeItem("draft-pictures");
+      if (pictures.length) sessionStorage.setItem("draft-pictures", JSON.stringify(Object.fromEntries(pictures)));
+    } catch { /* Large attachments can survive navigation only in memory. */ }
+  };
+  const text = entries.filter(([key]) => !key.startsWith("pictures of "));
+  const writeText = () => sessionStorage.setItem("drafts",JSON.stringify(Object.fromEntries(text)));
+  try {
+    writeText();
   } catch {
-    return {};
+    // When storage is full, prioritize unsent text over attachment previews.
+    try {
+      sessionStorage.removeItem("draft-pictures");
+      writeText();
+    } catch {}
   }
-})();
-/** useState for unsent input. The value survives navigation and a reload of the page. */
-export function useDraft(key, empty = "") {
-  const [value, setValue] = useState(drafts[key] ?? empty);
+  if (picturesChanged || !split) writePictures();
+  split = true;
+}
+
+/** A request can resolve after its editor has unmounted. Notify the current editor for this key. */
+export function useDraft(key, empty = "", taskId) {
+  const [, redraw] = useState(0);
+  useLayoutEffect(() => {
+    const views = draftViews.get(key) ?? new Set();
+    draftViews.set(key, views);
+    views.add(redraw);
+    return () => {
+      views.delete(redraw);
+      if (!views.size) draftViews.delete(key);
+    };
+  }, [key]);
   const change = (next) => {
+    // A late FileReader callback or rejected send must not recreate deleted drafts.
+    if (taskId && !state.tasks.some(t => t.id === taskId) && !state.archived.some(t => t.id === taskId)) return;
     const now = typeof next === "function" ? next(drafts[key] ?? empty) : next;
     if (now === empty || now?.length === 0) delete drafts[key];
     else drafts[key] = now;
-    setValue(now);
-    try {
-      sessionStorage.setItem("drafts", JSON.stringify(drafts));
-    } catch {
-      // Images can be too large for sessionStorage. Then they are only kept until the next reload.
-    }
+    for (const refresh of draftViews.get(key) ?? []) refresh(n => n + 1);
+    saveDrafts(key.startsWith("pictures of "));
   };
-  return [value, change];
+  return [drafts[key] ?? empty, change];
 }
 
 // ----------------------------------------------------------------- server
@@ -122,7 +159,8 @@ export async function api(name, params = {}, { keepalive } = {}) {
     method: "POST",
     headers: { "content-type": "application/json", authorization },
     body,
-    keepalive: Boolean(keepalive) && body.length < 50_000,
+    // The browser measures the request in bytes, not JavaScript string units.
+    keepalive: Boolean(keepalive) && body.length < 50_000 && new TextEncoder().encode(body).length < 50_000,
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
@@ -178,7 +216,9 @@ export async function connect() {
 
 // ---------------------------------------------------------- own versions
 
-const unsaved = new Map(); // id -> the newest version of a flow, while the server does not have it
+// A removal (null) and a save for the same id must stay in order. Undo can
+// remove a graph and redo can bring it back before the first save returns.
+const unsaved = new Map(); // id -> the newest version of a flow, or null
 let saving;
 let saveTimer;
 
@@ -192,7 +232,12 @@ export function keepFlow(flow) {
 }
 
 function placeFlows() {
-  for (const flow of unsaved.values()) {
+  for (const [id, flow] of unsaved) {
+    if (flow === null) {
+      state.flows = state.flows.filter((entry) => entry.id !== id);
+      state.modes = state.modes.filter((mode) => mode.id !== `flow:${id}`);
+      continue;
+    }
     const entry = { ...flow, own: true, group: OWN };
     const replace = (list, one) =>
       list.some(({ id }) => id === one.id) ? list.map((old) => (old.id === one.id ? one : old)) : undefined;
@@ -211,7 +256,8 @@ export async function saveFlows() {
     try {
       while (unsaved.size) {
         const [[id, flow]] = unsaved;
-        await api("saveFlow", flow, { keepalive: true });
+        if (flow === null) await api("removeFlow", { id }, { keepalive: true });
+        else await api("saveFlow", flow, { keepalive: true });
         if (unsaved.get(id) === flow) unsaved.delete(id);
       }
       set({ saving: "Saved" });
@@ -226,13 +272,11 @@ export async function saveFlows() {
 }
 addEventListener("pagehide", () => unsaved.size && saveFlows());
 
-export async function removeFlow(id) {
-  unsaved.delete(id);
-  state.flows = state.flows.filter((flow) => flow.id !== id);
-  state.modes = state.modes.filter((mode) => mode.id !== `flow:${id}`);
-  changed();
-  await saving; // it may be on its way to the server right now
-  if (!unsaved.has(id)) await attempt("removeFlow", { id }); // or a redo has brought it back
+export function removeFlow(id) {
+  unsaved.set(id, null);
+  placeFlows();
+  set({ saving: "Saving…" });
+  return saveFlows();
 }
 
 /** Also runs after every reconnect, to catch up on missed events. */
@@ -246,7 +290,7 @@ async function load() {
   placeFlows();
   if (!state.tasks.some((task) => task.id === state.taskId)) state.taskId = null;
   changed();
-  if (state.taskId) openTask(state.taskId, state.laneKey);
+  if (state.taskId) openTask(state.taskId, state.laneKey, {graph:state.graphOf===state.taskId});
 }
 
 function receive(data) {
@@ -280,7 +324,25 @@ function tell(task) {
 const WORLD = ["models", "hosts", "modes", "settings", "engagements", "account", "packs"];
 
 const HANDLERS = {
+  taskDeleted({ taskId }) {
+    state.tasks = state.tasks.filter(task => task.id !== taskId);
+    state.archived = state.archived.filter(task => task.id !== taskId);
+    state.requests = state.requests.filter(request => request.taskId !== taskId);
+    graphTasks.delete(taskId);
+    delete state.views[taskId];
+    delete state.browsing[taskId];
+    delete drafts[taskId];
+    delete drafts[`pictures of ${taskId}`];
+    saveDrafts(true);
+    if (state.taskId === taskId) Object.assign(state, { taskId: null, laneKey: "main", graphOf: undefined, graphRun: undefined, picking: undefined });
+    if (state.refill?.taskId === taskId) state.refill = undefined;
+    if (state.deleting === taskId) state.deleting = undefined;
+  },
   task({ task }) {
+    if (task.exact) return;
+    const archived = state.archived.filter(other => other.id !== task.id);
+    state.archived = task.archived ? [task, ...archived] : archived;
+    if (task.archived && state.taskId === task.id) state.taskId = null;
     const before = state.tasks.find((other) => other.id === task.id);
     if (before && before.status !== task.status) tell(task);
     const others = state.tasks.filter((other) => other.id !== task.id);
@@ -297,6 +359,16 @@ const HANDLERS = {
     state.requests = state.requests.filter((request) => request.key !== key);
   },
   patch({ patch }) {
+    if ("ownFlows" in patch) {
+      const own = patch.ownFlows.map(flow => ({ ...flow, own: true, group: OWN }));
+      const modes = state.modes.filter(mode => !mode.own);
+      const first = modes.findIndex(mode => mode.id.startsWith("flow:"));
+      state.modes = modes.toSpliced(first < 0 ? modes.length : first, 0, ...own.map(asMode));
+      state.flows = [...own, ...state.flows.filter(flow => !flow.own)];
+      state.world++;
+      placeFlows(); // an edit still being saved takes priority over the server copy
+      delete patch.ownFlows;
+    }
     // Tools report after every use. Rendering a long conversation again each time would make it
     // stutter.
     if (WORLD.some((key) => key in patch && JSON.stringify(patch[key]) !== JSON.stringify(state[key])))
@@ -323,14 +395,30 @@ export const taskNow = (id) => state.tasks.find((task) => task.id === id);
 
 // -------------------------------------------------------------- transcript
 
-/** `graph`: shows its graph first, for a task that was started from one. */
+// Preserve the view of each task for this session.
+const graphTasks=new Set();
+export function rememberGraph(taskId,graph) {
+  if (graph) graphTasks.add(taskId);
+  else graphTasks.delete(taskId);
+}
+
 export async function openTask(taskId, laneKey = "main", { graph } = {}) {
+  graph ??= graphTasks.has(taskId);
+  rememberGraph(taskId,graph);
   set({ page: "task", taskId, laneKey, graphOf: graph ? taskId : undefined, graphRun: undefined });
   if (state.views[taskId]) return;
   const view = { lanes: {}, runs: {}, context: {} };
   const early = []; // events that arrive while the history loads
   state.views[taskId] = { loading: true, early };
-  const { events, upTo } = await api("conversation", { taskId });
+  const history = await api("conversation", { taskId }).catch(error => {
+    if (state.views[taskId]?.early === early) {
+      delete state.views[taskId];
+      if (state.taskId === taskId) state.taskId = null;
+      toast(error.message, "bad");
+    }
+  });
+  if (!history || state.views[taskId]?.early !== early) return;
+  const { events, upTo } = history;
   for (const event of [...events, ...early.filter(({ n }) => n > upTo)]) apply(view, event);
   state.views[taskId] = view;
   changed();
@@ -401,7 +489,9 @@ function apply(view, event) {
     case "run/step":
     case "run/finished": {
       const known = lane.turns.some((t) => t.id === `${params.runId}-end`);
-      view.runs[params.runId] = { ...view.runs[params.runId], ...params };
+      view.runs[params.runId] = { ...view.runs[params.runId], ...params,
+        ...(method==="run/started" && {startedAt: params.startedAt ?? at}),
+        ...(method==="run/finished" && {finishedAt:params.finishedAt ?? at}) };
       // The request and its result are shown before and after the turns it caused.
       if (method === "run/started")
         lane.turns.push({ id: params.runId, kind: "run", runId: params.runId, items: [] });

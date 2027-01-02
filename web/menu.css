@@ -1,0 +1,178 @@
+/*
+ * A popover lives on the top layer but still inherits from its trigger's container.
+ * In a desktop title bar Electron sends wheel and pointer events over a draggable
+ * region to the window. Exempt the entire panel, including headings and padding.
+ */
+:root[data-shell] :is([popover], dialog) {
+  -webkit-app-region: no-drag;
+}
+.menu[popover] {
+  overscroll-behavior: contain;
+  scroll-padding-block: 9px;
+  padding: 7px;
+  border-radius: 16px;
+  background:
+    linear-gradient(155deg, color-mix(in srgb, var(--blue) 5%, transparent), transparent 58%), var(--raised);
+  border: 1px solid color-mix(in srgb, var(--border) 90%, var(--raised));
+  box-shadow:
+    inset 0 1px 0 light-dark(#fff, #ffffff0a),
+    0 2px 7px light-dark(#1924430e, #01041030),
+    0 16px 44px -7px light-dark(#14245138, #01030fb0);
+  font-size: 13.5px;
+  line-height: 1.45;
+  letter-spacing: normal;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.menu[popover]:empty,
+.menu[popover]:not(:popover-open) {
+  pointer-events: none;
+  visibility: hidden;
+}
+.menu-button[aria-expanded="true"]:not(.alarm) {
+  background: color-mix(in srgb, var(--blue) 12%, var(--raised));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 20%, transparent);
+  color: var(--text);
+}
+.menu-button[popovertarget] > svg:last-child {
+  opacity: 0.8;
+}
+.menu-button[aria-expanded="true"] > svg:last-child {
+  rotate: 180deg;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .menu-button[popovertarget] > svg:last-child {
+    transition: rotate var(--calm);
+  }
+}
+.menu > [role="group"] + [role="group"] {
+  margin-top: 5px;
+}
+.menu .nav-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px 5px;
+  font-size: 10.5px;
+  letter-spacing: 0.09em;
+  font-weight: 665;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.menu .nav-heading::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--line), transparent);
+}
+.menu .option {
+  align-items: start;
+  grid-template-columns: 17px minmax(0, 1fr) fit-content(58%);
+  gap: 2px 8px;
+  border-radius: 10px;
+  padding: 8px 11px 9px 9px;
+  color: var(--text);
+}
+.menu .option b {
+  font-weight: 580;
+  letter-spacing: -0.01em;
+  line-height: 1.45;
+}
+.menu .option > .small {
+  text-align: right;
+  min-width: 0;
+}
+.menu .option > small:empty {
+  display: none;
+}
+.menu .option > svg {
+  margin-top: 1px;
+}
+.menu .option[aria-checked="false"] > span:first-child:empty {
+  width: 11px;
+  height: 11px;
+  margin: 4px 0 0 2.5px;
+  border: 1.5px solid color-mix(in srgb, var(--line-strong) 72%, transparent);
+  border-radius: 50%;
+}
+.menu .option[aria-checked="true"] {
+  background-color: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.menu .option[aria-checked="true"] > svg {
+  padding: 2px;
+  border-radius: 50%;
+  background-color: var(--accent);
+  color: var(--on-accent);
+  stroke-width: 2.7;
+}
+.menu .option:enabled:is(:hover, :focus-visible) {
+  background-color: color-mix(in srgb, var(--blue) 14%, transparent);
+}
+.menu .option:focus-visible {
+  outline-color: var(--blue);
+  outline-offset: -2px;
+}
+.menu > .option:not([role]):has(> span:first-child:empty) {
+  grid-template-columns: minmax(0, 1fr) fit-content(58%);
+  padding-inline: 12px;
+}
+.menu > .option:not([role]) > span:first-child:empty {
+  display: none;
+}
+.menu > .option:not([role]) > small {
+  grid-column: 1 / -1;
+}
+.menu .tool {
+  grid-template-columns: 18px minmax(0, 1fr) fit-content(38%);
+  border-radius: 9px;
+  padding-block: 7px;
+}
+.menu .tool:focus-within {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.menu .tools header {
+  padding-block: 8px;
+}
+.menu .tools section + section {
+  padding-top: 10px;
+}
+/* A soft edge marks the continuation of long lists. Leave wheel and pointer hits on the rows. */
+.menu:has(> [role="group"], > .tools)::before,
+.menu:has(> [role="group"], > .tools)::after {
+  content: "";
+  display: block;
+  position: sticky;
+  z-index: 1;
+  height: 16px;
+  pointer-events: none;
+}
+.menu:has(> [role="group"], > .tools)::before {
+  top: -7px;
+  margin: -7px -7px -9px;
+  background: linear-gradient(var(--raised) 16%, transparent);
+}
+.menu:has(> [role="group"], > .tools)::after {
+  bottom: -7px;
+  margin: -9px -7px -7px;
+  background: linear-gradient(transparent, var(--raised) 84%);
+}
+
+.menu.mode-picker {
+  scroll-padding-block-start: 53px;
+}
+.mode-picker .workflow-search {
+  position: sticky;
+  background: var(--raised);
+  width: 100%;
+  top: -7px;
+  padding: 6px 2px 9px;
+  z-index: 1;
+  border-bottom: 1px solid var(--line);
+}
+.mode-picker .workflow-search input[type="search"] {
+  min-width: 0;
+  flex: 1;
+  cursor: text;
+}

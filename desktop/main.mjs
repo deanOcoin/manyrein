@@ -81,6 +81,7 @@ function openWindow() {
     minHeight: 480,
     title: NAME,
     show: false,
+    ...(!isMac && { backgroundColor: nativeTheme.shouldUseDarkColors ? "#11141f" : "#f8f9fc" }),
     // On Windows the title bar sits above the menu and leaves the whole page to the app.
     ...(isMac
       ? {
@@ -96,7 +97,6 @@ function openWindow() {
             color: "#00000000",
             symbolColor: nativeTheme.shouldUseDarkColors ? "#e7e9ea" : "#1b1e20",
           },
-          backgroundColor: nativeTheme.shouldUseDarkColors ? "#101214" : "#f3f3ef",
         }),
     webPreferences: {
       preload: path.join(import.meta.dirname, "preload.cjs"),

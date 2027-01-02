@@ -1,5 +1,14 @@
 // Runs the whole app against the real engine and a scripted model host.
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -16,8 +25,11 @@ import { Security } from "../server/security.mjs";
 import { Store } from "../server/store.mjs";
 import { Tools } from "../server/tools/index.mjs";
 import { COLORS } from "../server/toolcheck.mjs";
+import { sandboxReady } from "../server/windows.mjs";
 
-const installed = installedEngine(process.env.MANYREIN_HOME ?? path.join(os.homedir(), ".manyrein"));
+const sandbox =
+  process.platform === "win32" && process.env.MANYREIN_TEST_APP === "1" && process.env.MANYREIN_TEST_HOME;
+const installed = installedEngine(sandbox || process.env.MANYREIN_HOME || path.join(os.homedir(), ".manyrein"));
 export const ENGINE = process.env.CODEX_ENGINE ?? (existsSync(installed) ? installed : undefined);
 
 // These tests give each app its own engine home. On Windows that would mean a new
@@ -30,6 +42,13 @@ export const live = {
         ? false
         : "the Codex engine is not installed; start the app once",
 };
+
+// For cross-platform app tests only. Close the app, set MANYREIN_TEST_HOME to a
+// prepared test installation and run with MANYREIN_TEST_APP=1 and --test-concurrency=1.
+export const liveApp =
+  process.platform !== "win32"
+    ? live
+    : { skip: sandbox && ENGINE ? false : "needs a prepared Windows test sandbox and MANYREIN_TEST_APP=1" };
 
 /** Waits until a condition is true. The timeout is long, for busy computers. */
 export async function until(isSo, ms = 20_000) {
@@ -213,21 +232,45 @@ export async function testApp(t, hosts, settings = {}) {
     ),
   );
   const running = {};
+  const links = [];
+  const close = async () => {
+    if (!running.close) return;
+    running.close();
+    await until(() => !running.app.engine.running);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  };
   /** Starts the server, or restarts it with the same data. */
   const restart = async () => {
-    running.close?.();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await close();
     Object.assign(running, await startApp({ dataDir, bin: ENGINE, port: await freePort() }));
+    if (sandbox && !(await sandboxReady(running.app.engine)))
+      throw new Error("The Windows test sandbox is not ready.");
     await running.ready;
     return running;
   };
-  await restart();
   t.after(async () => {
-    running.close();
-    for (const host of Object.values(hosts)) host.close();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    try {
+      await close();
+    } finally {
+      for (const host of Object.values(hosts)) host.close();
+      for (const link of links) unlinkSync(link);
+    }
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
+  if (sandbox) {
+    // Only share the existing sandbox setup. Config, keys, model catalogs and
+    // conversations stay in this test's own folder, even across restarts.
+    const home = path.join(dataDir, "engine");
+    mkdirSync(home);
+    for (const name of [".sandbox", ".sandbox-bin", ".sandbox-secrets"]) {
+      const prepared = path.join(sandbox, "engine", name);
+      if (!existsSync(prepared)) continue; // native isolation needs no local accounts
+      const link = path.join(home, name);
+      symlinkSync(realpathSync(prepared), link, "junction");
+      links.push(link);
+    }
+  }
+  await restart();
   const { api, app } = running;
   const idle = async (id) => {
     for (let i = 0; i < 2000; i++) {

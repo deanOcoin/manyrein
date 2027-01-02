@@ -1,6 +1,6 @@
 // Shared building blocks for every screen.
 import { Component, h } from "./vendor/preact.mjs";
-import { useEffect, useLayoutEffect, useRef, useState } from "./vendor/hooks.mjs";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
 import { place, tip } from "./tips.mjs";
 
@@ -137,14 +137,34 @@ export function IconButton({ icon, tipKey, onClick, class: extra = "", ...rest }
   `;
 }
 
+function switchView(event) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+  const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+  if (!step && event.key !== "Home" && event.key !== "End") return;
+  const items = [...event.currentTarget.querySelectorAll("button:enabled")];
+  const current = items.indexOf(event.target);
+  if (current < 0) return;
+  event.preventDefault();
+  const next = items.at(step ? (current + step) % items.length : event.key === "Home" ? 0 : -1);
+  next.focus({ preventScroll: true });
+  next.click();
+  // Opening a different view mounts a fresh composer. Arrow keys should stay on the switch.
+  requestAnimationFrame(() => {
+    if (next.isConnected && document.activeElement.matches(".composer textarea")) {
+      next.focus({ preventScroll: true });
+    }
+  });
+}
+
 /** Two views of the same thing, of which one is shown. `views` is [[id, icon, name, tip key]]. */
 export const Switch = ({ views, value, onPick, label }) => html`
-  <span class="segments switch-view" role="radiogroup" aria-label=${label}>
+  <span class="segments switch-view" role="radiogroup" aria-label=${label} onKeyDown=${switchView}>
     ${views.map(([id, icon, name, words]) => html`
       <button
         type="button"
         key=${id}
         role="radio"
+        tabindex=${value === id ? 0 : -1}
         aria-checked=${value === id}
         onClick=${() => value !== id && onPick(id)}
         ...${tip(words)}
@@ -164,42 +184,137 @@ export const SidebarButton = () => html`
   </span>
 `;
 
-/** A button that opens a panel next to itself. Esc or a click outside closes it. */
-export function Menu({ label, children, class: extra = "", width = 340, ...rest }) {
+/** The popover itself scrolls. Keep keyboard focus inside it without moving the page behind it. */
+function menuItems(panel) {
+  return [...panel.querySelectorAll("button:enabled, input:enabled, select:enabled, a[href]")].filter(
+    (item) => !item.hasAttribute("data-menu-search") && item.checkVisibility() && item.closest(".menu") === panel,
+  );
+}
+
+function focusItem(item, block = "nearest") {
+  if (!item) return;
+  item.focus({ preventScroll: true });
+  item.scrollIntoView({ block, inline: "nearest", behavior: "instant", container: "nearest" });
+}
+
+/** The native popover target handles second click, Escape, light dismissal and return focus. */
+export function Menu({
+  label,
+  children,
+  class: extra = "",
+  width = 340,
+  panelClass = "",
+  panelRole = "group",
+  ...rest
+}) {
+  const id = useId();
   const button = useRef();
   const panel = useRef();
+  const search = useRef();
   const [open, setOpen] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
-    const fit = () => button.current && place(panel.current, button.current, 6); // the button may be gone together with its page
+    const anchor = button.current;
+    const menu = panel.current;
+    const fit = () => {
+      if (menu.matches(":popover-open") && anchor.isConnected) place(menu, anchor, 6);
+    };
     fit();
-    panel.current.querySelector("input, [aria-checked=true], button")?.focus({ preventScroll: true });
-    const grown = new ResizeObserver(fit); // the content may still be loading
-    grown.observe(panel.current);
+    search.current = null;
+    const items = menuItems(menu);
+    const selected = items.find((item) => item.getAttribute("aria-checked") === "true");
+    focusItem(selected ?? items[0], selected ? "center" : "nearest");
+
+    const grown = new ResizeObserver(fit);
+    grown.observe(menu);
+    grown.observe(anchor);
+    grown.observe(anchor.parentElement);
+    const visible = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting && menu.matches(":popover-open")) menu.hidePopover();
+    });
+    visible.observe(anchor);
+    const onScroll = (event) => {
+      // Scrolling the popover or streaming a transcript elsewhere must never force a layout here.
+      if (event.target.contains(anchor)) fit();
+    };
+    const onFocus = ({ target }) => {
+      if (target !== anchor && !menu.contains(target) && menu.matches(":popover-open")) menu.hidePopover();
+    };
     addEventListener("resize", fit);
-    return () => (grown.disconnect(), removeEventListener("resize", fit));
+    document.addEventListener("scroll", onScroll, true);
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      grown.disconnect();
+      visible.disconnect();
+      removeEventListener("resize", fit);
+      document.removeEventListener("scroll", onScroll, true);
+      document.removeEventListener("focusin", onFocus);
+    };
   }, [open]);
-  const close = () => panel.current.hidePopover();
-  const onKeyDown = (event) => {
-    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-    if (!step) return;
+
+  const close = () => panel.current?.hidePopover();
+  const onTriggerKey = (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
-    const items = [...panel.current.querySelectorAll("button:not(:disabled), input")];
-    items.at((items.indexOf(document.activeElement) + step) % items.length)?.focus();
+    if (!open) button.current.click();
+    else focusItem(menuItems(panel.current).at(event.key === "ArrowUp" ? -1 : 0));
+  };
+  const onKeyDown = (event) => {
+    const { key, target } = event;
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+    // Tab exits a menu in one step. Panels with forms keep their natural tab order.
+    if (key === "Tab" && panelRole === "menu") return close();
+    // In particular, the custom spending cap is a numeric field with its own arrow keys.
+    if (target.closest("input, select, textarea, [contenteditable]")) return;
+    if(key === "/" && panel.current.querySelector("[data-menu-search]")){
+      event.preventDefault();
+      panel.current.querySelector("[data-menu-search]").focus({preventScroll:true});
+      return;
+    }
+    const step = { ArrowDown: 1, ArrowUp: -1 }[key];
+    const typing = key.length === 1 && key !== " ";
+    if (!step && key !== "Home" && key !== "End" && !typing) return;
+    const items = menuItems(panel.current);
+    if (!items.length) return;
+    event.preventDefault();
+    const index = items.indexOf(target);
+    if (typing) {
+      // Consecutive letters narrow the match. Repeating a letter cycles through matching entries.
+      const now = performance.now();
+      const letter = key.toLowerCase();
+      const previous = search.current;
+      const prefix = previous && now - previous.at < 650 && previous.prefix !== letter
+        ? previous.prefix + letter
+        : letter;
+      search.current = { prefix, at: now };
+      const first = Math.max(0, index + (prefix.length === 1 ? 1 : 0));
+      const order = [...items.slice(first), ...items.slice(0, first)];
+      focusItem(order.find((item) => item.textContent.trim().toLowerCase().startsWith(prefix)));
+      return;
+    }
+    search.current = null;
+    focusItem(items.at(step ? (index + step) % items.length : key === "Home" ? 0 : -1));
   };
   return html`
     <button
       type="button"
       ref=${button}
+      id=${id + "-trigger"}
       class=${`menu-button ${extra}`}
       aria-expanded=${open}
-      onClick=${() => panel.current.togglePopover()}
+      aria-controls=${id}
+      aria-haspopup=${panelRole === "menu" ? "menu" : undefined}
+      popovertarget=${id}
+      onKeyDown=${onTriggerKey}
       ...${rest}
     >${label}<${Icon} name="down" size=${13} /></button>
     <div
       ref=${panel}
+      id=${id}
+      role=${panelRole}
+      aria-labelledby=${id + "-trigger"}
       popover="auto"
-      class="menu"
+      class=${`menu ${panelClass}`}
       onKeyDown=${onKeyDown}
       style=${{ width: `${width}px` }}
       onToggle=${(event) => setOpen(event.newState === "open")}
@@ -233,7 +348,11 @@ export function Dialog({ title, onClose, children, wide, keeps }) {
       ref=${dialog}
       class=${wide ? "wide" : ""}
       aria-label=${title}
-      onClose=${onClose}
+      onClose=${(event) => {
+        // close() during unmount queues a native event. By the time it
+        // arrives another dialog may already own the same piece of state.
+        if (event.currentTarget.isConnected) onClose?.(event);
+      }}
       closedby=${keeps ? "closerequest" : "any"}
     >
       <div class="dialog-body">

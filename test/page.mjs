@@ -7,6 +7,9 @@ import path from "node:path";
 import { until } from "./helpers.mjs";
 
 export const CHROME = [
+  ...[process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA]
+    .filter(Boolean)
+    .map((root) => path.join(root, "Google", "Chrome", "Application", "chrome.exe")),
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/usr/bin/google-chrome",
 ].find((file) => existsSync(file));
@@ -28,7 +31,7 @@ export async function openPage(t, { url }) {
       "--disable-background-networking",
       "about:blank",
     ],
-    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
+    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true },
   );
   const gone = new Promise((resolve) => child.once("exit", resolve));
   t.after(async () => {
@@ -100,30 +103,49 @@ export async function openPage(t, { url }) {
     }
   };
   const point = async (selector, text) => {
-    const place = await box(selector, text);
+    let place;
+    const deadline = Date.now() + 5000;
+    do {
+      place = await box(selector, text);
+      if (place) break;
+      await pause(30);
+    } while (Date.now() < deadline);
     if (!place) throw new Error(`The page has no ${selector} with "${text ?? ""}".`);
     await move(place.x, place.y);
     return place;
   };
+  // A click can schedule a store update for the next frame. Wait for that
+  // frame and the resulting layout before measuring the next target.
+  const painted = () =>
+    run(`(async () => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      // The side panel moves the transcript and its Latest button horizontally.
+      const layout = document.querySelector(".app")?.getAnimations() ?? [];
+      await Promise.allSettled(layout.filter(a => a.transitionProperty === "grid-template-columns")
+        .map(a => a.finished));
+    })()`);
   const press = { button: "left", clickCount: 1 };
   return {
     errors,
+    send,
     run,
     box,
     move,
     point,
+    painted,
     async click(selector, text) {
       await point(selector, text);
       await mouse("mousePressed", { ...press, buttons: 1 });
       await mouse("mouseReleased", press);
-      await pause(60);
+      await painted();
     },
-    /** `with`: 4 for Cmd, 8 for Shift */
+    /** 4 for the platform shortcut key, 8 for Shift */
     async key(key, modifiers = 0) {
+      if (process.platform === "win32" && modifiers & 4) modifiers = (modifiers & ~4) | 2;
       const code = KEYS[key] ?? key.toUpperCase().charCodeAt(0);
       for (const type of ["rawKeyDown", "keyUp"])
         await send("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode: code, modifiers });
-      await pause(60);
+      await painted();
     },
     type: (text) => send("Input.insertText", { text }),
   };

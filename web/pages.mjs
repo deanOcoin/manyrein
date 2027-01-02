@@ -2,17 +2,21 @@
 import { fillRoles, suggestModel } from "./choices.mjs";
 import {
   Composer,
+  EffortMenu,
   ModeMenu,
   chooseMode,
   groupsFor,
   keepOptions,
+  reasoningOf,
   modeTip,
   startOptions,
   withMode,
 } from "./composer.mjs";
+import { collections, matching, profile, section } from "./workflow-library.mjs";
+import { Horizon, Planet } from "./reasoning.mjs";
+import { Builder } from "./flow-builder.mjs";
 import { GraphView } from "./flow-editor.mjs";
 import { Origin } from "./flow-inspector.mjs";
-import { OWN } from "./flow-presets.mjs";
 import { KINDS } from "./flow-rules.mjs";
 import { lineOf } from "./flow-view.mjs";
 import { desktop, pickFolder, saveFile } from "./native.mjs";
@@ -30,9 +34,11 @@ import {
   customTip,
   html,
   money,
+  memo,
   tip,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "./ui.mjs";
@@ -82,7 +88,7 @@ const SECURITY_STARTERS = [
  */
 const changed = (options, patch) => ({
   ...options,
-  ...(patch.cwd && patch.cwd !== options.cwd && { trusted: false, check: "" }),
+  ...(Object.hasOwn(patch,"cwd") && patch.cwd !== options.cwd && { trusted: false, check: "", settledFor: undefined }),
   ...patch,
 });
 
@@ -97,11 +103,21 @@ const merged = (options, draft) => {
   return { ...next, models: fillRoles(next.mode, next.models) };
 };
 
+function backToDraft(event) {
+  const page = event.currentTarget.closest(".page");
+  page.querySelector(".composer textarea")?.focus({ preventScroll: true });
+  page.scrollTop = 0;
+}
+
 export function StartPage() {
   const [given, setOptions] = useState(() => merged(startOptions(), state.draft));
   const options = withMode(given);
   keepOptions(options);
   const [text, setText] = useDraft("new");
+  const hasText = Boolean(text.trim());
+  // Simple and Graph replace each other's DOM, but they share one draft.
+  const position = useRef();
+  const browsing = useRef();
   const [info, setInfo] = useState();
   const change = (patch) => setOptions((now) => changed(now, patch));
   useEffect(() => {
@@ -118,7 +134,8 @@ export function StartPage() {
   }, [state.models, state.hosts]);
   useEffect(() => {
     const { cwd } = options;
-    if (!cwd) return setInfo(undefined);
+    setInfo(undefined);
+    if (!cwd) return;
     let current = true;
     api("folderInfo", { cwd }).then(
       (result) => {
@@ -140,7 +157,7 @@ export function StartPage() {
     ${(state.needsSandbox || state.needsGit) && html`<${WindowsSetup} />`}
     <${Where} options=${options} change=${change} info=${info} />
   `;
-  const composer = html`<${Composer} options=${options} change=${change} text=${text} setText=${setText} />`;
+  const composer = html`<${Composer} work=${work} options=${options} change=${change} text=${text} setText=${setText} position=${position} />`;
   return html`
     <div class=${`work ${isGraph ? "as-graph" : ""}`}>
       <header class="topbar">
@@ -168,20 +185,31 @@ export function StartPage() {
       ` : html`
         <div class="page start">
           <div class=${`welcome ${work.isOwn ? "roomy" : ""}`}>
-            <h1>What should we work on?</h1>
+            <header class="start-title">
+              <${Horizon} ...${reasoningOf(work, options)} />
+              <h1>What should we work on?</h1>
+              <button type="button" class="current-flow" onClick=${()=>showView("graph")} ...${tip("viewGraph")}>
+                <${Icon} name="graph" /><span class="clip">${work.mode?.name}</span><span class="see-graph">View graph</span><${Icon} name="right" size=${13}/>
+              </button>
+              <${EffortMenu} work=${work} options=${options} change=${change} banner=${true} />
+            </header>
             ${!ready && html`<${FirstKey} />`} ${where}
             <div>${composer}</div>
             ${work.isOwn && html`<${OwnVersion} work=${work} options=${options} change=${change} />`}
-            <${Ways} options=${options} change=${change} />
-            <section class="row wrap">
-              <span class="muted small">Try:</span>
+            <${WorkflowLibrary} options=${options} change=${change} browsing=${browsing}
+              modes=${state.modes} flows=${state.flows} world=${state.world} />
+            <section class="row wrap starters">
+              <span class="muted small">${hasText ? "Add to request" : "Try a prompt"}</span>
               ${(options.engagementId ? SECURITY_STARTERS : STARTERS).map(([name, prompt]) => html`
                 <button
                   type="button"
                   key=${name}
                   class="button"
-                  onClick=${() => setText(prompt)}
-                  ...${tip("starter")}
+                  onClick=${(event) => {
+                    setText((current) => (current.trim() ? current + "\n\n" + prompt : prompt));
+                    backToDraft(event);
+                  }}
+                  ...${hasText ? customTip("Add to request", prompt) : tip("starter")}
                 >${name}</button>
               `)}
             </section>
@@ -193,7 +221,15 @@ export function StartPage() {
 }
 
 /** All ways of working by what matters most, to pick from. The graph view shows the picked one. */
-function Ways({ options, change }) {
+const symbols = {solo:"bolt", lead:"layers", loop:"refresh", relay:"graph", tests:"check", race:"flag", council:"copies", mix:"swap", "flow:research":"search","flow:careful":"steps","flow:bug":"target","flow:panel":"eye"};
+// The library includes a preview of each graph. Typing in the request does not change these.
+const WorkflowLibrary = memo(Ways, (a,b) =>
+  a.options === b.options && a.world === b.world && a.modes === b.modes && a.flows === b.flows);
+
+function Ways({ options, change, browsing }) {
+  const [filter, setFilter] = useState(browsing.current?.filter ?? "All");
+  const [query, search] = useState(browsing.current?.query ?? "");
+  const [building,build]=useState(false);
   // Some choices need more room above, for a check command or the user's changes. The page then
   // scrolls by as much, so that the card stays under the pointer.
   const clicked = useRef();
@@ -201,7 +237,8 @@ function Ways({ options, change }) {
     if (!clicked.current) return;
     const { card, top } = clicked.current;
     clicked.current = undefined;
-    card.closest(".page").scrollTop += card.getBoundingClientRect().top - top;
+    const page = card.closest(".page");
+    if(page && card.isConnected) page.scrollTop += card.getBoundingClientRect().top - top;
   }, [options.mode]);
   const pick = (id) => (event) => {
     const card = event.currentTarget;
@@ -212,31 +249,82 @@ function Ways({ options, change }) {
     if (options.mode !== "solo") chooseMode("solo", options, change);
     showView("graph");
   };
-  const groups = groupsFor(options);
-  if (!groups.some(([group]) => group === OWN)) groups.splice(-1, 0, [OWN, []]);
+  const all = groupsFor(options).flatMap(([,modes])=>modes);
+  const list = all.filter(matching(query, filter));
+  // Keep the search on a round trip through Graph. A selection made in Graph or
+  // Find anything can fall outside that search. Reveal it when that happens.
+  useLayoutEffect(() => {
+    if (browsing.current?.mode !== options.mode && !list.some((mode) => mode.id === options.mode)) {
+      setFilter("All");
+      search("");
+    }
+    browsing.current = { mode: options.mode, filter, query };
+  }, [options.mode, filter, query]);
+  const grouped = Map.groupBy(list, section);
+  const filters = useRef();
+  // A filter change deep in the library should show its first result.
+  const rewind = () => {
+    const bar = filters.current;
+    const page = bar.closest(".page");
+    const header = bar.previousElementSibling;
+    const offset = header.getBoundingClientRect().top - page.getBoundingClientRect().top;
+    if (offset < 0) page.scrollTop += offset - 12;
+  };
   return html`
-    <section class="stack">
-      <h2>What matters most?</h2>
-      <div class="choices">
-        ${groups.map(
-          ([group, modes]) => html`
-            <div key=${group} role="group" aria-label=${group}>
-              <h3>${group}</h3>
-              ${group === OWN && html`<${DrawOwn} onClick=${draw} />`}
-              ${modes.map((mode) => html`
-                <button
-                  type="button"
-                  key=${mode.id}
-                  class="choice"
-                  aria-pressed=${mode.id === options.mode}
-                  onClick=${pick(mode.id)}
-                  ...${modeTip(mode, options)}
-                ><b>${mode.name}</b><p>${mode.tagline || (mode.base ? `Made from ${modeOf(mode.base)?.name}.` : "Your own graph.")}</p></button>
-              `)}
-            </div>
-          `,
-        )}
+    <section class="stack library">
+      <div class="row wrap">
+        <h2>Workflows</h2>
+        <span class="muted num" role="status" aria-label="Matching workflows">${list.length}</span>
+        <button type="button" class="button push" onClick=${()=>build(true)} ...${tip("buildFlow")}><${Icon} name="plus" />New workflow</button>
       </div>
+      <div ref=${filters} class="row wrap filter-bar">
+        <div class="collection-tabs" aria-label="Workflow categories">
+          ${collections.map(name=>html`
+            <button type="button" key=${name} aria-pressed=${filter===name} onClick=${()=>{rewind();setFilter(name)}}>${name}</button>
+          `)}
+        </div>
+        <label class="workflow-search row">
+          <${Icon} name="search" size=${15} />
+          <input type="search" aria-label="Search workflows" placeholder="Find a workflow" value=${query}
+            onInput=${event=>{rewind();search(event.target.value)}}
+            onKeyDown=${event=>{
+              if(["Enter","ArrowDown"].includes(event.key)){
+                event.preventDefault();
+                filters.current.parentElement.querySelector(".choices .choice")?.focus();
+              }
+            }} />
+        </label>
+      </div>
+      ${[...grouped].map(([group,modes])=>html`
+        <div key=${group} class="workflow-section">
+          ${group!=="Essentials" && html`<h3>${group}<span>${modes.length}</span></h3>`}
+          <div class="choices">
+            ${modes.map(mode=>{
+              const selected=mode.id===options.mode;
+              const info=profile(mode);
+              return html`
+                <article class="library-card" key=${mode.id}>
+                  <button type="button" class="choice" data-mode=${mode.id} data-group=${mode.group}
+                    aria-pressed=${selected} onClick=${pick(mode.id)} ...${modeTip(mode, options)}>
+                    <span class="choice-glyph"><${Icon} name=${symbols[mode.id]??(mode.security?"shield":info.icon)} size=${17}/></span>
+                    <div><b>${mode.name}</b><p>${mode.tagline || (mode.base ? "Made from "+modeOf(mode.base)?.name+"." : "Your own graph.")}</p></div>
+                    ${mode.example && !selected && html`<small class="choice-facts">${info.labels.join(" · ")}</small>`}
+                    ${selected && html`<span class="selected-check"><${Icon} name="check" size=${12}/></span>`}
+                  </button>
+                  ${mode.example && selected && html`
+                    <div class="choice-actions">
+                      <button type="button" onClick=${backToDraft}>Go to request</button>
+                      <button type="button" onClick=${()=>showView("graph")}>View graph <${Icon} name="right" size=${12}/></button>
+                    </div>`}
+                </article>`;
+            })}
+            ${group==="Yours" && !query && html`<${DrawOwn} onClick=${draw} />`}
+          </div>
+        </div>
+      `)}
+      ${!query && !grouped.has("Yours") && ["Yours","All"].includes(filter) && html`<div class="choices"><${DrawOwn} onClick=${draw} /></div>`}
+      ${!list.length && query && html`<div class="empty">No matching workflows. <button type="button" class="link" onClick=${()=>{search("");setFilter("All");}}>Clear filters</button></div>`}
+      ${building && html`<${Builder} options=${options} change=${patch=>{change(patch);showView("graph");}} close=${()=>build(false)} />`}
     </section>
   `;
 }
@@ -329,7 +417,7 @@ function OwnVersion({ work, options, change }) {
         <b class="clip">${flow.name}</b>
         <${IconButton} icon="trash" tipKey="removeFlow" class="push" onClick=${remove} />
       </div>
-      <${Origin} origin=${origin} takePlain=${(mode) => change({ mode })} />
+      ${flow.base && html`<${Origin} origin=${origin} takePlain=${(mode) => change({ mode })} />`}
       <details class="step">
         <summary ...${tip("ownSteps")}>
           <${Icon} name="steps" />
@@ -414,52 +502,25 @@ function FolderPicker({ cwd, change, missing }) {
         ${recent.map((folder) => html`<option key=${folder} value=${folder} />`)}
       </datalist>
     </label>
-    ${(!state.windows || desktop) && html`<button type="button" class="button" onClick=${pick} ...${tip("folder")}>Choose…</button>`}
+    ${(!state.windows || desktop) && html`<button type="button" class="button choose-project" onClick=${pick} ...${tip("folder")}>Choose…</button>`}
     ${missing && html`<span class="chip bad">No such folder</span>`}
   `;
 }
 
 const FirstKey = () => html`
-  <section class="card">
-    <h2>First, connect a model</h2>
-    <p>
-      The easiest start is <b>NanoGPT</b>
-      : one small prepaid balance for about 600 models from every maker, web search included. Most of this app was tested with it.
-    </p>
-    <div class="row wrap">
-      <button
-        type="button"
-        class="button primary"
-        onClick=${() => set({ keyFor: "nanogpt" })}
-        ...${tip("nanogpt")}
-      >Use NanoGPT</button>
-      <a
-        class="button"
-        href="https://nano-gpt.com/api"
-        target="_blank"
-        rel="noopener noreferrer"
-        ...${customTip("Create a key", "Opens nano-gpt.com, where you add a few dollars and create the key.")}
-      >Get a key</a>
+  <section class="card connect-host">
+    <div class="row">
+      <span class="ficon"><${Icon} name="layers" /></span>
+      <div><h2>Connect your first model</h2>
+        <p class="muted">Choose a provider, sign in with a plan, or connect your own server. Keys stay on this computer.</p></div>
     </div>
-    <p class="muted">Or something you already pay for. Keys stay on this computer.</p>
     <div class="row wrap">
-      ${["openrouter", "audn", "openai"]
-        .map((id) => state.hosts.find((host) => host.id === id))
-        .filter(Boolean)
-        .map(
-          (host) =>
-            html`
-              <button
-                type="button"
-                key=${host.id}
-                class="button"
-                onClick=${() => set({ keyFor: host.id })}
-                ...${customTip(host.name, host.note ?? "")}
-              >${host.name}</button>
-            `,
-        )}
+      ${["openai","anthropic","gemini","openrouter","nanogpt"]
+        .map(id=>state.hosts.find(host=>host.id===id)).filter(Boolean)
+        .map(host=>html`<button type="button" key=${host.id} class="button" onClick=${()=>set({keyFor:host.id})}
+          ...${customTip(host.name,host.note??"")}><${Planet} slug=${host.id} size=${20}/>${host.name}</button>`)}
       <button type="button" class="button" onClick=${signIn} ...${tip("chatgpt")}>ChatGPT plan</button>
-      <button type="button" class="quiet" onClick=${() => set({ page: "models" })}>All hosts</button>
+      <button type="button" class="quiet" onClick=${()=>set({page:"models"})} ...${tip("navModels")}>All providers <${Icon} name="right" size=${12}/></button>
     </div>
   </section>
 `;
@@ -473,54 +534,160 @@ async function signIn() {
 
 // --------------------------------------------------------------- spending
 
-export function SpendingPage() {
-  const [data, setData] = useState();
-  useEffect(() => void attempt("insights").then(setData), []);
-  if (!data) return html`<div class="page"><div class="page-body"><p class="muted">Loading…</p></div></div>`;
-  const { ledger, swaps, ratings } = data;
-  const day = 24 * 60 * 60_000;
-  const since = (days) =>
-    ledger
-      .filter((entry) => entry.at > Date.now() - days * day)
-      .reduce((sum, entry) => sum + (entry.cost ?? 0), 0);
-  const models = [...Map.groupBy(ledger, (entry) => entry.model)]
+const day = 24 * 60 * 60_000;
+
+function spendingReport({ ledger, ratings, now }, days, query) {
+  // A large ledger often has thousands of requests for the same few models.
+  // Resolve each name once, and compute the overview and table for the same snapshot.
+  const term = query.toLowerCase().trim();
+  const match = new Map();
+  const matching = term ? ledger.filter(({ model, host }) => {
+    if (!match.has(model))
+      match.set(model, [modelName(model), model, hostName(host)].join(" ").toLowerCase().includes(term));
+    return match.get(model);
+  }) : ledger;
+  const since = n => matching.reduce((sum, e) => !n || e.at > now - n * day ? sum + (e.cost ?? 0) : sum, 0);
+  const inPeriod = e => !days || e.at > now - days * day;
+  const filtered = matching.filter(inPeriod);
+  const unpriced = filtered.filter(e => e.cost == null).length;
+  const rated = Map.groupBy(ratings.filter(inPeriod), e => e.model);
+  const models = [...Map.groupBy(filtered, e => e.model)]
     .map(([slug, entries]) => {
-      const sum = (key) => entries.reduce((total, entry) => total + (entry[key] ?? 0), 0);
-      const mine = ratings.filter((rating) => rating.model === slug);
+      const sum = key => entries.reduce((total, e) => total + (e[key] ?? 0), 0);
+      const mine = rated.get(slug) ?? [];
       return {
         slug,
         host: entries[0].host,
-        tasks: new Set(entries.map((entry) => entry.taskId)).size,
+        tasks: new Set(entries.map(e => e.taskId).filter(Boolean)).size,
         requests: entries.length,
         cost: sum("cost"),
-        cached: sum("cached") / (sum("input") || 1),
-        speed: sum("output") / (sum("ms") / 1000 || 1),
-        good: mine.filter((rating) => rating.good).length,
+        unpriced: entries.filter(e => e.cost == null).length,
+        cached: sum("input") ? sum("cached") / sum("input") : null,
+        speed: sum("ms") ? sum("output") / (sum("ms") / 1000) : null,
+        good: mine.filter(e => e.good).length,
         rated: mine.length,
       };
     })
     .sort((a, b) => b.cost - a.cost);
+  const summary = [["Last 24 hours", since(1), "clock"], ["Last 30 days", since(30), "chart"], ["All time", since(0), "coin"]];
+  return { summary, total: since(days), models, unpriced, filtered };
+}
+
+// Equal time intervals measured backwards from the last refresh, like the period filters.
+function SpendingChart({ entries, now, days }) {
+  const [inspected, inspect] = useState();
+  const series = useMemo(() => {
+    const start = days ? now - days * day : entries.reduce((first, e) => Math.min(first, e.at), now - day);
+    const slots = days === 1 ? 24 : days || Math.min(48, Math.max(8, Math.ceil((now - start) / day)));
+    const width = (now - start) / slots;
+    const fmt = new Intl.DateTimeFormat(undefined, {
+      month: "short", day: "numeric", ...(width < day && { hour: "numeric", minute: "2-digit" }),
+      ...(now - start > 365 * day && { year: "numeric" }),
+    });
+    const bars = Array.from({ length: slots }, (_, i) => ({
+      range: fmt.formatRange(start + i * width, start + (i + 1) * width), cost: 0, requests: 0, unpriced: 0,
+    }));
+    for (const entry of entries) {
+      const bin = bars[Math.min(slots - 1, Math.floor((entry.at - start) / width))];
+      if (!bin) continue;
+      bin.cost += entry.cost ?? 0;
+      bin.requests++;
+      if (entry.cost == null) bin.unpriced++;
+    }
+    return { bars, peak: Math.max(...bars.map(b => b.cost)), from: fmt.format(start), to: fmt.format(now) };
+  }, [entries, now, days]);
+  const last = series.bars.length - 1;
+  const active = Math.min(inspected ?? last, last);
+  const { range, requests, cost, unpriced } = series.bars[active];
+  const readout = range + " · " + money(cost) + " · " + requests + (requests === 1 ? " request" : " requests")
+    + (unpriced ? " · " + unpriced + " unpriced" : "");
+  const move = event => {
+    const keys = { Home: 0, End: last, ArrowLeft: active-1, ArrowRight: active+1, ArrowUp: active+1, ArrowDown: active-1 };
+    if (!Object.hasOwn(keys, event.key)) return;
+    event.preventDefault();
+    inspect(Math.min(last, Math.max(0, keys[event.key])));
+  };
+  return html`
+    <figure class="cost-plot">
+      <div class="cost-bars" role="slider" tabIndex="0" aria-label="Inspect costs by time" aria-valuemin="0"
+        aria-valuemax=${last} aria-valuenow=${active} aria-valuetext=${readout}
+        onKeyDown=${move} onFocus=${() => inspect(active)} onBlur=${()=>inspect()}
+        onPointerLeave=${event=>{if (!event.currentTarget.matches(":focus-visible")) inspect();}}>
+        ${series.bars.map(({ cost }, i) => html`
+          <span key=${i} data-focus=${inspected != null && active === i}
+            onPointerEnter=${()=>inspect(i)} onClick=${()=>inspect(i)}>
+            <i style=${{ height: series.peak ? (cost / series.peak) * 100 + "%" : "0%" }} data-paid=${cost > 0}></i>
+          </span>`)}
+      </div>
+      <figcaption class="row muted small">
+        ${inspected == null ? html`<span>${series.from}</span>
+          <b>Peak ${money(series.peak)}</b><span>${series.to}</span>` : html`<strong>${readout}</strong>`}
+      </figcaption>
+    </figure>
+  `;
+}
+
+export function SpendingPage() {
+  const [days,period] = useState(0);
+  const [query,search] = useState("");
+  const [data, setData] = useState();
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => {
+    setBusy(true);
+    try {
+      setData({ ...await api("insights"), now: Date.now() });
+    } catch (error) {
+      toast(error.message, "bad");
+      setData(before => before ?? null);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => void refresh(), []);
+  const report = useMemo(() => data && spendingReport(data, days, query), [data, days, query, state.models, state.hosts]);
+  if (!report) return html`<div class="page"><div class="page-body">
+    <header><h1>Spending</h1></header>
+    ${data === null ? html`<button type="button" class="button" onClick=${refresh}>Retry loading costs</button>` : "Loading…"}
+  </div></div>`;
+  const { ledger, swaps } = data;
+  const { summary, total, models, unpriced, filtered } = report;
   return html`
     <div class="page">
-      <div class="page-body">
+      <div class="page-body spending-page">
         <header>
-          <h1>Spending</h1>
-          <p>
-            What your own work has cost, and which models earned it. Everything here is counted on this computer.
-          </p>
+          <div class="row">
+            <h1>Spending</h1>
+            <button class="button push" type="button" onClick=${refresh} disabled=${busy}>
+              <${Icon} name="refresh" />${busy ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+          <p>Known API costs and estimates on this computer. Totals exclude plan usage and unpriced requests.</p>
         </header>
-        <div class="grid-2" ...${tip("spent")}>
-          ${[
-            ["Last 24 hours", since(1)],
-            ["Last 30 days", since(30)],
-            ["All time", since(1e5)],
-          ].map(
-            ([name, value]) =>
-              html`<div key=${name} class="card stat"><b>${money(value)}</b><span>${name}</span></div>`,
-          )}
+        <div class="cost-summary" ...${tip("spent")}>
+          ${summary.map(([name, value, icon]) => html`
+            <div key=${name} class="card stat">
+              <b>${money(value)}</b>
+              <span>${name}</span>
+              <${Icon} name=${icon} size=${17} />
+            </div>
+          `)}
+        </div>
+        <div class="row wrap filter-bar">
+          <div class="collection-tabs" aria-label="Spending period">
+            ${[[1,"24 hours"],[7,"7 days"],[30,"30 days"],[0,"All time"]].map(([n,label])=>html`
+              <button key=${n} type="button" aria-pressed=${days===n} onClick=${()=>period(n)}>${label}</button>`)}
+          </div>
+          <input class="cost-search" type="search" placeholder="Find a model or provider" aria-label="Filter spending" value=${query} onInput=${e=>search(e.target.value)} />
+        </div>
+        <div class="row wrap">
+          <h2>${days === 1 ? "Last 24 hours" : days ? "Last " + days + " days" : "All time"}</h2>
+          <span class="muted small">${filtered.length} ${filtered.length === 1 ? "request" : "requests"}${unpriced ? " · "+unpriced+" without a price" : ""}</span>
+          <strong class="push num">${money(total)}</strong>
         </div>
         ${models.length
           ? html`
+            <${SpendingChart} entries=${filtered} days=${days} now=${data.now} />
+            <h2>By model</h2>
             <div class="table-scroll">
               <table>
                 <thead>
@@ -538,15 +705,18 @@ export function SpendingPage() {
                 <tbody>
                   ${models.map((row) => html`
                     <tr key=${row.slug}>
-                      <td><b>${modelName(row.slug)}</b> <span class="muted">${hostName(row.host)}</span></td>
+                      <td><b>${modelName(row.slug)}</b><div class="muted small">${hostName(row.host)}</div></td>
                       <td class="num">${row.tasks}</td>
                       <td class="num">${row.requests}</td>
-                      <td class="num">${money(row.cost)}</td>
-                      <td class="num">${money(row.cost / row.tasks)}</td>
-                      <td class="num">${Math.round(row.cached * 100)}%</td>
-                      <td class="num">${Math.round(row.speed)}</td>
+                      <td class="num">${row.unpriced < row.requests ? money(row.cost) : "—"}
+                        ${row.unpriced > 0 && html`<div class="muted small">${row.unpriced} unpriced</div>`}
+                        ${row.cost>0 && html`<span class="cost-share" style=${{width:(row.cost/total)*100+"%"}}></span>`}
+                      </td>
+                      <td class="num">${!row.unpriced && row.tasks ? money(row.cost / row.tasks) : "—"}</td>
+                      <td class="num">${row.cached == null ? "—" : Math.round(row.cached * 100) + "%"}</td>
+                      <td class="num">${row.speed == null ? "—" : Math.round(row.speed)}</td>
                       <td class="num">
-                        ${row.rated ? `${Math.round((row.good / row.rated) * 100)}% of ${row.rated}` : ""}
+                        ${row.rated ? `${Math.round((row.good / row.rated) * 100)}% of ${row.rated}` : "—"}
                       </td>
                     </tr>
                   `)}
@@ -554,14 +724,16 @@ export function SpendingPage() {
               </table>
             </div>
           `
-          : html`<div class="empty">No requests yet. Costs appear here after your first task.</div>`}
+          : html`<div class="empty">
+              <${Icon} name="chart" size=${24} />
+              ${ledger.length?"No requests match these filters.":"Costs will appear after your first metered request."}
+              ${ledger.length>0 && html`<button type="button" class="link" onClick=${() => {search(""); period(0);}}>Clear filters</button>`}
+            </div>`}
         <section class="stack" ...${tip("swaps")}>
-          <h2>Silent model changes</h2>
+          <h2><${Icon} name="swap" /> Silent model changes</h2>
           ${swaps.length ? swaps.toReversed().map((swap) => html`
             <p key=${swap.at}>
-              <b>${swap.name}</b> changed from ${swap.from} to ${swap.to}
-              , noticed ${ago(swap.at)}
-              .
+              <b>${swap.name}</b> changed from ${swap.from} to ${swap.to}, noticed ${ago(swap.at)}.
             </p>
           `) : html`
             <p class="muted">
@@ -578,6 +750,9 @@ export function SpendingPage() {
 
 export function SettingsPage() {
   const { settings, account } = state;
+  const [section,select]=useState("All");
+  const sections=["All","General","Models","Training","About"];
+  const show=name=>section==="All" || section===name;
   const save = (patch) => attempt("saveSettings", patch);
   const toggle = (key, name, words) => html`
     <label class="check" ...${tip(words)}>
@@ -591,38 +766,41 @@ export function SettingsPage() {
   `;
   return html`
     <div class="page">
-      <div class="page-body" style=${{ maxWidth: "720px" }}>
+      <div class="page-body settings-page">
         <header><h1>Settings</h1></header>
-        <section class="card">
-          <h2>Look</h2>
-          <label class="row" ...${tip("theme")}>
-            <span>Theme</span>
-            <select
-              style=${{ width: "auto" }}
-              value=${settings.theme}
-              onChange=${(event) => save({ theme: event.target.value })}
-            >
-              <option value="system">Same as my computer</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </label>
+        <div class="collection-tabs" aria-label="Settings sections">
+          ${sections.map(name=>html`<button type="button" key=${name} aria-pressed=${section===name} onClick=${event=>{select(name);event.currentTarget.closest(".page").scrollTop=0;}}>${name}</button>`)}
+        </div>
+        ${show("General") && html`<section class="card">
+          <h2><${Icon} name="sun" />Appearance and notifications</h2>
+          <div class="theme-picker" role="radiogroup" aria-label="Theme" ...${tip("theme")}>
+            ${[["system","System"], ["light","Light"], ["dark","Dark"]].map(([id,label]) => html`
+              <label key=${id} class="theme-tile" data-swatch=${id}>
+                <span class="sky-preview" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="row">
+                  <input type="radio" name="theme" value=${id} checked=${settings.theme===id} onChange=${()=>save({theme:id})} />
+                  ${label}
+                </span>
+              </label>
+            `)}
+          </div>
           <label class="check" ...${tip("notify")}>
             <input
               type="checkbox"
-              checked=${settings.notify}
-              onChange=${(event) => (event.target.checked ? askToNotify() : save({ notify: false }))}
+              checked=${!!settings.notify}
+              disabled=${!("Notification" in window) && !settings.notify}
+              onChange=${(event) => (event.target.checked ? askToNotify().catch(error=>toast(error.message, "bad")) : save({ notify: false }))}
             />
             <span>Tell me when a task finishes or needs me</span>
           </label>
         </section>
         <section class="card">
-          <h2>Protection</h2>
+          <h2><${Icon} name="shield" />Protection</h2>
           ${toggle("maskSecrets", "Hide passwords and keys from model hosts", "maskSecrets")}
           ${toggle("failover", "Continue on another host when one fails", "failover")}
-        </section>
-        <section class="card">
-          <h2>Quality and cost</h2>
+        </section>`}
+        ${show("Models") && html`<section class="card">
+          <h2><${Icon} name="layers" />Models and cost</h2>
           <div class="row" ...${tip("expert")}>
             <span style=${{ flex: 1 }}>Expert that other models may ask when they are stuck</span>
             <button
@@ -643,12 +821,12 @@ export function SettingsPage() {
             <span>Shorten old results in long conversations</span>
           </label>
           ${toggle("economy", "Take the cheapest route on NanoGPT", "economy")}
-        </section>
-        <${TrainingCard} />
-        <section class="card" ...${tip("chatgpt")}>
-          <h2>ChatGPT plan</h2>
+        </section>`}
+        ${show("Training") && html`<${TrainingCard} />`}
+        ${show("Models") && html`<section class="card" ...${tip("chatgpt")}>
+          <h2><${Icon} name="globe" />ChatGPT plan</h2>
           <p class="muted">
-            Use GPT models through your subscription. This sign-in belongs to this app only; your existing Codex sign-in is not touched.
+            Use GPT models through your subscription. Your Manyrein sign-in is separate from Codex.
           </p>
           <div class="row">
             ${account ? html`
@@ -658,18 +836,17 @@ export function SettingsPage() {
               <button type="button" class="button primary" onClick=${signIn}>Continue with ChatGPT</button>
             `}
           </div>
-        </section>
-        <section class="card">
-          <h2>About</h2>
+        </section>`}
+        ${show("About") && html`<section class="card">
+          <h2><${Icon} name="book" />About Manyrein</h2>
           <p>
-            Open source under the Apache 2.0 licence. The engine is OpenAI's open-source Codex ${state.engineVersion}
-            , unmodified. Manyrein is not made or endorsed by OpenAI.
+            Open source under the Apache 2.0 licence. Runs the unmodified Codex ${state.engineVersion} engine. Manyrein is not made or endorsed by OpenAI.
           </p>
           <p class="row" ...${tip("dataFolder")}>
             <span class="muted">Data folder</span>
             <code>${state.dataDir}</code>
           </p>
-        </section>
+        </section>`}
       </div>
     </div>
   `;
@@ -680,20 +857,25 @@ function TrainingCard() {
   const { training } = state.settings;
   const [data, setData] = useState();
   const [thinking, setThinking] = useState(false);
-  useEffect(() => void (training && api("training").then(setData, () => {})), [training]);
+  useEffect(() => {
+    let current = true;
+    if (training) api("training").then(result => { if (current) setData(result); }, error => toast(error.message, "bad"));
+    else setData(undefined);
+    return () => { current = false; };
+  }, [training]);
   const save = async () => {
-    const { text } = await api("trainingText", { thinking });
-    if (text) await saveFile("training-examples.jsonl", text, "application/x-ndjson");
+    const result = await attempt("trainingText", { thinking });
+    if (result?.text) await saveFile("training-examples.jsonl", result.text, "application/x-ndjson");
   };
   const clear = async () => {
     if (!confirm("Delete all collected examples from this computer?")) return;
     await attempt("clearTraining");
-    setData(await api("training"));
+    setData(await attempt("training"));
   };
   const terms = Object.entries(data?.terms ?? {});
   return html`
     <section class="card">
-      <h2 ...${tip("training")}>Training examples</h2>
+      <h2 ...${tip("training")}><${Icon} name="box" />Training examples</h2>
       <label class="check" ...${tip("training")}>
         <input
           type="checkbox"

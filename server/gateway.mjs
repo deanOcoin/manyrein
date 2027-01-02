@@ -15,7 +15,9 @@ import {
   startsStep,
   xray,
 } from "./guards.mjs";
-import { answersAt } from "./hosts.mjs";
+import { compactHistory, handoff, JoinedAnswer, limited, textHistory } from "./continuation.mjs";
+import { answersAt, hostHeaders } from "./hosts.mjs";
+import { fromMessages, toMessages } from "./messages.mjs";
 import { foldOld } from "./recall.mjs";
 import { ChatStream, SILENCE_MS, readEvents, toChat, toUsage, toolNames } from "./translate.mjs";
 import {
@@ -31,7 +33,7 @@ import {
 
 const KEEP_ALIVE_MS = 15_000;
 const USAGE_WAIT_MS = 3000;
-// A cut-off answer ends the turn with an error, so leave plenty of room.
+// Each request gets up to this many tokens. One answer can span multiple requests.
 const DEFAULT_MAX_OUTPUT = 64_000;
 const MIN_USEFUL_OUTPUT = 4000; // a shorter answer is mostly thinking, and a waste of money
 
@@ -150,25 +152,30 @@ function buildRequest(route, body, maxOutput, { isPrivate, economy }) {
   };
   if (host.wire === "responses") {
     // Codex adds install, session and turn ids; third parties don't need them.
-    const { client_metadata, ...rest } = body;
+    const { client_metadata, reasoning, ...rest } = body;
+    if (!rest.tools?.length) {
+      delete rest.tools;
+      delete rest.tool_choice;
+      delete rest.parallel_tool_calls;
+    }
     rest.input = rest.input.filter((item) => !item.encrypted_content?.startsWith("gw1:")); // OpenAI rejects reasoning it did not write
     return {
       url: answersAt(host),
       payload: {
         ...rest,
         ...extra,
-        ...(effort && { reasoning: { ...rest.reasoning, effort } }),
+        ...(effort && { reasoning: { ...reasoning, effort } }),
         model: model.id,
         max_output_tokens: maxOutput,
       },
     };
   }
-  const { request, tools } = toChat(body);
+  const { request, tools } = toChat({ ...body, model: model.slug });
   const payload = {
     ...tune(request, { host, model, maxOutput, effort, session: body.prompt_cache_key }),
     ...extra,
   };
-  return { url: answersAt(host), payload, tools };
+  return { url: answersAt(host), payload: host.wire === "messages" ? toMessages(payload) : payload, tools };
 }
 
 /**
@@ -225,6 +232,14 @@ export async function askOnce(
   const body = { model, tools, input, stream: true, store: false, ...(effort && { reasoning: { effort } }) };
   const result = { text: "" };
   const send = (event) => {
+    // There is no engine watching for a terminal error on a one-off question.
+    // A partial reply from a failed or filtered request is not an answer.
+    if (["response.failed", "response.incomplete", "error"].includes(event.type)) {
+      const failure = event.response?.error ?? event.error ?? event;
+      throw new Stop(
+        failure.message ?? event.response?.incomplete_details?.reason ?? "The host did not finish its reply.",
+      );
+    }
     if (event.type === "response.output_text.delta") result.text += event.delta;
     if (event.type === "response.output_item.done" && event.item.type === "function_call")
       result.call = event.item;
@@ -254,6 +269,38 @@ export const whoseTurn = (models, input) => models[input.filter(startsStep).leng
 async function answer(ctx, { body, threadId, send, signal }) {
   let task = ctx.taskFor(threadId);
   if (body.model === "mix") body = { ...body, model: whoseTurn(task.mix, body.input) };
+  const original = body;
+  const compacting = isCompaction(original.input);
+  const sink = compacting ? compactionSink(send) : send;
+  const joined = new JoinedAnswer();
+  const compatible = new Map(); // learned wire options, shared by every part of this answer
+  for (;;) {
+    signal.throwIfAborted();
+    const window = await answerPart(ctx, {
+      body,
+      threadId,
+      send: sink,
+      signal,
+      joined,
+      compatible,
+      compacting,
+    });
+    if (!joined.interrupted || signal.aborted) return;
+    if (joined.stalled)
+      throw new Stop(
+        "The provider repeatedly returned no new text. Try a model with a larger output limit or lower reasoning effort.",
+      );
+    ctx.emit("continuing", { threadId, count: joined.count, model: body.model, compacting });
+    body = {
+      ...original,
+      input: handoff(spellOutCompaction(original.input), joined.text, window, joined.empty),
+      ...(joined.empty && original.reasoning && { reasoning: { ...original.reasoning, effort: "low" } }),
+    };
+  }
+}
+
+async function answerPart(ctx, { body, threadId, send, signal, joined, compatible, compacting }) {
+  let task = ctx.taskFor(threadId);
   const routes = ctx.routes(body.model, task);
   if (!routes.length) {
     throw new Stop(
@@ -264,9 +311,12 @@ async function answer(ctx, { body, threadId, send, signal }) {
   }
 
   const visible = (model, request) => (model.vision ? request : withoutPictures(request));
-  body = visible(routes[0].model, { ...body, tools: ctx.pickTools(threadId, body.tools) });
+  const primary = routes[0].model;
+  body = visible(primary, {
+    ...body,
+    tools: primary.tools === false && !task.exact ? [] : ctx.pickTools(threadId, body.tools),
+  });
   let input = ctx.settings.maskSecrets ? ctx.shield.maskInput(body.input) : body.input;
-  const compacting = isCompaction(input);
   input = spellOutCompaction(input);
   const checked = flagInjections(input);
   input = checked.input;
@@ -320,6 +370,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
   let most = Infinity; // max output, lowered once a host has complained
   let longest = 40_000; // max characters of one result; the engine already cuts them at this length
   let tools = body.tools;
+  let historyRoom = Infinity;
   let failure;
   // Keep the most useful error: the engine only retries if that can help, so a temporary
   // failure wins over a permanent one.
@@ -341,7 +392,14 @@ async function answer(ctx, { body, threadId, send, signal }) {
       left: pays(task.left, model) ? task.left : task.rest, // too little to share, so first come, first served
       price: model.price,
       inputTokens,
-      limit: Math.min(model.maxOutput || Infinity, host.maxOutput ?? DEFAULT_MAX_OUTPUT, most),
+      limit: Math.min(
+        model.maxOutput || Infinity,
+        host.maxOutput ?? DEFAULT_MAX_OUTPUT,
+        most,
+        model.context
+          ? Math.max(model.minOutput || 256, Math.floor(model.context - inputTokens - 256))
+          : Infinity,
+      ),
     });
     if (!pays(task.rest, model)) {
       failure ??= new Stop(
@@ -349,13 +407,33 @@ async function answer(ctx, { body, threadId, send, signal }) {
       );
       continue;
     }
-    const cut = longest < 40_000;
+    const cut = longest < 40_000 || Number.isFinite(historyRoom);
+    const flags = compatible.get(model.slug) ?? new Set();
+    compatible.set(model.slug, flags);
+    const asText = !task.exact && (model.tools === false || flags.has("text"));
+    const reduced = cut ? shortenResults(input, longest) : input;
+    const outgoing = Number.isFinite(historyRoom) ? compactHistory(reduced, historyRoom) : reduced;
     const request = buildRequest(
       route,
-      visible(model, { ...body, tools, input: cut ? shortenResults(input, longest) : input }),
+      visible(model, {
+        ...body,
+        tools: asText ? [] : tools,
+        input: asText ? textHistory(outgoing) : outgoing,
+      }),
       maxOutput,
       { isPrivate: task.private, economy: ctx.settings.economy },
     );
+    if (flags.has("stream_options")) delete request.payload.stream_options;
+    if (flags.has("reasoning_effort")) delete request.payload.reasoning_effort;
+    if (flags.has("output_config")) delete request.payload.output_config;
+    if (flags.has("max_completion_tokens")) {
+      request.payload.max_completion_tokens = request.payload.max_tokens;
+      delete request.payload.max_tokens;
+    }
+    if (flags.has("stream")) {
+      request.payload.stream = false;
+      delete request.payload.stream_options;
+    }
     const letGo = ctx.hold(
       task.id,
       costOf(model.price, { input: inputTokens, cached: 0, output: maxOutput }) ?? 0,
@@ -366,12 +444,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
       const started = Date.now();
       let upstream;
       try {
-        upstream = await post(
-          request.url,
-          { ...(key && { authorization: `Bearer ${key}` }) },
-          request.payload,
-          signal,
-        );
+        upstream = await post(request.url, hostHeaders(host, key), request.payload, signal);
       } catch (error) {
         if (signal.aborted) {
           // The host was already processing the request, and charges for it.
@@ -425,6 +498,39 @@ async function answer(ctx, { body, threadId, send, signal }) {
           i--;
           continue;
         }
+        // Retry only explicit incompatibilities, once per optional parameter on each host.
+        if (
+          [400, 422].includes(upstream.statusCode) &&
+          /unsupported|not supported|does not support|unknown (?:field|parameter)|unrecognized|not permitted|not available|use .{0,5}max_completion_tokens/i.test(
+            said,
+          )
+        ) {
+          const payload = request.payload;
+          const adjust = [
+            [payload.output_config?.effort && /output_config|\beffort\b/i.test(said), "output_config"],
+            [payload.stream_options && /stream_options/i.test(said), "stream_options"],
+            [payload.reasoning_effort && /reasoning_effort/i.test(said), "reasoning_effort"],
+            [
+              host.wire === "chat" && payload.max_tokens && /max_completion_tokens/i.test(said),
+              "max_completion_tokens",
+            ],
+            [payload.stream && /\bstream(?:ing)?\b/i.test(said), "stream"],
+            [
+              !task.exact &&
+                payload.tools?.length &&
+                /(?:tools?|function calling) (?:is |are )?(?:unsupported|not (?:available|supported))|does not support (?:tools|function calling)/i.test(
+                  said,
+                ),
+              "text",
+            ],
+          ].find(([match, flag]) => match && !flags.has(flag));
+          if (adjust) {
+            flags.add(adjust[1]);
+            if (adjust[1] === "text") tellContext([]);
+            i--;
+            continue;
+          }
+        }
         const refused = explainFailure(
           upstream.statusCode,
           said,
@@ -435,7 +541,7 @@ async function answer(ctx, { body, threadId, send, signal }) {
         if (
           [400, 413, 422].includes(upstream.statusCode) &&
           (refused.code === "context_length_exceeded" || /max_\w*tokens/.test(said)) &&
-          maxOutput > 2000
+          maxOutput > (refused.code === "context_length_exceeded" ? 2000 : 128)
         ) {
           most = Math.floor(maxOutput / 2);
           i--;
@@ -445,6 +551,18 @@ async function answer(ctx, { body, threadId, send, signal }) {
           longest /= 4;
           i--;
           continue;
+        }
+        if (refused.code === "context_length_exceeded" && historyRoom > 1024) {
+          const length = JSON.stringify(input).length;
+          const previous = JSON.stringify(outgoing).length;
+          while (historyRoom > 1024) {
+            historyRoom = Math.max(1024, Math.floor(Math.min(historyRoom, length) / 2));
+            if (JSON.stringify(compactHistory(reduced, historyRoom)).length < previous) break;
+          }
+          if (JSON.stringify(compactHistory(reduced, historyRoom)).length < previous) {
+            i--;
+            continue;
+          }
         }
         remember(refused);
         if (refused.retry) continue;
@@ -469,9 +587,30 @@ async function answer(ctx, { body, threadId, send, signal }) {
         inputTokens,
         threadId,
         task,
-        send: compacting ? compactionSink(send) : cut ? askForSummary(send) : send,
+        joined,
+        send: (event) => {
+          // The engine sees the entire joined answer, whereas the last host sees only
+          // its tail. Ask for an engine summary before the next step if it is now full.
+          if (
+            !compacting &&
+            event.type === "response.completed" &&
+            (cut ||
+              (joined.count && inputTokens + roughTokens(joined.text) > 0.8 * (model.context || 128000)))
+          )
+            return askForSummary(send)(event);
+          send(event);
+        },
       });
-      if (!refused) return ctx.answered({ threadId, model: model.slug, input, tools, items });
+      if (joined.interrupted) return model.context;
+      if (!refused) {
+        return ctx.answered({
+          threadId,
+          model: model.slug,
+          input: outgoing,
+          tools: asText ? [] : tools,
+          items,
+        });
+      }
       remember(refused);
       if (!refused.retry) break;
     } finally {
@@ -480,6 +619,13 @@ async function answer(ctx, { body, threadId, send, signal }) {
     }
   }
   throw Object.assign(new Error(failure.message), { code: failure.code });
+}
+
+function responseEvents(response) {
+  return [
+    { type: "response.created", response: { id: response.id } },
+    { type: "response." + (response.status ?? (response.error ? "failed" : "completed")), response },
+  ];
 }
 
 async function relay(ctx, options) {
@@ -493,6 +639,7 @@ async function relay(ctx, options) {
     threadId,
     task,
     send,
+    joined,
     items,
   } = options;
   const { host, model } = route;
@@ -502,30 +649,53 @@ async function relay(ctx, options) {
   let reportedCost;
   let free = false; // failed before any output, so it costs nothing
   const sent = JSON.stringify(request.payload);
-  const estimate = () => {
-    const output = Math.ceil(written);
+  const valid = (tokens) => Number.isSafeInteger(tokens) && tokens >= 0;
+  const counts = () => {
+    const input = valid(usage?.input_tokens) ? usage.input_tokens : inputTokens;
+    const output = valid(usage?.output_tokens) ? usage.output_tokens : Math.ceil(written);
+    const cached = usage?.input_tokens_details?.cached_tokens;
     return {
-      input_tokens: inputTokens,
-      input_tokens_details: { cached_tokens: 0 },
+      ...usage,
+      input_tokens: input,
+      input_tokens_details: {
+        ...usage?.input_tokens_details,
+        cached_tokens: valid(cached) ? Math.min(input, cached) : 0,
+      },
       output_tokens: output,
-      output_tokens_details: { reasoning_tokens: 0 },
-      total_tokens: inputTokens + output,
+      output_tokens_details: usage?.output_tokens_details ?? { reasoning_tokens: 0 },
+      total_tokens: input + output,
     };
   };
-  const forward = (event) => {
+  const commit = joined.begin((event) => {
+    // Measure text here, after snapshots and deltas have been reconciled. JSON
+    // responses have no deltas on the wire, but still incur output charges.
+    if (event.type === "response.output_text.delta") {
+      firstToken ??= Date.now() - started;
+      written += roughTokens(event.delta);
+    }
+    if (event.type === "response.completed")
+      return send({ ...event, response: { ...event.response, usage: counts() } });
     if (event.type === "response.output_item.done") {
       items.push(event.item);
       // Put the real secrets back only in tool calls, where a command needs them.
       const item = ctx.shield.unmaskCall(event.item, sent);
       ctx.sawCall(item);
-      written += roughTokens(item.arguments ?? item.input ?? "");
       return send({ ...event, item });
     }
-    if (typeof event.delta === "string") {
+    send(event);
+  });
+  const forward = (event) => {
+    if (event.type === "response.output_item.done")
+      written += roughTokens(event.item.arguments ?? event.item.input ?? "");
+    if (
+      typeof event.delta === "string" &&
+      event.type !== "response.output_text.delta" &&
+      event.type !== "response.refusal.delta"
+    ) {
       firstToken ??= Date.now() - started;
       written += roughTokens(event.delta);
     }
-    send(event);
+    commit(event);
   };
   const brokeOff = (error) =>
     Object.assign(new Error(`${host.name}: ${error?.message ?? "the answer broke off."}`), {
@@ -533,12 +703,17 @@ async function relay(ctx, options) {
     });
   try {
     if (request.tools) {
-      const stream = new ChatStream(forward, { tools: request.tools, model: slug, history: sent });
+      const stream = new ChatStream(forward, {
+        tools: request.tools,
+        model: model.slug,
+        history: sent,
+        continuing: Boolean(joined.text),
+      });
       const chunks = upstream.headers["content-type"]?.includes("json")
         ? [JSON.parse(await readText(upstream))]
         : readEvents(upstream);
       let hangup;
-      for await (const chunk of chunks) {
+      for await (const chunk of host.wire === "messages" ? fromMessages(chunks) : chunks) {
         // Z.ai reports failures with status 200 and `success: false`.
         if (chunk.error || chunk.success === false) {
           const refused = explainFailure(
@@ -546,13 +721,21 @@ async function relay(ctx, options) {
             JSON.stringify(chunk),
             host,
           );
-          if (firstToken) throw Object.assign(new Error(refused.message), refused);
+          if (firstToken != null) throw Object.assign(new Error(refused.message), refused);
           free = true;
           return refused;
         }
         stream.push(chunk);
         if (stream.usage) {
           usage = toUsage(stream.usage);
+          // toUsage fills missing counts with zero. Distinguish missing usage
+          // from a real zero so the known side of a partial report survives.
+          const { prompt_tokens, completion_tokens, total_tokens } = stream.usage;
+          if (!valid(prompt_tokens)) {
+            usage.input_tokens =
+              valid(total_tokens) && valid(completion_tokens) ? total_tokens - completion_tokens : undefined;
+            usage.output_tokens = completion_tokens;
+          } else if (!valid(total_tokens)) usage.output_tokens = completion_tokens;
           reportedCost = stream.usage.cost;
         }
         if (!stream.finishReason) continue;
@@ -563,26 +746,30 @@ async function relay(ctx, options) {
       }
       clearTimeout(hangup);
       if (!stream.finishReason) throw brokeOff();
-      stream.end(estimate());
+      stream.end(counts());
     } else {
       let finished = false;
-      for await (const event of readEvents(upstream)) {
-        if (event.type === "response.completed" || event.type === "response.incomplete") {
+      const events = upstream.headers["content-type"]?.includes("json")
+        ? responseEvents(JSON.parse(await readText(upstream)))
+        : readEvents(upstream);
+      for await (const event of events) {
+        if (event.type === "response.completed" || event.type === "response.incomplete" || limited(event)) {
           finished = true;
-          usage = event.response.usage;
+          usage = event.response?.usage;
           reportedCost = usage?.cost;
         }
         forward(event);
-        if (event.type === "response.failed") return;
+        if (event.type === "response.failed" || event.type === "error") return;
         if (finished) break;
       }
       if (!finished) throw brokeOff();
     }
   } finally {
     // An interrupted answer, or one without usage, is still charged, so estimate it.
-    const estimated = !usage;
-    const { input_tokens, input_tokens_details, output_tokens } = usage ?? estimate();
-    const cached = input_tokens_details?.cached_tokens ?? 0;
+    const estimated = !valid(usage?.input_tokens) || !valid(usage?.output_tokens);
+    const { input_tokens, input_tokens_details, output_tokens } = counts();
+    const cached = input_tokens_details.cached_tokens;
+    if (typeof reportedCost === "string" && reportedCost.trim()) reportedCost = Number(reportedCost);
     if (!free)
       ctx.record({
         at: started,
@@ -595,7 +782,7 @@ async function relay(ctx, options) {
         output: output_tokens,
         // A negative cost would raise the cap for every other host.
         cost:
-          reportedCost >= 0
+          Number.isFinite(reportedCost) && reportedCost >= 0
             ? reportedCost
             : costOf(model.price, { input: input_tokens, cached, output: output_tokens }),
         ms: Date.now() - started,

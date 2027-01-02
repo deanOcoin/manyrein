@@ -2,21 +2,22 @@
 // fails. It is the other view of what the simple view shows, and shares its state (work.mjs).
 // Pull a line from the dot below a step to connect it to the next one.
 import { GRID, TITLE, WIDTH, heightOf, outPort, portsOf, snap, tidy, upright } from "./flow-layout.mjs";
-import { KINDS, LIMITS, closesLoop, from as waysFrom, outsOf } from "./flow-rules.mjs";
+import { KINDS, LIMITS, VARIABLES, closesLoop, from as waysFrom, outsOf } from "./flow-rules.mjs";
 import { Inspector, ManyChosen, Overview, RunSide } from "./flow-inspector.mjs";
 import { Stage, wheelMoves } from "./flow-stage.mjs";
+import { Builder, Outline } from "./flow-builder.mjs";
+import { appendPoint, assignModel, copySteps, usesModel } from "./flow-compose.mjs";
 import { liveOf, trailOf } from "./flow-run.mjs";
 import { Card } from "./flow-view.mjs";
 import { sameWork } from "./flow-presets.mjs";
 import { toolOf } from "./results.mjs";
-import { removeFlow, state, toast } from "./store.mjs";
+import { removeFlow, set, state, toast } from "./store.mjs";
 import {
   Icon,
   IconButton,
   html,
   isMoved,
   tip,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -80,12 +81,17 @@ const clean = (node) =>
 export function GraphView({ work, options, change, run, isPast, toChat }) {
   const graph = useMemo(() => run?.flow && withPlaces(run.mode, upright(run.flow)), [run?.flow]);
   const isSame = useMemo(() => graph && sameWork(graph, work.flow), [graph, work.flow]);
-  const isLive = Boolean(graph) && (run.status === "running" || (isPast && !isSame)); // only to look at
+  const [editing, setEditing] = useState(false);
+  useLayoutEffect(()=>{if (run?.status==="running") setEditing(false);}, [run?.runId,run?.status]);
+  const [building, build] = useState(false);
+  const [following, follow] = useState(true);
+  const [collapsed, collapse] = useState(false);
+  const isLive = Boolean(graph) && (run.status === "running" || (isPast || (isSame && !editing)));
   const flow = isLive ? graph : work.flow;
   const shown = isLive || isSame ? run : undefined;
   const live = useMemo(() => shown && liveOf(shown), [shown]);
   const { undo, redo, canUndo, canRedo } = work;
-  const main = options.models.main;
+  const main = (isLive && run.mainModel) || options.models.main;
   const [picks, setChosen] = useState(() => new Set());
   const chosen = useMemo(
     () => new Set(flow.nodes.map(({ id }) => id).filter((id) => picks.has(id))), // without those that are gone
@@ -95,6 +101,8 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
   const [adding, setAdding] = useState();
   const root = useRef();
   const stage = useRef();
+  const tracking = useRef();
+  const side = useRef();
   const lasso = useRef();
   const map = useRef();
   const percent = useRef();
@@ -108,7 +116,7 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
 
   const problems = useMemo(
     () => (isLive ? [] : problemsIn(flow, options)),
-    [flow, isLive, options.check, options.engagementId, state.world],
+    [flow, isLive, options.check, options.engagementId, options.private, options.cap, main, state.world],
   );
   const problemOf = (id) =>
     problems.find((problem) => problem.id === id && problem.stops) ??
@@ -120,16 +128,27 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
   useLayoutEffect(() => {
     let hides;
     const now = new Stage(root.current, {
+      onResize(view) {
+        // Auto-fit can move a selected or active node under the inspector on a narrow screen.
+        if (tracking.current) view.reveal(view.flow.nodes.find(node => node.id === tracking.current));
+      },
       onDraw() {
         if (map.current) {
-          if (hides !== now.hides) map.current.classList.toggle("needed", (hides = now.hides));
+          const clipped = now.hides;
+          if (hides !== clipped) map.current.classList.toggle("needed", (hides = clipped));
           if (hides) now.map(map.current);
         }
-        if (percent.current) percent.current.textContent = `${Math.round(now.view.k * 100)}%`;
+        const zoom = now.view.k < 0.01 ? "<1%" : `${Math.round(now.view.k * 100)}%`;
+        if (percent.current && percent.current.textContent !== zoom) percent.current.textContent = zoom;
         const middle = now.chosenLine && now.middle(now.chosenLine);
         if (lineTools.current && middle) {
           const { x, y } = now.toScreen(middle);
-          lineTools.current.style.transform = `translate(${x}px, ${y}px)`;
+          // Keep the edge controls reachable near a viewport boundary, including while panning.
+          const { width, height } = now.size;
+          const half = Math.min(136, width / 2);
+          const left = Math.max(half, Math.min(x, width - half));
+          const top = Math.max(52, Math.min(y + 14, height - 108));
+          lineTools.current.style.transform = `translate(${left}px, ${top}px)`;
         }
       },
     });
@@ -139,7 +158,13 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
     now.setFlow(flow);
     now.home();
     const stop = wheelMoves(root.current, now);
-    return () => (stop(), seen.set(keyNow.current, now.kept), now.close());
+    return () => {
+      stop();
+      cancelAnimationFrame(hovering.current);
+      seen.set(keyNow.current, now.kept);
+      now.close();
+      stage.current = undefined;
+    };
   }, []);
   const isFirst = useRef(true);
   useLayoutEffect(() => {
@@ -156,7 +181,18 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
     setChosen(new Set());
     setLine();
     setAdding();
-  }, [work.key, isLive]);
+    follow(true);
+    collapse(false);
+  }, [work.key, isLive, run?.runId]);
+  useLayoutEffect(() => {
+    if (side.current) side.current.scrollTop = 0;
+  }, [work.key, [...chosen].join(" "), isLive,run?.runId]);
+  const active = isLive && run.status==="running" && run.steps?.findLast(step=>step.node && step.status==="running")?.node;
+  tracking.current = chosen.size === 1 ? chosen.values().next().value : following && active;
+  useLayoutEffect(() => {
+    if (active && following && !chosen.size)
+      stage.current.reveal(flow.nodes.find(node=>node.id===active));
+  }, [active,following,chosen.size,flow]);
   useLayoutEffect(() => {
     stage.current.setStates(new Map([...(live ?? [])].map(([id, { status }]) => [id, status])), trailOf(shown));
   }, [live]);
@@ -166,8 +202,38 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
   }, [flow, line]);
 
   // ------------------------------------------------------------ changing
-  const choose = (ids) => (setChosen(new Set(ids)), setLine(undefined));
-  const show = (id) => (choose([id]), stage.current.reveal(now().nodes.find((node) => node.id === id)));
+  const choose = (ids) => {
+    const next = new Set(ids);
+    if (next.size) collapse(false);
+    setChosen(next);
+    setLine(undefined);
+  };
+  const assign = nodes => {
+    const ids = new Set(nodes.map(node=>node.id));
+    set({picking:{
+      title:nodes.length===1 ? "Model for "+nodes[0].name : "Model for "+nodes.length+" steps",
+      current:nodes[0].model ?? main,
+      optional:nodes.some(node=>node.model),
+      onPick:slug=>work.edit(before=>assignModel(before,ids,slug)),
+    }});
+  };
+  const show = (id) => {
+    choose([id]);
+    stage.current.reveal(now().nodes.find((node) => node.id === id));
+  };
+  const openReasoning = (id) => {
+    show(id);
+    if (isLive) return follow(false);
+    // Wait for the inspector to mount and reset its scroll position for this step.
+    requestAnimationFrame(() => {
+      if (chosenNow.current.size !== 1 || !chosenNow.current.has(id)) return;
+      const control = side.current?.querySelector(".step-thinking .effort-control");
+      if (!control) return;
+      control.scrollIntoView({ block: "nearest", behavior: "instant", container: "nearest" });
+      control.focus({ preventScroll: true });
+      control.click();
+    });
+  };
   /** Changes the graph. As long as nobody has moved a step by hand, the others make room by themselves. */
   const edit = (how, merge) =>
     work.edit((before) => {
@@ -185,7 +251,9 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
       const [main, second, racer3] = value;
       return change({ models: { ...options.models, main, second, racer3 } });
     }
-    if (role && !Array.isArray(role)) return change({ models: { ...options.models, [role]: value } });
+    // A shared main role must not silently change other steps when only this one was edited.
+    const shared = role && now().nodes.filter(node=>node.roles?.[field]===role).length>1;
+    if (role && !shared && !Array.isArray(role)) return change({ models: { ...options.models, [role]: value } });
     edit((before) => {
       const nodes = before.nodes.map((node) => (node.id === id ? clean({ ...node, ...values }) : node));
       const next = { ...before, nodes };
@@ -209,7 +277,10 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
         "gi",
       );
       const rename = (value) =>
-        typeof value === "string" ? value.replace(place, () => `{{${values.name.trim()}}}`) : value;
+        typeof value === "string" ? value.replace(place, (original) => {
+          const ref = original.slice(2,-2).trim();
+          return Object.hasOwn(VARIABLES,ref) ? original : `{{${values.name.trim()}}}`;
+        }) : value;
       return {
         ...next,
         edges,
@@ -238,6 +309,7 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
       );
     const edge = { from, out, to };
     if (now().edges.some((other) => keyOf(other) === keyOf(edge))) return (setChosen(new Set()), setLine(keyOf(edge)));
+    if (now().edges.length >= LIMITS.edges) return toast("This graph has reached its connection limit.", "warn");
     const isLoop = closesLoop({ ...now(), edges: [...now().edges, edge] }, edge);
     edit((before) => ({ ...before, edges: [...before.edges, isLoop ? { ...edge, max: 3 } : edge] }));
     if (isLoop) (setChosen(new Set()), setLine(keyOf(edge)));
@@ -248,6 +320,8 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
    */
   const add = (kind, { from, out, at, tool, split } = {}) => {
     if (!hasRoom(1)) return;
+    if ((from || split) && kind !== "note" && now().edges.length >= LIMITS.edges)
+      return toast("This graph has reached its connection limit.", "warn");
     const { x, y } = at ?? stage.current.toFlow(center());
     const id = newId();
     const source = now().nodes.find((node) => node.id === from);
@@ -290,6 +364,7 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
     });
     choose([id]);
     setAdding();
+    root.current.focus({ preventScroll: true });
     requestAnimationFrame(() => stage.current?.reveal(now().nodes.find((entry) => entry.id === id)));
   };
   const remove = () => {
@@ -327,36 +402,18 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
     choose([]);
   };
   /** Inserts copies of steps, with the edges between them. */
-  const paste = ({ nodes, edges }, by = GRID * 3) => {
-    if (!hasRoom(nodes.length)) return;
-    const ids = new Map(nodes.map((node) => [node.id, newId()]));
-    work.edit((before) => {
-      let next = before;
-      for (const { roles, ...node } of nodes.filter(({ kind }) => kind !== "start" && KINDS[kind]))
-        next = {
-          ...next,
-          nodes: [
-            ...next.nodes,
-            {
-              ...node,
-              id: ids.get(node.id),
-              name: freeName(next, node.name.replace(/ \d+$/, "")),
-              x: node.x + by,
-              y: node.y + by,
-            },
-          ],
-        };
-      return {
-        ...next,
-        edges: [
-          ...next.edges,
-          ...edges
-            .filter((edge) => ids.has(edge.from) && ids.has(edge.to))
-            .map((edge) => ({ ...edge, from: ids.get(edge.from), to: ids.get(edge.to) })),
-        ],
-      };
-    });
-    choose(ids.values());
+  const paste = selection => {
+    if (!selection.nodes.length || !hasRoom(selection.nodes.length)) return;
+    const before=now();
+    if (before.edges.length + selection.edges.length > LIMITS.edges)
+      return toast("This graph has reached its connection limit.", "warn");
+    const copies = copySteps(before,selection,newId,WIDTH+GAP_X,0);
+    if (!copies.nodes.length) return;
+    while (copies.nodes.some(node=>before.nodes.some(other=>overlaps(node,other))))
+      for (const node of copies.nodes) node.x+=WIDTH+GAP_X;
+    work.edit(flow=>({...flow,nodes:[...flow.nodes,...copies.nodes],edges:[...flow.edges,...copies.edges]}));
+    choose(copies.nodes.map(node=>node.id));
+    requestAnimationFrame(()=>stage.current?.reveal(copies.nodes[0]));
   };
   const picked = () => ({
     nodes: now().nodes.filter((node) => chosenNow.current.has(node.id) && node.kind !== "start"),
@@ -380,16 +437,20 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
 
   // ------------------------------------------------------------- pointer
   const onPointerDown = (event) => {
-    if (event.target.closest(".flow-over, .quick-add")) return;
+    if (event.target.closest(".flow-over, .quick-add")) {
+      if (isLive && event.target.closest(".flow-bar, .flow-map")) follow(false);
+      return;
+    }
     if (adding) setAdding();
     if (event.button === 2) return;
+    if (isLive) follow(false);
     root.current.focus({ preventScroll: true });
     const now_ = stage.current;
     const card = event.target.closest("[data-node]");
     const port = !isLive && event.target.closest(".port");
     const start = { x: event.clientX, y: event.clientY };
     const id = card?.dataset.node;
-    const isPan = event.button === 1 || (!card && (!event.shiftKey || isLive));
+    const isPan = isLive || event.button === 1 || (!card && !event.shiftKey);
     let moved = false;
     let onMove = () => {};
     let onUp = () => {};
@@ -413,9 +474,6 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
         if (goal) return connect(id, out, goal.dataset.node);
         setAdding({ ...place(at), from: id, out, at: now_.toFlow(at) });
       };
-    } else if (card && !isPan && isLive) {
-      onUp = () => !moved && choose([id]);
-      onMove = () => {};
     } else if (card && !isPan) {
       const many = event.shiftKey || event.metaKey || event.ctrlKey;
       const before = chosenNow.current;
@@ -438,9 +496,12 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
           new Map([...from].map(([one, was]) => [one, { x: was.x + to.x - x, y: was.y + to.y - y }])),
         );
       };
-      onUp = () => {
+      const planet = event.target.closest(".model-icon");
+      onUp = (at) => {
         now_.guides = [];
         now_.lift(ids, false);
+        if (!moved && !many && planet && at.type === "pointerup") return openReasoning(id);
+        if (!moved && !many && now_.farOverview) now_.reveal(own);
         if (!moved)
           return before.has(id) && many
             ? choose([...before].filter((other) => other !== id))
@@ -464,7 +525,9 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
       };
       onUp = (at) => {
         root.current.classList.remove("panning");
+        if (at.type === "pointercancel") return;
         if (moved) return at.timeStamp - last.at < 60 && now_.fling(speed.x, speed.y);
+        if (isLive && id && event.button === 0) return show(id);
         setChosen(new Set());
         setLine(hit ? keyOf(hit) : undefined);
       };
@@ -502,8 +565,9 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
 
     // Scroll the view when the pointer is near an edge.
     let edge = 0;
-    const follow = () => {
+    const edgeScroll = () => {
       edge = 0;
+      if (!root.current) return;
       const box = root.current.getBoundingClientRect();
       const push = (at, low, high) =>
         at < low + 34
@@ -517,7 +581,7 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
       start.y += dy;
       now_.pan(dx, dy);
       onMove(latest);
-      edge = requestAnimationFrame(follow);
+      edge = requestAnimationFrame(edgeScroll);
     };
     const move = (at) => {
       if (at.pointerId !== event.pointerId) return;
@@ -525,7 +589,7 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
       moved = true;
       latest = at;
       onMove(at);
-      if (!isPan && !isLive) edge ||= requestAnimationFrame(follow);
+      if (!isPan && !isLive) edge ||= requestAnimationFrame(edgeScroll);
     };
     const end = (at) => {
       if (at.pointerId !== event.pointerId) return;
@@ -536,7 +600,7 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
         ["pointercancel", end],
       ])
         removeEventListener(name, listener);
-      onUp(at);
+      if (root.current) onUp(at);
     };
     for (const [name, listener] of [
       ["pointermove", move],
@@ -549,11 +613,10 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
   /** Position of a small menu next to the pointer, kept within the canvas. */
   const place = ({ clientX, clientY }) => {
     const box = root.current.getBoundingClientRect();
-    const height = Math.min(400, box.height - 24);
+    const height = Math.max(80, Math.min(410, box.height - 24));
     return {
-      left: Math.min(Math.max(12, clientX - box.left + 12), box.width - 332),
+      left: Math.max(8, Math.min(Math.max(12, clientX - box.left + 12), box.width - 332)),
       top: Math.min(Math.max(12, clientY - box.top - 30), Math.max(12, box.height - height - 12)),
-      height,
     };
   };
   const hovering = useRef(0);
@@ -574,26 +637,31 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
     });
   };
   const onDoubleClick = (event) => {
-    if (isLive || event.target.closest(".flow-over, .quick-add")) return;
-    if (event.target.closest("[data-node]")) return document.querySelector(".flow-side input")?.select();
+    if (isLive || event.target.closest(".flow-over, .quick-add, .model-icon")) return;
+    if (event.target.closest("[data-node]")) return side.current?.querySelector("input,textarea")?.select();
     setAdding({ ...place(event), at: stage.current.toFlow(event) });
   };
 
   // ------------------------------------------------------------ keyboard
   const onKeyDown = (event) => {
-    if (event.target.closest("input, textarea, select") || event.defaultPrevented) return;
+    if (event.target.closest("input, textarea, select") || event.defaultPrevented || event.isComposing) return;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     const focused = event.target.closest?.("[data-node]")?.dataset.node;
+    if (isLive && (["arrowleft","arrowright","arrowup","arrowdown","=","+","-","1","0"].includes(key) ||
+      event.target.closest(".flow-bar") && [" ", "enter"].includes(key))) follow(false);
     const arrow = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key];
     const view = {
       escape: () => (adding ? setAdding() : choose([])),
+      " ": () => focused ? show(focused) : false,
+      r: () => !mod && !event.altKey && focused && event.target.querySelector(".model-icon")
+        ? openReasoning(focused) : false,
       enter: () =>
         focused
           ? (choose([focused]),
-            requestAnimationFrame(() => document.querySelector(".flow-side input")?.select()))
+            !isLive && requestAnimationFrame(() => side.current?.querySelector("input,textarea")?.select()))
           : false, // Enter on a button presses the button
-      0: () => mod && stage.current.zoom(1 / stage.current.view.k, undefined, { glide: true }),
+      0: () => mod && stage.current.resetZoom(),
       1: () => !mod && stage.current.fit(),
       "+": () => stage.current.zoom(1.25, undefined, { glide: true }),
       "=": () => stage.current.zoom(1.25, undefined, { glide: true }),
@@ -604,7 +672,7 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
       ...(!isLive && {
         backspace: remove,
         delete: remove,
-        n: () => !mod && setAdding(place(center())),
+        n: () => !mod && openAdd(place(center())),
         z: () => mod && (event.shiftKey ? redo() : undo()),
         y: () => mod && redo(),
         a: () => mod && choose(now().nodes.map((node) => node.id)),
@@ -649,20 +717,29 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
   /** The first result of a step that leads nowhere yet, or else its first one. */
   const freeOut = (node) =>
     node && (outsOf(node).find((out) => !waysFrom(flow, node.id, out).length) ?? outsOf(node)[0]);
+  const openAdd = position => {
+    const out = only && freeOut(only);
+    const target = edge ? {split:line} : out ? {from:only.id,out} : !only && !chosen.size && appendPoint(flow);
+    setAdding({...position,...target});
+  };
   const addFromBar = (event) => {
     if (adding) return setAdding();
     const { left, top } = event.currentTarget.getBoundingClientRect();
-    const out = only && freeOut(only);
-    setAdding({ ...place({ clientX: left - 12, clientY: top - 380 }), ...(out && { from: only.id, out }) });
+    openAdd(place({ clientX: left - 12, clientY: top - 380 }));
   };
   return html`
-    <div class="flow-body">
+    <div class=${`flow-body ${collapsed?"side-hidden":""} ${isLive?"monitor":""}`}>
       <div
         class=${`flow ${isLive ? "" : "editable"}`}
         ref=${root}
         tabindex="0"
         role="application"
         aria-label=${isLive ? "The graph of a request. Tab moves through the steps." : "Graph of the way of working. Tab moves through the steps, N adds one, arrows move what is chosen."}
+        onWheel=${event=>{if(isLive && !event.target.closest(".flow-over")) follow(false)}}
+        onFocusIn=${event=>{
+          const id=event.target.dataset.node;
+          if(id) stage.current?.reveal(flow.nodes.find(node=>node.id===id));
+        }}
         onPointerDown=${onPointerDown}
         onPointerMove=${onPointerMove}
         onDblClick=${onDoubleClick}
@@ -672,12 +749,23 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
         onPaste=${onPaste}
       >
         <canvas></canvas>
+        <div class="canvas-controls flow-over">
+          ${!isLive && html`<button class="button" type="button" onClick=${()=>build(true)} ...${tip("buildFlow")}><${Icon} name="graph" />New workflow</button>`}
+          ${isLive && run.status==="running" && html`
+            <button type="button" class="button follow-live" aria-pressed=${following && !chosen.size}
+              onClick=${()=>{choose([]);follow(!following||Boolean(chosen.size));}} ...${tip("followLive")}>
+              <${Icon} name="target" />${following&&!chosen.size?"Following":"Follow live"}
+            </button>
+          `}
+        </div>
+        <div class="canvas-panel flow-over"><${IconButton} icon="sidebar" tipKey="flowPanel" aria-expanded=${!collapsed} onClick=${()=>collapse(!collapsed)} /></div>
         <div class="flow-world">
           ${flow.nodes.map((node) => html`
             <${Card}
               key=${node.id}
               node=${node}
               main=${main}
+              effort=${options.effort}
               check=${options.check}
               request=${shown?.text}
               world=${state.world}
@@ -705,14 +793,19 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
         ${adding && html`
           <${QuickAdd}
             isBetween=${Boolean(adding.split)}
-            style=${{ left: `${adding.left}px`, top: `${adding.top}px`, maxHeight: `${adding.height}px` }}
+            source=${flow.nodes.find(node=>node.id===adding.from)?.name}
+            output=${adding.out}
+            style=${{
+              left: `clamp(8px, ${adding.left}px, 100% - 332px)`,
+              top: `clamp(8px, ${adding.top}px, 100% - 422px)`,
+            }}
             onPick=${(kind, tool) => add(kind, { ...adding, tool })}
             close=${() => (setAdding(), root.current.focus({ preventScroll: true }))}
           />
         `}
         <div class="flow-bar flow-over">
           ${!isLive && html`
-            <button type="button" class="button" onClick=${addFromBar} ...${tip("addStep")}>
+            <button type="button" class="button" aria-label="Add step" onClick=${addFromBar} ...${tip("addStep")}>
               <${Icon} name="plus" />
               Add step
             </button>
@@ -730,8 +823,9 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
           <button
             type="button"
             class="quiet num"
+            aria-label="Normal size"
             ref=${percent}
-            onClick=${() => stage.current.zoom(1 / stage.current.view.k, undefined, { glide: true })}
+            onClick=${() => stage.current.resetZoom()}
             ...${tip("zoomReset")}
           >100%</button>
           <${IconButton}
@@ -742,8 +836,20 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
         </div>
         <${SmallMap} stage=${stage} canvas=${map} />
       </div>
-      <aside class="flow-side" aria-label="Details of the step">
-        ${isLive ? html`<${RunSide} run=${run} node=${only} toChat=${toChat} />` : only ? html`
+      <aside class="flow-side" ref=${side} aria-label="Details of the step" aria-hidden=${collapsed}>
+        ${!isLive && chosen.size>0 && html`
+          <div class="row step-nav">
+            <button type="button" class="quiet" onClick=${()=>choose([])} ...${tip("flowOverview")}><${Icon} name="back" />Workflow</button>
+            ${only && html`
+              <span class="push muted small">${flow.nodes.indexOf(only)+1} / ${flow.nodes.length}</span>
+              <${IconButton} icon="back" tipKey="previousStep" disabled=${only===flow.nodes[0]} onClick=${()=>show(flow.nodes[flow.nodes.indexOf(only)-1].id)} />
+              <${IconButton} icon="right" tipKey="nextStep" disabled=${only===flow.nodes.at(-1)} onClick=${()=>show(flow.nodes[flow.nodes.indexOf(only)+1].id)} />
+            `}
+          </div>
+        `}
+        ${isLive ? html`<${RunSide} run=${run} node=${only} toChat=${toChat}
+          show=${show} clear=${()=>{choose([]); follow(true);}}
+          edit=${()=>{setEditing(true);set({graphRun:undefined});}} />` : only ? html`
           <${Inspector}
             key=${only.id}
             node=${only}
@@ -753,14 +859,19 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
             run=${shown}
             patch=${(values, merge, renamed) => patch(only.id, values, merge, renamed)}
             connect=${(out, to) => connect(only.id, out, to)}
+            addAfter=${out=>setAdding({...place(center()),from:only.id,out})}
             cut=${(edge) => edit((before) => ({ ...before, edges: before.edges.filter((other) => other !== edge) }))}
             remove=${remove}
             copy=${() => paste(picked())}
             problems=${problems.filter((problem) => problem.id === only.id)}
           />
-        ` : chosen.size > 1 ? html`<${ManyChosen} count=${chosen.size} remove=${remove} copy=${() => paste(picked())} />` : html`
+        ` : chosen.size > 1 ? html`
+          ${flow.nodes.some(node=>chosen.has(node.id)&&usesModel(node)) && html`
+            <button type="button" class="button" onClick=${()=>assign(flow.nodes.filter(node=>chosen.has(node.id)&&usesModel(node)))} ...${tip("allModels")}>Assign model to selection</button>`}
+          <${ManyChosen} count=${chosen.size} remove=${remove} copy=${() => paste(picked())} />` : html`
           <${Overview}
             work=${work}
+            outline=${html`<${Outline} flow=${flow} main=${main} effort=${options.effort} show=${show} assign=${assign} problems=${problems} />`}
             origin=${origin}
             edit=${work.edit}
             problems=${problems}
@@ -772,6 +883,7 @@ export function GraphView({ work, options, change, run, isPast, toChat }) {
           />
         `}
       </aside>
+      ${building && html`<${Builder} options=${options} change=${change} close=${()=>build(false)} />`}
     </div>
   `;
 }
@@ -874,10 +986,13 @@ const LineTools = ({ edge, isLoop, change, insert, remove }) => html`
 // ------------------------------------------------------------- quick add
 
 /** `isBetween`: the step is inserted into an edge, so only steps with an output are offered. */
-function QuickAdd({ style, onPick, close, isBetween }) {
+function QuickAdd({ style, onPick, close, isBetween, source, output }) {
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   const list = useRef();
+  const input = useRef();
+  const viaKeys = useRef(true);
+  useLayoutEffect(() => input.current?.focus({ preventScroll: true }), []);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const fits = (text) => words.every((word) => text.toLowerCase().includes(word));
   const kinds = Object.entries(KINDS)
@@ -910,14 +1025,29 @@ function QuickAdd({ style, onPick, close, isBetween }) {
     : [];
   const all = [...kinds, ...tools];
   const chosen = Math.min(at, all.length - 1);
-  useEffect(
-    () => list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }),
-    [chosen],
-  );
+  useLayoutEffect(() => {
+    if (viaKeys.current) list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
+  }, [chosen, query]);
   const onKeyDown = (event) => {
     event.stopPropagation();
+    if (event.isComposing) return;
+    if (event.key === "Enter" && event.target.closest("button")) {
+      event.preventDefault();
+      event.target.closest("button").click();
+      return;
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      const target = event.target === input.current ? event.currentTarget.querySelector(".quick-title button") : input.current;
+      target?.focus({ preventScroll: true });
+      return;
+    }
     const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-    if (move) setAt((chosen + move + all.length) % all.length);
+    if (move && all.length) {
+      viaKeys.current = true;
+      input.current?.focus({ preventScroll: true });
+      setAt((chosen + move + all.length) % all.length);
+    }
     else if (event.key === "Enter") all[chosen]?.pick();
     else if (event.key === "Escape") close();
     else return;
@@ -925,23 +1055,32 @@ function QuickAdd({ style, onPick, close, isBetween }) {
   };
   return html`
     <div class="quick-add" style=${style} role="dialog" aria-label="Add a step" onKeyDown=${onKeyDown}>
+      <div class="row quick-title"><b class="clip">${isBetween ? "Insert between steps" : source ? "After "+source+(output!=="done"?" · "+output:"") : "Add unconnected step"}</b>
+        <${IconButton} class="push" icon="close" tipKey="close" onClick=${close} />
+      </div>
       <input
         autofocus
-        ref=${(element) => element && document.activeElement !== element && !query && element.focus({ preventScroll: true })}
+        ref=${input}
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="graph-results"
+        aria-activedescendant=${chosen >= 0 ? "graph-result-" + chosen : undefined}
         placeholder="Add a step, or search all tools"
         value=${query}
         aria-label="Search steps and tools"
-        onInput=${(event) => (setQuery(event.target.value), setAt(0))}
+        onInput=${(event) => (viaKeys.current = true, setQuery(event.target.value), setAt(0))}
       />
-      <div class="quick-list" ref=${list} role="listbox">
+      <div class="quick-list" ref=${list} role="listbox" id="graph-results" aria-label="Steps and tools">
         ${all.map((entry, n) => html`
           <button
             type="button"
             key=${entry.id}
             class="option"
+            id=${"graph-result-" + n}
             role="option"
+            tabindex="-1"
             aria-selected=${n === chosen}
-            onPointerMove=${(event) => isMoved(event) && setAt(n)}
+            onPointerMove=${(event) => isMoved(event) && (viaKeys.current = false, setAt(n))}
             onClick=${entry.pick}
           >
             <${Icon} name=${entry.icon} />

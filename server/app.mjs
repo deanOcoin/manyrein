@@ -189,7 +189,10 @@ export async function startApp({ dataDir, bin, port, shell }) {
   async function startEngine() {
     listModels();
     writeConfig({ home, port, gatewayKey, servers: app.settings.servers });
-    const { userAgent } = await engine.start({ bin, home });
+    const { userAgent } = await engine.start({ bin, home }).catch((error) => {
+      if (error.code !== "ENGINE_TIMEOUT" || app.closing) throw error;
+      return engine.start({ bin, home });
+    });
     engineVersion = userAgent.match(/\/([\w.-]+)/)?.[1];
   }
   let starting;
@@ -293,6 +296,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
       needsGit: windows && !gitForWindows()?.bash,
       needsSandbox: !(await sandboxReady(engine)),
       tasks: tasks.list(),
+      archived: tasks.archived(),
       requests: tasks.pending(),
       models: allModels(),
       toolbox: app.toolbox.all(),
@@ -344,6 +348,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
     stop: async ({ taskId }) => tasks.stop(taskId),
     endBackground: async ({ taskId, processId }) => tasks.endBackground(taskId, processId),
     compact: async ({ taskId }) => tasks.compact(taskId),
+    deleteTask: async ({ taskId }) => tasks.delete(taskId),
     updateTask: async ({ taskId, patch }) => tasks.update(taskId, patch),
     answer: async ({ key, decision, text }) => tasks.answer(key, decision, text),
     choose: async ({ taskId, runId, letter }) => app.modes.choose(taskId, runId, letter),
@@ -448,8 +453,30 @@ export async function startApp({ dataDir, bin, port, shell }) {
       await catalogsChanged(host);
       return app.hosts.view().find((entry) => entry.id === host);
     },
-    saveHost: async ({ id, name, base, wire, key }) => {
+    saveHost: async ({ id, name, base, wire = "chat", key, manual }) => {
+      if (!["chat", "responses", "messages"].includes(wire))
+        throw new Error("Choose a supported API format.");
+      const before = app.settings.customHosts.find((other) => other.id === id);
+      if (id && !before) throw new Error("Unknown custom host.");
+      name = String(name ?? "").trim();
+      if (!name) throw new Error("Give this provider a name.");
+      base = String(base ?? "")
+        .trim()
+        .replace(/\/+$/, "");
+      if (before && base !== before.base) throw new Error("Add a separate provider for a new address.");
+      const ids = [
+        ...new Set(
+          String(manual ?? "")
+            .split(/[\n,]/)
+            .map((part) => part.trim())
+            .filter(Boolean),
+        ),
+      ];
+      if (ids.length > 500 || ids.some((model) => model.length > 175 || /[\x00-\x1f]/.test(model)))
+        throw new Error("Enter up to 500 model IDs, each under 176 characters.");
       const url = new URL(base);
+      if (url.username || url.password || url.search || url.hash)
+        throw new Error("Use a base URL without credentials, query parameters or fragments.");
       if (!["http:", "https:"].includes(url.protocol))
         throw new Error("The address must start with https:// or http://.");
       const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -460,15 +487,21 @@ export async function startApp({ dataDir, bin, port, shell }) {
         name,
         base: base.replace(/\/+$/, ""),
         wire,
+        ...(ids.length && { manual: ids }),
         local,
         custom: true,
       };
       const others = () => app.settings.customHosts.filter((other) => other.id !== host.id);
       saveSettings({ customHosts: [...others(), host] });
+      if (before && key === undefined) {
+        await catalogsChanged(host.id);
+        return { id: host.id };
+      }
       await api.saveKey({ host: host.id, key }).catch((error) => {
-        if (!id) saveSettings({ customHosts: others() }); // otherwise a retry would add the host twice
+        saveSettings({ customHosts: before ? [...others(), before] : others() });
         throw error;
       });
+      return { id: host.id };
     },
     removeHost: async ({ id }) => {
       saveSettings({ customHosts: app.settings.customHosts.filter((host) => host.id !== id) });
@@ -661,8 +694,16 @@ export async function startApp({ dataDir, bin, port, shell }) {
     web.server.once("error", reject);
     web.server.listen(port, "127.0.0.1", resolve);
   });
-  await app.engineUp();
-  await refreshAccount();
+  try {
+    await app.engineUp();
+    await refreshAccount();
+  } catch (error) {
+    app.closing = true;
+    engine.stop();
+    web.server.closeAllConnections();
+    web.server.close();
+    throw error;
+  }
   const listed = fs.statSync(store.path("models.json"), { throwIfNoEntry: false });
   const fresh = listed && Date.now() - listed.mtimeMs < CATALOG_AGE;
   const ready = Promise.all([

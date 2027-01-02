@@ -546,7 +546,11 @@ export default {
           before: context.folder.text(name),
         })); // checks all files first, so either all are written or none
         for (const { inside, text } of places) context.folder.write(inside, text);
-        return `Renamed ${args.symbol} to ${args.new_name} in ${places.length} ${places.length === 1 ? "file" : "files"}.\n${places.map(({ inside, before, text }) => `${inside}\n${shortDiff(before, text, 0, 30)}`).join("\n")}`;
+        const left = await context.app.languages.mentions(context, args.file, args.symbol);
+        const still = left.length
+          ? `\n(${args.symbol} is still in ${left.slice(0, 20).join(", ")}${left.length > 20 ? ` and ${left.length - 20} more` : ""}. That may be a text, a comment or something else with this name. Look before you go on.)`
+          : "";
+        return `Renamed ${args.symbol} to ${args.new_name} in ${places.length} ${places.length === 1 ? "file" : "files"}.\n${places.map(({ inside, before, text }) => `${inside}\n${shortDiff(before, text, 0, 30)}`).join("\n")}${still}`;
       },
     },
     {

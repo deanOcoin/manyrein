@@ -46,7 +46,7 @@ const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
 export function place(element, anchor, gap = 8) {
   const box = anchor.getBoundingClientRect();
   // At most as tall as the larger side, so it does not cover its anchor.
-  element.style.maxHeight = `min(560px, ${Math.max(240, box.top - gap - 8, innerHeight - box.bottom - gap - 8)}px)`;
+  element.style.maxHeight = `min(560px, calc(100dvh - 16px), ${Math.max(144, box.top - gap - 8, innerHeight - box.bottom - gap - 8)}px)`;
   const { offsetWidth: width, offsetHeight: height } = element;
   const below = box.bottom + gap + height <= innerHeight || box.top < height + gap;
   element.style.top = `${clamp(below ? box.bottom + gap : box.top - gap - height, 8, innerHeight - height - 8)}px`;
@@ -171,8 +171,14 @@ export function startTips() {
     const target = tabbed && tipped(event);
     if (!target) return;
     hide();
-    byKeyboard = true;
-    show(target);
+    // Dismissing a popover can briefly restore focus to its trigger during Tab.
+    // Opening another popover synchronously then throws, and the final focus
+    // may be on the next control. Use the same cancelable timer as pointer tips.
+    timer = setTimeout(() => {
+      if (!tabbed || document.activeElement !== event.target) return;
+      byKeyboard = true;
+      show(target);
+    }, 0);
   });
   document.addEventListener("focusout", () => byKeyboard && hide());
 
