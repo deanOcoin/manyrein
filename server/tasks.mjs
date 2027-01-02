@@ -14,7 +14,7 @@ import { fingerprint, reviewCommand, staysInside } from "./checks.mjs";
 import { checkClaims, isRefusal } from "./claims.mjs";
 import { cleanEnv } from "./engine.mjs";
 import { gitForWindows } from "./git.mjs";
-import { MIX, shellCommand, toolServer } from "./engine-home.mjs";
+import { MIX, modelShell, shellCommand, toolServer } from "./engine-home.mjs";
 import {
   accessSettings,
   buildPolicy,
@@ -27,6 +27,8 @@ import { fileStats } from "./modes.mjs";
 import { storeOf } from "./snapshots.mjs";
 import { PRACTICE, readCalls, readEvents, tally } from "./toolcheck.mjs";
 import { parse } from "./tuning.mjs";
+import { bashEnv, makeCurl } from "./windows-curl.mjs";
+import { guarded, introduce, proxyPlace, unlock } from "./windows.mjs";
 
 const NATIVE = "chatgpt/"; // models billed to a ChatGPT plan, not to a key
 export const isOutputLimit = (text) =>
@@ -73,7 +75,9 @@ export class Tasks {
   #allowed = new Map(); // task id -> commands the user allowed for the whole task
   #helpers = new Map(); // folder -> profile name for our own git and cp
   #git; // the folder of the git program
+  #noGit = new Set(); // folders that had no .git before a command ran in them; see #tidyGit
   #cutOff = []; // tasks that were working when the app was closed
+  #stillLocked = []; // files that were locked for them
 
   constructor(app) {
     this.#app = app;
@@ -88,15 +92,19 @@ export class Tasks {
       if (task.status === "idle") continue;
       task.status = "idle";
       // Unlock tests that were locked for a builder, or they would stay locked for good.
+      this.#stillLocked.push(...(task.locked ?? []).map((file) => path.join(task.cwd, file)));
       task.locked = [];
       task.suffix = newId();
       this.#cutOff.push(task);
+      this.#noGit.add(task.cwd); // an empty one may be left
     }
   }
 
   /** Records the changes of requests that were cut off when the app was closed. Needs a running engine. */
-  closeCutOff() {
-    return Promise.all(this.#cutOff.map((task) => (task.exact ? this.#endTrial(task) : this.#close(task))));
+  async closeCutOff() {
+    await unlock(this.#stillLocked);
+    await Promise.all(this.#cutOff.map((task) => (task.exact ? this.#endTrial(task) : this.#close(task))));
+    for (const { cwd } of this.#cutOff) this.#tidyGit(cwd);
   }
 
   async #close(task) {
@@ -368,6 +376,7 @@ export class Tasks {
         this.#app.settings.servers.map((server) => [server.name, toolServer(server)]),
       ),
       locked: task.locked,
+      proxy: proxyPlace(this.#app.engine.home),
     });
   }
 
@@ -741,7 +750,8 @@ export class Tasks {
     // A turn that is still starting can be steered in a moment, so wait for it. Steps in other
     // conversations cannot be steered.
     const starting = () => !mainTurn()?.id && (mainTurn() || !this.parallel(task));
-    for (let i = 0; i < 50 && this.#runs.has(id) && (next || starting()); i++) await sleep(100);
+    const most = process.platform === "win32" ? 200 : 50; // the first checkpoint takes longer there
+    for (let i = 0; i < most && this.#runs.has(id) && (next || starting()); i++) await sleep(100);
     this.#active(id);
     if (busy?.signal.aborted && !next) throw new Error("The task was stopped, so this message was not sent.");
     this.#app.tools.learn(task, text); // URLs in the message may be read, even without internet access
@@ -765,6 +775,7 @@ export class Tasks {
       return this.queue(id, { text, images });
     }
     this.#app.modes.assertCanRun(task, mode);
+    this.#seeGit(task.cwd);
     const run = this.#begin(task);
     this.#app.modes
       .run(task, { text, images, mode, signal: run.signal })
@@ -773,12 +784,34 @@ export class Tasks {
       })
       .finally(() => {
         this.#runs.delete(id);
+        this.#tidyGit(task.cwd);
         this.#app.computer.release(task);
         this.#app.browsers.rest(task);
         this.#setStatus(task);
         this.#findBackground(task);
         if (!run.signal.aborted) this.sendNext(task);
       });
+  }
+
+  /**
+   * The Windows sandbox puts an empty .git where there is none, so that no command can make one
+   * with hooks that run later. Takes it away again once nothing runs in the folder any more.
+   */
+  #seeGit(cwd) {
+    if (process.platform === "win32" && !fs.existsSync(path.join(cwd, ".git"))) this.#noGit.add(cwd);
+  }
+  #tidyGit(cwd) {
+    if (process.platform !== "win32" || !this.#noGit.has(cwd)) return;
+    const isBusy = this.list({ includeArchived: true }).some(
+      (task) =>
+        task.cwd === cwd && (this.#runs.has(task.id) || this.parallel(task) || task.background?.length),
+    );
+    if (isBusy) return;
+    try {
+      fs.rmdirSync(path.join(cwd, ".git")); // only an empty folder can be removed like this
+    } catch {
+      // There is none, or it is a real one by now.
+    }
   }
 
   /** Sends the first queued message. */
@@ -1385,6 +1418,8 @@ export class Tasks {
 
   /** Writes the task's permission profiles to the engine's config, where it looks them up by name. */
   async #publish(task) {
+    // Without it, everything but curl with https still works.
+    if (task.access === "internet" || task.engagementId) await makeCurl(this.#app.store.dir).catch(() => {});
     const { permissions } = this.#policy(task, task.cwd).config;
     await this.#app.engine.call("config/batchWrite", {
       edits: Object.entries(permissions).map(([name, value]) => ({
@@ -1398,9 +1433,11 @@ export class Tasks {
 
   /** Makes files read-only for every command and patch in this task. */
   async lock(task, files) {
+    const free = (task.locked ?? []).filter((file) => !files.includes(file));
     task.locked = files;
     task.suffix = newId(); // a profile defined again under the same name is merged with the old one
     await this.#publish(task);
+    await unlock(free.map((file) => path.join(task.cwd, file)));
     this.save(task);
   }
 
@@ -1508,10 +1545,12 @@ export class Tasks {
    */
   async alone(task, job) {
     const run = this.#begin(task);
+    this.#seeGit(task.cwd);
     try {
       return await job(run.signal);
     } finally {
       this.#runs.delete(task.id);
+      this.#tidyGit(task.cwd);
       this.#setStatus(task);
     }
   }
@@ -1594,8 +1633,9 @@ export class Tasks {
     // The Windows sandbox needs :root read access. On Windows the checkpoint helper
     // walks a copy itself, without following links to other folders.
     const tight =
-      (process.platform !== "win32" && cwd.startsWith(modes.copies + path.sep)) ||
-      [...this.#tasks.values()].some((task) => task.engagementId && task.cwd === cwd);
+      process.platform !== "win32" &&
+      (cwd.startsWith(modes.copies + path.sep) ||
+        [...this.#tasks.values()].some((task) => task.engagementId && task.cwd === cwd));
     const key = JSON.stringify([tight, cwd, read, write]);
     if (!this.#helpers.has(key)) {
       const name = `helper_${newId()}`;
@@ -1621,19 +1661,27 @@ export class Tasks {
       });
       this.#helpers.set(key, name);
     }
-    const { exitCode, stdout, stderr } = await engine.call("command/exec", {
-      command,
-      cwd,
-      permissionProfile: this.#helpers.get(key),
-      env: {
-        PATH: `${this.#git}${path.delimiter}${process.env.PATH}`,
-        // Official Node builds read this file at startup and quit if the sandbox forbids it.
-        OPENSSL_CONF: os.devNull,
-        ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }),
-      },
-      timeoutMs,
-      ...(process.platform !== "win32" && { disableOutputCap: true }),
-    });
+    this.#seeGit(cwd);
+    introduce(engine.home, cwd, [storeOf(checkpointsOf(store.dir), cwd), ...write]);
+    const guard = process.platform === "win32" ? await guarded(command, timeoutMs) : undefined;
+    const { exitCode, stdout, stderr } = await engine
+      .call("command/exec", {
+        command: guard?.command ?? command,
+        cwd,
+        permissionProfile: this.#helpers.get(key),
+        env: {
+          PATH: `${this.#git}${path.delimiter}${process.env.PATH}`,
+          // Official Node builds read this file at startup and quit if the sandbox forbids it.
+          OPENSSL_CONF: os.devNull,
+          ...(process.versions.electron && { ELECTRON_RUN_AS_NODE: "1" }),
+        },
+        timeoutMs: guard?.patience ?? timeoutMs,
+        ...(process.platform !== "win32" && { disableOutputCap: true }),
+      })
+      .finally(() => {
+        guard?.stop();
+        this.#tidyGit(cwd);
+      });
     if (exitCode)
       throw Object.assign(
         new Error(stderr.trim() || (exitCode === 124 ? "it took too long" : `exit code ${exitCode}`)),
@@ -1698,7 +1746,10 @@ export class Tasks {
     };
   }
 
-  /** Runs one command of the app itself, in the same sandbox as the model's commands. */
+  /**
+   * Runs one command of the app itself, in the same sandbox as the model's commands.
+   * `asModel`: in the same shell too, for a command that a model wrote.
+   */
   async exec(
     task,
     command,
@@ -1707,6 +1758,7 @@ export class Tasks {
       timeoutMs = 60_000,
       signal,
       access = task.access === "look" ? "edit" : task.access,
+      asModel,
     } = {},
   ) {
     this.#app.security.assertActive(task);
@@ -1717,20 +1769,28 @@ export class Tasks {
       engagement: this.#app.security.engagementOf(task),
       name: this.#policy(task, cwd).name,
     });
-    signal?.throwIfAborted();
+    const line = (asModel ? modelShell : shellCommand)(command);
     const { engine } = this.#app;
+    introduce(engine.home, cwd);
+    const guard = process.platform === "win32" ? await guarded(line, timeoutMs) : undefined;
     const processId = newId();
-    const end = () => engine.call("command/exec/terminate", { processId }).catch(() => {});
+    const end = () =>
+      guard ? guard.stop() : engine.call("command/exec/terminate", { processId }).catch(() => {});
     signal?.addEventListener("abort", end, { once: true });
+    this.#seeGit(cwd);
     try {
+      signal?.throwIfAborted();
       return await engine.call("command/exec", {
         processId,
-        command: shellCommand(command),
+        command: guard?.command ?? line,
         cwd,
+        ...(guard && { env: bashEnv(this.#app.store.dir) }),
         permissionProfile: permissions,
-        timeoutMs,
+        timeoutMs: guard?.patience ?? timeoutMs,
       });
     } finally {
+      guard?.stop();
+      this.#tidyGit(cwd);
       signal?.removeEventListener("abort", end);
       signal?.throwIfAborted();
     }

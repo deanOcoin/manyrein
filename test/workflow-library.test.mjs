@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BUILT_IN } from "../server/flow-library.mjs";
-import { liveApp, mockHost, say, testApp, until } from "./helpers.mjs";
+import { live as engine, mockHost, say, testApp, until } from "./helpers.mjs";
 import { CHROME, openPage } from "./page.mjs";
 
-const live = { skip: liveApp.skip || (!CHROME && "needs Chrome") };
+const live = { skip: engine.skip || (!CHROME && "needs Chrome") };
 const tabs = ".library .collection-tabs button";
 const search = ".library .workflow-search input";
 const text = ".composer textarea";
@@ -17,7 +17,9 @@ async function setup(t, small = false) {
   const host = await mockHost(() => say("unexpected request"));
   const lab = await testApp(t, { one: host });
   const page = await openPage(t, lab);
-  await page.run(`document.documentElement.dataset.shell="${process.platform === "win32" ? "windows" : "mac"}"`);
+  await page.run(
+    `document.documentElement.dataset.shell="${process.platform === "win32" ? "windows" : "mac"}"`,
+  );
   if (small)
     await page.send("Emulation.setDeviceMetricsOverride", {
       width: 640,

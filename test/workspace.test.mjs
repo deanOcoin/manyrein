@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chainOf, assignModel, appendPoint, copySteps } from "../web/flow-compose.mjs";
-import { liveApp, mockHost, say, testApp, until } from "./helpers.mjs";
+import { live as engine, mockHost, say, testApp, until } from "./helpers.mjs";
 import { CHROME, openPage, pause } from "./page.mjs";
 
-const live = CHROME ? liveApp : { skip: "needs Google Chrome" };
+const live = CHROME ? engine : { skip: "needs Google Chrome" };
 const rows = ["Plan", "Work", "Check"].map((name, n) => ({
   id: "n" + n,
   name,
@@ -170,53 +170,53 @@ test("reading position survives switching to the graph and Latest resumes follow
   assert.ok(task.id);
   assert.deepEqual(page.errors, []);
 });
-test(
-  "settings, provider search, spending and activity work at the minimum window size",
-  live,
-  async (t) => {
-    const { page, run } = await setup(t);
-    await run(`document.documentElement.dataset.shell = "${process.platform === "win32" ? "windows" : "mac"}"`);
-    await page.send("Emulation.setDeviceMetricsOverride", {
-      width: 640,
-      height: 480,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    const open = async (name) => {
-      await page.click(".sidebar-button button");
-      await pause(240);
-      await page.click(".nav-links .nav-item", name);
-      await pause(300);
-      assert.ok(await page.box(".page h1", name), name);
-      assert.ok(await run('document.querySelector(".main").scrollWidth<=innerWidth+1'));
-      assert.ok(await run('document.querySelector(".page").scrollWidth<=innerWidth+1'));
-    };
-    await open("Settings");
-    await page.click(".settings-page .collection-tabs button", "Models");
-    assert.ok(await page.box(".settings-page h2", "Models and cost"));
-    await open("Models and keys");
-    await page.click('input[aria-label="Search providers"]');
-    await page.type("anthropic");
-    await pause(120);
-    assert.ok(await page.box(".host-card h3", "Anthropic"));
-    await open("Spending");
-    await page.click(".collection-tabs button", "7 days");
-    await open("Activity");
-    await open("Tools");
-    if (process.platform === "win32") {
-      await open("Security work");
-      await page.click(".page .button", "New finding");
-      await page.click('dialog input[name="project"]');
-      await page.type("Field notes");
-      await page.click('dialog input[name="title"]');
-      await page.type("Keep account names out of logs");
-      await page.click("dialog .button", "Save finding");
-      await until(() => page.box(".finding-head", "Keep account names out of logs"));
-      await page.click(".finding .button", "Mark fixed");
-      await until(() => page.box(".finding .button", "Reopen"));
-      assert.ok(await page.box(".page .button", "Download SARIF"));
-      assert.ok(await run('document.querySelector(".page").scrollWidth<=innerWidth+1'));
-    }
-    assert.deepEqual(page.errors, []);
-  },
-);
+test("settings, provider search, spending and activity work at the minimum window size", live, async (t) => {
+  const { page, run } = await setup(t);
+  await run(`document.documentElement.dataset.shell = "${process.platform === "win32" ? "windows" : "mac"}"`);
+  await page.send("Emulation.setDeviceMetricsOverride", {
+    width: 640,
+    height: 480,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  // The menu slides in and out, and covers the button that opens it until it is gone.
+  const menu = (edge) =>
+    until(() => run(`document.querySelector(".sidebar").getBoundingClientRect().${edge}`));
+  const open = async (name) => {
+    await menu("right <= 0");
+    await page.click(".sidebar-button button");
+    await menu("left === 0");
+    await page.click(".nav-links .nav-item", name);
+    await until(() => page.box(".page h1", name));
+    assert.ok(await run('document.querySelector(".main").scrollWidth<=innerWidth+1'));
+    assert.ok(await run('document.querySelector(".page").scrollWidth<=innerWidth+1'));
+  };
+  await open("Settings");
+  await page.click(".settings-page .collection-tabs button", "Models");
+  assert.ok(await page.box(".settings-page h2", "Models and cost"));
+  await open("Models and keys");
+  await page.click('input[aria-label="Search providers"]');
+  await page.type("anthropic");
+  await pause(120);
+  assert.ok(await page.box(".host-card h3", "Anthropic"));
+  await open("Spending");
+  await page.click(".collection-tabs button", "7 days");
+  await open("Activity");
+  await open("Tools");
+  if (process.platform === "win32") {
+    await open("Security work");
+    await page.click(".page .tabs button", "Your own findings");
+    await page.click(".page .button", "New finding");
+    await page.click('dialog input[name="project"]');
+    await page.type("Field notes");
+    await page.click('dialog input[name="title"]');
+    await page.type("Keep account names out of logs");
+    await page.click("dialog .button", "Save finding");
+    await until(() => page.box(".finding-head", "Keep account names out of logs"));
+    await page.click(".finding .button", "Mark fixed");
+    await until(() => page.box(".finding .button", "Reopen"));
+    assert.ok(await page.box(".page .button", "Download SARIF"));
+    assert.ok(await run('document.querySelector(".page").scrollWidth<=innerWidth+1'));
+  }
+  assert.deepEqual(page.errors, []);
+});

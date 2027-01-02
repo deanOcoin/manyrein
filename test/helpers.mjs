@@ -29,29 +29,33 @@ import { sandboxReady } from "../server/windows.mjs";
 
 const sandbox =
   process.platform === "win32" && process.env.MANYREIN_TEST_APP === "1" && process.env.MANYREIN_TEST_HOME;
-const installed = installedEngine(sandbox || process.env.MANYREIN_HOME || path.join(os.homedir(), ".manyrein"));
+const installed = installedEngine(
+  sandbox || process.env.MANYREIN_HOME || path.join(os.homedir(), ".manyrein"),
+);
 export const ENGINE = process.env.CODEX_ENGINE ?? (existsSync(installed) ? installed : undefined);
 
 // These tests give each app its own engine home. On Windows that would mean a new
-// administrator setup each time. windows-engine.test.mjs uses a prepared home instead.
+// administrator setup each time, so they share one that is there already. Close the app, set
+// MANYREIN_TEST_HOME to a prepared test installation and run with MANYREIN_TEST_APP=1 and
+// --test-concurrency=1.
 export const live = {
   skip:
-    process.platform === "win32"
-      ? "needs a sandbox in each new engine home"
+    process.platform === "win32" && !sandbox
+      ? "needs a prepared Windows test sandbox and MANYREIN_TEST_APP=1"
       : ENGINE
         ? false
         : "the Codex engine is not installed; start the app once",
 };
 
-// For cross-platform app tests only. Close the app, set MANYREIN_TEST_HOME to a
-// prepared test installation and run with MANYREIN_TEST_APP=1 and --test-concurrency=1.
-export const liveApp =
-  process.platform !== "win32"
-    ? live
-    : { skip: sandbox && ENGINE ? false : "needs a prepared Windows test sandbox and MANYREIN_TEST_APP=1" };
+const bash = process.platform === "win32" && shellCommand("")[0];
+/** Runs a script file. Models on Windows have PowerShell, where sh need not be on the PATH. */
+export const SH = bash ? `& '${bash}'` : "sh";
+/** A line of shell script as a command for a model, which reaches Git Bash on Windows. */
+export const sh = (line) =>
+  bash ? `'${line.replaceAll("'", "''")} #' | & '${bash}' --noprofile --norc -s` : line;
 
 /** Waits until a condition is true. The timeout is long, for busy computers. */
-export async function until(isSo, ms = 20_000) {
+export async function until(isSo, ms = sandbox ? 90_000 : 20_000) {
   for (const end = Date.now() + ms; Date.now() < end;) {
     if (await isSo()) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -197,7 +201,10 @@ export const freePort = () =>
 
 /** Starts the app with its own data folder, project folder and mock hosts. */
 export async function testApp(t, hosts, settings = {}) {
-  const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "gui-test-"));
+  // The Windows sandbox may write to the temporary folder, so checkpoints cannot be kept there.
+  const place = sandbox ? path.join(sandbox, "tests") : os.tmpdir();
+  mkdirSync(place, { recursive: true });
+  const root = mkdtempSync(path.join(realpathSync(place), "gui-test-"));
   const cwd = path.join(root, "project");
   mkdirSync(cwd);
   writeFileSync(path.join(cwd, "readme.md"), "hello\n");
@@ -255,7 +262,7 @@ export async function testApp(t, hosts, settings = {}) {
       for (const host of Object.values(hosts)) host.close();
       for (const link of links) unlinkSync(link);
     }
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 });
   });
   if (sandbox) {
     // Only share the existing sandbox setup. Config, keys, model catalogs and
@@ -264,7 +271,7 @@ export async function testApp(t, hosts, settings = {}) {
     mkdirSync(home);
     for (const name of [".sandbox", ".sandbox-bin", ".sandbox-secrets"]) {
       const prepared = path.join(sandbox, "engine", name);
-      if (!existsSync(prepared)) continue; // native isolation needs no local accounts
+      if (!existsSync(prepared)) continue;
       const link = path.join(home, name);
       symlinkSync(realpathSync(prepared), link, "junction");
       links.push(link);
@@ -273,7 +280,8 @@ export async function testApp(t, hosts, settings = {}) {
   await restart();
   const { api, app } = running;
   const idle = async (id) => {
-    for (let i = 0; i < 2000; i++) {
+    const patience = sandbox ? 12_000 : 2000; // every command takes a second or two in that sandbox
+    for (let i = 0; i < patience; i++) {
       const task = running.app.tasks.get(id);
       if (["idle", "waiting"].includes(task.status)) return task;
       await new Promise((resolve) => setTimeout(resolve, 25));

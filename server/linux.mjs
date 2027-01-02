@@ -1,6 +1,7 @@
 // Linux machines (containers) for tools that only exist on Linux. On a Mac they run with
-// Apple's own open-source engine, kept in the app's folder: nothing is installed on the
-// system and no other app is needed. Docker and Podman work as well.
+// Apple's own open-source engine, on Windows with QEMU, both kept in the app's folder:
+// nothing is installed on the system and no other app is needed. Docker and Podman work as
+// well.
 //
 // A machine is prepared once and saved as an image. Every task then gets its own container
 // from it, which sees nothing of your computer but the project folder.
@@ -13,9 +14,14 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { cleanEnv } from "./engine.mjs";
-import { inScope, parseScope } from "./policy.mjs";
+import { localEngine } from "./linux-docker.mjs";
+import { Copy } from "./linux-files.mjs";
+import { HOST, NETWORK } from "./linux-machine.mjs";
+import { Qemu } from "./linux-qemu.mjs";
+import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
 import { No, isPrivate } from "./reach.mjs";
 
+const windows = process.platform === "win32";
 const run = promisify(execFile);
 const APPLE = {
   version: "1.8.0",
@@ -24,6 +30,7 @@ const APPLE = {
   size: 170_667_213,
 };
 const LONGEST = 400_000; // max characters of output that are read
+const LARGEST = 512 * 1024 * 1024; // the same for the files of a project
 const USER = "worker"; // runs the commands of models, without the rights to change the network lock
 const KEPT = [".git", ".codex", ".agents"]; // read-only, because other programs run or trust what is in them
 
@@ -85,7 +92,7 @@ export const MACHINES = [
   {
     id: "ubuntu",
     name: "Ubuntu for building",
-    about: "Compilers and languages, to build and test on Linux without touching your Mac.",
+    about: "Compilers and languages, to build and test on Linux without touching this computer.",
     image: "docker.io/library/ubuntu:24.04",
     manager: "apt",
     size: "about 1.5 GB",
@@ -192,16 +199,20 @@ const INSTALL = {
   apk: (names) => `apk add --no-cache ${names}`,
   dnf: (names) => `dnf install -y -q ${names}`,
 };
-/** Packages that every machine needs for the network lock and for running commands. */
+/** Packages that every machine needs for the network lock, for running commands and for files. */
+const FILES = windows ? " cpio findutils" : "";
 const BASE = {
-  apt: "iptables socat ca-certificates procps coreutils",
-  apk: "iptables ip6tables socat ca-certificates procps coreutils shadow",
-  dnf: "iptables-nft socat ca-certificates procps-ng coreutils shadow-utils util-linux",
+  apt: `iptables socat ca-certificates procps coreutils${FILES}`,
+  apk: `iptables ip6tables socat ca-certificates procps coreutils shadow${FILES}`,
+  dnf: `iptables-nft socat ca-certificates procps-ng coreutils shadow-utils util-linux${FILES}`,
 };
 
 const quote = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
 /** Always set, because engines disagree about the default entrypoint of an image. */
 const WAITS = (image) => ["--entrypoint", "/bin/sh", image, "-c", "sleep infinity"];
+/** Locked tests are single files, but only whole folders can be kept from changing. */
+const canOnlyRead = (task, lane) =>
+  task.access === "look" || Boolean(lane.readOnly) || task.locked?.length > 0;
 const PACKAGE = /^[a-z0-9][a-z0-9+._-]{0,80}(?<!-)(?<!(?<!\+)\+)$/i; // apt removes a package for "name-", and installs it for "name+"; g++ is a real name
 
 /** Whether a folder or one above it is a git repository. */
@@ -244,10 +255,14 @@ export class Linux {
   #machines = new Map(); // container name -> its state, see #box
   #jobs = new Map(); // job id -> { box, task, lane, id, command, at }
   #work; // { id, text, share } while something is downloading or being prepared
+  #qemu;
+  #find; // finds Docker or Podman on Windows
 
-  constructor(app) {
+  constructor(app, { find = localEngine } = {}) {
     this.#app = app;
     this.dir = app.store.path("linux");
+    this.#qemu = new Qemu(this.dir);
+    this.#find = find;
     this.#prefix = `manyrein-${createHash("sha256").update(this.dir).digest("hex").slice(0, 6)}-`; // keeps the containers of two copies of the app apart
   }
   #prefix;
@@ -265,6 +280,14 @@ export class Linux {
     );
   }
 
+  /** Whether the built-in engine can run on this computer, and whether it is there already. */
+  get #hasOwn() {
+    return windows ? Qemu.runsHere : this.#hasApple;
+  }
+  get #isInstalled() {
+    return windows ? this.#qemu.isInstalled : fs.existsSync(this.#program);
+  }
+
   #quick = (program, args) =>
     run(program, args, { timeout: 5000, env: cleanEnv(process.env) }).then(
       ({ stdout }) => stdout.trim(),
@@ -273,12 +296,15 @@ export class Linux {
 
   /**
    * Finds an engine that is ready. -> { kind, name, program } or undefined. `choice`: "auto",
-   * "apple" or "docker"
+   * "apple" or "docker". The one for Windows runs in this process and comes as `own`.
    */
   async #look(choice = this.#app.settings.linuxEngine ?? "auto") {
-    if (choice !== "docker" && this.#hasApple && fs.existsSync(this.#program))
-      return { kind: "apple", name: "Built in (Apple)", program: this.#program };
+    if (choice !== "docker" && this.#hasOwn && this.#isInstalled)
+      return windows
+        ? { kind: "qemu", name: "Built in (QEMU)", own: this.#qemu }
+        : { kind: "apple", name: "Built in (Apple)", program: this.#program };
     if (choice === "apple") return undefined;
+    if (windows) return this.#find(this.dir);
     for (const program of ["docker", "podman"]) {
       const version = await this.#quick(program, ["version", "--format", "{{.Server.Version}}"]);
       if (version) return { kind: program, name: program === "docker" ? "Docker" : "Podman", program };
@@ -295,15 +321,16 @@ export class Linux {
   }
 
   async #start() {
-    const { kind, program } = this.#found;
+    const { kind, program, own, args = [] } = this.#found;
+    if (own) return; // its machines end by themselves when the app is gone
     if (kind === "apple") await this.#startApple();
     // Remove containers that are still running after a crash of the app.
-    const list = await this.#quick(
-      program,
-      kind === "apple" ? ["ls", "-a"] : ["ps", "-a", "--format", "{{.Names}}"],
-    );
+    const list = await this.#quick(program, [
+      ...args,
+      ...(kind === "apple" ? ["ls", "-a"] : ["ps", "-a", "--format", "{{.Names}}"]),
+    ]);
     const old = this.#ownIn(list ?? "");
-    if (old.length) await this.#quick(program, ["rm", "-f", ...old]);
+    if (old.length) await this.#quick(program, [...args, "rm", "-f", ...old]);
   }
   #ownIn = (list) =>
     [...new Set(list.match(/manyrein-[\w-]+/g) ?? [])].filter((name) => name.startsWith(this.#prefix));
@@ -338,20 +365,27 @@ export class Linux {
   }
   #ours = false; // we started the engine, so we stop it
 
-  /** Runs one engine command. -> { code, stdout, stderr } */
-  async #call(args, { timeout = 60_000, signal, input } = {}) {
+  /** Runs one engine command. -> { code, stdout, stderr }; with `isRaw`, stdout is a buffer */
+  async #call(args, { timeout = 60_000, signal, input, isRaw, ...more } = {}) {
     const engine = await this.engine();
     if (!engine) throw new No("There is no Linux here yet. It can be set up on the Tools page.");
+    const read = ({ code, stdout, stderr }) => ({
+      code,
+      stdout: isRaw ? stdout : stdout.toString("utf8").slice(0, LONGEST),
+      stderr: stderr.toString("utf8").slice(0, LONGEST),
+    });
+    if (engine.own) return read(await engine.own.call(args, { timeout, signal, input, ...more }));
     return new Promise((resolve, reject) => {
-      const child = spawn(engine.program, args, {
-        env: cleanEnv(process.env),
+      const child = spawn(engine.program, [...(engine.args ?? []), ...args], {
+        env: engine.env ?? cleanEnv(process.env),
+        windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
-      const out = { stdout: "", stderr: "" };
-      for (const name of ["stdout", "stderr"])
-        child[name]
-          .setEncoding("utf8")
-          .on("data", (chunk) => out[name].length < LONGEST && (out[name] += chunk));
+      const out = { stdout: [], stderr: [] };
+      for (const name of ["stdout", "stderr"]) {
+        let room = isRaw && name === "stdout" ? LARGEST : LONGEST * 4; // a character has up to four bytes
+        child[name].on("data", (chunk) => room > 0 && ((room -= chunk.length), out[name].push(chunk)));
+      }
       const timer = setTimeout(() => child.kill("SIGKILL"), timeout);
       const stop = () => child.kill("SIGKILL");
       signal?.addEventListener("abort", stop, { once: true });
@@ -361,7 +395,8 @@ export class Linux {
       child.on("close", (code) => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", stop);
-        signal?.aborted ? reject(signal.reason) : resolve({ code: code ?? 124, ...out });
+        const [stdout, stderr] = [out.stdout, out.stderr].map((chunks) => Buffer.concat(chunks));
+        signal?.aborted ? reject(signal.reason) : resolve(read({ code: code ?? 124, stdout, stderr }));
       });
     });
   }
@@ -382,7 +417,7 @@ export class Linux {
   /** State for the Tools page. */
   async status() {
     const engine = await this.engine().catch((error) => ({ name: "", problem: error.message }));
-    const others = engine?.kind === "apple" || this.#hasApple ? await this.#look("docker") : undefined;
+    const others = this.#hasOwn ? await this.#look("docker") : undefined;
     const list =
       engine && !engine.problem
         ? (await this.#call(["image", "ls"], { timeout: 15_000 }).catch(() => ({ stdout: "" }))).stdout
@@ -390,9 +425,10 @@ export class Linux {
     const ready = (id) => new RegExp(`manyrein/${id}\\s`).test(list);
     this.#last = {
       engine: engine && { name: engine.name, kind: engine.kind, problem: engine.problem },
-      builtIn: this.#hasApple ? (fs.existsSync(this.#program) ? "installed" : "available") : "unavailable",
+      builtIn: this.#hasOwn ? (this.#isInstalled ? "installed" : "available") : "unavailable",
+      isSlow: windows && this.#hasOwn && !Qemu.isFast(),
       docker: others?.name,
-      size: APPLE.size,
+      size: windows ? this.#qemu.size : APPLE.size,
       machines: MACHINES.map(({ id, name, about, size, sets }) => ({
         id,
         name,
@@ -410,8 +446,25 @@ export class Linux {
     return { ...this.#last, work: this.#work };
   }
 
+  /** The same for QEMU. Every file is checked against a checksum in linux-qemu.mjs. */
+  async #installQemu() {
+    if (!this.#hasOwn)
+      throw new No(
+        "The built-in Linux needs Windows on a 64-bit Intel or AMD processor. Docker or Podman work too.",
+      );
+    try {
+      await this.#qemu.install((text, share) => this.#tell({ id: "engine", text, share }));
+      this.#found = undefined;
+      await this.engine();
+    } finally {
+      this.#tell(undefined);
+      this.#app.emit("patch", { patch: { linux: await this.status() } });
+    }
+  }
+
   /** Downloads Apple's engine into the app's folder, and verifies that it really comes from Apple. */
   async install() {
+    if (windows) return this.#installQemu();
     if (!this.#hasApple)
       throw new No(
         "The built-in Linux needs a Mac with an Apple chip and macOS 26. Docker or Podman work too.",
@@ -499,6 +552,8 @@ export class Linux {
       say("getting the system");
       await this.#must(["run", "-d", "--name", box, ...WAITS(from)], `${name} could not be downloaded`, {
         timeout: 1_800_000,
+        keep: true,
+        tell: (share) => this.#tell({ id, text: `${name}: getting the system`, share }),
       });
       const exec = (command, what) =>
         this.#must(["exec", box, "sh", "-c", command], what, { timeout: 1_800_000 });
@@ -557,10 +612,10 @@ export class Linux {
 
   /** The container for one task and one folder, started on first use. -> its name */
   async #box(task, lane, id) {
-    // Locked tests are single files, but only folders can be mounted read-only, so the whole
-    // project becomes read-only.
-    const isLook = task.access === "look" || Boolean(lane.readOnly) || task.locked?.length > 0;
+    const isLook = canOnlyRead(task, lane);
     const name = `${this.#prefix}${createHash("sha256").update(`${task.id} ${lane.cwd} ${isLook}`).digest("hex").slice(0, 12)}-${id}`;
+    // One that ended by itself gets a new one in its place.
+    const gone = this.#found?.own?.isGone(name) && this.#machines.has(name) ? this.#end(name) : undefined;
     if (!this.#machines.has(name)) {
       const box = {
         id,
@@ -572,12 +627,48 @@ export class Linux {
         made: [], // empty folders created only as mount points
         watch: [], // { file, was } for files that a mount cannot protect
       };
-      box.ready = this.#boot(name, box, lane.cwd, isLook, task.access);
+      const boot = () =>
+        windows
+          ? this.#bootCopy(name, box, lane.cwd, isLook)
+          : this.#boot(name, box, lane.cwd, isLook, task.access);
+      box.ready = gone ? gone.then(boot) : boot();
       this.#machines.set(name, box);
       box.ready.catch(() => (this.#machines.delete(name), this.#leave(box)));
     }
     await this.#machines.get(name).ready;
     return name;
+  }
+
+  /** Starts a machine with a copy of the project, where a folder cannot be shared. */
+  async #bootCopy(name, box, cwd, isLook) {
+    const data = this.#app.store.dir;
+    const as = (isRoot) => (isRoot ? [] : ["-u", USER]);
+    box.copy = new Copy(cwd, {
+      denied: [data, checkpointsOf(data)],
+      readOnly: isLook,
+      run: (script, { input, isRoot }) =>
+        this.#must(["exec", "-i", ...as(isRoot), name, "sh", "-c", script], "The files could not be copied", {
+          input,
+          isRaw: true,
+          timeout: 300_000,
+        }),
+    });
+    const image = WAITS(`manyrein/${box.id}:latest`);
+    await this.#must(
+      ["run", "-d", "--name", name, "--cap-add", "NET_ADMIN", "-w", "/work", ...image],
+      "The machine did not start",
+      { timeout: 600_000 },
+    );
+    await this.#must(
+      [
+        "exec",
+        name,
+        "sh",
+        "-c",
+        `mkdir -p /work && chown ${isLook ? "root" : USER} /work && chmod 755 /work`,
+      ],
+      "The machine did not answer",
+    );
   }
 
   async #boot(name, box, cwd, isLook, access) {
@@ -652,7 +743,7 @@ export class Linux {
   }
 
   #leave(box) {
-    for (const { server } of box.relays.values()) server.close();
+    for (const { server } of box.relays.values()) server?.close();
     this.#restore(box);
     for (const folder of box.made) {
       try {
@@ -669,6 +760,20 @@ export class Linux {
   async #relay(name, open, ports) {
     for (const port of ports) {
       if (open.has(port) || port === this.#app.port || !(await answers(port))) continue;
+      const listen = (gateway, through) =>
+        this.#call([
+          "exec",
+          name,
+          "sh",
+          "-c",
+          `setsid socat TCP-LISTEN:${port},bind=127.0.0.1,fork,reuseaddr TCP:${gateway}:${through} >/dev/null 2>&1 </dev/null &`,
+        ]);
+      if (this.#found.own) {
+        // QEMU itself leads this address to the local ports of this computer.
+        open.set(port, { gateway: HOST, through: port });
+        await listen(HOST, port);
+        continue;
+      }
       const { stdout } = await this.#call(["exec", name, "cat", "/proc/net/route", "/proc/net/fib_trie"]);
       const gateway = stdout
         .match(/^\S+\t0{8}\t([0-9A-F]{8})/m)?.[1]
@@ -694,13 +799,7 @@ export class Linux {
       if (!listens) continue; // Docker Desktop hides its network from the host
       server.unref();
       open.set(port, { server, gateway, through: server.address().port });
-      await this.#call([
-        "exec",
-        name,
-        "sh",
-        "-c",
-        `setsid socat TCP-LISTEN:${port},bind=127.0.0.1,fork,reuseaddr TCP:${gateway}:${server.address().port} >/dev/null 2>&1 </dev/null &`,
-      ]);
+      await listen(gateway, server.address().port);
     }
     return open;
   }
@@ -767,15 +866,19 @@ export class Linux {
       }
       for (const line of engagement.scope)
         if (/^\d+\.\d+\.\d+\.\d+(?:\/\d+)?$/.test(line.trim())) allowed.add(line.trim());
+      const isHere =
+        HERE.some((host) => inScope(domains, host)) && HERE.every((host) => domains[host] !== "deny");
+      const relays = isHere ? await this.#relay(name, box.relays, portsIn(all)) : new Map();
+      const open = [...relays.values()].map(
+        ({ gateway, through }) => `iptables -A OUTPUT -d ${gateway} -p tcp --dport ${through} -j ACCEPT`,
+      );
+      // QEMU leads to every port of this computer, whatever the scope says about its address.
+      if (this.#found.own) rules.push(...open.splice(0), `iptables -A OUTPUT -d ${NETWORK} -j REJECT`);
       for (const [host, rule] of Object.entries(domains))
         if (rule === "deny" && net.isIP(host) === 4) rules.push(`iptables -A OUTPUT -d ${host} -j REJECT`);
       for (const address of allowed)
         if (!address.startsWith("127.")) rules.push(`iptables -A OUTPUT -d ${address} -j ACCEPT`);
-      const isHere =
-        HERE.some((host) => inScope(domains, host)) && HERE.every((host) => domains[host] !== "deny");
-      const relays = isHere ? await this.#relay(name, box.relays, portsIn(all)) : new Map();
-      for (const { gateway, through } of relays.values())
-        rules.push(`iptables -A OUTPUT -d ${gateway} -p tcp --dport ${through} -j ACCEPT`);
+      rules.push(...open);
       here = portsIn(command).filter((port) => relays.has(port));
     } else if (isOnline) {
       // Allow the container's own name server first, then everything except this computer and your
@@ -790,6 +893,7 @@ export class Linux {
         "169.254.0.0/16",
         "100.64.0.0/10",
         "224.0.0.0/3",
+        ...(this.#found.own ? [NETWORK] : []),
       ])
         rules.push(`iptables -A OUTPUT -d ${range} -j REJECT`);
       rules.push("iptables -A OUTPUT -j ACCEPT");
@@ -799,6 +903,8 @@ export class Linux {
     // blocked name server, nmap retries for minutes.
     const lookups = `[ -f /etc/resolv.open ] || cat /etc/resolv.conf > /etc/resolv.open\n${isOnline ? "cat /etc/resolv.open" : ":"} > /etc/resolv.conf`;
     const script = `set -e\n${lookups}\n${rules.join("\n")}\nsed -i '/# scope$/d' /etc/hosts 2>/dev/null || { grep -v '# scope$' /etc/hosts > /tmp/hosts; cat /tmp/hosts > /etc/hosts; }\n${names.map((line) => `echo ${quote(`${line} # scope`)} >> /etc/hosts`).join("\n")}`;
+    // QEMU can also pull the cable, which nothing in the machine can undo.
+    await this.#found.own?.link(name, isOnline || Boolean(engagement));
     if (box.lock === script) return { refused, here };
     box.lock = undefined;
     await this.#must(
@@ -816,7 +922,8 @@ export class Linux {
     if (await this.#isReady(id)) return;
     const engine = await this.engine();
     const parts = [
-      !engine && `Apple's Linux engine (${Math.round(APPLE.size / 1e6)} MB, kept in this app's folder)`,
+      !engine &&
+        `${windows ? "QEMU" : "Apple's Linux engine"} (${Math.round((windows ? this.#qemu.size : APPLE.size) / 1e6)} MB, kept in this app's folder)`,
       `${machine.name} (${machine.size})`,
     ].filter(Boolean);
     if (
@@ -855,6 +962,7 @@ export class Linux {
     if (!isPeek) box.busy.set(mark, command);
     try {
       const reaches = isPeek ? { refused: [], here: [] } : await this.#lock(name, task, command);
+      if (!isPeek) await box.copy?.send();
       signal?.throwIfAborted();
       signal?.addEventListener("abort", stop, { once: true });
       // --no-new-privs, so that no program in there can gain more rights than this user has.
@@ -883,11 +991,18 @@ export class Linux {
         ],
         { timeout: timeout + 15_000, signal, input },
       );
+      const isLook = canOnlyRead(task, lane); // it may have changed meanwhile
+      const kept = await box.copy
+        ?.receive(() => canOnlyRead(task, lane) === isLook && !isLook)
+        // What the command said still counts.
+        .catch((error) =>
+          error instanceof No ? [`Nothing was copied back. ${error.message}`] : Promise.reject(error),
+        );
       return {
         code,
         output: [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join("\n"),
         ...reaches,
-        restored: this.#restore(box),
+        restored: [...this.#restore(box), ...(kept ?? [])],
       };
     } finally {
       box.busy.delete(mark);
@@ -958,6 +1073,7 @@ export class Linux {
     return this.#inTurn(box, async () => {
       await this.#setLock(name, box, task, "");
       box.lock = undefined; // forces the rules to be set again below
+      await this.#found.own?.link(name, true);
       try {
         await this.#must(
           [
@@ -990,7 +1106,13 @@ export class Linux {
   async shellCommand(id, cwd) {
     const engine = await this.engine();
     if (!engine || !(await this.#isReady(id))) throw new No("Set this machine up first.");
-    return `${quote(engine.program)} run --rm -it -v ${quote(cwd)}:/work -w /work --entrypoint ${id === "alpine" ? "/bin/sh" : "/bin/bash"} ${quote(`manyrein/${id}:latest`)}`;
+    if (engine.own) return engine.own.shell(`manyrein/${id}:latest`);
+    const shell = id === "alpine" ? "/bin/sh" : "/bin/bash";
+    if (windows) {
+      const args = ["run", "--rm", "-it", "--entrypoint", shell, `manyrein/${id}:latest`];
+      return `& ${[engine.program, ...engine.args, ...args].map((arg) => `'${arg.replaceAll("'", "''")}'`).join(" ")}`;
+    }
+    return `${quote(engine.program)} run --rm -it -v ${quote(cwd)}:/work -w /work --entrypoint ${shell} ${quote(`manyrein/${id}:latest`)}`;
   }
 
   /** Removes the containers of a deleted task. */
@@ -1003,6 +1125,8 @@ export class Linux {
     const names = [...this.#machines.keys()];
     for (const box of this.#machines.values()) this.#leave(box);
     this.#machines.clear();
+    this.#qemu.close();
+    if (this.#found?.own) return;
     const end = (file, args) =>
       spawn(file, args, { detached: true, stdio: "ignore", env: cleanEnv(process.env) })
         .on("error", () => {})
@@ -1018,11 +1142,11 @@ export class Linux {
         ]);
       return;
     }
-    const { program } = this.#found;
+    const { program, args = [] } = this.#found;
     // Everything in one shell command, because this process exits before it could start a second
     // one.
     if (this.#ours)
       end("/bin/sh", ["-c", '[ $# -gt 0 ] && "$0" rm -f "$@"; "$0" system stop', program, ...names]);
-    else if (names.length) end(program, ["rm", "-f", ...names]);
+    else if (names.length) end(program, [...args, "rm", "-f", ...names]);
   }
 }

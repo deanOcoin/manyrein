@@ -4,6 +4,7 @@ import { markdown } from "./markdown.mjs";
 import { fileName, saveFile } from "./native.mjs";
 import { api, attempt, set, state, toast } from "./store.mjs";
 import { Checklist, KnowHow } from "./knowhow.mjs";
+import { LocalReports } from "./local-reports.mjs";
 import { SiteMap, Traffic } from "./traffic.mjs";
 import { modelName } from "./transcript.mjs";
 import { Dialog, Icon, ago, customTip, html, tip, useEffect, useState } from "./ui.mjs";
@@ -56,6 +57,7 @@ const VERDICTS = {
 const by = (name) => (name?.includes("/") ? modelName(name) : name);
 
 export function SecurityPage() {
+  const [own, setOwn] = useState(false); // your own findings instead of the engagements
   const [editing, setEditing] = useState();
   const [chosen, setChosen] = useState(state.engagementId); // can be preselected by the palette
   const engagement = state.engagements.find((entry) => entry.id === chosen) ?? state.engagements[0];
@@ -74,6 +76,11 @@ export function SecurityPage() {
             An engagement says who allowed the work and what may be touched. Tasks tied to it can reach only those targets. That limit is enforced by the sandbox, not by asking the model nicely.
           </p>
         </header>
+        <div class="tabs" role="tablist" aria-label="Security work" style=${{ padding: 0 }}>
+          <button type="button" role="tab" aria-selected=${!own} onClick=${() => setOwn(false)} ...${tip("engagement")}>Engagements</button>
+          <button type="button" role="tab" aria-selected=${own} onClick=${() => setOwn(true)} ...${tip("localFindings")}>Your own findings</button>
+        </div>
+        ${own ? html`<${LocalReports} />` : html`
         <div class="row wrap">
           ${state.engagements.map((entry) => html`
             <button
@@ -115,6 +122,7 @@ export function SecurityPage() {
               </button>
             </div>
           `}
+        `}
       </div>
     </div>
     ${editing && html`

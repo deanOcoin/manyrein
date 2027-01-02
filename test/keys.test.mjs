@@ -3,9 +3,8 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import test from "node:test";
-import { ENGINE, call, freePort, mockHost, say, testApp } from "./helpers.mjs";
+import { call, freePort, live, mockHost, say, testApp } from "./helpers.mjs";
 
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const WRONG = "sk-mistyped-000000000000";
 const used = (host) => host.requests.at(-1).headers.authorization;
 

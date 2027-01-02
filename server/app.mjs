@@ -16,8 +16,8 @@ import { Browsers } from "./browser.mjs";
 import { Computer } from "./computer.mjs";
 import { Flows } from "./flow-library.mjs";
 import { Hosts, cleanKey } from "./hosts.mjs";
-import { Linux } from "./machines.mjs";
 import { LocalReports } from "./local-reports.mjs";
+import { Linux } from "./linux.mjs";
 import { LanguageServers } from "./lsp.mjs";
 import { Modes } from "./modes.mjs";
 import { checkpointsOf, inScope, parseScope } from "./policy.mjs";
@@ -31,12 +31,24 @@ import { Toolbox } from "./toolcheck.mjs";
 import { Training } from "./training.mjs";
 import { Tools } from "./tools/index.mjs";
 import { notebook, removeNote } from "./tools/help.mjs";
+import CHECKLISTS from "./tools/guides-checklists.mjs";
+import { PARTS as GUIDES, checklistOf } from "./tools/guides.mjs";
+import { surface, traffic as requestsTo } from "./tools/webapp.mjs";
 import { parse, parseJson } from "./tuning.mjs";
 import { createWeb } from "./web.mjs";
-import { sandboxReady, setupSandbox } from "./windows.mjs";
+import { curlEnv } from "./windows-curl.mjs";
+import { proxyPlace, sandboxReady, setupSandbox } from "./windows.mjs";
 
 const windows = process.platform === "win32";
 const run = promisify(execFile);
+/** Windows' own dialog for choosing a folder, in front of the browser. */
+const CHOOSE = `Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = "Choose the project folder"
+$front = New-Object System.Windows.Forms.Form
+$front.TopMost = $true
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+if ($dialog.ShowDialog($front) -eq "OK") { $dialog.SelectedPath }`;
 const CATALOG_AGE = 6 * 60 * 60_000;
 const PRACTICE_PORT = 4180;
 const PRACTICE_NAME = "Practice target";
@@ -189,9 +201,10 @@ export async function startApp({ dataDir, bin, port, shell }) {
   async function startEngine() {
     listModels();
     writeConfig({ home, port, gatewayKey, servers: app.settings.servers });
-    const { userAgent } = await engine.start({ bin, home }).catch((error) => {
+    const env = curlEnv(store.dir);
+    const { userAgent } = await engine.start({ bin, home, env }).catch((error) => {
       if (error.code !== "ENGINE_TIMEOUT" || app.closing) throw error;
-      return engine.start({ bin, home });
+      return engine.start({ bin, home, env });
     });
     engineVersion = userAgent.match(/\/([\w.-]+)/)?.[1];
   }
@@ -281,20 +294,42 @@ export async function startApp({ dataDir, bin, port, shell }) {
   let samples; // copy of the practice project, which has something to find for every tool
   const practiceFolder = () => {
     samples ??= fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "manyrein-practice-"));
-    fs.cpSync(path.join(import.meta.dirname, "samples"), samples, { recursive: true }); // start from a fresh copy, the last check may have changed it
+    // Start from a fresh copy, the last check may have changed it. Without a filter, Node
+    // copies to a wrong folder on Windows if its name has letters such as "ü".
+    fs.cpSync(path.join(import.meta.dirname, "samples"), samples, { recursive: true, filter: () => true });
     return samples;
   };
   const newest = new Map(); // host id -> last key entered, to notice a newer one while a key is being tested
   // Keep the tester's notes out of tasks, model context and the activity log. Only
   // the Security work page asks for them, even when several tabs are open.
-  const reports = windows && new LocalReports(store, (text) => app.shield.mask(text));
+  const reports = new LocalReports(store, (text) => app.shield.mask(text));
   let reportChanges = 0;
   const reportsChanged = () => app.emit("patch", { patch: { reportChanges: ++reportChanges } });
+  const proven = new Set(); // scopes whose lock held since the engine started
+  engine.on("exit", () => proven.clear());
+  /**
+   * Throws if Windows still misses something that a task needs. Windows has more than one way
+   * to keep programs apart, so the lock of a scope is tested before the first task uses it.
+   */
+  const assertSetUp = async (engagementId) => {
+    if (!windows) return;
+    if (!gitForWindows()?.bash) throw new Error("Install Git for Windows first.");
+    await app.engineUp(); // it may have stopped since the last request
+    if (!(await sandboxReady(engine))) throw new Error("Set up the Windows sandbox first.");
+    if (!engagementId) return;
+    const { scope, exclude } = app.security.engagement(engagementId);
+    const key = JSON.stringify([scope, exclude]);
+    if (!proven.has(key) && !(await testScope(scope, exclude)).locked)
+      throw new Error(
+        "The network lock does not hold on this computer, so nothing was started. Restart Manyrein and try Test the lock in the engagement.",
+      );
+    proven.add(key);
+  };
   const api = {
     state: async () => ({
       windows,
       needsGit: windows && !gitForWindows()?.bash,
-      needsSandbox: !(await sandboxReady(engine)),
+      needsSandbox: !(await sandboxReady(engine).catch(() => true)), // without an engine, nothing is known
       tasks: tasks.list(),
       archived: tasks.archived(),
       requests: tasks.pending(),
@@ -308,8 +343,8 @@ export async function startApp({ dataDir, bin, port, shell }) {
       modes: app.modes.list(),
       flows: app.flows.list(),
       runs: app.modes.history(),
-      engagements: windows ? [] : app.security.engagements(),
-      findings: windows ? [] : app.security.findings(),
+      engagements: app.security.engagements(),
+      findings: app.security.findings(),
       settings: app.settings,
       account,
       suggestedFolder: tasks.list()[0]?.cwd ?? "",
@@ -320,6 +355,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
     conversation: async ({ taskId }) => ({ events: tasks.log(taskId), upTo: tasks.told }),
     ping: async () => ({ version: VERSION }),
     setupSandbox: async () => {
+      await app.engineUp();
       await setupSandbox(engine);
       app.emit("patch", { patch: { needsSandbox: false } });
       return { ready: true };
@@ -327,15 +363,15 @@ export async function startApp({ dataDir, bin, port, shell }) {
 
     // Work
     newTask: async ({ prompt, images, ...options }) => {
-      if (windows && !gitForWindows()?.bash) throw new Error("Install Git for Windows first.");
-      if (!(await sandboxReady(engine))) throw new Error("Set up the Windows sandbox first.");
       app.modes.assertCanRun({ access: "edit", models: {}, ...options }); // check first, or a task would be created that can never start
+      await assertSetUp(options.engagementId);
       const task = tasks.create({ prompt, ...options });
       await tasks.send(task.id, { text: prompt, images });
       return task;
     },
     send: async ({ taskId, text, images, options }) => {
       if (options) tasks.update(taskId, options);
+      await assertSetUp(tasks.get(taskId).engagementId);
       await tasks.send(taskId, { text, images });
     },
     queue: async ({ taskId, text, images }) => tasks.queue(taskId, { text, images }),
@@ -411,6 +447,17 @@ export async function startApp({ dataDir, bin, port, shell }) {
     undo: async ({ taskId, runId }) => tasks.undo(taskId, runId),
     restoreFiles: async ({ taskId, checkpoint, only }) => tasks.restoreFiles(taskId, checkpoint, only),
     pickFolder: async () => {
+      if (windows) {
+        const [shell, args] = [
+          "System32/WindowsPowerShell/v1.0/powershell.exe",
+          ["-NoProfile", "-STA", "-Command"],
+        ];
+        const { stdout } = await run(path.join(process.env.SystemRoot, shell), [...args, CHOOSE], {
+          env: cleanEnv(process.env),
+          windowsHide: true,
+        }).catch(() => ({ stdout: "" }));
+        return { folder: stdout.trim() };
+      }
       if (process.platform !== "darwin") throw new Error("Type or paste the folder's path instead.");
       const script = 'POSIX path of (choose folder with prompt "Choose the project folder")';
       const { stdout } = await run("osascript", ["-e", script], { env: cleanEnv(process.env) }).catch(() => ({
@@ -430,9 +477,7 @@ export async function startApp({ dataDir, bin, port, shell }) {
           : has("go.mod")
             ? "go test ./..."
             : has("pyproject.toml") || has("pytest.ini") || has("tests")
-              ? windows
-                ? "python -m pytest -q"
-                : "python3 -m pytest -q"
+              ? `${windows ? "python" : "python3"} -m pytest -q`
               : /^test:/m.test(read("Makefile"))
                 ? "make test"
                 : "";
@@ -544,84 +589,74 @@ export async function startApp({ dataDir, bin, port, shell }) {
       await refreshAccount();
     },
 
-    startBuild: async ({ taskId, runId }) => app.modes.startBuild(taskId, runId),
-
     // Security
-    ...(windows && {
-      localFindings: async () => reports.list(),
-      saveLocalFinding: async (finding) => {
-        const saved = reports.save(finding);
-        reportsChanged();
-        return saved;
-      },
-      removeLocalFinding: async ({ id }) => {
-        reports.remove(id);
-        reportsChanged();
-        return { removed: true };
-      },
-      localReport: async ({ project, format }) => ({ text: reports.export(project, format) }),
+    saveEngagement: async (engagement) => app.security.saveEngagement(engagement),
+    removeEngagement: async ({ id }) => app.security.removeEngagement(id),
+    testScope: async ({ scope, exclude }) => testScope(scope, exclude),
+    setFinding: async ({ id, status, note }) => app.security.setFinding(id, { status, note }),
+    evidence: async ({ id }) => {
+      const all = app.security.evidence(id);
+      const entries = all.slice(-300).map((entry) => ({ ...entry, output: entry.output.slice(0, 5000) }));
+      return { entries, broken: app.security.checkEvidence(id), total: all.length };
+    },
+    coverage: async ({ id }) => app.security.coverage(id),
+    /** The requests of an engagement without their contents, newest first. */
+    traffic: async ({ id, query = "" }) => {
+      const all = requestsTo(store, app.security.engagement(id).id);
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = all.filter((entry) =>
+        words.every((word) =>
+          `${entry.method} ${entry.url} ${entry.status} ${entry.session ?? ""} ${entry.tool}`
+            .toLowerCase()
+            .includes(word),
+        ),
+      );
+      return {
+        total: all.length,
+        found: found.length,
+        entries: found
+          .slice(-500)
+          .reverse()
+          .map(({ request, response, ...entry }) => entry),
+      };
+    },
+    trafficEntry: async ({ id, n }) => {
+      const found = requestsTo(store, app.security.engagement(id).id).find((entry) => entry.n === n);
+      if (!found) throw new Error("That request is not in the log any more.");
+      return found;
+    },
+    checklists: async ({ id }) => ({
+      lists: CHECKLISTS,
+      marks: checklistOf(store, { engagementId: app.security.engagement(id).id }),
     }),
-    ...(!windows && {
-      saveEngagement: async (engagement) => app.security.saveEngagement(engagement),
-      removeEngagement: async ({ id }) => app.security.removeEngagement(id),
-      testScope: async ({ scope, exclude }) => testScope(scope, exclude),
-      setFinding: async ({ id, status, note }) => app.security.setFinding(id, { status, note }),
-      evidence: async ({ id }) => {
-        const all = app.security.evidence(id);
-        const entries = all.slice(-300).map((entry) => ({ ...entry, output: entry.output.slice(0, 5000) }));
-        return { entries, broken: app.security.checkEvidence(id), total: all.length };
-      },
-      coverage: async ({ id }) => app.security.coverage(id),
-      /** The requests of an engagement without their contents, newest first. */
-      traffic: async ({ id, query = "" }) => {
-        const { traffic: requestsTo } = await import("./tools/webapp.mjs");
-        const all = requestsTo(store, app.security.engagement(id).id);
-        const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-        const found = all.filter((entry) =>
-          words.every((word) =>
-            `${entry.method} ${entry.url} ${entry.status} ${entry.session ?? ""} ${entry.tool}`
-              .toLowerCase()
-              .includes(word),
-          ),
-        );
-        return {
-          total: all.length,
-          found: found.length,
-          entries: found
-            .slice(-500)
-            .reverse()
-            .map(({ request, response, ...entry }) => entry),
-        };
-      },
-      trafficEntry: async ({ id, n }) => {
-        const { traffic: requestsTo } = await import("./tools/webapp.mjs");
-        const found = requestsTo(store, app.security.engagement(id).id).find((entry) => entry.n === n);
-        if (!found) throw new Error("That request is not in the log any more.");
-        return found;
-      },
-      checklists: async ({ id }) => {
-        const { checklistOf } = await import("./tools/guides.mjs");
-        return {
-          lists: (await import("./tools/guides-checklists.mjs")).default,
-          marks: checklistOf(store, { engagementId: app.security.engagement(id).id }),
-        };
-      },
-      guides: async () => ({
-        guides: (await import("./tools/guides.mjs")).PARTS.map(([title, guides]) => ({
-          title,
-          guides: guides.map(({ id, name, about, also }) => ({ id, name, about, also })),
-        })),
-      }),
-      surface: async ({ id }) => ({
-        hosts: (await import("./tools/webapp.mjs")).surface(store, app.security.engagement(id).id),
-      }),
-      replay: async ({ id }) => app.security.replay(app.security.finding(id), { byHand: true }),
-      startHunt: async ({ taskId, runId, areas }) => app.modes.startHunt(taskId, runId, areas),
-      report: async ({ id, format }) =>
-        format === "sarif"
-          ? { text: JSON.stringify(app.security.sarif(id), null, 2) }
-          : { text: app.security.report(id) },
+    guides: async () => ({
+      guides: GUIDES.map(([title, guides]) => ({
+        title,
+        guides: guides.map(({ id, name, about, also }) => ({ id, name, about, also })),
+      })),
     }),
+    surface: async ({ id }) => ({ hosts: surface(store, app.security.engagement(id).id) }),
+    replay: async ({ id }) => app.security.replay(app.security.finding(id), { byHand: true }),
+    startBuild: async ({ taskId, runId }) => app.modes.startBuild(taskId, runId),
+    startHunt: async ({ taskId, runId, areas }) => app.modes.startHunt(taskId, runId, areas),
+    report: async ({ id, format }) =>
+      format === "sarif"
+        ? { text: JSON.stringify(app.security.sarif(id), null, 2) }
+        : { text: app.security.report(id) },
+
+    // Findings you write down yourself, without an engagement or a model
+    localFindings: async () => reports.list(),
+    saveLocalFinding: async (finding) => {
+      const saved = reports.save(finding);
+      reportsChanged();
+      return saved;
+    },
+    removeLocalFinding: async ({ id }) => {
+      reports.remove(id);
+      reportsChanged();
+      return { removed: true };
+    },
+    localReport: async ({ project, format }) => ({ text: reports.export(project, format) }),
 
     // What models noted down about a folder, for later tasks in it
     notes: async ({ taskId }) => ({ notes: store.lines(notebook(tasks.get(taskId))) }),
@@ -657,10 +692,14 @@ export async function startApp({ dataDir, bin, port, shell }) {
     const domains = parseScope(scope, exclude);
     const name = `selftest_${randomBytes(6).toString("hex")}`;
     const value = {
-      filesystem: { ":minimal": "read", "~/.ssh": "deny" },
+      // The Windows sandbox has to read the disk, apart from the folders it is kept out of.
+      filesystem: windows
+        ? { ":root": "read", [store.dir]: "deny" }
+        : { ":minimal": "read", "~/.ssh": "deny" },
       network: {
         enabled: true,
         mode: "full",
+        ...proxyPlace(engine.home),
         allow_local_binding: false,
         allow_upstream_proxy: false,
         domains,
@@ -670,19 +709,26 @@ export async function startApp({ dataDir, bin, port, shell }) {
       edits: [{ keyPath: `permissions.${name}`, value, mergeStrategy: "replace" }],
       reloadUserConfig: true,
     });
+    const program = windows ? path.join(process.env.SystemRoot, "System32", "curl.exe") : "/usr/bin/curl";
+    const nowhere = windows ? "NUL" : "/dev/null";
     const curl = (args) =>
       engine.call("command/exec", {
-        command: ["/usr/bin/curl", "-sS", "-m", "6", ...args],
+        command: [program, "-sS", "-m", "6", ...args],
+        ...(windows && { cwd: process.env.SystemRoot }), // the engine's own folder is closed to it
         permissionProfile: name,
         timeoutMs: 10_000,
       });
     const outside = "scope-check.invalid";
-    const [proxied, direct] = await Promise.all([
-      curl(["-D", "-", "-o", "/dev/null", `http://${outside}/`]),
-      curl(["--noproxy", "*", "-o", "/dev/null", "https://1.1.1.1/"]),
+    const around = (url) => curl(["--noproxy", "*", "-o", nowhere, url]);
+    const [proxied, ...direct] = await Promise.all([
+      curl(["-D", "-", "-o", nowhere, `http://${outside}/`]),
+      around(`${windows ? "http" : "https"}://1.1.1.1/`), // https never works in the Windows sandbox, so it proves nothing
+      ...(windows ? [around(`http://127.0.0.1:${port}/`)] : []), // this app, which certainly answers
     ]);
     const locked =
-      /blocked-by-allowlist/.test(proxied.stdout) && direct.exitCode !== 0 && !inScope(domains, outside);
+      /blocked-by-allowlist/.test(proxied.stdout) &&
+      direct.every(({ exitCode }) => exitCode !== 0) &&
+      !inScope(domains, outside);
     return { locked, hosts: Object.values(domains).filter((rule) => rule === "allow").length };
   }
 

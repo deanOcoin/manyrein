@@ -996,7 +996,6 @@ function QuickAdd({ style, onPick, close, isBetween, source, output }) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const fits = (text) => words.every((word) => text.toLowerCase().includes(word));
   const kinds = Object.entries(KINDS)
-    .filter(([, kind]) => !state.windows || !kind.security)
     .filter(
       ([id, kind]) =>
         id !== "start" && !(isBetween && !outsOf({ kind: id }).length) && fits(`${kind.name} ${kind.about}`),

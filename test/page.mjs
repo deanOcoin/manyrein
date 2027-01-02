@@ -37,7 +37,7 @@ export async function openPage(t, { url }) {
   t.after(async () => {
     child.kill("SIGKILL");
     await gone;
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 }); // its helpers leave a bit later
   });
   const waiting = new Map();
   const errors = [];

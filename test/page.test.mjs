@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { graphOf } from "../web/flow-presets.mjs";
-import { liveApp, mockHost, say, testApp, until } from "./helpers.mjs";
+import { live as engine, mockHost, say, testApp, until } from "./helpers.mjs";
 import { CHROME, openPage, pause } from "./page.mjs";
 
-const live = CHROME ? liveApp : { skip: "needs Google Chrome" };
+const live = CHROME ? engine : { skip: "needs Google Chrome" };
 const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
 async function start(t, answer = () => say("Done.")) {
@@ -159,8 +159,7 @@ test("a changed graph becomes your own version, and undoing it the preset again"
   assert.deepEqual(page.errors, []);
 });
 
-const engagements = process.platform === "win32" ? { skip: "no engagements on Windows" } : live;
-test("an engagement that came with a security preset goes away with it", engagements, async (t) => {
+test("an engagement that came with a security preset goes away with it", live, async (t) => {
   const { page, look, api } = await start(t);
   await api.practice({});
   await until(() => look("state.engagements.length === 1"));

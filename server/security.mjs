@@ -357,6 +357,7 @@ The app checks every command and blocks every other host. A block is an answer, 
     const run = async (command) => {
       const { stdout, stderr } = await this.run(task, command, {
         byHand,
+        asModel: true,
         timeoutMs: REPLAY_TIMEOUT,
         signal: tasks.signalOf(task),
       });

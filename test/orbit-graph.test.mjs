@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { liveApp, mockHost, say, testApp, until } from "./helpers.mjs";
+import { live as engine, mockHost, say, testApp, until } from "./helpers.mjs";
 import { CHROME, openPage, pause } from "./page.mjs";
 
-const live = CHROME ? liveApp : { skip: "needs Google Chrome" };
+const live = CHROME ? engine : { skip: "needs Google Chrome" };
 async function graph(t, answer) {
   const host = await mockHost(answer ?? (() => say("Hello")));
   const lab = await testApp(t, { one: host });

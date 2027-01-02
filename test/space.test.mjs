@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { liveApp, mockHost, say, testApp, until } from "./helpers.mjs";
+import { live as engine, mockHost, say, testApp, until } from "./helpers.mjs";
 import { CHROME, openPage, pause } from "./page.mjs";
 
-const live = CHROME ? liveApp : { skip: "needs Google Chrome" };
+const live = CHROME ? engine : { skip: "needs Google Chrome" };
 const levels = ["low", "medium", "high", "max"];
 const banner = ".start-title .orbit-target";
 const horizon = ".horizon canvas";

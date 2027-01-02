@@ -1,18 +1,15 @@
-// The Windows app has fewer packs. The real sandbox tests there share one setup.
+// Tests that share one Windows sandbox have to take turns.
 import { spawnSync } from "node:child_process";
 
-const tests =
-  process.platform === "win32"
-    ? "test/{claims,continuation,cvss,engine-start,flows,gateway,graphs,menu,orbit-*,page,provider-formats,reasoning,recipe-*,shared,snapshots,space,start,store,task-*,tools-code,tools-files,tools-work,tuning,untrusted-text,windows-*,words,workflow-library,workflows,workspace}.test.mjs"
-    : "test/*.test.mjs";
+const isSandboxed = process.platform === "win32" && process.env.MANYREIN_TEST_APP === "1";
 const result = spawnSync(
   process.execPath,
   [
     "--test",
-    process.env.MANYREIN_TEST_APP === "1" ? "--test-concurrency=1" : "--test-concurrency=3",
-    "--test-timeout=120000",
+    `--test-concurrency=${isSandboxed ? 1 : 3}`,
+    `--test-timeout=${isSandboxed ? 1_800_000 : 120_000}`, // it counts for a whole file as well
     ...process.argv.slice(2),
-    tests,
+    "test/*.test.mjs",
   ],
   { stdio: "inherit" },
 );

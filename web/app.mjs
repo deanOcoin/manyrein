@@ -3,7 +3,6 @@ import { ActivityPage } from "./activitypage.mjs";
 import { Approvals } from "./approvals.mjs";
 import { Composer, startOptions } from "./composer.mjs";
 import { GraphView } from "./flow-editor.mjs";
-import { LocalReportsPage } from "./local-reports.mjs";
 import { KeyDialog, ModelPicker, ModelsPage } from "./models.mjs";
 import { desktop, folderName, isMac, keys, pickFolder } from "./native.mjs";
 import { SettingsPage, SpendingPage, StartPage } from "./pages.mjs";
@@ -52,7 +51,7 @@ import { showView, useWork } from "./work.mjs";
 const NAME = document.title;
 const PAGES = {
   models: ModelsPage,
-  security: () => html`<${state.windows ? LocalReportsPage : SecurityPage} />`,
+  security: SecurityPage,
   insights: SpendingPage,
   settings: SettingsPage,
   tools: ToolsPage,
@@ -378,8 +377,7 @@ function Sidebar({ close }) {
       </div>
       <div class="nav-links">
         ${link("tools", "wrench", "Tools", "navTools")}
-        ${link("security", "shield", "Security work", state.windows ? "navReports" : "navSecurity")}
-        ${link("activity", "clock", "Activity", "navActivity")}
+        ${link("security", "shield", "Security work", "navSecurity")} ${link("activity", "clock", "Activity", "navActivity")}
         ${link("models", "layers", "Models and keys", "navModels")} ${link("insights", "chart", "Spending", "navSpending")}
         ${link("settings", "gear", "Settings", "navSettings")}
       </div>

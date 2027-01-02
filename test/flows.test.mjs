@@ -18,7 +18,7 @@ import {
 } from "../web/flow-layout.mjs";
 import { GRAPHED, graphOf } from "../web/flow-presets.mjs";
 import { KINDS, closesLoop, problemsOf, readFlow, talkOf } from "../web/flow-rules.mjs";
-import { call, live, mockHost, say, testApp } from "./helpers.mjs";
+import { call, live, mockHost, say, sh, testApp } from "./helpers.mjs";
 
 const MODELS = ["mock-1", "mock-2", "mock-3"];
 const model = (n) => `one/mock-${n}`;
@@ -649,7 +649,7 @@ test("locked files stay as they were", live, async (t) => {
     (body) => {
       if (body.model === "mock-2") return isNew(body) ? add("check.sh", "test -f app.txt") : say("One test.");
       return (
-        [call("exec_command", { cmd: "echo true > check.sh" }), add("app.txt", "real")][
+        [call("exec_command", { cmd: sh("echo true > check.sh") }), add("app.txt", "real")][
           body.messages.filter((m) => m.role === "tool").length
         ] ?? say("Done.")
       );
@@ -707,7 +707,7 @@ test("steps in copies have a folder each, and nothing of them reaches yours", li
     const said = body.messages.filter((m) => m.role === "tool").map((m) => m.content);
     for (const [place] of JSON.stringify(said).matchAll(/\/[^\s"\\]*copy-\d+\/project/g)) places.add(place);
     if (asked(body).includes("<from")) return say("Summed up.");
-    return said.length ? say("Done.") : call("exec_command", { cmd: "pwd; ls; echo x > made.txt" });
+    return said.length ? say("Done.") : call("exec_command", { cmd: sh("pwd; ls; echo x > made.txt") });
   });
   assert.equal(finished().status, "done", finished().error);
   assert.equal(places.size, 3, [...places].join());
@@ -856,7 +856,7 @@ test("a step that locks files can change its own again in the next round", live,
   let round = 0;
   const { finished, cwd } = await play(t, flow, (body) =>
     isNew(body)
-      ? call("exec_command", { cmd: `echo ${++round === 1 ? "one" : "two"} > check.txt` }, `c:${round}`)
+      ? call("exec_command", { cmd: sh(`echo ${++round === 1 ? "one" : "two"} > check.txt`) }, `c:${round}`)
       : say("Written."),
   );
   assert.equal(finished().status, "done", finished().error);

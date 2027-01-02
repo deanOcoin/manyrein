@@ -69,8 +69,11 @@ const SCANNERS = {
     bin: "gitleaks",
     package: "gitleaks",
     about: "keys and passwords in files and git history",
-    line: (at) =>
-      `gitleaks dir ${at} --no-banner --redact --report-format json --report-path /dev/stdout 2>/dev/null`,
+    // A program for Windows knows no /dev/stdout, so there the report goes through a file.
+    line: (at, _extra, _rate, isNative) =>
+      isNative
+        ? `f="$(mktemp)"; gitleaks dir ${at} --no-banner --redact --report-format json --report-path "$(cygpath -w "$f")" 2>/dev/null; cat "$f"; rm -f "$f"`
+        : `gitleaks dir ${at} --no-banner --redact --report-format json --report-path /dev/stdout 2>/dev/null`,
     read: (out) =>
       (Array.isArray(within(out)) ? within(out) : []).map((hit) => ({
         rank: "high",
@@ -291,9 +294,15 @@ const SCANNERS = {
   },
 };
 
+const windows = process.platform === "win32";
 /** Whether a program is on this computer. */
 const isHere = (name) =>
-  (process.env.PATH ?? "").split(path.delimiter).some((dir) => dir && fs.existsSync(path.join(dir, name)));
+  (process.env.PATH ?? "")
+    .split(path.delimiter)
+    .some(
+      (dir) =>
+        dir && (windows ? [".exe", ".cmd"] : [""]).some((end) => fs.existsSync(path.join(dir, name + end))),
+    );
 
 /**
  * Do not destructure `context` in the parameters: outside of an engagement, just reading its
@@ -339,7 +348,8 @@ function targetFor({ on, needs, withPort }, target, context) {
 function commandFor(found, { target, extra }, context) {
   const at = quote(targetFor(found, target, context));
   const more = extra && found.needsExtra ? quote(targetFor({ on: "path" }, extra, context)) : extra;
-  return found.line(at, more, context.engagement ? rateOf(context.engagement) : 10);
+  const isNative = windows && found.on === "path" && isHere(found.bin);
+  return found.line(at, more, context.engagement ? rateOf(context.engagement) : 10, isNative);
 }
 
 export default {

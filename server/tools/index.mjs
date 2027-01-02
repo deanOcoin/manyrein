@@ -43,18 +43,39 @@ import { Folder, No, Target, lookUp, openWeb } from "../reach.mjs";
 import { fitArguments } from "./arguments.mjs";
 import browser from "./browser.mjs";
 import code from "./code.mjs";
+import codesec from "./codesec.mjs";
+import computer from "./computer.mjs";
+import decode from "./decode.mjs";
 import files from "./files.mjs";
+import guides from "./guides.mjs";
 import help from "./help.mjs";
+import intel from "./intel.mjs";
+import linux from "./linux.mjs";
+import programs from "./programs.mjs";
+import recon from "./recon.mjs";
+import report from "./report.mjs";
 import web from "./web.mjs";
+import webapp from "./webapp.mjs";
 import work from "./work.mjs";
 
-const PACKS = [help, work, code, web, browser];
-if (process.platform === "win32") {
-  const computer = (await import("./computer.mjs")).default;
-  const linux = (await import("./linux.mjs")).default;
-  const extra = (await import("./portable.mjs")).default;
-  PACKS.push(computer, linux, ...extra, files);
-} else PACKS.push(...(await import("./more.mjs")).default);
+const PACKS = [
+  help,
+  work,
+  code,
+  web,
+  browser,
+  computer,
+  linux,
+  codesec,
+  programs,
+  decode,
+  files,
+  recon,
+  webapp,
+  intel,
+  guides,
+  report,
+];
 
 const LONGEST = 30_000; // max. characters in one answer; more only fills the conversation
 const FOUND_AT_ONCE = 6;
@@ -591,9 +612,7 @@ export class Tools {
       id: `${as}-${engagementId ?? "none"}`,
       suffix: randomBytes(6).toString("hex"),
       cwd,
-      // A local sample such as "echo All good" needs no internet. On Windows,
-      // switching the sandbox proxy on and back off can ask for an administrator twice.
-      access: process.platform === "win32" && by === "check" && reach === "folder" ? "edit" : "internet",
+      access: "internet",
       mode: "solo",
       engagementId,
       spent: 0,

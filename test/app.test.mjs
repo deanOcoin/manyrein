@@ -3,9 +3,8 @@ import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { ENGINE, call, mockHost, say, testApp, think, until } from "./helpers.mjs";
+import { SH, call, live, mockHost, say, sh, testApp, think, until } from "./helpers.mjs";
 
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const answers =
   (...list) =>
   (_body, n) =>
@@ -26,7 +25,7 @@ test("a full turn on a chat-only host: thinking, a command, a patch, a receipt",
   assert.equal(fs.readFileSync(path.join(cwd, "hello.txt"), "utf8"), "hi\n");
   const items = events(task.id, "item/completed").map(({ item }) => item);
   const command = items.find((item) => item.type === "commandExecution");
-  assert.match(command.aggregatedOutput, /hello\n.*rg/s);
+  assert.match(command.aggregatedOutput, /hello\r?\n.*rg/s);
   assert.ok(items.some((item) => item.type === "fileChange"));
 
   // The host gets its own thinking and its own call ids back unchanged.
@@ -38,7 +37,9 @@ test("a full turn on a chat-only host: thinking, a command, a patch, a receipt",
   assert.equal(headers.authorization, "Bearer key-for-one-0123456789");
   const sent = JSON.stringify([body, headers]);
   assert.ok(!/installation_id|thread_id|client_metadata|x-codex/.test(sent), "engine ids leaked");
-  assert.ok(sent.length < 14_500, `the fixed prompt grew to ${sent.length} bytes, which every step pays for`);
+  // The engine describes its tools for PowerShell in more words.
+  const most = process.platform === "win32" ? 16_000 : 14_500;
+  assert.ok(sent.length < most, `the fixed prompt grew to ${sent.length} bytes, which every step pays for`);
 
   const [receipt] = events(task.id, "turn/receipt");
   assert.equal(receipt.requests, 3);
@@ -78,7 +79,7 @@ test("secrets are masked for the host but still work in commands", live, async (
       placeholder = JSON.stringify(body.messages).match(/\[\[masked-github-token-[0-9a-f]+\]\]/)?.[0];
       return call(
         "exec_command",
-        { cmd: `printf %s '${placeholder}' > copy.txt` },
+        { cmd: sh(`printf %s '${placeholder}' > copy.txt`) },
         "functions.exec_command:0",
       );
     }
@@ -170,7 +171,7 @@ test("a summary keeps the tools in place and replaces the old conversation", liv
 
 test("full access has no sandbox, so every command waits for the user", live, async (t) => {
   const host = await mockHost((_body, n) =>
-    n <= 2 ? call("exec_command", { cmd: `echo ${n} >> ../outside.txt` }) : say("Done."),
+    n <= 2 ? call("exec_command", { cmd: sh(`echo ${n} >> ../outside.txt`) }) : say("Done."),
   );
   const { start, api, app, idle, root } = await testApp(t, { one: host });
   const outside = path.join(root, "outside.txt");
@@ -186,7 +187,8 @@ test("full access has no sandbox, so every command waits for the user", live, as
 });
 
 test("allowed for this task means the script as you saw it", live, async (t) => {
-  const steps = ["sh go.sh", "sh go.sh", "echo 'echo changed >> log.txt' > go.sh", "sh go.sh"];
+  const change = sh("echo 'echo changed >> log.txt' > go.sh");
+  const steps = [`${SH} go.sh`, `${SH} go.sh`, change, `${SH} go.sh`];
   const host = await mockHost((_body, n) =>
     n <= 4 ? call("exec_command", { cmd: steps[n - 1] }, `c:${n}`) : say("Done."),
   );
@@ -354,7 +356,7 @@ test(
       if (last(body) !== "Serve") return say(`Heard: ${last(body)}`);
       if (body.messages.at(-1).role === "tool") return say("It is running.");
       return call("exec_command", {
-        cmd: "while true; do date >> beat.txt; sleep 0.2; done",
+        cmd: sh("while true; do date >> beat.txt; sleep 0.2; done"),
         yield_time_ms: 600,
       });
     });
@@ -379,7 +381,7 @@ test(
 
     await wait(300);
     const [left] = app.tasks.get(task.id).background;
-    assert.match(left.command, /^while true; do date/);
+    assert.match(left.command, /^'?while true; do date/);
     await api.endBackground({ taskId: task.id, processId: left.processId });
     assert.deepEqual(app.tasks.get(task.id).background, []);
     const before = size();

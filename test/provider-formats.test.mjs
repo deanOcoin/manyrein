@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { liveApp as live, mockHost, say, testApp } from "./helpers.mjs";
+import { live, mockHost, say, testApp } from "./helpers.mjs";
 import { askOnce } from "../server/gateway.mjs";
 import { compactHistory, textHistory, JoinedAnswer, limited } from "../server/continuation.mjs";
 import { chainOf } from "../web/flow-compose.mjs";

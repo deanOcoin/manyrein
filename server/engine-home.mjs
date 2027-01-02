@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { gitForWindows } from "./git.mjs";
+import { commandEnv } from "./windows.mjs";
 
 /**
  * Instructions for models that were not trained on Codex. Short on purpose: they are sent
@@ -102,6 +103,17 @@ export function shellCommand(script) {
   return [bash, "--noprofile", "--norc", "-c", script];
 }
 
+/** The shell that the engine gives to models. A proof has to run in the one it was written for. */
+export const modelShell = (script) =>
+  process.platform === "win32"
+    ? [
+        path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
+        "-NoProfile",
+        "-Command",
+        `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;\n${script}`,
+      ]
+    : shellCommand(script);
+
 /** Config of an extra MCP server: a command to run locally, or a URL. */
 export const toolServer = ({ target }) => ({
   ...(/^https?:\/\//.test(target)
@@ -144,7 +156,9 @@ ${
   process.platform === "win32"
     ? `
 # Without this choice the engine can accept a profile and still run outside the sandbox.
-# The unelevated sandbox cannot keep commands out of the folder that holds the keys.
+# The unelevated sandbox cannot keep commands out of the folder that holds the keys, and the
+# one that newer versions of Windows bring along (MXC) cannot keep them away from other
+# programs on this computer.
 [windows]
 sandbox = "elevated"
 `
@@ -160,7 +174,7 @@ stream_max_retries = 4
 [model_providers.gw.capabilities]
 remote_compaction = "v2"
 
-[features]${process.platform === "win32" ? "\nprefer_mxc = true" : ""}
+[features]${process.platform === "win32" ? "\nprefer_mxc = false" : ""}
 network_proxy = true
 plugins = false
 apps = false
@@ -181,7 +195,9 @@ inherit = "core"
 ignore_default_excludes = false
 [shell_environment_policy.set]
 ZDOTDIR = ${text(path.join(home, "empty"))}
-
+${Object.entries(commandEnv(home))
+  .map(([name, value]) => `${name} = ${text(value)}\n`)
+  .join("")}
 [skills]
 include_instructions = false
 [skills.bundled]

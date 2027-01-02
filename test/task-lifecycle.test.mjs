@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { Store } from "../server/store.mjs";
 import { Tasks } from "../server/tasks.mjs";
-import { liveApp as live, mockHost, say, testApp, until } from "./helpers.mjs";
+import { live, mockHost, say, testApp, until } from "./helpers.mjs";
 
 for (const action of ["Stop", "Archive"]) {
   test(`${action} during a summary leaves queued messages for the user`, live, async (t) => {

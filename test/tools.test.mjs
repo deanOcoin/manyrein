@@ -4,9 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import { readCalls, readEvents, tally } from "../server/toolcheck.mjs";
 import { TOOLS, toolsFor } from "../web/toolbox.mjs";
-import { ENGINE, call, examinee, mockHost, say, testApp } from "./helpers.mjs";
+import { call, examinee, live, mockHost, say, testApp } from "./helpers.mjs";
 
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const names = ({ body }) => body.tools.map((tool) => tool.function.name);
 const PIXEL =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";

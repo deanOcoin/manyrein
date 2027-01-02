@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { sandboxReady } from "./windows.mjs";
+import { commandEnv, sandboxReady } from "./windows.mjs";
 
 // Codex passes its whole environment to the commands a model runs, so remove everything that
 // looks like a secret before the engine starts.
@@ -39,7 +39,9 @@ export class Engine extends EventEmitter {
         process.env.SystemRoot,
         "System32/WindowsPowerShell/v1.0/powershell.exe",
       );
+      Object.assign(environment, commandEnv(home));
     }
+    this.home = home;
     const child = spawn(bin, [], {
       cwd,
       env: environment,
@@ -94,16 +96,21 @@ export class Engine extends EventEmitter {
   /**
    * Sends a request to the engine. It normally answers quickly, and long work reports through
    * notifications. `lasting` turns off the timeout for calls that return only when the work is
-   * done.
+   * done. `isSetup` is only for the command that finishes the setup of the sandbox.
    */
-  call(method, params = {}, { lasting } = {}) {
-    if (!this.#ready && /^(?:thread\/(?:start|resume|fork)|turn\/start|command\/exec)$/.test(method)) {
+  call(method, params = {}, { lasting, isSetup } = {}) {
+    if (
+      !this.#ready &&
+      !isSetup &&
+      /^(?:thread\/(?:start|resume|fork)|turn\/start|command\/exec)$/.test(method)
+    ) {
       return sandboxReady(this).then((ready) => {
         if (!ready) throw new Error("Set up the Windows sandbox before you run a task.");
         this.#ready = true;
         return this.call(method, params, { lasting });
       });
     }
+    if (method === "command/exec") params = { ...params, env: { ...commandEnv(this.home), ...params.env } };
     return new Promise((resolve, reject) => {
       if (!this.#child) return reject(new Error("The engine is not running."));
       const id = this.#nextId++;

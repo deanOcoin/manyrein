@@ -1,5 +1,7 @@
 node_modules
 desktop/out/
+server/drivers/*.exe
+server/drivers/build-*/
 .DS_Store
 .claude/
 *.log

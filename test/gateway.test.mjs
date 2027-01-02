@@ -5,7 +5,7 @@ import { SecretShield } from "../server/guards.mjs";
 import { engineModel } from "../server/engine-home.mjs";
 import { ChatStream, toUsage } from "../server/translate.mjs";
 import { repairArguments } from "../server/tuning.mjs";
-import { call, live, mockHost, say, testApp } from "./helpers.mjs";
+import { call, live, mockHost, say, sh, testApp } from "./helpers.mjs";
 
 const EXEC = {
   type: "function",
@@ -179,7 +179,7 @@ test("a conversation that outgrew a window nobody stated is shortened, then summ
     if (text.includes("Write a handoff summary"))
       return (summaries.push(text.length), say("Summary: two files were read."));
     return body.messages.at(-1).role === "user"
-      ? call("exec_command", { cmd: "head -c 39000 /dev/zero | tr '\\0' x", max_output_tokens: 20_000 })
+      ? call("exec_command", { cmd: sh("head -c 39000 /dev/zero | tr '\\0' x"), max_output_tokens: 20_000 })
       : say("Read it.");
   });
   const { start, send, events } = await testApp(t, { one: host });

@@ -59,7 +59,7 @@ export function ToolsPage() {
     }))
     .filter((pack) => pack.shown.length);
   const showLinux = words.every((word) =>
-    ["linux", "machines", "alpine", "qemu", "ubuntu", "debian", "fedora", "docker", "podman"].some((name) => name.includes(word)),
+    ["linux", "machines", "kali", "ubuntu", "debian", "alpine", "fedora", "parrot", "remnux", "qemu", "docker", "podman"].some((name) => name.includes(word)),
   );
   const all = state.packs.flatMap((pack) => pack.tools);
   const [good, bad] = [true, false].map(
@@ -159,7 +159,7 @@ export function ToolsPage() {
                     <span>
                       <b>${pack.name}</b> <span class="muted small">
                         ${pack.tools.length} ${pack.tools.length === 1 ? "tool" : "tools"}
-                        ${!state.windows && pack.usual.engagement === "always" && pack.usual.edit !== "always" ? ", always there in security engagements" : ""}
+                        ${pack.usual.engagement === "always" && pack.usual.edit !== "always" ? ", always there in security engagements" : ""}
                       </span>
                       <br />
                       <span class="muted small">${pack.about}</span>

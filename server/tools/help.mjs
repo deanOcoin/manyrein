@@ -28,8 +28,8 @@ export default {
       input: { need: { type: "string", description: "Such as: decode a JWT" } },
       required: ["need"],
       reach: "none",
-      sample: { need: "find_symbol" },
-      expect: /find_symbol/,
+      sample: { need: "decode base64" },
+      expect: /transform_text/,
       run({ need }, { find, refused, describe }) {
         const found = find(String(need));
         const not = refused(String(need));

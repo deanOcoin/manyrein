@@ -16,17 +16,70 @@ jobs:
   test:
     if: github.ref != 'refs/heads/windows'
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      # Comes with the engine on a real installation. Without the engine, its tests are skipped.
-      - run: brew install ripgrep
+      - name: Prepare the Mac test environment
+        run: |
+          command -v rg || brew install ripgrep
+          clangd --version
+          chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          test -x "$chrome" || brew install --cask google-chrome
+          test -x "$chrome"
+          node --input-type=module <<'JS'
+          import { findEngine } from "./server/engine-binary.mjs";
+          import { accessSync, appendFileSync, constants } from "node:fs";
+          const engine = await findEngine(process.env.RUNNER_TEMP, (text) => text && console.log(text));
+          accessSync(engine, constants.X_OK);
+          appendFileSync(process.env.GITHUB_ENV, `CODEX_ENGINE=${engine}\n`);
+          JS
       - run: npm test
 
+  # The engine tests take turns with one sandbox, so several computers share them.
   windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      # The sandbox keeps commands off the network with rules of the firewall.
+      - run: Set-NetFirewallProfile -All -Enabled True
+      - name: Prepare the Windows test environment
+        shell: bash
+        run: |
+          command -v rg || choco install ripgrep -y
+          node --input-type=module <<'JS'
+          import { appendFileSync } from "node:fs";
+          import path from "node:path";
+          import { findEngine } from "./server/engine-binary.mjs";
+          import { writeConfig, writeModelList } from "./server/engine-home.mjs";
+          import { Engine } from "./server/engine.mjs";
+          import { setupSandbox } from "./server/windows.mjs";
+          // Commands in the sandbox may write to the temporary folder, so the checkpoints stay out of it.
+          const root = path.join(process.env.USERPROFILE, ".manyrein-test");
+          const home = path.join(root, "engine");
+          const bin = await findEngine(root, (text) => text && console.log(text));
+          writeConfig({ home, port: 4178, gatewayKey: "test", servers: [] });
+          writeModelList(home, [], { models: [] });
+          const engine = new Engine();
+          await engine.start({ bin, home });
+          await setupSandbox(engine);
+          engine.stop();
+          const set = { CODEX_ENGINE: bin, MANYREIN_TEST_HOME: root, MANYREIN_TEST_APP: 1 };
+          for (const [name, value] of Object.entries(set)) appendFileSync(process.env.GITHUB_ENV, `${name}=${value}\n`);
+          JS
+      - run: npm test -- --test-shard=${{ matrix.part }}/10
+
+  windows-app:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -34,7 +87,5 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - run: choco install ripgrep -y
-      - run: npm test
       - run: npm ci --prefix desktop
       - run: npm run release --prefix desktop

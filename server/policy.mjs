@@ -99,14 +99,18 @@ const privatePaths = () =>
     ? PRIVATE_PATHS.filter((place) => fs.existsSync(path.join(homedir(), place.slice(2))))
     : PRIVATE_PATHS;
 
-// System files and installed programs, but none of the user's own files.
-const PROGRAMS = {
-  ":minimal": "read",
-  "/opt/homebrew": "read",
-  "/usr/local": "read",
-  "/Applications": "read", // Apple's git and python3 live inside Xcode
-  "/Library/Developer": "read",
-};
+// System files and installed programs, but none of the user's own files. The Windows sandbox
+// only works if it may read the disk, so there the private folders are what is left out.
+const PROGRAMS =
+  process.platform === "win32"
+    ? { ":root": "read" }
+    : {
+        ":minimal": "read",
+        "/opt/homebrew": "read",
+        "/usr/local": "read",
+        "/Applications": "read", // Apple's git and python3 live inside Xcode
+        "/Library/Developer": "read",
+      };
 
 /**
  * Checkpoints are stored next to the data folder, not in it, because access to the data
@@ -125,7 +129,7 @@ export const helperProfile = ({ cwd, dataDir, tight, read, write }) => ({
     ...(tight ? PROGRAMS : { ":root": "read" }), // the sandbox starts slower with the short list
     // Skip the project itself and paths inside it, which must stay writable.
     ...Object.fromEntries(
-      read.filter((place) => !`${place}/`.startsWith(`${cwd}/`)).map((place) => [place, "read"]),
+      read.filter((place) => !(place + path.sep).startsWith(cwd + path.sep)).map((place) => [place, "read"]),
     ),
     ...Object.fromEntries([...privatePaths(), dataDir].map((place) => [place, "deny"])),
     ":workspace_roots": "write", // the project folder; written as a path, a [ or * in its name would be a pattern
@@ -223,12 +227,24 @@ export const isExcluded = (domains, host) => rulesFor(domains, host).includes("d
  * Builds the sandbox config of a task. Every profile the task might switch to is declared up
  * front, because the engine only knows profiles that exist when the task starts. Names have
  * a per-task suffix: profiles with the same name are merged across config layers, so a file
- * inside the project could widen one with a guessable name.
+ * inside the project could widen one with a guessable name. `proxy`: see proxyPlace in
+ * windows.mjs.
  */
-export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers = {}, locked = [] }) {
-  const walls = Object.fromEntries(
-    [...privatePaths(), dataDir, checkpointsOf(dataDir)].map((place) => [place, "deny"]),
-  );
+export function buildPolicy({
+  cwd,
+  suffix,
+  dataDir,
+  trusted,
+  engagement,
+  servers = {},
+  locked = [],
+  proxy = {},
+}) {
+  // On Windows this rule would not hide the checkpoints, because the app's own git works there
+  // with the same account. Commands still cannot change them, and they hold nothing that could
+  // not be read in the projects themselves.
+  const ours = process.platform === "win32" ? [dataDir] : [dataDir, checkpointsOf(dataDir)];
+  const walls = Object.fromEntries([...privatePaths(), ...ours].map((place) => [place, "deny"]));
   walls["~/.config/git"] = "read"; // git fails if it cannot read this
   const name = (kind) => `${kind}_${suffix}`;
   // Settings and hooks in .git would run later, outside the sandbox, when the user uses git.
@@ -243,6 +259,7 @@ export function buildPolicy({ cwd, suffix, dataDir, trusted, engagement, servers
   const online = (domains, mode = "full") => ({
     enabled: true,
     mode,
+    ...proxy,
     allow_local_binding: false,
     allow_upstream_proxy: false,
     domains,
@@ -357,9 +374,17 @@ export function describeLimits({ cwd, access, readOnly, engagement }) {
       "You can change files in this folder and in temporary folders. The network reaches only the engagement's in-scope hosts. Nothing can be approved beyond that.";
   if (readOnly) limits = LIMITS.look;
   const today = new Date().toLocaleDateString("sv");
-  const shell =
-    process.platform === "win32" ? "Windows PowerShell" : path.basename(process.env.SHELL ?? "sh");
-  return `Folder: ${cwd}\nShell: ${shell}\nToday: ${today}\n${limits}`;
+  const windows = process.platform === "win32";
+  const shell = windows
+    ? "Windows PowerShell 5.1 (it has no &&, and > writes UTF-16, so write files with apply_patch)"
+    : path.basename(process.env.SHELL ?? "sh");
+  // Windows PowerShell has a curl of its own. That and everything else of .NET ignores the proxy in
+  // the environment, and uses the encryption of Windows, which does not work in the sandbox.
+  const isOnline = windows && !readOnly && (engagement || access === "internet");
+  const proxy = isOnline
+    ? "\nThe network works through the proxy in $env:HTTP_PROXY, and programs started from Git Bash cannot use it. For https take curl.exe, git, npm or Python; curl, Invoke-WebRequest and .NET cannot open it here."
+    : "";
+  return `Folder: ${cwd}\nShell: ${shell}\nToday: ${today}\n${limits}${proxy}`;
 }
 
 /** Rejects folders that would give a model access to far more than one project. */

@@ -19,7 +19,7 @@ import { GraphView } from "./flow-editor.mjs";
 import { Origin } from "./flow-inspector.mjs";
 import { KINDS } from "./flow-rules.mjs";
 import { lineOf } from "./flow-view.mjs";
-import { desktop, pickFolder, saveFile } from "./native.mjs";
+import { pickFolder, saveFile } from "./native.mjs";
 import { toolOf } from "./results.mjs";
 import { SetupButtons } from "./setups.mjs";
 import { api, attempt, removeFlow, set, state, toast, useDraft } from "./store.mjs";
@@ -471,8 +471,8 @@ function WindowsSetup() {
   return html`
     <div class="notice needs">
       <${Icon} name="shield" />
-      <span>Before the first task, Codex needs an administrator to set up the Windows sandbox.
-        It adds local accounts and firewall rules to limit what commands can change and reach.</span>
+      <span>Before a task can run, Windows needs an administrator to set up the sandbox once. It adds
+        local accounts and firewall rules that limit what commands can change and reach.</span>
       <button type="button" class="button push" disabled=${busy} onClick=${setup} ...${tip("setupSandbox")}>
         ${busy ? "Setting up…" : "Set up sandbox"}
       </button>
@@ -502,7 +502,7 @@ function FolderPicker({ cwd, change, missing }) {
         ${recent.map((folder) => html`<option key=${folder} value=${folder} />`)}
       </datalist>
     </label>
-    ${(!state.windows || desktop) && html`<button type="button" class="button choose-project" onClick=${pick} ...${tip("folder")}>Choose…</button>`}
+    <button type="button" class="button choose-project" onClick=${pick} ...${tip("folder")}>Choose…</button>
     ${missing && html`<span class="chip bad">No such folder</span>`}
   `;
 }

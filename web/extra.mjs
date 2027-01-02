@@ -62,7 +62,9 @@ export function ExtraTools({ servers }) {
     event.preventDefault();
     if (await attempt("saveServer", form)) setForm({ name: "", target: "" });
   };
-  const open = KNOWN.filter(([id]) => !servers.some((server) => server.name === id));
+  const open = KNOWN.filter(
+    ([id]) => !servers.some((server) => server.name === id) && !(id === "xcode" && state.windows),
+  );
   return html`
     <section class="card" id="extra">
       <h2 ...${tip("servers")}>Extra tools</h2>

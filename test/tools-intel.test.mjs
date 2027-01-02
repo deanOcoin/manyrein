@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { Store } from "../server/store.mjs";
@@ -1205,7 +1206,7 @@ describe("intel", { concurrency: true }, () => {
     ];
     for (const [id, args, answers] of calls) {
       for (let round = 0; round < 60; round++) {
-        const store = new Store(fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "intel-fuzz-")));
+        const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "intel-fuzz-")));
         try {
           const lookUp = async (url, options) =>
             scramble(

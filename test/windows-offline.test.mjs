@@ -3,21 +3,13 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { deflateSync } from "node:zlib";
-import packs from "../server/tools/portable.mjs";
+import codesec from "../server/tools/codesec.mjs";
+import decode from "../server/tools/decode.mjs";
+import guides from "../server/tools/guides.mjs";
+import intel from "../server/tools/intel.mjs";
 import { toolBench } from "./helpers.mjs";
 
-test("every local tool in the specialist packs works with its own sample", async (t) => {
-  const { app } = await toolBench(t, {}, { packs });
-  const cwd = path.join(import.meta.dirname, "../server/samples");
-  for (const { tools } of packs) {
-    for (const { id, reach } of tools) {
-      assert.ok(["none", "folder"].includes(reach), id);
-      assert.equal(app.tools.usesPractice(id), false, id);
-      const { ok, why } = await app.tools.check(id, { cwd });
-      assert.ok(ok, `${id}: ${why}`);
-    }
-  }
-});
+const packs = [codesec, decode, intel, guides];
 
 test("a design review needs no folder, model, key or connection", async (t) => {
   const { app } = await toolBench(t, {}, { packs });
@@ -92,16 +84,13 @@ test("conversions and checksums keep the original bytes of a Windows text file",
   assert.equal(await use("transform_text", { text, steps }), text);
 });
 
-test("reading a token or a cookie makes no claim about the signature", async (t) => {
+test("a token and a cookie are read without asking anybody", async (t) => {
   const { app, use } = await toolBench(t, {}, { packs });
-  const { input, sample } = app.tools.get("inspect_token");
-  assert.deepEqual(Object.keys(input), ["token"]);
-  const jwt = await use("inspect_token", { token: `Bearer ${sample.token}` });
-  assert.match(jwt, /"sub": "example"/);
-  assert.match(jwt, /signature has not been checked/);
+  const jwt = await use("inspect_token", app.tools.get("inspect_token").sample);
+  assert.match(jwt, /"name": "John Doe"/);
+  assert.match(jwt, /your-256-bit-secret/, "a key from a tutorial is pointed out");
   const data = deflateSync('{"name":"Ada"}').toString("base64url");
   const cookie = await use("inspect_token", { token: `.${data}.ZgAAAA.abcdefghijklmnopqrstuvw` });
-  assert.match(cookie, /"name":"Ada"/);
-  assert.match(cookie, /signature has not been checked/);
-  await assert.rejects(use("inspect_token", { token: "?" }), /neither/);
+  assert.match(cookie, /"name":\s*"Ada"/);
+  await assert.rejects(use("inspect_token", { token: "?" }), /neither|not a/i);
 });

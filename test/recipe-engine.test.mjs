@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { liveApp as live, mockHost, say, testApp, until } from "./helpers.mjs";
+import { live, mockHost, say, testApp, until } from "./helpers.mjs";
 
 // Start by registered mode ID, with a real engine and a loopback provider. Match
 // requests by step instructions since independent readers can arrive in any order.

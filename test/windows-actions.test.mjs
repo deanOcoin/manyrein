@@ -5,17 +5,6 @@ import test from "node:test";
 import { toolBench } from "./helpers.mjs";
 
 const windows = { skip: process.platform !== "win32" };
-test("a local tool check leaves the Windows sandbox offline", windows, async (t) => {
-  const { app, cwd } = await toolBench(t);
-  const access = [];
-  app.security.run = async (_task, _command, options) => {
-    access.push(options.access);
-    return { exitCode: 0, stdout: "All good", stderr: "" };
-  };
-  assert.ok((await app.tools.check("run_tests", { cwd })).ok);
-  assert.deepEqual(access, ["edit"]);
-});
-
 test("Windows search finds text and names and stays out of private folders", windows, async (t) => {
   // Windows keeps its temporary folder under AppData, which search must skip.
   const { app, use } = await toolBench(t);

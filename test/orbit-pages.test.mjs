@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Activity } from "../server/activity.mjs";
 import { Chain } from "../server/chain.mjs";
-import { liveApp, mockHost, say, testApp, until } from "./helpers.mjs";
+import { live as engine, mockHost, say, testApp, until } from "./helpers.mjs";
 import { CHROME, openPage, pause } from "./page.mjs";
 
 test("Activity paginates events within one millisecond without losing filtered entries", () => {
@@ -29,7 +29,7 @@ test("Activity paginates events within one millisecond without losing filtered e
   assert.equal(new Set([...first.entries, ...next.entries].map((e) => e.hash)).size, 310);
 });
 
-const live = CHROME ? liveApp : { skip: "needs Google Chrome" };
+const live = CHROME ? engine : { skip: "needs Google Chrome" };
 const size = (page, width, height) =>
   page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
 const fit = async (page) => {
@@ -46,7 +46,9 @@ const setup = async (t, models) => {
   host.model = { scores: { coding: 45 }, price: { in: 0.1, out: 0.2 } };
   const lab = await testApp(t, { Atlas: host });
   const page = await openPage(t, lab);
-  await page.run(`document.documentElement.dataset.shell = "${process.platform === "win32" ? "windows" : "mac"}"`);
+  await page.run(
+    `document.documentElement.dataset.shell = "${process.platform === "win32" ? "windows" : "mac"}"`,
+  );
   return { ...lab, page };
 };
 

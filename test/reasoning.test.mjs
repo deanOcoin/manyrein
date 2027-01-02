@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { liveApp, mockHost, say, testApp, until } from "./helpers.mjs";
+import { live as engine, mockHost, say, testApp, until } from "./helpers.mjs";
 import { CHROME, openPage, pause } from "./page.mjs";
 import { Hosts, readModel } from "../server/hosts.mjs";
 import { toMessages } from "../server/messages.mjs";
 import { sceneName, skyFor } from "../web/sky.mjs";
 import { pickEffort } from "../web/levels.mjs";
 
-const live = { skip: liveApp.skip || (!CHROME && "needs Chrome") };
+const live = { skip: engine.skip || (!CHROME && "needs Chrome") };
 const choices = ["low", "medium", "high", "max"];
 test("all scene variants are local, distinct, deterministic and small", () => {
   const all = new Set();
@@ -79,35 +79,31 @@ test("Messages metadata distinguishes unlisted levels from disabled effort", () 
   assert.deepEqual(levels(false), []);
 });
 
-test(
-  "a Messages endpoint rejecting the optional effort field is retried once",
-  liveApp,
-  async (t) => {
-    const host = await mockHost(
-      (body, n) =>
-        n === 1
-          ? { status: 400, body: { error: { message: "unknown parameter output_config" } } }
-          : {
-              status: 200,
-              headers: { "content-type": "application/json" },
-              body: {
-                type: "message",
-                role: "assistant",
-                content: [{ type: "text", text: "Done." }],
-                stop_reason: "end_turn",
-                usage: { input_tokens: 100, output_tokens: 10 },
-              },
+test("a Messages endpoint rejecting the optional effort field is retried once", live, async (t) => {
+  const host = await mockHost(
+    (body, n) =>
+      n === 1
+        ? { status: 400, body: { error: { message: "unknown parameter output_config" } } }
+        : {
+            status: 200,
+            headers: { "content-type": "application/json" },
+            body: {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "text", text: "Done." }],
+              stop_reason: "end_turn",
+              usage: { input_tokens: 100, output_tokens: 10 },
             },
-      { usage: null },
-    );
-    host.wire = "messages";
-    const { start } = await testApp(t, { one: host });
-    await start({ prompt: "Say done.", effort: "max" });
-    assert.equal(host.requests.length, 2);
-    assert.deepEqual(host.requests[0].body.output_config, { effort: "high" });
-    assert.equal(host.requests[1].body.output_config, undefined);
-  },
-);
+          },
+    { usage: null },
+  );
+  host.wire = "messages";
+  const { start } = await testApp(t, { one: host });
+  await start({ prompt: "Say done.", effort: "max" });
+  assert.equal(host.requests.length, 2);
+  assert.deepEqual(host.requests[0].body.output_config, { effort: "high" });
+  assert.equal(host.requests[1].body.output_config, undefined);
+});
 
 async function workspace(t) {
   const host = await mockHost(() => say("Done."), { models: ["GPT-5", "Claude Sonnet", "Artemis"] });
@@ -122,7 +118,9 @@ async function workspace(t) {
       page.run(`document.querySelector('.composer-tools button').textContent.includes('${model}')`),
     );
   };
-  await page.run(`document.documentElement.dataset.shell = "${process.platform === "win32" ? "windows" : "mac"}"`);
+  await page.run(
+    `document.documentElement.dataset.shell = "${process.platform === "win32" ? "windows" : "mac"}"`,
+  );
   await main("GPT-5");
   return { host, lab, main, ...page };
 }

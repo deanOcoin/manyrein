@@ -291,8 +291,7 @@ export class Modes {
   }
 
   list() {
-    const modes = [...MODES, ...this.#app.flows.asModes()];
-    return process.platform === "win32" ? modes.filter((mode) => !mode.security) : modes;
+    return [...MODES, ...this.#app.flows.asModes()];
   }
 
   /** Whether this conversation can currently hand work to a cheaper model. */
@@ -338,8 +337,6 @@ export class Modes {
   assertCanRun(task, id = task.mode ?? "solo") {
     const mode = this.mode(id);
     if (!mode) throw new Error("Choose a way of working.");
-    if (process.platform === "win32" && (mode.security || task.engagementId))
-      throw new Error("Security engagements are not available on Windows.");
     if (mode.security && !task.engagementId) {
       throw new Error(`${mode.name} needs an engagement, so the network can be locked to your scope.`);
     }

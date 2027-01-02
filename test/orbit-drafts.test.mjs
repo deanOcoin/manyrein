@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chainOf } from "../web/flow-compose.mjs";
 import { skyFor } from "../web/sky.mjs";
-import { liveApp, mockHost, say, testApp, until } from "./helpers.mjs";
+import { live as engine, mockHost, say, testApp, until } from "./helpers.mjs";
 import { CHROME, openPage } from "./page.mjs";
 
-const live = CHROME ? liveApp : { skip: "needs Google Chrome" };
+const live = CHROME ? engine : { skip: "needs Google Chrome" };
 const main = "one/gpt-one";
 const second = "two/claude-two";
 

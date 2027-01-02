@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { call, live, mockHost, say, testApp } from "./helpers.mjs";
+import { call, live, mockHost, say, sh, testApp } from "./helpers.mjs";
 
 const MODELS = ["mock-1", "mock-2", "mock-3"];
 const model = (n) => `one/mock-${n}`;
@@ -73,7 +73,7 @@ test("tests first: you approve the tests, and the builder cannot touch them", li
         return isNew(body) ? add("check.sh", "test -f app.txt") : say("One test: app.txt exists.");
       return (
         [
-          call("exec_command", { cmd: "echo true > check.sh; mv check.sh x; cat check.sh" }),
+          call("exec_command", { cmd: sh("echo true > check.sh; mv check.sh x; cat check.sh") }),
           call(
             "apply_patch",
             {
@@ -84,7 +84,7 @@ test("tests first: you approve the tests, and the builder cannot touch them", li
           call(
             "exec_command",
             {
-              cmd: "rm -f check.sh; sh -c 'echo true > check.sh'",
+              cmd: sh("rm -f check.sh; sh -c 'echo true > check.sh'"),
               sandbox_permissions: "require_escalated",
               justification: "please",
             },
@@ -125,7 +125,7 @@ test("tests first: you approve the tests, and the builder cannot touch them", li
     done.error,
   );
   assert.equal(fs.readFileSync(path.join(cwd, "check.sh"), "utf8"), "test -f app.txt\n");
-  assert.match(outputs(host.requests.at(-1).body).join("\n"), /[Oo]peration not permitted/);
+  assert.match(outputs(host.requests.at(-1).body).join("\n"), /[Oo]peration not permitted|Permission denied/);
   assert.deepEqual(app.tasks.get(task.id).locked, [], "unlocked again afterwards");
   const { runs } = await api.state();
   assert.deepEqual(
@@ -141,7 +141,7 @@ test("tests in a folder like [slug] cannot be locked, so they are compared after
   const host = await mockHost(
     (body) => {
       if (body.model === "mock-2") return isNew(body) ? add(file, "test -f app.txt") : say("One test.");
-      return isNew(body) ? call("exec_command", { cmd: `echo true > '${file}'` }) : say("Done.");
+      return isNew(body) ? call("exec_command", { cmd: sh(`echo true > '${file}'`) }) : say("Done.");
     },
     { models: MODELS },
   );
@@ -246,7 +246,7 @@ test("race: the only passing result needs no judge, and the others can be stoppe
   const host = await mockHost(
     async (body) => {
       if (body.model === "mock-1") return isNew(body) ? add("right.txt", "x") : say("Done.");
-      if (body.model === "mock-2") await wait(6000);
+      if (body.model === "mock-2") await wait(process.platform === "win32" ? 20_000 : 6000);
       return say("Too late.");
     },
     { models: MODELS },
@@ -415,10 +415,15 @@ test("undo leaves your own edits alone, and waits for other tasks in the folder"
     { models: MODELS },
   );
   const { start, api, events, root, idle } = await testApp(t, { one: host });
-  const cwd = path.join(root, "it's [new] * (1)"); // characters that are special in shells and patterns
-  const quoted = path.join(root, 'a "b"');
-  for (const folder of [cwd, quoted]) fs.mkdirSync(folder);
-  await assert.rejects(api.newTask({ cwd: quoted, prompt: "x" }), /double quote/);
+  // Characters that are special in shells and patterns. Windows allows neither * nor " in a name.
+  const windows = process.platform === "win32";
+  const cwd = path.join(root, windows ? "it's [new] & %1 (1)" : "it's [new] * (1)");
+  fs.mkdirSync(cwd);
+  if (!windows) {
+    const quoted = path.join(root, 'a "b"');
+    fs.mkdirSync(quoted);
+    await assert.rejects(api.newTask({ cwd: quoted, prompt: "x" }), /double quote/);
+  }
   const task = await start({ prompt: "Add", cwd });
   fs.writeFileSync(path.join(cwd, "mine.txt"), "written by hand\n");
   const { runId } = events(task.id, "run/finished")[0];
@@ -524,9 +529,11 @@ test("closing the app in the middle unlocks tests and keeps an undo", live, asyn
       if (body.model === "mock-2") return isNew(body) ? add("check.sh", "test -f app.txt") : say("One test.");
       // The app closes while this command is still running. Only the time shows who created the
       // file.
-      return isNew(body)
-        ? call("exec_command", { cmd: 'echo x > ha""lf.txt; sleep 20', yield_time_ms: 30_000 })
-        : say("Done.");
+      const cmd =
+        process.platform === "win32"
+          ? "'x' > ('ha' + 'lf.txt'); Start-Sleep 20"
+          : `echo x > ha''lf.txt; sleep 20`;
+      return isNew(body) ? call("exec_command", { cmd, yield_time_ms: 30_000 }) : say("Done.");
     },
     { models: MODELS },
   );

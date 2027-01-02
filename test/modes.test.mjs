@@ -3,9 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { parseJson } from "../server/tuning.mjs";
-import { ENGINE, call, mockHost, say, testApp } from "./helpers.mjs";
+import { call, live, mockHost, say, sh, testApp } from "./helpers.mjs";
 
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const MODELS = ["mock-1", "mock-2", "mock-3", "mock-4"];
 const model = (n) => `one/mock-${n}`;
 const add = (file, text) =>
@@ -91,7 +90,7 @@ test("a check that passes because its own files changed says so", live, async (t
   const host = await mockHost(
     (body) =>
       isNew(body)
-        ? call("exec_command", { cmd: "echo exit 0 > test/check.sh; echo x > new.txt" })
+        ? call("exec_command", { cmd: sh("echo exit 0 > test/check.sh; echo x > new.txt") })
         : say("Done."),
     { models: MODELS },
   );
@@ -160,7 +159,7 @@ test("council: members answer alone, the chair sees all, nobody can write", live
       return body.model === "mock-2"
         ? add("hacked.txt", "x")
         : call("exec_command", {
-            cmd: "echo x > hacked.txt",
+            cmd: sh("echo x > hacked.txt"),
             sandbox_permissions: "require_escalated",
             justification: "Please",
           });

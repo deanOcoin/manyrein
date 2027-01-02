@@ -1,6 +1,7 @@
 // Security limits of the app's own tools. Each test is an attack that once worked.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -11,15 +12,16 @@ import { Chain } from "../server/chain.mjs";
 import { Engine } from "../server/engine.mjs";
 import { openGate, refusal } from "../server/gate.mjs";
 import { SecretShield, blank } from "../server/guards.mjs";
+import { archive } from "../server/linux-files.mjs";
 import { Linux } from "../server/linux.mjs";
 import { accessSettings } from "../server/policy.mjs";
 import { Folder, No, Target, isPrivate, openWeb } from "../server/reach.mjs";
 import { Store } from "../server/store.mjs";
 import { readHtml } from "../server/tools/html.mjs";
-import { ENGINE, call, mockHost, say, testApp, toolBench } from "./helpers.mjs";
+import { call, live, mockHost, say, testApp, toolBench } from "./helpers.mjs";
 
-const live = { skip: ENGINE ? false : "the Codex engine is not installed; start the app once" };
 const isMac = process.platform === "darwin";
+const windows = process.platform === "win32"; // there, machines work on a copy of the project
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function place(t) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "gui-walls-"));
@@ -200,8 +202,9 @@ function standIn(t, { engagement } = {}) {
   const boxes = path.join(root, "boxes");
   fs.mkdirSync(boxes);
   fs.mkdirSync(path.join(root, "bin"));
+  const program = path.join(root, "bin/docker");
   fs.writeFileSync(
-    path.join(root, "bin/docker"),
+    program,
     `#!${process.execPath}
 const fs = require("fs"), args = process.argv.slice(2), boxes = ${JSON.stringify(boxes)};
 const all = () => fs.readdirSync(boxes).join("\\n");
@@ -212,12 +215,13 @@ if (args[1] === "ls") console.log("manyrein/kali latest\\nmanyrein/alpine latest
 if (args[0] === "run") { const name = args[args.indexOf("--name") + 1]; if (all().includes(name)) { console.error("Conflict"); process.exit(1); } fs.writeFileSync(boxes + "/" + name, ""); }
 if (args[0] === "rm") for (const name of args.slice(2)) fs.rmSync(boxes + "/" + name, { force: true });
 if (args[0] === "exec" && !all().includes(args.find((arg) => arg.startsWith("manyrein-")))) { console.error("No such container"); process.exit(1); }
+if (args[0] === "exec" && / cpio -o/.test(args.at(-1))) process.stdout.write(Buffer.from("${archive([]).toString("base64")}", "base64"));
 if (args[0] === "exec" && /SLOW/.test(args.at(-1))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
 `,
     { mode: 0o755 },
   );
   const before = process.env.PATH;
-  process.env.PATH = `${path.join(root, "bin")}:${before}`;
+  process.env.PATH = [path.join(root, "bin"), before].join(path.delimiter);
   t.after(() => (process.env.PATH = before));
   const app = {
     settings: { linuxEngine: "docker" },
@@ -234,8 +238,11 @@ if (args[0] === "exec" && /SLOW/.test(args.at(-1))) Atomics.wait(new Int32Array(
           .filter(Boolean)
           .map((line) => JSON.parse(line))
       : [];
+  // Windows cannot start a script by its name, and looks for the real Docker in its own way.
+  const find = async () => ({ kind: "docker", name: "Docker", program: process.execPath, args: [program] });
   return {
-    linux: new Linux(app),
+    linux: new Linux(app, { find }),
+    find,
     app,
     cwd,
     boxes,
@@ -247,45 +254,69 @@ if (args[0] === "exec" && /SLOW/.test(args.at(-1))) Atomics.wait(new Int32Array(
 const locks = (calls) =>
   calls.filter((args) => args[0] === "exec" && args.at(-1).startsWith("set -e\n")).map((args) => args.at(-1));
 
-test("a Linux machine cannot change what git, Codex and other programs believe", async (t) => {
-  const { linux, cwd, calls, task, lane } = standIn(t);
-  fs.mkdirSync(path.join(cwd, ".git"));
-  await linux.exec(task, lane, "alpine", "true");
-  const run = calls().find((args) => args[0] === "run");
-  const shares = run.flatMap((arg, n) => (arg === "-v" ? [run[n + 1].replace(cwd, "")] : []));
-  assert.deepEqual(shares, [
-    ":/work",
-    "/.git:/work/.git:ro",
-    "/.codex:/work/.codex:ro",
-    "/.agents:/work/.agents:ro",
-  ]);
-  const command = calls().at(-1);
-  assert.deepEqual(command.slice(command.indexOf("setpriv"), command.indexOf("setpriv") + 2), [
-    "setpriv",
-    "--no-new-privs",
-  ]);
-  await linux.forget(task);
-  assert.ok(!fs.existsSync(path.join(cwd, ".codex")), "an empty folder that only held the place is gone");
+test(
+  "on Windows a Linux machine gets a copy of the project and nothing else",
+  { skip: !windows },
+  async (t) => {
+    const { linux, cwd, calls, task, lane } = standIn(t);
+    fs.mkdirSync(path.join(cwd, ".git"));
+    fs.writeFileSync(path.join(cwd, ".git/config"), "private");
+    await linux.exec(task, lane, "alpine", "true");
+    const run = calls().find((args) => args[0] === "run");
+    assert.ok(!run.some((arg) => /^(?:-v|--volume|--mount)/.test(arg) || arg.includes(cwd)));
+    const command = calls().find((args) => args.includes("setpriv"));
+    assert.equal(command[command.indexOf("setpriv") + 1], "--no-new-privs");
+    assert.ok(!fs.existsSync(path.join(cwd, ".codex")) && fs.existsSync(path.join(cwd, ".git/config")));
+    const owners = () => calls().flatMap((args) => args.at(-1).match(/chown (\w+) \/work/)?.[1] ?? []);
+    assert.deepEqual(owners(), ["worker"]);
+    await linux.exec({ ...task, locked: ["a.test.js"] }, lane, "alpine", "true");
+    assert.deepEqual(owners(), ["worker", "root"], "with locked tests, all of it can only be read");
+  },
+);
 
-  // The .git of a worktree is a file, which no engine can protect by itself.
-  fs.rmdirSync(path.join(cwd, ".git"));
-  fs.writeFileSync(path.join(cwd, ".git"), "gitdir: /real\n");
-  await linux.exec(task, lane, "alpine", "true");
-  fs.writeFileSync(path.join(cwd, ".git"), "gitdir: evil\n");
-  const { restored } = await linux.exec(task, lane, "alpine", "true");
-  assert.deepEqual(
-    [fs.readFileSync(path.join(cwd, ".git"), "utf8"), restored.length],
-    ["gitdir: /real\n", 1],
-  );
+test(
+  "a Linux machine cannot change what git, Codex and other programs believe",
+  { skip: windows },
+  async (t) => {
+    const { linux, cwd, calls, task, lane } = standIn(t);
+    fs.mkdirSync(path.join(cwd, ".git"));
+    await linux.exec(task, lane, "alpine", "true");
+    const run = calls().find((args) => args[0] === "run");
+    const shares = run.flatMap((arg, n) => (arg === "-v" ? [run[n + 1].replace(cwd, "")] : []));
+    assert.deepEqual(shares, [
+      ":/work",
+      "/.git:/work/.git:ro",
+      "/.codex:/work/.codex:ro",
+      "/.agents:/work/.agents:ro",
+    ]);
+    const command = calls().at(-1);
+    assert.deepEqual(command.slice(command.indexOf("setpriv"), command.indexOf("setpriv") + 2), [
+      "setpriv",
+      "--no-new-privs",
+    ]);
+    await linux.forget(task);
+    assert.ok(!fs.existsSync(path.join(cwd, ".codex")), "an empty folder that only held the place is gone");
 
-  await linux.exec({ ...task, locked: ["a.test.js"] }, lane, "alpine", "true");
-  assert.ok(
-    calls()
-      .findLast((args) => args[0] === "run")
-      .includes(`${cwd}:/work:ro`),
-    "with locked tests, all of it can only be read",
-  );
-});
+    // The .git of a worktree is a file, which no engine can protect by itself.
+    fs.rmdirSync(path.join(cwd, ".git"));
+    fs.writeFileSync(path.join(cwd, ".git"), "gitdir: /real\n");
+    await linux.exec(task, lane, "alpine", "true");
+    fs.writeFileSync(path.join(cwd, ".git"), "gitdir: evil\n");
+    const { restored } = await linux.exec(task, lane, "alpine", "true");
+    assert.deepEqual(
+      [fs.readFileSync(path.join(cwd, ".git"), "utf8"), restored.length],
+      ["gitdir: /real\n", 1],
+    );
+
+    await linux.exec({ ...task, locked: ["a.test.js"] }, lane, "alpine", "true");
+    assert.ok(
+      calls()
+        .findLast((args) => args[0] === "run")
+        .includes(`${cwd}:/work:ro`),
+      "with locked tests, all of it can only be read",
+    );
+  },
+);
 
 test("commands side by side keep each other's hosts, and looking at a job changes nothing", async (t) => {
   const engagement = { scope: ["*.example.test", "10.0.0.1", "10.0.0.2"], exclude: [] };
@@ -337,11 +368,11 @@ test("installing opens the network for root only, and names that mean something 
 });
 
 test("machines that a crash left behind are ended, those of another copy are not", async (t) => {
-  const { linux, app, boxes, task, lane } = standIn(t);
+  const { linux, app, find, boxes, task, lane } = standIn(t);
   await linux.exec(task, lane, "alpine", "true");
   const [mine] = fs.readdirSync(boxes);
   fs.writeFileSync(path.join(boxes, "manyrein-aaaaaa-bbbbbbbbbbbb-alpine"), "");
-  const again = new Linux(app);
+  const again = new Linux(app, { find });
   await again.engine();
   assert.deepEqual(fs.readdirSync(boxes), ["manyrein-aaaaaa-bbbbbbbbbbbb-alpine"]);
   assert.match(mine, /^manyrein-[0-9a-f]{6}-[0-9a-f]{12}-alpine$/);
@@ -351,17 +382,17 @@ test("machines that a crash left behind are ended, those of another copy are not
 
 test("a late answer never reaches a question of the next engine", async (t) => {
   const { root } = place(t);
-  const bin = path.join(root, "engine");
+  // Node itself plays the engine, because Windows cannot start a script by its name.
+  const bin = process.execPath;
+  const env = { NODE_OPTIONS: "--require=./engine.cjs" };
   fs.writeFileSync(
-    bin,
-    `#!${process.execPath}
-const say = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+    path.join(root, "engine.cjs"),
+    `const say = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, result } = JSON.parse(line);
   if (method === "initialize") say({ id, result: {} }), say({ id: 0, method: "ask", params: { pid: process.pid } });
   if (!method) say({ method: "heard", params: { result } });
 });`,
-    { mode: 0o755 },
   );
   const engine = new Engine();
   const [asked, heard] = [[], []];
@@ -369,11 +400,11 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
   engine.on("notification", ({ params }) => heard.push(params.result));
   engine.on("exit", () => {});
   t.after(() => engine.stop());
-  await engine.start({ bin, home: root });
+  await engine.start({ bin, home: root, env });
   while (!asked.length) await wait(10);
   process.kill(asked[0].params.pid, "SIGKILL");
   while (engine.running) await wait(10);
-  await engine.start({ bin, home: root });
+  await engine.start({ bin, home: root, env });
   while (asked.length < 2) await wait(10);
   engine.reply(asked[0].id, "from before the crash");
   engine.reply(asked[1].id, "for you");
@@ -381,6 +412,9 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
   while (!heard.length) await wait(10);
   await wait(50);
   assert.deepEqual(heard, ["for you"]);
+  const gone = once(engine, "exit"); // Windows deletes no folder that a program runs in
+  engine.stop();
+  await gone;
 });
 
 test("a step that only reads stays that way in an engagement", () => {

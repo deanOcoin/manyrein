@@ -3,7 +3,10 @@
 export const WORDS = {
   // Frame
   getGit: ["Get Git for Windows", "Opens the download page. Manyrein uses git to remember how your files looked before each request."],
-  setupSandbox: ["Set up the Windows sandbox", "Windows asks for permission once. If you cancel, you can come back here and try again."],
+  setupSandbox: [
+    "Set up the Windows sandbox",
+    "Windows asks for permission once. The sandbox keeps commands inside your project and decides what they reach on the network. If you cancel, you can come back here and try again.",
+  ],
   newTask: [
     "New task",
     "Start fresh work in any folder. Each task keeps its own conversation, models, limits and costs.",
@@ -20,9 +23,9 @@ export const WORDS = {
     "Security work",
     "Engagements with an enforced scope, findings, the evidence log and reports.",
   ],
-  navReports: [
-    "Security work",
-    "Keep your own findings together by project, look up a CWE number, score the severity and save a report. This works offline.",
+  localFindings: [
+    "Your own findings",
+    "What you found yourself, together by project. Look up a CWE number, score the severity and save a report. No model sees it.",
   ],
   newLocalFinding: [
     "New finding",
@@ -799,6 +802,10 @@ export const WORDS = {
   linux: [
     "Linux machines",
     "Small systems that run inside this app. Commands in them see the project folder and nothing else of your computer, and in security work they reach only the scope.",
+  ],
+  linuxSlow: [
+    "Faster Linux",
+    "With this part of Windows, a machine starts in about a second. Without it, every step takes many times as long. Windows asks for an administrator to turn it on.",
   ],
   linuxEngine: [
     "Set up Linux",

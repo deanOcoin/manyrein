@@ -39,17 +39,7 @@ const say = (text) => console.log(text);
 function stage() {
   fs.rmSync(STAGE, { recursive: true, force: true });
   const copy = (from, to = from) =>
-    fs.cpSync(path.join(REPO, from), path.join(STAGE, to), {
-      recursive: true,
-      filter(file) {
-        if (values.platform !== "win32") return true;
-        if (file === path.join(REPO, "server/linux.mjs")) return false;
-        if (path.dirname(file) !== path.join(REPO, "server/tools")) return true;
-        return !/^(?:more|codesec|programs|decode|recon|webapp|intel|guides|report)[.-]/.test(
-          path.basename(file),
-        );
-      },
-    });
+    fs.cpSync(path.join(REPO, from), path.join(STAGE, to), { recursive: true });
   for (const name of ["server", "web", "engine.json", "LICENSE", "NOTICE"])
     if (fs.existsSync(path.join(REPO, name))) copy(name);
   for (const name of fs.readdirSync(HERE))
@@ -299,6 +289,8 @@ const [built] = await packager({
   prune: false, // the staging folder has no dependencies to remove
   ignore: () => false, // the default drops all lockfiles, and the practice project has one
   asar: false, // helpers of the app run in a sandbox and must be able to read these files
+  // A folder that is moved out of the temporary one keeps the permissions it had there.
+  ...(values.platform === "win32" && { tmpdir: false }),
   icon: picture,
   appBundleId: ID,
   appCategoryType: PLIST.LSApplicationCategoryType,
@@ -333,8 +325,10 @@ if (values.platform !== "darwin") {
   say(`Ready: ${built}`);
   if (values.platform === "win32" && values.zip) {
     const file = path.join(OUT, `${NAME}-${version}-windows-${values.arch}.zip`);
-    // Windows comes with bsdtar, which chooses the format from the extension.
-    await run("tar", ["-a", "-cf", file, "-C", OUT, path.basename(built)]);
+    // Windows comes with bsdtar, which chooses the format from the extension. Git has another tar.
+    const tar = process.platform === "win32" ? path.join(process.env.SystemRoot, "System32/tar.exe") : "tar";
+    fs.rmSync(file, { force: true });
+    await run(tar, ["-a", "-cf", file, "-C", OUT, path.basename(built)]);
     say(`To share: ${file}`);
     say(`SHA-256: ${createHash("sha256").update(fs.readFileSync(file)).digest("hex")}`);
   }

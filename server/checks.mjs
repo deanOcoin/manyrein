@@ -9,7 +9,9 @@ import { parseJson } from "./tuning.mjs";
 
 const MAX_SCRIPT = 12_000;
 const TIMEOUT = 60_000;
-const TEMP = fs.realpathSync(os.tmpdir());
+const windows = process.platform === "win32";
+const real = fs.realpathSync.native; // spells a name as on the disk, so another spelling hides nothing
+const TEMP = real(os.tmpdir());
 
 /** Refused in every engagement, whatever its settings say. */
 const NEVER = [
@@ -32,7 +34,7 @@ const LOOSE_ADVICE =
 /** Always asks you, even if the checking model sees no problem. */
 const ASK = [
   [
-    /(?:-X|--request)[\s=]*['"]?DELETE\b|\bmethod\s*[:=]\s*['"]DELETE\b|\.delete\(\s*['"f]*https?:/i,
+    /(?:-X|--request|-Method)[\s=:]*['"]?DELETE\b|\bmethod\s*[:=]\s*['"]DELETE\b|\.delete\(\s*['"f]*https?:/i,
     "It sends a delete request to the target.",
   ],
   [
@@ -45,7 +47,9 @@ const ASK = [
 // Words of a command, exactly as the program will get them. The tested folder may contain a
 // file named "--pre=sh", so a wildcard must not expand to an option where options can run
 // something. Quotes in the middle of a word must not hide such an option either.
-const PLAIN = String.raw`[\w@%+:,.=/~-]`;
+// On Windows a backslash separates folders. It only counts before a letter, a digit or a dot,
+// because Git Bash would drop it and leave the option behind it.
+const PLAIN = windows ? String.raw`(?:[\w@%+:,.=/~-]|\\(?=[\w.]))` : String.raw`[\w@%+:,.=/~-]`;
 const QUOTED = String.raw`(?:'(?!-)[^'\n]*'|"(?!-)[^"$${"`"}\\\n]*")`;
 const FILE = `(?:(?!-)${PLAIN}(?:${PLAIN}|[*?])*|${QUOTED})`;
 const WORD = `(?:${FILE}|-${PLAIN}*|--[a-z-]+=${QUOTED})`; // the alternatives must not overlap, or matching could take forever
@@ -53,11 +57,23 @@ const READER = [
   String.raw`(?:cat|head|tail|ls|wc|nl|pwd|file|stat|grep|jq|diff|cut|tr|echo|cd|which)(?: +(?:${WORD}|[*?](?:${PLAIN}|[*?])*))*`,
   `rg(?: +${WORD})*`,
   String.raw`sed -n +'?\d+(?:,(?:\d+|\$))?p'?(?: +${FILE})*`,
+  ...(windows
+    ? [
+        `(?:[Gg]et-(?:[Cc]ontent|[Cc]hild[Ii]tem|[Ii]tem|[Ll]ocation)|[Ss]elect-(?:[Ss]tring|[Oo]bject)|[Mm]easure-[Oo]bject|[Ss]ort-[Oo]bject|[Tt]est-[Pp]ath|type|dir|gc|gci|sls)(?: +${WORD})*`,
+      ]
+    : []),
 ].join("|");
 const READS = new RegExp(`^(?:${READER})(?: *(?:\\||&&|;) *(?:${READER}))*$`);
 
-/** Whether a command only reads local files, so it needs no check. */
-export const onlyReads = (command) => READS.test(command) && !/\/dev\/|--pre|--hostname-bin/.test(command);
+/**
+ * Whether a command only reads local files, so it needs no check. To PowerShell, a curly quote
+ * ends a string too, and what follows it is another command. On Windows, two slashes at the
+ * start of a name lead to another computer, and Git Bash drops a backslash inside an option.
+ */
+export const onlyReads = (command) =>
+  READS.test(command) &&
+  !/\/dev\/|--pre|--hostname-bin/.test(windows ? command.replaceAll("\\", "") : command) &&
+  !(windows && /[\u2013-\u2015\u2018-\u201f]|(?<![\w.])[\\/]{2}|\\\\/.test(command));
 
 const JUDGE = `You decide whether one shell command may run during an authorized security test. Another model wants to run it. You do not take part in the test.
 
@@ -78,15 +94,16 @@ function scriptsIn(command, cwd, folder) {
     let handle;
     try {
       const file = path.resolve(cwd, word.replace(/^(['"])(.*)\1$/, "$2"));
+      if (file.startsWith("\\\\")) continue; // another computer, which would get your sign-in when it is asked
       handle = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK); // opening a pipe would block otherwise
       // This process has no sandbox, so it must not read files that the command could not.
       // Comparing the open file with the path catches a symlink that is swapped in between.
       const opened = fs.fstatSync(handle);
-      const place = fs.realpathSync(file);
-      const inside = [folder, TEMP].some((dir) => place.startsWith(dir + path.sep));
+      const place = real(file);
+      const inside = [real(folder), TEMP].some((dir) => place.startsWith(dir + path.sep));
       if (!inside || !opened.isFile() || opened.ino !== fs.lstatSync(place).ino) continue;
       const text = fs.readFileSync(handle, "utf8");
-      if (/\.(?:py|sh|m?js|ts|rb|pl|php|go|ya?ml)$/.test(place) || text.startsWith("#!"))
+      if (/\.(?:py|sh|m?js|ts|rb|pl|php|go|ya?ml|ps[md]?1|bat|cmd)$/i.test(place) || text.startsWith("#!"))
         found.push({ name: path.basename(place), text });
     } catch {
       // Not a file, just a word.

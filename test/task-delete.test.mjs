@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import { liveApp as live, mockHost, say, testApp, until } from "./helpers.mjs";
+import { live, mockHost, say, testApp, until } from "./helpers.mjs";
 
 test("delete is durable, scoped to one task, and independent of archive", live, async (t) => {
   const host = await mockHost(() => say("All done."));

@@ -1,17 +1,22 @@
 // Tools for programs that need Linux, in a machine inside the app. See server/linux.mjs.
-import { MACHINES } from "../machines.mjs";
+import { MACHINES } from "../linux.mjs";
 import { No, breather } from "../reach.mjs";
 
-const windows = process.platform === "win32";
+// A folder of Windows cannot be shared with a machine, so it gets a copy.
+const COPY =
+  process.platform === "win32"
+    ? " It is a copy without .git, node_modules and links; what a command changes comes back when it ends."
+    : "";
+
 const reach = "linux";
 const machine = {
   type: "string",
   enum: MACHINES.map(({ id }) => id),
-  description: windows ? "alpine by default" : "kali by default in security work, otherwise ubuntu",
+  description: "kali by default in security work, otherwise ubuntu",
 };
 const LONGEST = 16_000;
 
-const usual = ({ engagement }) => (windows ? "alpine" : engagement ? "kali" : "ubuntu");
+const usual = ({ engagement }) => (engagement ? "kali" : "ubuntu");
 const chosen = (context, id) => {
   if (id && !MACHINES.some((entry) => entry.id === id))
     throw new No(`There is no machine "${id}". There are: ${MACHINES.map((entry) => entry.id).join(", ")}.`);
@@ -30,25 +35,21 @@ export default {
   id: "linux",
   name: "Linux machines",
   icon: "box",
-  about: windows
-    ? "Run Linux programs in a machine of their own. Each task gets a copy of the project."
-    : "Kali and other Linux systems inside the app, with their tools. A model gets its own copy with only the project folder in it, and in security work it reaches only the scope.",
+  about:
+    "Kali and other Linux systems inside the app, with their tools. A model gets its own copy with only the project folder in it, and in security work it reaches only the scope.",
   when: ({ engagement }) => (engagement ? "always" : "needed"),
   tools: [
     {
       id: "linux_run",
       name: "Run in Linux",
-      about: windows
-        ? "Runs a command in Linux. The first time, you are asked whether it may be set up."
-        : "Runs a command in Kali, Ubuntu or another Linux. The first time, you are asked whether it may be set up.",
-      description: windows
-        ? "Run a shell command in a Linux machine. The project is at /work. Alpine runs offline. Use linux_install to add programs. With background: true it returns a job for linux_job."
-        : "Run a shell command in an isolated Linux machine; the project folder is at /work. Kali has nmap, sqlmap, ffuf, nuclei, nikto, gobuster, sslscan, testssl, gitleaks and more, with word lists in /usr/share/dirb/wordlists; Ubuntu has compilers and languages. In an engagement only in-scope hosts that the command names are reachable, name lookups are off (use nmap -n -sT -Pn), and 127.0.0.1 is the machine itself, except for ports that the command names, such as 127.0.0.1:3000: if 127.0.0.1 is in scope, they lead to the user's computer. With background: true it returns a job for linux_job.",
+      about:
+        "Runs a command in Kali, Ubuntu or another Linux. The first time, you are asked whether it may be set up.",
+      description: `Run a shell command in an isolated Linux machine; the project folder is at /work.${COPY} Kali has nmap, sqlmap, ffuf, nuclei, nikto, gobuster, sslscan, testssl, gitleaks and more, with word lists in /usr/share/dirb/wordlists; Ubuntu has compilers and languages. In an engagement only in-scope hosts that the command names are reachable, name lookups are off (use nmap -n -sT -Pn), and 127.0.0.1 is the machine itself, except for ports that the command names, such as 127.0.0.1:3000: if 127.0.0.1 is in scope, they lead to the user's computer. With background: true it returns a job for linux_job.`,
       input: {
         command: { type: "string" },
         machine,
         seconds: { type: "integer", description: "Time limit, 120 by default, at most 1800" },
-        background: { type: "boolean", description: "For commands that take a long time" },
+        background: { type: "boolean", description: "For scans and servers that take long" },
       },
       required: ["command"],
       reach,
@@ -105,7 +106,7 @@ export default {
       id: "linux_install",
       name: "Install in Linux",
       about:
-        "Adds programs to the task's Linux machine from its official packages. Leaves your computer's own programs alone.",
+        "Adds programs to the task's Linux machine from its official packages. Your computer is not changed.",
       description:
         "Install packages of the distribution in the task's Linux machine (apt, apk or dnf names). Do this instead of apt in linux_run, which has no rights for it.",
       input: { packages: { type: "array", items: { type: "string" } }, machine },
@@ -135,7 +136,7 @@ export default {
       reach,
       rare: true,
       sample: {},
-      expect: windows ? /alpine/ : /kali/,
+      expect: /kali/,
       async run(_args, { app }) {
         const { engine, machines } = await app.linux.status();
         return `${engine ? `Engine: ${engine.name}${engine.problem ? ` (${engine.problem})` : ""}` : "No engine is set up yet. linux_run asks the user for it."}\n${machines.map(({ id, name, ready, about, sets }) => `- ${id}: ${name}, ${ready ? "ready" : "not set up"}. ${about}${sets.length ? ` ${sets.map((set) => `${set.name}${set.start ? "" : " (can be added)"}: ${set.packages}`).join("; ")}` : ""}`).join("\n")}`;

@@ -1,9 +1,9 @@
-// A tester's own findings. No task or model is involved.
+// A tester's own findings, on a tab of the security page. No task or model is involved.
 import { fileName, saveFile } from "./native.mjs";
 import { api, attempt, state, toast } from "./store.mjs";
 import { Dialog, Icon, html, tip, useEffect, useState } from "./ui.mjs";
 
-export function LocalReportsPage() {
+export function LocalReports() {
   const [entries, show] = useState();
   const [error, fail] = useState("");
   const [chosen, choose] = useState();
@@ -38,13 +38,8 @@ export function LocalReportsPage() {
     }
   };
   return html`
-    <div class="page">
-      <div class="page-body">
-        <header>
-          <h1>Security work</h1>
-          <p>Keep a record of what you found and what you fixed. Your notes stay on this computer.
-            Manyrein looks up the weakness and works out the score offline.</p>
-        </header>
+        <p class="muted">Keep a record of what you found and what you fixed. Your notes stay on this computer.
+          Manyrein looks up the weakness and works out the score offline.</p>
         ${error ? html`<p class="notice bad" role="alert">${error}</p>` : !entries ? "Loading…" : html`
           <div class="row wrap">
             ${projects.map((name) => html`
@@ -86,8 +81,6 @@ export function LocalReportsPage() {
         `}
         ${editing && html`<${FindingForm} entry=${editing} projects=${projects}
           close=${(saved) => { edit(); if (saved) select(saved.project); }} />`}
-      </div>
-    </div>
   `;
 }
 

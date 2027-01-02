@@ -714,6 +714,8 @@ export async function fuzz(ctx, { request, values, name, left }) {
   const groups = [];
   const times = [];
   const requests = values.map((value) => [value, fill(request, value)]).filter(([, filled]) => filled);
+  const order = new Map(requests.map(([value], n) => [value, n])); // answers arrive in any order
+  const inOrder = (a, b) => order.get(a) - order.get(b);
   await run.each(requests, async ([value, filled]) => {
     const answer = await trySend(ctx, "fuzz_request", filled, {
       max: 200_000,
@@ -733,11 +735,14 @@ export async function fuzz(ctx, { request, values, name, left }) {
           of: value,
         }),
       );
+    else if (group.example && inOrder(value, group.of) < 0)
+      Object.assign(group, { example: answer, of: value });
     group.values.push(value);
     times.push([answer.ms, value]);
     return answer;
   });
-  groups.sort((a, b) => b.values.length - a.values.length);
+  for (const group of groups) group.values.sort(inOrder);
+  groups.sort((a, b) => b.values.length - a.values.length || inOrder(a.values[0], b.values[0]));
   for (const { example } of groups)
     if (example && !example.error) example.n = record(ctx, "fuzz_request", example);
 

@@ -9,6 +9,8 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization.Json;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -16,6 +18,10 @@ using System.Web.Script.Serialization;
 using System.Windows.Automation;
 using System.Windows.Forms;
 using Microsoft.Win32;
+
+[assembly: System.Reflection.AssemblyTitle("Manyrein driver")]
+[assembly: System.Reflection.AssemblyProduct("Manyrein")]
+[assembly: System.Reflection.AssemblyCompany("Manyrein")]
 
 public class ProgramInfo {
     public string name, id, window;
@@ -63,10 +69,10 @@ class Driver {
     [DllImport("user32", CharSet=CharSet.Unicode)]
     static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder name, int length, out int needed);
     [DllImport("shcore")] static extern int SetProcessDpiAwareness(int awareness);
-    [DllImport("kernel32")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
-    [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32")] internal static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32")] internal static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32", CharSet=CharSet.Unicode)]
-    static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder path, ref int length);
+    internal static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder path, ref int length);
 
     struct Bounds { public int left, top, right, bottom; }
 
@@ -603,7 +609,12 @@ class Driver {
         }
     }
 
-    static void Main() {
+    static int Main(string[] args) {
+        if (args.Length > 3 && args[0] == "guard") return Guard.Run(args[1], int.Parse(args[2]), args[3]);
+        return args.Length > 0 && args[0] == "programs" ? Processes.List() : Serve();
+    }
+
+    static int Serve() {
         try { SetProcessDpiAwareness(2); } catch { SetProcessDPIAware(); }
         var reader = new DataContractJsonSerializer(typeof(Request));
         var json = new JavaScriptSerializer { MaxJsonLength = 16000000 };
@@ -625,5 +636,175 @@ class Driver {
                 }
             }
         }
+        return 0;
+    }
+}
+
+// All running programs with their number, name, file and start. Windows' own tools make this list
+// again for every program they are asked about, which can add up to minutes.
+static class Processes {
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    struct Entry {
+        public uint Size, Usage;
+        public int Id;
+        public IntPtr Heap;
+        public uint Module, Threads;
+        public int Parent, Priority;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string Name;
+    }
+    [DllImport("kernel32")] static extern IntPtr CreateToolhelp32Snapshot(uint what, uint id);
+    [DllImport("kernel32", CharSet=CharSet.Unicode)]
+    static extern bool Process32FirstW(IntPtr snapshot, ref Entry entry);
+    [DllImport("kernel32", CharSet=CharSet.Unicode)]
+    static extern bool Process32NextW(IntPtr snapshot, ref Entry entry);
+    [DllImport("kernel32")]
+    static extern bool GetProcessTimes(IntPtr process, out long start, out long end, out long kernel, out long user);
+
+    public static int List() {
+        var list = new List<object>();
+        var snapshot = CreateToolhelp32Snapshot(2, 0);
+        var entry = new Entry { Size = (uint)Marshal.SizeOf(typeof(Entry)) };
+        for (bool more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry)) {
+            string file = null, since = null;
+            var process = Driver.OpenProcess(0x1000, false, entry.Id);
+            if (process != IntPtr.Zero) {
+                var path = new StringBuilder(32768);
+                var length = path.Capacity;
+                long start, unused;
+                if (Driver.QueryFullProcessImageName(process, 0, path, ref length)) file = path.ToString();
+                if (GetProcessTimes(process, out start, out unused, out unused, out unused) && start > 0)
+                    since = DateTime.FromFileTime(start).ToString("yyyy-MM-dd HH:mm");
+                Driver.CloseHandle(process);
+            }
+            list.Add(new { id = entry.Id, name = entry.Name, file, since });
+        }
+        Driver.CloseHandle(snapshot);
+        using (var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)))
+            output.Write(new JavaScriptSerializer { MaxJsonLength = 16000000 }.Serialize(list));
+        return 0;
+    }
+}
+
+// Runs one command of the app in the engine's sandbox, where the engine can neither end it nor
+// keep its time limit if something that the command started hangs. Everything it starts belongs
+// to one job, and Windows ends that job when this program leaves. It leaves as soon as the app
+// no longer holds the file `held`, which also happens when the app crashes.
+// It also lets the engine look at every program in the job. Git Bash closes what it starts for
+// other accounts. Then the engine's proxy cannot see who is calling, and hangs up.
+static class Guard {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Limits {
+        public long ProcessTime, JobTime;
+        public uint Flags;
+        public UIntPtr SmallestSet, LargestSet;
+        public uint Processes;
+        public UIntPtr Affinity;
+        public uint Priority, Scheduling;
+        public ulong Reads, Writes, Others, ReadBytes, WriteBytes, OtherBytes;
+        public UIntPtr ProcessMemory, JobMemory, MostProcessMemory, MostJobMemory;
+    }
+    [DllImport("kernel32", CharSet=CharSet.Unicode)]
+    static extern IntPtr CreateJobObject(IntPtr security, string name);
+    [StructLayout(LayoutKind.Sequential)]
+    struct News { public IntPtr Key, Port; }
+    [DllImport("kernel32")]
+    static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits limits, int size);
+    [DllImport("kernel32")]
+    static extern bool SetInformationJobObject(IntPtr job, int kind, ref News news, int size);
+    [DllImport("kernel32")]
+    static extern IntPtr CreateIoCompletionPort(IntPtr file, IntPtr port, IntPtr key, uint threads);
+    [DllImport("kernel32")]
+    static extern bool GetQueuedCompletionStatus(IntPtr port, out uint what, out IntPtr key, out IntPtr id, uint wait);
+    [DllImport("advapi32")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32")]
+    static extern bool GetKernelObjectSecurity(IntPtr handle, int what, byte[] found, int size, out int needed);
+    [DllImport("advapi32")] static extern bool SetKernelObjectSecurity(IntPtr handle, int what, byte[] wanted);
+    [DllImport("kernel32")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32")] static extern IntPtr GetCurrentProcess();
+
+    /// The command line behind the first words, exactly as it was written.
+    static string After(int words) {
+        string line = Environment.CommandLine;
+        bool quoted = false;
+        int at = 0;
+        for (; words > 0 && at < line.Length; at++) {
+            if (line[at] == '"') quoted = !quoted;
+            else if (line[at] == ' ' && !quoted && line[at - 1] != ' ') words--;
+        }
+        return line.Substring(at);
+    }
+
+    static bool IsHeld(string file) {
+        try {
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None)) return false;
+        } catch (FileNotFoundException) {
+            return false;
+        } catch (IOException) {
+            return true; // somebody has it open
+        } catch (UnauthorizedAccessException) {
+            return true; // then only the time limit ends the command
+        }
+    }
+
+    /// Lets everybody with an account do one thing with a process or its token, apart from who may already.
+    static void Allow(IntPtr handle, int right) {
+        int size;
+        GetKernelObjectSecurity(handle, 4, null, 0, out size); // 4: the list of who may do what
+        var bytes = new byte[size];
+        if (!GetKernelObjectSecurity(handle, 4, bytes, size, out size)) return;
+        var rules = new RawSecurityDescriptor(bytes, 0);
+        if (rules.DiscretionaryAcl == null) return; // everybody may do everything
+        var all = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
+        rules.DiscretionaryAcl.InsertAce(
+            rules.DiscretionaryAcl.Count,
+            new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, right, all, false, null));
+        bytes = new byte[rules.BinaryLength];
+        rules.GetBinaryForm(bytes, 0);
+        SetKernelObjectSecurity(handle, 4, bytes);
+    }
+
+    /// Hears of every new program in the job, before it can open a connection.
+    static void Introduce(IntPtr port) {
+        uint what;
+        IntPtr key, id, token;
+        while (true) {
+            if (!GetQueuedCompletionStatus(port, out what, out key, out id, 0xFFFFFFFF) || what != 6) continue;
+            var process = Driver.OpenProcess(0x61000, false, (int)id); // read and change the rules, and look
+            if (process == IntPtr.Zero) continue;
+            try {
+                Allow(process, 0x1000); // PROCESS_QUERY_LIMITED_INFORMATION
+                if (!OpenProcessToken(process, 0x60000, out token)) continue;
+                Allow(token, 8); // TOKEN_QUERY
+                Driver.CloseHandle(token);
+            } catch (Exception) {
+                // Then this one has no network.
+            } finally {
+                Driver.CloseHandle(process);
+            }
+        }
+    }
+
+    public static int Run(string held, int limit, string program) {
+        var limits = new Limits { Flags = 0x2000 }; // end all when the last handle is closed
+        IntPtr job = CreateJobObject(IntPtr.Zero, null);
+        SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(limits));
+        var news = new News { Port = CreateIoCompletionPort((IntPtr)(-1), IntPtr.Zero, IntPtr.Zero, 1) };
+        SetInformationJobObject(job, 7, ref news, Marshal.SizeOf(news));
+        new Thread(() => Introduce(news.Port)) { IsBackground = true }.Start();
+        AssignProcessToJobObject(job, GetCurrentProcess());
+        var clock = Stopwatch.StartNew();
+        Process child;
+        try {
+            child = Process.Start(new ProcessStartInfo(program, After(5)) { UseShellExecute = false });
+        } catch (Exception ex) {
+            Console.Error.WriteLine(ex.Message);
+            return 127;
+        }
+        while (!child.WaitForExit(100)) {
+            if (!IsHeld(held)) return 143;
+            if (clock.ElapsedMilliseconds > limit) return 124;
+        }
+        return child.ExitCode;
     }
 }

@@ -39,13 +39,13 @@ function entries(run) {
     command("save-setup", "export", "Save setup…", keys("Mod+S"), "export"),
     command("import-setup", "import", "Import setup…", keys("Mod+Shift+O"), "open file"),
     command("explain", "help", "Explain what I click", keys("Mod+Shift+H"), "help"),
-    ...(!state.windows ? [{
+    {
       kind: "Do",
       icon: "target",
       title: "Start the practice target",
       words: "security test vulnerable",
       act: async () => (await attempt("practice", {})) && set({ page: "security", taskId: null }),
-    }] : []),
+    },
     {
       kind: "Do",
       icon: "graph",
@@ -61,10 +61,10 @@ function entries(run) {
       "flow view nodes orchestration",
     ),
     ...[
-      ["tools", "wrench", "Tools", state.windows ? "linux alpine qemu mcp" : "linux kali mcp scanners"],
+      ["tools", "wrench", "Tools", "linux kali mcp scanners"],
       ["activity", "clock", "Activity", "log audit history"],
       ["models", "layers", "Models and keys", "api key host nanogpt"],
-      ["security", "shield", "Security work", state.windows ? "findings report markdown sarif cwe cvss" : "engagement findings report"],
+      ["security", "shield", "Security work", "engagement findings report markdown sarif cwe cvss"],
       ["insights", "chart", "Spending", "cost money"],
       ["settings", "gear", "Settings", "theme notifications"],
     ].map(([page, icon, title, words]) => ({ kind: "Go to", icon, title, words, act: go(page) })),

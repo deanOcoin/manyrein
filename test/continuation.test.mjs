@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { liveApp as live, mockHost, say, call, testApp, think } from "./helpers.mjs";
+import { live, mockHost, say, call, testApp, think } from "./helpers.mjs";
 import { handoff } from "../server/continuation.mjs";
 
 const limit = (chunks, reason = "length") => [
