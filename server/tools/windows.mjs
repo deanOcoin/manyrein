@@ -221,11 +221,12 @@ async function checkSignature({ path: wanted = "." }, { folder, signal }) {
         .filter(Boolean)
         .join(", ");
       return [
-        `${places.get(file)}: ${SAYS[status] ?? status}`,
+        `${places.get(file)}: ${status ? (SAYS[status] ?? status) : "Windows could not check it"}`,
         signer &&
           `  Signer: ${signer}, checked by ${signerOf(issuer) ?? "itself"}, until ${until}${stamped ? ", with a time stamp, so it stays valid" : ""}`,
         claims && `  It calls itself: ${claims}`,
-        company &&
+        status &&
+          company &&
           /\bmicrosoft\b/i.test(company) &&
           !/\bmicrosoft\b/i.test(signer ?? "") &&
           "  It claims to come from Microsoft, and the signature does not say so. Be careful.",

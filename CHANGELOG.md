@@ -21,6 +21,8 @@
   runs itself can use the network of their task too.
 - Every version of Windows uses the same sandbox. The one that newer versions bring along cannot block
   connections to other programs on your computer.
+- PowerShell finds its own commands first. With many modules installed, every command could take ten
+  seconds or more.
 - Stop ends tests and checks at once, with everything they started. Their time limit holds too. Before, a
   hanging test could keep a task busy for good.
 - In a race, no model drops out any more because two copies were opened at the same moment.

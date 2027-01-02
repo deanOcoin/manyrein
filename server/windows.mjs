@@ -37,12 +37,38 @@ const openPortsIn = (home) => {
 };
 
 /**
+ * PowerShell looks through one folder with modules after another, even for "cat". With many
+ * modules installed that took 12 seconds for every command, so those of Windows come first. The
+ * ones of PowerShell 7 stay out, because the PowerShell that comes with Windows cannot load them.
+ */
+export function moduleEnv(env = process.env) {
+  if (!windows) return {};
+  const value = (wanted) => Object.entries(env).find(([name]) => name.toLowerCase() === wanted)?.[1];
+  const own = path.join(process.env.SystemRoot, "System32\\WindowsPowerShell\\v1.0\\Modules");
+  const yours = [process.env.OneDrive, os.homedir()]
+    .filter(Boolean)
+    .map((dir) => path.join(dir, "Documents\\WindowsPowerShell\\Modules"))
+    .filter((dir) => fs.existsSync(dir));
+  const all = [own, ...(value("psmodulepath") ?? "").split(";"), ...yours].filter(
+    (dir) => path.isAbsolute(dir) && !/[\\/]PowerShell[\\/]/i.test(dir),
+  );
+  const names = all.map((dir) => dir.toLowerCase());
+  const index = value("psmoduleanalysiscachepath"); // where PowerShell noted which module has which command
+  return {
+    PSModulePath: all.filter((dir, n) => names.indexOf(dir.toLowerCase()) === n).join(";"),
+    ...(index && { PSModuleAnalysisCachePath: index }),
+  };
+}
+
+/**
  * What every command needs in its environment: the ports, so that Windows does not ask again,
- * and a git that encrypts by itself, because Windows cannot do that in the sandbox.
+ * a git that encrypts by itself, because Windows cannot do that in the sandbox, and a PowerShell
+ * that finds its commands fast.
  */
 export const commandEnv = (home) =>
   windows
     ? {
+        ...moduleEnv(),
         [PORTS]: openPortsIn(home).join(","),
         GIT_CONFIG_COUNT: "1",
         GIT_CONFIG_KEY_0: "http.sslBackend",

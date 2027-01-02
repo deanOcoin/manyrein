@@ -386,7 +386,7 @@ function* startup({ startup: entries = [] }) {
   const here = entries.filter((one) => one.exists);
   const changed = here.filter((one) => one.signature === "HashMismatch");
   const open = here.filter((one) => one.open && one.for === "everybody");
-  const unsigned = here.filter((one) => !["Valid", "HashMismatch"].includes(one.signature));
+  const unsigned = here.filter((one) => one.signature && !["Valid", "HashMismatch"].includes(one.signature));
   const gone = entries.filter((one) => !one.exists);
   const what = ({ name, program }) => `${name} (${program})`;
   if (changed.length)

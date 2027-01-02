@@ -7,7 +7,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Engine } from "../server/engine.mjs";
+import { Engine, cleanEnv } from "../server/engine.mjs";
 import { installedEngine } from "../server/engine-binary.mjs";
 import { modelShell, shellCommand, writeConfig, writeModelList } from "../server/engine-home.mjs";
 import { gitForWindows } from "../server/git.mjs";
@@ -20,6 +20,7 @@ import {
   guarded,
   introduce,
   commandEnv,
+  moduleEnv,
   proxyPlace,
   sandboxReady,
   setupSandbox,
@@ -216,6 +217,28 @@ test("the app notes new folders for the engine, and never changes what is there"
   );
 });
 
+test("PowerShell looks through its own modules first, and never those of PowerShell 7", onlyWindows, () => {
+  const own = path.join(process.env.SystemRoot, "System32\\WindowsPowerShell\\v1.0\\Modules");
+  const others = ["C:\\Program Files\\WindowsPowerShell\\Modules", "D:\\Many modules"];
+  const newer = [
+    "C:\\Users\\me\\Documents\\PowerShell\\Modules",
+    "c:\\program files\\powershell\\7\\Modules",
+  ];
+  const env = { psmodulepath: [...newer, ...others, own.toUpperCase(), "here", ""].join(";"), OTHER: "1" };
+  const found = moduleEnv(env).PSModulePath.split(";");
+  assert.deepEqual(found.slice(0, 3), [own, ...others]);
+  assert.ok(!found.some((dir) => newer.includes(dir) || !path.isAbsolute(dir)));
+  const { PSModulePath, ...rest } = cleanEnv(env);
+  assert.deepEqual([PSModulePath.split(";"), rest], [found, { OTHER: "1" }], "the old one is gone");
+  assert.ok(commandEnv(os.tmpdir()).PSModulePath.startsWith(own), "the commands of a model get it too");
+  // Signatures are checked by a module that exists in both versions.
+  const file = path.join(process.env.SystemRoot, "System32\\whoami.exe");
+  const check = ["-NoProfile", "-Command", `(Get-AuthenticodeSignature '${file}').Status`];
+  const shell = path.join(path.dirname(own), "powershell.exe");
+  const said = execFileSync(shell, check, { env: cleanEnv({ ...process.env, ...env }), encoding: "utf8" });
+  assert.equal(said.trim(), "Valid");
+});
+
 test(
   "the sandbox gets a curl that encrypts by itself, and a new one with a new Git",
   onlyWindows,
@@ -250,7 +273,7 @@ test(
     const root = scratch(t, path.dirname(dataDir));
     const [cwd, data] = ["project", "data"].map((name) => path.join(root, name));
     fs.mkdirSync(cwd);
-    const openssl = path.resolve(gitForWindows().bash, "../../mingw64/bin/openssl.exe");
+    const openssl = path.resolve(gitForWindows().bash, "../../usr/bin/openssl.exe");
     const [key, cert] = ["key.pem", "cert.pem"].map((name) => path.join(root, name));
     const own = ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=test"];
     execFileSync(openssl, [...own, "-keyout", key, "-out", cert], { stdio: "ignore", windowsHide: true });

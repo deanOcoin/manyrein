@@ -16,7 +16,7 @@ function find(dataDir) {
   const bash = process.platform === "win32" && gitForWindows()?.bash;
   const system =
     bash &&
-    ["mingw64", "clangarm64", "mingw32"]
+    ["ucrt64", "mingw64", "clangarm64", "mingw32"] // Git 2.47 has the second one, 2.56 the first
       .map((name) => path.resolve(bash, "../..", name))
       .find((dir) => ["curl.exe", OPENSSL].every((name) => fs.existsSync(path.join(dir, "bin", name))));
   if (!system) return undefined;

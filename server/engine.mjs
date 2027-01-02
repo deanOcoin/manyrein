@@ -5,16 +5,21 @@ import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { commandEnv, sandboxReady } from "./windows.mjs";
+import { commandEnv, moduleEnv, sandboxReady } from "./windows.mjs";
 
 // Codex passes its whole environment to the commands a model runs, so remove everything that
 // looks like a secret before the engine starts.
 const SECRET_NAME =
   /KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH|DSN|_PAT$|(?:DATABASE|DB|REDIS|MONGO\w*|POSTGRES\w*)_UR[IL]$|^(ANTHROPIC|CLAUDE|OPENAI|CODEX)_/i;
+const MODULES = /^PSModulePath$/i;
 const ANSWER_LIMIT = 60_000;
 
-export const cleanEnv = (env) =>
-  Object.fromEntries(Object.entries(env).filter(([name]) => !SECRET_NAME.test(name)));
+export const cleanEnv = (env) => ({
+  ...Object.fromEntries(
+    Object.entries(env).filter(([name]) => !SECRET_NAME.test(name) && !MODULES.test(name)),
+  ),
+  ...moduleEnv(env),
+});
 
 /**
  * Emits "notification" ({method, params}), "request" ({id, method, params};
