@@ -22,9 +22,9 @@
       <a href="https://github.com/deanOcoin/manyrein/tree/main">main</a>
     </td>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip"><strong>Download Windows 1.4.0 (.zip)</strong></a><br>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.1-windows/Manyrein-1.4.1-windows-x64.zip"><strong>Download Windows 1.4.1 (.zip)</strong></a><br>
       <a href="#windows-app">Install</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows">Release notes</a> ·
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1-windows">Release notes</a> ·
       <a href="https://github.com/deanOcoin/manyrein/tree/windows">windows branch</a>
     </td>
   </tr>
@@ -51,17 +51,17 @@ Choose the ZIP for your computer, even when GitHub marks the other one **Latest*
 
 | | Mac | Windows |
 |---|---|---|
-| Current release | [1.4.1](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1) · Jan 1, 2027 | [1.4.0](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows) · Dec 30, 2026 |
+| Current release | [1.4.1](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1) · Jan 1, 2027 | [1.4.1](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1-windows) · Jan 1, 2027 |
 | Desktop build | Apple silicon · macOS 13 or later | x64 · tested on Windows 10 Home 21H2 |
-| Built-in workflows | [117 presets](docs/flows.md), including 100 editable examples | [12 presets](https://github.com/deanOcoin/manyrein/blob/windows/docs/flows.md) |
-| Model hosts | 23 built in | 21 built in |
-| Custom endpoints | Chat Completions, Responses, Messages | Chat Completions, Responses |
+| Built-in workflows | [117 presets](docs/flows.md), including 100 editable examples | [112 presets](https://github.com/deanOcoin/manyrein/blob/windows/docs/flows.md), including the same 100 examples |
+| Model hosts | 23 built in | 23 built in |
+| Custom endpoints | Chat Completions, Responses, Messages | Chat Completions, Responses, Messages |
 | Tools | [116 in 16 packs](docs/tools.md) | [77 in 13 packs](https://github.com/deanOcoin/manyrein/blob/windows/docs/tools.md) |
 | Optional Linux | [Apple container on macOS 26](docs/tools.md#linux-inside-the-app) | [Offline Alpine with QEMU](https://github.com/deanOcoin/manyrein/blob/windows/docs/tools.md#linux-inside-the-app) |
 
-Both apps have Simple and Graph views, editable workflows, Race, file diffs, Undo and desktop control.
-Windows 1.4.0 added **Plan against threats**, an offline design review you can use without a model.
-The larger workflow library, interactive reasoning scenes and the fixes below are on Mac.
+Both apps have the same Simple and Graph views, 100 editable examples and interactive reasoning
+controls. Pick a model for each step and follow the graph as it runs. Windows keeps its own sandbox,
+desktop controls and offline reports. The five presets for security testing are on Mac.
 
 ### What changed in Mac 1.4.1
 
@@ -97,15 +97,15 @@ shasum -a 256 ~/Downloads/Manyrein-1.4.1-mac-arm64.zip
 ### Windows app
 
 1. Install [Git for Windows](https://git-scm.com/downloads/win). Download
-   [Manyrein-1.4.0-windows-x64.zip](https://github.com/deanOcoin/manyrein/releases/download/v1.4.0-windows/Manyrein-1.4.0-windows-x64.zip).
+   [Manyrein-1.4.1-windows-x64.zip](https://github.com/deanOcoin/manyrein/releases/download/v1.4.1-windows/Manyrein-1.4.1-windows-x64.zip).
 2. The ZIP contains an unsigned app. Compare its SHA-256 with the
-   [Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.0-windows).
+   [Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1-windows).
 3. Choose **Extract All**, keep the folder together and open **Manyrein.exe**. The first start
    downloads and verifies the engine (about 167 MB). If prompted, choose **Set up sandbox**.
    Windows can ask for administrator approval when setting up the sandbox or changing its network rules.
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Manyrein-1.4.0-windows-x64.zip" -Algorithm SHA256
+Get-FileHash "$HOME\Downloads\Manyrein-1.4.1-windows-x64.zip" -Algorithm SHA256
 ```
 
 **Tools → Linux machines** can set up Alpine without WSL or Docker. Commands run offline in a copy
@@ -206,14 +206,14 @@ Press **0** to reset. Reduce Motion pauses the automatic camera movement.
 
 </details>
 
-### Windows 1.4.0
+### Windows 1.4.1
 
-The Windows gallery was captured on Windows 10 on December 30, 2026. The Tools page shows
-1.4.0. The completed run shows 1.3.0. [See the rest of the Windows gallery](https://github.com/deanOcoin/manyrein/tree/windows#a-look-around).
+The pictures below are from the Windows 10 build. The example project uses a local test provider.
+[More Windows screenshots](https://github.com/deanOcoin/manyrein/tree/windows#a-look-around)
 
-| Tools · Windows 1.4.0 | Graph · Windows 1.3.0 |
+| Simple · Deep selected | Graph · Research |
 |---|---|
-| ![Tools on Windows with 77 tools available](docs/images/windows/tools.jpg) | ![A completed workflow in the Windows app](docs/images/windows/run-dark.jpg) |
+| ![The Windows workflow library](docs/images/windows/home-141.jpg) | ![The steps of Research on Windows](docs/images/windows/graph-141.jpg) |
 
 ## How it works
 
