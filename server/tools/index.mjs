@@ -56,6 +56,7 @@ import recon from "./recon.mjs";
 import report from "./report.mjs";
 import web from "./web.mjs";
 import webapp from "./webapp.mjs";
+import windows from "./windows.mjs";
 import work from "./work.mjs";
 
 const PACKS = [
@@ -65,6 +66,7 @@ const PACKS = [
   web,
   browser,
   computer,
+  ...(process.platform === "win32" ? [windows] : []),
   linux,
   codesec,
   programs,
