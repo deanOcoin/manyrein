@@ -1,80 +1,71 @@
 # Tools
 
-The Windows app has 77 tools in 13 packs. Open **Tools** or press **Ctrl+Shift+T** in the desktop
-app. Click **Try it** next to a tool to see exactly what a model would get back.
+Models get 120 small, exact tools instead of having to script everything. That makes steps cheaper
+and helps smaller models most. You can run every one of them yourself on the **Tools** page. In the
+desktop app, **Ctrl+Shift+T** opens it. 116 are the same as on the Mac, and four are only for Windows.
 
-![The Tools page on Windows](images/windows/tools-141.jpg)
+![The Tools page on Windows](images/windows/tools-142.jpg)
 
-**Check all** runs the tools that have a sample and checks the answers. It skips anything that
-costs money, needs a key you have yet to add or would take over your computer. The Linux checks
-run once you have a machine ready.
+*Check all* uses the tools on a practice project and a practice website that come with the app, and
+shows which ones really work on your computer.
 
 | Pack | Tools | For example |
 |---|---|---|
-| Help and memory | 7 | ask you, ask a stronger model, notes for later tasks, find more tools |
 | Software engineering | 11 | read and search with line numbers, exact edits, tests and linters with short results, definitions, references and renames through language servers |
 | Understand code | 5 | what a project is made of, outlines, who calls whom, the addresses it answers |
+| Check code for weaknesses | 6 | weakness scan, secrets, known holes in packages, unsafe settings, tracing user input |
 | Web and pictures | 5 | web search, reading pages and repositories, describing and making pictures |
 | Browser | 11 | a real browser inside the app, read as a numbered outline instead of screenshots |
-| [Your computer](#your-computer) | 15 | use windows, menus, mouse and keyboard, save a series of steps as a shortcut |
-| [Linux machines](#linux-inside-the-app) | 4 | run a command, check on a job, install programs, see which machines are ready |
-| [Packages](#offline-checks) | 1 | list the packages in a project with their versions |
-| Encoding and checksums | 5 | convert text, recognize encodings, calculate a checksum, read a token or certificate |
-| Weaknesses and fixes | 1 | look up a weakness by name or CWE number and see how to fix it |
-| [Security know-how](#offline-checks) | 1 | get questions about the design of a system you describe |
-| Severity | 1 | calculate a CVSS 4.0 score |
+| [Your computer](#your-computer) | 15 | windows, menus, mouse and keyboard, and steps saved as a shortcut |
+| [Windows itself](#windows-itself) | 4 | weak settings and how to repair them, who uses a port, the event log, signatures |
+| [Linux machines](#linux-inside-the-app) | 4 | Kali, Ubuntu, Debian, Alpine, Fedora, Parrot and REMnux |
+| Known scanners | 2 | Semgrep, Trivy, nmap, nuclei, sqlmap, ffuf, nikto and more, with sensible options and short results |
+| Test web apps and APIs | 13 | requests with a history, crawling, probing, access checks between accounts, races, WebSockets |
+| Map a target | 8 | ports, DNS, mail protection, subdomains, encryption, old pages |
+| Known vulnerabilities | 5 | CVE and package lookups, what attackers use now |
+| Encoding and crypto | 7 | encodings, hashes, tokens, certificates, simple ciphers, weak RSA keys |
 | Look inside files | 10 | programs, archives, PDF and Office files, network captures, databases, logs |
+| Security know-how | 4 | guides, checklists, threat planning |
+| Findings | 3 | record with proof, CVSS 4.0 |
+| Help and memory | 7 | ask you, ask a stronger model, notes for later tasks, find more tools |
 
 Only a few tools are in front of a model at first, because every definition costs tokens on every
 step. It finds the others when it needs them. Each pack can be set to always, when needed or off.
 Extra tool servers over MCP work too.
 
-Every call is checked against the tool's own description first. The app corrects near misses and
-tells the model exactly what to change for the rest.
-
-## Offline checks
-
-If you are still drawing up the design, open **Security know-how** and click **Try it** next
-to **Plan against threats**. Describe what you want to build and click **Run**. Try a web shop
-first, then add a mobile app and card payments and see which questions change.
-
-![Plan against threats with a web shop as an example](images/windows/threat-model.jpg)
-
-To see what goes into a build, open **Packages** and click **Try it** next to **List all packages**.
-Enter the project folder, leave **Format** on `list` and click **Run**. The app reads the lockfiles
-without installing or running anything. Pick `cyclonedx` for a bill of materials in CycloneDX 1.6
-JSON. If the whole project is too big for one answer, put the name of one lockfile in **Path**.
-
-Under **Encoding and checksums** you can get the SHA-256 of a file or see who a certificate is
-for and when it expires. **Look into a token** reads the contents of a JSON Web Token or a Flask
-cookie. It leaves the signature unchecked.
-
-For a report you already have, put its CWE number into **Explain a weakness** or its CVSS 4.0
-vector into **Score the severity**. All nine tools in these five packs work without a model
-or an internet connection when you use **Try it**.
+Every call is checked against the tool's own description first. Near misses are corrected; for the
+rest, the model is told exactly what to change.
 
 ## Linux inside the app
 
-Under **Linux machines**, **Set up Linux** downloads [QEMU](https://www.qemu.org/download/) and
-[7-Zip](https://www.7-zip.org/download.html), checks the downloads and unpacks QEMU in the app's
-data folder. Under **Alpine Linux**, choose your programs and click **Set up**. You can start
-there directly if you want both steps in one go. You do not need WSL or Docker.
+**Set up Linux** downloads [QEMU](https://www.qemu.org/download/#windows) and a small Alpine system to
+start it with (250 MB) into the app's own folder and checks every file. It needs no administrator, no WSL
+and no Docker. Then choose a system and its programs and click **Set up**. The systems are the official
+images, the same as on the Mac. If you have Docker or a local Podman running, you can pick that instead.
 
-Alpine has no network card. The app downloads packages for it, and Alpine checks and installs
-them. The task runs as `worker` in `/work`. Files go in and changes come back when a command runs.
-That leaves out links, `node_modules`, `.git`, `.codex` and `.agents`. The copy can hold 30,000
-files and 128 MB. If you changed a file in the meantime, the Windows copy wins.
+![Linux machines on the Tools page](images/windows/linux-142.jpg)
 
-With a local Docker or Podman already running, Ubuntu, Debian and Fedora appear here too.
-**Copy shell command** gives you a fresh machine without your project. Paste the command
-into PowerShell.
+Each task gets its own machine. Its network is set from the outside, and commands run as a user who cannot
+change that: nothing by default, the public internet, or only the scope of an engagement. Without internet,
+the app pulls the network cable of the machine. If this computer is in scope, a port that a command names,
+such as `127.0.0.1:3000`, leads to your own running app, so you can point Kali's tools at what you are
+building.
+
+A machine works on a copy of the project, up to 30,000 files and 128 MB. What a command changes comes back
+when it ends, and if you changed the same file meanwhile, yours stays. Left out are `.git`, `.codex`,
+`.agents`, `node_modules`, Python environments and links.
+
+With **Windows Hypervisor Platform** a machine starts in one to two seconds. You find it under **Turn Windows
+features on or off**. Everything works without it too, only much more slowly, and the Tools page tells you.
+
+**Copy shell command** gives you a fresh machine without your project. Paste the command into PowerShell.
 
 ## Your computer
 
-A model can read windows as text, press buttons, use menus and type. By default it asks for every
-program first. Password managers and Manyrein itself are off limits. Programs like PowerShell and
-File Explorer ask every time. While you move the mouse, the model waits. In the desktop app,
-click **Stop** on the floating panel or press **Ctrl+Shift+F12** to stop it.
+A model can read windows as text, press buttons, use menus and type. It asks for every program first.
+Password managers and Manyrein itself are off limits. Programs like PowerShell and File Explorer ask
+every time. While you move the mouse, the model waits. In the desktop app, click **Stop** on the floating
+panel or press **Ctrl+Shift+F12** to stop it.
 
 Windows uses UI Automation. To save several steps as a shortcut, open **Run actions in Windows**
 on the Tools page. For example, open Notepad first and try this in the steps field.
@@ -92,9 +83,27 @@ in the app's data folder, so keep passwords out of them.
 With the access level **Bypass permissions**, nothing is asked. You choose that per task, it is never
 remembered, and everything still lands in the activity log.
 
+## Windows itself
+
+Four tools look at the computer you work on. They only read, need no administrator and ask you before the
+result goes to a model.
+
+- **Check Windows for weak spots** looks at updates, firewall, antivirus, sign-in, sharing, services, the
+  PATH and what starts by itself. You get a short list with the worst point first, why it matters and the
+  command that repairs it. What Windows keeps to itself is named, not guessed.
+- **Who uses a port** helps when port 3000 is taken. It shows the program, and whether other devices can
+  reach it. It also knows the ports that Windows reserves for Hyper-V, where a program gets "access denied"
+  although nobody uses them.
+- **Read the event log** sums up what Windows noted down, such as a failing drive, crashes, new services or
+  failed sign-ins. It also reads an `.evtx` file in your project.
+- **Check who signed it** looks at the programs and scripts in your project: who signed them, if they were
+  changed since and where they came from.
+
+In an engagement they are off, apart from the last one, because this computer is not what you test.
+
 ## Writing a tool
 
-The packs are in [`server/tools`](../server/tools). The comment at the top of
+Each pack is one file in [`server/tools`](../server/tools), and the comment at the top of
 [`index.mjs`](../server/tools/index.mjs) explains the format. A tool is an object with a name, a
 description, its input, how far it may reach and a `run` function. Give it a `sample` and an `expect`
-pattern so the app can check the answer.
+pattern, and *Check all* covers it.

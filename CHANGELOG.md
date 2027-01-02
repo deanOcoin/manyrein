@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.4.2 for Windows (2027-01-02)
+
+- The Windows app has all 116 tools and all 117 presets now, the same as on the Mac. New are the packs
+  for mapping a target, testing web apps and APIs and running known scanners, the complete packs for
+  checking code, known vulnerabilities, encoding and know-how, and five presets for security testing.
+- Create an engagement and its tasks reach only what is in scope. Manyrein tests that lock by itself
+  before the first task and starts nothing if it does not hold. Proofs are replayed, findings are
+  reproduced by a second model and reports come as Markdown or SARIF. Findings you write down yourself
+  have a tab of their own.
+- Run Kali, Ubuntu, Debian, Fedora, Parrot and REMnux besides Alpine, still without WSL or Docker. Each
+  task gets its own machine with no network, the internet or only the scope of its engagement. With
+  Windows Hypervisor Platform it starts in one to two seconds.
+- Four tools only for Windows. [Check Windows for weak spots](docs/tools.md#windows-itself) and get what to
+  repair first. See who uses a port, what the event log says and who signed a program.
+- Windows asks for an administrator once. Before, it could ask whenever a task went online and again
+  for the next one that did not.
+- curl and git open https addresses in tasks with internet access and in engagements. Until now they
+  failed, because the encryption of Windows does not work in the sandbox. Tests and checks that the app
+  runs itself can use the network of their task too.
+- Every version of Windows uses the same sandbox. The one that newer versions bring along cannot block
+  connections to other programs on your computer.
+- Stop ends tests and checks at once, with everything they started. Their time limit holds too. Before, a
+  hanging test could keep a task busy for good.
+- In a race, no model drops out any more because two copies were opened at the same moment.
+- "Tests first" and other steps that lock files give them back afterwards. Until now no later task could
+  change them. Checkpoints no longer fail when another step starts at the same moment, and a project
+  without git keeps no empty `.git` folder.
+- Models know how Windows PowerShell differs from other shells. A proof is replayed in the shell it
+  was written for.
+- Choose a project folder with a dialog in the browser version too. The practice project also works if
+  your Windows user name has letters such as ü or й.
+- Set up Alpine again after the update. The Linux machines have a new format.
+
 ## 1.4.1 for Windows (2027-01-01)
 
 - Bring the [100 workflow examples](docs/workflow-library.md) over from the Mac. That makes 112

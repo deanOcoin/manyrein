@@ -38,8 +38,8 @@ environment variable are enough for most hosts that speak the OpenAI format.
 ## On Windows
 
 Use Git for Windows. Commands in a model's conversation use Windows PowerShell, the app's own
-checks use Git Bash. Keep `MANYREIN_HOME` outside the temporary folder so the sandbox can keep
-the checkpoints private and git can still read them after a command.
+checks use Git Bash. Keep `MANYREIN_HOME` outside the temporary folder, because every command may
+write there and the checkpoints would not be safe.
 
 ```powershell
 $env:MANYREIN_HOME = "$HOME\.manyrein-dev"
@@ -59,20 +59,24 @@ For the app tests, set `MANYREIN_TEST_APP` to `1` as well. Each test gets a fres
 local model stand-in. Only the sandbox setup is shared. The runner goes through them one file
 at a time. The page tests open an invisible copy of Chrome with a temporary profile.
 
-Without that folder the tests leave out the run in the sandbox. The test computers on GitHub
-have ripgrep but no engine or sandbox setup.
+Start only one such run at once. Some tests use the network, and a second engine would take other ports for
+it and have the rules of the firewall changed.
 
-For the Linux test, set up Alpine under Tools first. The desktop test opens a window of its own,
-clicks and types there and closes it. Run it on an unlocked desktop and leave the mouse still.
+Without that folder the tests leave out everything that needs the sandbox. GitHub prepares one on
+each test computer and splits the files between ten of them.
+
+For the Linux test, set up Alpine under Tools first and point `MANYREIN_TEST_LINUX` at the data folder.
+The desktop test opens a window of its own, clicks and types there and closes it. Run it on an unlocked
+desktop and leave the mouse still.
 
 ```powershell
-$env:MANYREIN_TEST_LINUX = "$HOME\.manyrein\linux"
+$env:MANYREIN_TEST_LINUX = "$HOME\.manyrein-dev"
 $env:MANYREIN_TEST_DESKTOP = "1"
 npm test
 ```
 
-The desktop build compiles the Windows driver with the C# compiler in .NET Framework. From a
-checkout the driver is built in a temporary folder the first time a program is used.
+The desktop build compiles the Windows driver with the C# compiler in .NET Framework. In a
+checkout the app builds it next to its source, and again whenever the source has changed.
 
 ## Releasing the desktop app
 

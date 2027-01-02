@@ -1,14 +1,14 @@
 # Ways of working and graphs
 
-The Windows library has 112 presets. Browse the [100 new workflow examples](workflow-library.md)
-for coding, research and defensive security. The 12 original presets are listed below.
+The Windows library has 117 presets, the same as on the Mac. Browse the [100 new workflow examples](workflow-library.md)
+for coding, research and defensive security. The 17 original presets are listed below.
 
 On Simple, search for a goal or step and select a card. **Go to request** takes you to the
 composer. **Use example** fills an empty request and leaves it ready for editing. In Graph,
 press **/** in the workflow menu to search. Press Enter to select a match. The inspector shows
 the example and the steps in that workflow. Every model call can add to the cost of a run.
 
-![Simple on Windows](images/windows/home-141.jpg)
+![Simple on Windows](images/windows/home-142.jpg)
 
 | | Preset | What happens |
 |---|---|---|
@@ -24,6 +24,11 @@ the example and the steps in that workflow. Every model call can add to the cost
 | Build | Careful change | Three readers explore side by side, one plans, you approve, then it is built and reviewed twice |
 | | Bug hunt | First a test that shows the bug, then the fix, then someone who tries to break it |
 | | Review panel | Three reviewers with different eyes read your uncommitted changes |
+| Security | Security sweep | A scout proposes a plan, you approve it, hunters test it side by side, and every finding must be reproduced |
+| | Fix and retest | Repairs every confirmed finding, then attacks each one again |
+| | Code audit | The app's scanners run first, then models prove or drop each lead |
+| | Web app test | Maps a site, shows you a plan, tests each area and reproduces every finding |
+| | Puzzle team | Three solvers with different ideas work on a CTF task or a crash |
 
 These follow published measurements where there are any. Handing a failed attempt to a stronger
 model, transcript and all, recovers less than half of the quality gap and costs more
@@ -65,8 +70,8 @@ offers no levels, the provider controls reasoning.
 
 Hover over any level to move the camera. Move away to return to the original view.
 On Simple, drag the planet or galaxy to look around in the banner. With the keyboard, focus the
-artwork, press the arrow keys to orbit, and press **0** to reset. The reduced motion setting in Windows pauses
-automatic hover movement. Manual controls still work.
+artwork, press the arrow keys to orbit, and press **0** to reset. Turning off **Show animations in
+Windows** pauses automatic hover movement. Manual controls still work.
 
 In Graph, click a model step’s planet or focus the step and press **R** to choose its reasoning level.
 Drag from the same spot to move the step.
@@ -76,9 +81,8 @@ and again to close it. Race participants inherit the task preference.
 
 ## The two views
 
-**Simple | Graph** at the top switches between two views of the same thing.
-**Ctrl+G** does the same. Your request, the models
-and the **Run** button stay where they are.
+**Simple | Graph** at the top switches between two views of the same thing. **Ctrl+G** does the same.
+Your request, the models and the **Run** button stay where they are.
 
 - **Simple to graph:** you see the preset you picked, step by step, with the models you chose for it.
   Click a step to read exactly what it is told. The graph is what runs; a test in this repository
@@ -91,7 +95,7 @@ Moving steps or updating a single preset role preserves the preset. Changing a s
 one step or changing the graph structure creates a version of your own. It is saved by itself under **Yours**, and the preset stays as it was. Undo
 everything, and it is the preset again.
 
-![Research in Graph](images/windows/graph-141.jpg)
+![Web app test in Graph](images/windows/graph-142.jpg)
 
 You can scroll over the entire workflow menu, including its headings and margins. Type part of a
 name from the beginning to jump to an option. When the graph is large, use **Show all** for an
@@ -149,6 +153,7 @@ Deletion is local and does not change a provider's retention policy.
 | Decide | A model looks into one question, and its answer picks the way |
 | Ask me | Waits for your decision and passes on what you write |
 | Tool | Uses one of the app's tools directly, without a model |
+| Reproduce findings | A fresh model tries to disprove every open finding |
 
 **Connecting them.** Click the dot below a step to add the next one, or pull a line from it to another
 step. A line that leads back is a loop, and every loop has a limit. As long as you have not moved a
@@ -163,7 +168,7 @@ files at the same time, a model you have no key for.
 ## Sharing a setup
 
 **Save** and **Import** sit at the top of the start page. A `.manyrein` file is a small JSON file with
-the preset or your whole graph, the models and the limits. It holds no keys or folders.
+the preset or your whole graph, the models and the limits. It holds no keys, folders or engagements.
 
 An import shows everything the file brings before anything is saved, including every command it would
 run and every instruction. It never raises the access level.

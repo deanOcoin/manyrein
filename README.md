@@ -16,9 +16,9 @@
   </tr>
   <tr>
     <td align="center">
-      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.1-windows/Manyrein-1.4.1-windows-x64.zip"><strong>Download Windows 1.4.1 (.zip)</strong></a><br>
+      <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.2-windows/Manyrein-1.4.2-windows-x64.zip"><strong>Download Windows 1.4.2 (.zip)</strong></a><br>
       <a href="#windows-app">Install</a> ·
-      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1-windows">Release notes</a>
+      <a href="https://github.com/deanOcoin/manyrein/releases/tag/v1.4.2-windows">Release notes</a>
     </td>
     <td align="center">
       <a href="https://github.com/deanOcoin/manyrein/releases/download/v1.4.1/Manyrein-1.4.1-mac-arm64.zip"><strong>Download Mac 1.4.1 (.zip)</strong></a><br>
@@ -29,7 +29,7 @@
 </table>
 
 <p align="center">
-  <a href="#windows-141">Compare versions</a> ·
+  <a href="#windows-142">Compare versions</a> ·
   <a href="#a-look-around">Windows screenshots</a> ·
   <a href="#first-steps">First steps</a> ·
   <a href="docs/flows.md">Presets and graphs</a> ·
@@ -38,28 +38,30 @@
   <a href="docs/architecture.md">How it is built</a>
 </p>
 
-## Windows 1.4.1
+## Windows 1.4.2
 
 The `windows` branch builds the **x64 Windows app**. The latest Windows release is
-[1.4.1 from January 1, 2027](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1-windows).
+[1.4.2 from January 2, 2027](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.2-windows).
 The two platforms ship separately. GitHub's **Latest** label can point to the Mac download.
 [Windows changelog](CHANGELOG.md) · [Compare the two apps](https://github.com/deanOcoin/manyrein/tree/main#which-version-do-i-need)
 
-| | Windows 1.4.1 | [Mac 1.4.1](https://github.com/deanOcoin/manyrein/tree/main) |
+| | Windows 1.4.2 | [Mac 1.4.1](https://github.com/deanOcoin/manyrein/tree/main) |
 |---|---|---|
 | Source | [windows](https://github.com/deanOcoin/manyrein/tree/windows) | [main](https://github.com/deanOcoin/manyrein/tree/main) |
-| Workflows | [112 presets](docs/flows.md), including 100 examples | [117 presets](https://github.com/deanOcoin/manyrein/blob/main/docs/flows.md), including 100 examples |
-| Tools | [77 in 13 packs](docs/tools.md) | [116 in 16 packs](https://github.com/deanOcoin/manyrein/blob/main/docs/tools.md) |
+| Workflows | [117 presets](docs/flows.md), including 100 examples | [117 presets](https://github.com/deanOcoin/manyrein/blob/main/docs/flows.md), including 100 examples |
+| Tools | [120 in 17 packs](docs/tools.md) | [116 in 16 packs](https://github.com/deanOcoin/manyrein/blob/main/docs/tools.md) |
 | Built-in model hosts | 23 | 23 |
 | Custom endpoints | Chat Completions, Responses and Messages | Chat Completions, Responses and Messages |
-| Optional Linux | [Offline Alpine via QEMU](docs/tools.md#linux-inside-the-app) | [Apple container on macOS 26](https://github.com/deanOcoin/manyrein/blob/main/docs/tools.md#linux-inside-the-app) |
+| Security testing | [Engagements with an enforced scope](docs/security-work.md) | [Engagements with an enforced scope](https://github.com/deanOcoin/manyrein/blob/main/docs/security-work.md) |
+| Optional Linux | [Kali and six more via QEMU](docs/tools.md#linux-inside-the-app) | [Kali and six more via Apple container](https://github.com/deanOcoin/manyrein/blob/main/docs/tools.md#linux-inside-the-app) |
 
-**New in Windows 1.4.1** · The [100 workflow examples](docs/workflow-library.md) from the Mac
-are here too. Pick one in **Simple**, edit the request and press **Ctrl+G** to see what each
-step will do. Click a planet to choose how much a model thinks. You can use a different model
-and reasoning level for each step.
+**New in Windows 1.4.2** · Everything the Mac app can do is here too. There are all 116 tools, the
+presets for security testing and [engagements](docs/security-work.md) that lock the network to what
+you may test. Kali runs inside the app, without WSL or Docker. Windows asks for an administrator once
+and then leaves you alone. Four more tools [look at Windows itself](docs/tools.md#windows-itself) and
+tell you what to repair, who uses a port and what the event log says.
 
-![Simple on Windows with 112 workflows and Deep selected](docs/images/windows/home-141.jpg)
+![Simple on Windows with 117 workflows and Deep selected](docs/images/windows/home-142.jpg)
 
 ## Why
 
@@ -75,20 +77,21 @@ directly.
 test run after the last file change. It tells you if the tests passed, if they failed, if the files
 changed since or if it has no proof either way. Rest the mouse on the label to see why.
 
-**112 ways of working, as cards or as a graph.** Pick *Solo* for one model or *Tests first* to have
+**117 ways of working, as cards or as a graph.** Pick *Solo* for one model or *Tests first* to have
 one write the tests and another make them pass. In a *Race* each model gets its own copy of the
 folder and you choose the result. Switch to **Graph** to see the steps and change them. While it
 runs, each step lights up with its time and cost. Share a setup as a small `.manyrein` file.
 
-**Linux without WSL or Docker.** Manyrein gets QEMU and runs Alpine inside the Windows app. Each task
-gets its own machine with a copy of your project. A command can keep running while you do something
-else. Changes come back with a diff and you can undo them. The machine works offline.
+**Linux without WSL or Docker.** Manyrein gets QEMU and runs Kali, Ubuntu, Debian, Alpine, Fedora, Parrot
+or REMnux inside the Windows app. Each task gets its own machine with a copy of your project, and with the
+network you gave the task. A command can keep running while you do something else. Changes come back
+with a diff and you can undo them.
 
-**Security work.** Before you build something, describe it to [Plan against threats](docs/tools.md#offline-checks)
-for a set of questions about the design. See which packages went into a build, make a bill of materials, check a file's
-checksum or read a certificate. Keep your own findings by project. Give the app a CWE number or a
-CVSS 4.0 vector and it looks up the name or calculates the score. Save everything as Markdown or
-just the open findings as SARIF. All of that works without a model.
+**Security work.** An [engagement](docs/security-work.md) says who allowed a test and what is in scope, and
+the sandbox blocks every other address. A finding needs output that a command really printed. The app
+replays the proof itself and a second model tries to reproduce it. Start with the practice target, a small
+website with deliberate mistakes that only your computer can reach. You can also keep your own findings
+by project, without a model, and save a report as Markdown or SARIF.
 
 **Browser and desktop control.** Models get a page or window as a numbered outline, which works
 without image input. You can save several actions as a shortcut. The app asks before using a
@@ -104,39 +107,41 @@ edited yourself in the meantime and offers them separately.
 
 ## A look around
 
-**Manyrein 1.4.1 on Windows 10 · January 1, 2027**
+**Manyrein 1.4.2 on Windows 10 · January 2, 2027**
 
 *Field notes* is a sample project. A local test provider stands in for the models in the pictures.
 
-![The five steps of Research in Graph on Windows](docs/images/windows/graph-141.jpg)
+![Web app test in Graph on Windows](docs/images/windows/graph-142.jpg)
 
 | | |
 |---|---|
 | ![The four reasoning levels](docs/images/windows/reasoning-141.jpg) **Reasoning** · Try a level and see what the model supports. | ![Models and keys](docs/images/windows/models-141.jpg) **Models and keys** · Search the catalog or add a provider. |
-| ![The Windows tool packs](docs/images/windows/tools-141.jpg) **Tools** · Check a sample and see what a model gets back. | ![The light theme on Windows](docs/images/windows/settings-141.jpg) **Settings** · Pick a theme or follow Windows. |
+| ![The practice target and its engagement](docs/images/windows/security-142.jpg) **Security work** · Say what may be tested and keep the proof. | ![Linux machines on the Tools page](docs/images/windows/linux-142.jpg) **Linux machines** · Set up Kali and choose its programs. |
+| ![The Windows tool packs](docs/images/windows/tools-142.jpg) **Tools** · Check a sample and see what a model gets back. | ![The light theme on Windows](docs/images/windows/settings-141.jpg) **Settings** · Pick a theme or follow Windows. |
 
 ## Install
 
 ### Windows app
 
 1. Install [Git for Windows](https://git-scm.com/downloads/win) if you do not have it yet.
-2. Download [`Manyrein-1.4.1-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.4.1-windows/Manyrein-1.4.1-windows-x64.zip).
+2. Download [`Manyrein-1.4.2-windows-x64.zip`](https://github.com/deanOcoin/manyrein/releases/download/v1.4.2-windows/Manyrein-1.4.2-windows-x64.zip).
    The app is unsigned. Compare the SHA-256 from PowerShell below with the
-   [Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.1-windows).
+   [Windows release notes](https://github.com/deanOcoin/manyrein/releases/tag/v1.4.2-windows).
 3. Choose **Extract All** and open **Manyrein.exe** in the folder you unpacked. Keep the folder together.
 4. The first start downloads and verifies the Codex engine (about 167 MB). If prompted, choose
    **Set up sandbox**. Windows can ask for administrator approval when setting up the sandbox
    or changing its network rules.
 
 When upgrading, quit Manyrein and extract the new version into its own folder. Tasks, workflows,
-keys and settings stay under `%USERPROFILE%\.manyrein` by default. Keep that folder private.
+keys and settings stay under `%USERPROFILE%\.manyrein` by default. Keep that folder private. Coming
+from 1.4.1, choose **Set up sandbox** once more, so that Windows knows the rules for the network.
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Manyrein-1.4.1-windows-x64.zip" -Algorithm SHA256
+Get-FileHash "$HOME\Downloads\Manyrein-1.4.2-windows-x64.zip" -Algorithm SHA256
 ```
 
 Under **Tools**, open [Your computer](docs/tools.md#your-computer) to use other programs or
-[Linux machines](docs/tools.md#linux-inside-the-app) to set up Alpine.
+[Linux machines](docs/tools.md#linux-inside-the-app) to set up Kali or another system.
 [On a Mac, start here.](https://github.com/deanOcoin/manyrein/tree/main#mac-app)
 
 ### In a browser
@@ -216,9 +221,12 @@ allowed to test.
 
 - Tested on Windows 10 Home 21H2, build 19044.2130, Intel Core i7-12700K, 32 GB of RAM,
   Git for Windows 2.47.0.
-- Windows supports manual findings, scoring and reports. It leaves out engagements, scanners,
-  automatic proof replay and key recovery.
-- Linux commands run offline, in a copy of up to 30,000 files and 128 MB.
+- Commands can read files outside the project, except for the folders with keys and passwords. In an
+  engagement that is different from the Mac, where they see only the project and installed programs.
+- The encryption that comes with Windows does not work in the sandbox. curl, git, npm and Python open
+  https addresses there, but `Invoke-WebRequest` and other .NET programs cannot.
+- Linux commands run in a copy of the project, up to 30,000 files and 128 MB. Without Windows
+  Hypervisor Platform they work, but many times slower.
 - With a ChatGPT plan, traffic goes straight from the engine to OpenAI. The budget cap, secret
   masking and a few other features do not apply there.
 - Checkpoints leave out what `.gitignore` lists and installed packages. On Windows, checkpoints and
@@ -237,8 +245,8 @@ npm run format
 ```
 
 Start the app once for the engine and ripgrep. Tests that need a prepared sandbox, a Linux machine
-or a desktop of their own are skipped by default. See [CONTRIBUTING.md](CONTRIBUTING.md) for how
-to add a tool or a host.
+or a desktop of their own are skipped by default. GitHub runs the ones for the sandbox and the browser
+too. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a tool or a host.
 
 ## Credits and licence
 
